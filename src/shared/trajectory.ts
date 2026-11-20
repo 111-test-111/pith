@@ -7,6 +7,7 @@ export type TrajectoryPresentationKind = Exclude<TrajectoryKind, 'assistant'>
 export const trajectoryPresentationKind = (kind: TrajectoryKind): TrajectoryPresentationKind => kind === 'assistant' ? 'request' : kind
 export type TrajectoryStatus = 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted' | 'unavailable'
 export interface TrajectoryUsage {
+  totalFromProvider?: boolean
   input: number
   output: number
   cacheRead: number
@@ -25,6 +26,7 @@ export interface TrajectoryRecord {
   toolCallId?: string
   startedAt: number
   finishedAt?: number
+  durationMs?: number
   firstTokenAt?: number
   status: TrajectoryStatus
   provider?: string

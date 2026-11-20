@@ -166,6 +166,7 @@ extensionFactories:options.resourceLoaderOptions.extensionFactories}})};` }))
   // The visual workflow case requires an image-capable primary fixture.
   runtime.getAvailableSnapshot = () => [{ id: 'fixture', name: 'fixture', provider: 'fixture', api: 'openai-completions', baseUrl: 'http://127.0.0.1:1', reasoning: false, input: ['text', 'image'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 200000, maxTokens: 4096 }]
   const app = new PiManager(() => {}, error => { throw new Error(error) }); apps.push(app)
+  app.setAutoNameSessions(false) // The scripted provider supplies only the workflow's main requests.
   app.runtime = async () => runtime
   app.jevService.options.fetch = fetch
   const managed = await app.buildSession(SessionManager.create(project, join(temporary, 'sessions')))

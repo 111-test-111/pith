@@ -175,7 +175,7 @@ export function ImageGenerationResult({ call, result, run, images, output, saved
             <p data-image-prompt className="whitespace-pre-wrap">{prompt}</p>
           </div> : null}
           {selection.receipt ? <div className="space-y-1">
-            <p>{selection.receipt.model}{selection.receipt.usage ? ` · ${t(selection.replay && !selection.replay.cancelled ? 'imageGeneration.retryCost' : 'imageGeneration.cost', { cost: `$${selection.receipt.usage.costUsd.toFixed(4)}` })}` : ''}</p>
+            <p>{selection.receipt.model}{selection.receipt.usage ? ` · ${t(selection.replay && !selection.replay.cancelled ? 'imageGeneration.retryCost' : 'imageGeneration.cost', { cost: `$${selection.receipt.usage.costUsd.toFixed(4)}` })} · ${t(selection.receipt.usage.totalFromProvider ? 'billing.reported' : 'billing.estimated')}` : ''}</p>
             {selection.receipt.revisedPrompt ? <div className="space-y-1"><p className="font-medium text-foreground">{t('imageGeneration.revisedPrompt')}</p><p className="whitespace-pre-wrap">{selection.receipt.revisedPrompt}</p></div> : null}
             {selection.receipt.ignoredParameters?.length ? <p data-image-warning>{t('imageGeneration.ignored', {
               parameters: selection.receipt.ignoredParameters.map(key => t(`imageGeneration.parameter.${key}` as Parameters<typeof t>[0])).join(', ')

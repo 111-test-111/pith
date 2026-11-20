@@ -19,21 +19,14 @@ import type {
   ThinkingLevel,
   ToolCallContent,
   ToolResultMsg,
+  ToolRunDTO,
   TodoSnapshotDTO,
   UserMsg
 } from '../../../shared/types'
 import { DEFAULT_SANDBOX_MODE, type SandboxEscalationRequestDTO, type SandboxMode, type SandboxStatusDTO } from '../../../shared/types'
 import type { AskUserRecordDTO, PendingAskUserDTO } from '../../../shared/ask-user'
 
-export interface ToolRun {
-  toolCallId: string
-  toolName: string
-  args: any
-  status: 'running' | 'success' | 'error'
-  partial: any
-  startedAt: number
-  endedAt?: number
-}
+export type ToolRun = ToolRunDTO
 
 /**
  * In-flight work notice, kept as data (key + params) so the renderer composes
@@ -958,7 +951,8 @@ export class PiStore {
             toolRuns[incoming.toolCallId] = {
               ...run,
               status: incoming.isError ? 'error' : 'success',
-              endedAt: run.endedAt ?? Date.now()
+              endedAt: run.endedAt ?? Date.now(),
+              durationMs: incoming.durationMs ?? run.durationMs
             }
           }
           const messages = [...this.state.messages]
@@ -1017,6 +1011,7 @@ export class PiStore {
             ...run,
             status: event.isError ? 'error' : 'success',
             endedAt: Date.now(),
+            durationMs: event.durationMs,
             partial: event.result ?? run.partial
           }
         }

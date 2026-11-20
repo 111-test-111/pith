@@ -37,6 +37,7 @@ export interface UsageAccumulator {
     totalTokens: number
     totalCost: number
     totalRequests: number
+    totalFromProvider?: boolean
   }>
   records: UsageTurnRecordDTO[]
   firstDay: string | null
@@ -46,6 +47,7 @@ export interface UsageAccumulator {
 
 /** Per-file turn accumulator (turns never span session files). */
 interface TurnAccumulator {
+  totalFromProvider?: boolean
   startTs: number | null
   endTs: number
   models: Map<string, { provider: string; model: string; tokens: number }>
@@ -113,6 +115,10 @@ function recordUsage(
   }
   const tokens = tokensOf(usage)
   const cost = costOf(usage)
+  const reported = (usage.cost as { totalFromProvider?: boolean } | undefined)?.totalFromProvider === true
+  point.totalFromProvider = (point.requests === 0 || point.totalFromProvider === true) && reported
+  bucket.totalFromProvider = (bucket.totalRequests === 0 || bucket.totalFromProvider === true) && reported
+  turn.totalFromProvider = (turn.requests === 0 || turn.totalFromProvider === true) && reported
   point.tokens += tokens
   point.cost += cost
   point.requests += 1
@@ -156,7 +162,7 @@ export function accumulateSessionFile(acc: UsageAccumulator, text: string): void
         endTs: turn.endTs,
         models: [...turn.models.values()].sort((a, b) => b.tokens - a.tokens),
         tokens: turn.tokens,
-        cost: turn.cost,
+        cost: turn.cost, totalFromProvider: turn.totalFromProvider,
         requests: turn.requests
       })
     }
@@ -293,6 +299,7 @@ export function finalizeUsage(acc: UsageAccumulator, maxRecords: number): UsageS
     models,
     totalTokens,
     totalCost,
+    totalFromProvider: models.length > 0 && models.every(model => model.totalFromProvider),
     totalRequests,
     records,
     recordsTruncated

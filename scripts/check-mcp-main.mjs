@@ -42,7 +42,7 @@ const projectConfig = {
     local: { command: 'node', args: ['server.mjs'], env: { API_KEY: '${API_KEY}' } }
   }
 }
-await writeFile(globalPath, JSON.stringify(globalConfig, null, 2))
+await writeFile(globalPath, '\uFEFF' + JSON.stringify(globalConfig, null, 2))
 await writeFile(projectPath, JSON.stringify(projectConfig, null, 2))
 await writeFile(oldProjectPath, JSON.stringify({ mcpServers: { ignored: { command: 'old' } } }))
 
@@ -136,7 +136,7 @@ assert.equal(nativeRoster.filter(row => row.name === 'native-server' || row.name
   'a normalized SDK namespace has exactly one editable config row')
 assert.equal(nativeRoster.find(row => row.name === 'native-server').toolCount, 1)
 assert.equal(nativeRoster.find(row => row.name === 'native-server').exposure, 'codemode', 'legacy exposure aliases display canonically')
-assert(!mcp.readMcpConfigIssues(cwd, agentDir, true).some(issue => issue.name === 'native-server'), 'all Pi 1.0 fields are accepted')
+assert(!mcp.readMcpConfigIssues(cwd, agentDir, true).some(issue => issue.name === 'native-server'), 'native auth, OAuth and exposure fields are accepted')
 mcp.setMcpServerDisabled('native-server', true, { cwd, agentDir, projectTrusted: true })
 assert.deepEqual(JSON.parse(await readFile(globalPath, 'utf8')).mcpServers['native-server'], { ...nativeEntry, enabled: false },
   'toggling preserves provider auth, every OAuth field and raw exposure aliases')
@@ -163,4 +163,22 @@ assert.equal(mcp.buildMcpRoster({ cwd, agentDir, projectTrusted: true, live: nat
   'exact-name project overrides still work')
 assert.equal(await readFile(globalPath, 'utf8'), globalBefore, 'project overrides never rewrite global credentials')
 
-console.log('PASS: native MCP paths, precedence, normalized roster, Pi 1.0 auth/OAuth/description, aliases, namespace collisions and atomic rejected writes')
+const projectOverride = { enabled: true, toolExposure: { 'read-*': 'direct' } }
+mcp.upsertMcpServerEntry({ scope: 'project', name: 'native-server', entry: projectOverride }, { cwd, agentDir })
+const inherited = mcp.buildMcpRoster({ cwd, agentDir, projectTrusted: true }).find(row => row.name === 'native-server')
+assert.equal(inherited.transport, 'http')
+assert.equal(inherited.summary, 'https://native.example/mcp')
+assert.equal(inherited.disabled, false)
+assert.deepEqual(inherited.entry, projectOverride, 'the editor receives only project-owned fields')
+assert(mcp.buildMcpRoster({ cwd, agentDir, projectTrusted: false }).find(row => row.name === 'native-server').disabled)
+for (const disabled of [true, false]) mcp.setMcpServerDisabled('native-server', disabled, { cwd, agentDir, projectTrusted: true })
+assert.deepEqual(JSON.parse(await readFile(projectPath, 'utf8')).mcpServers['native-server'], projectOverride)
+assert.equal(await readFile(globalPath, 'utf8'), globalBefore)
+assert.throws(() => mcp.upsertMcpServerEntry({ scope: 'project', name: 'orphan', entry: projectOverride }, { cwd, agentDir }))
+const register = oauth => mcp.upsertMcpServerEntry({ name: 'registration', entry: { url: nativeEntry.url, oauth } }, { cwd, agentDir })
+for (const clientRegistration of ['auto', 'dcr', 'cimd']) register({ clientRegistration })
+assert.throws(() => register({ clientRegistration: 'cimd', clientId: 'fixed' }))
+assert.throws(() => register({ clientRegistration: 'cimd', callbackUrl: 'http://localhost/other' }))
+assert.throws(() => register({ clientRegistration: 'other' }))
+
+console.log('PASS: native MCP paths, precedence, normalized roster, native auth, OAuth registration and overrides, aliases, namespace collisions and atomic rejected writes')

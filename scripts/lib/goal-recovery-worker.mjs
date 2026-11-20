@@ -12,7 +12,8 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const text = value => ({ type: 'text', text: value })
 const tool = (name, args) => ({ type: 'toolCall', id: randomUUID(), name, arguments: args })
 const image = { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==' }
-const f = await createPlanFixture({ temporaryRoot: input.root, reuseBundle: true, keepFiles: true, sessionPath: input.sessionPath, withRewind: true })
+const f = await createPlanFixture({ temporaryRoot: input.root, reuseBundle: true, keepFiles: true, sessionPath: input.sessionPath,
+  withRewind: true, modelInput: ['text', 'image'] })
 await f.managed.lifecyclePromise
 const modules = await import(pathToFileURL(join(f.temporary, 'modules.mjs')).href)
 const call = (action, data = {}) => f.app.goalAction({ sessionPath: f.managed.path, expectedSeq: f.managed.goals.seq, goalId: f.managed.goals.snapshot?.id ?? null, action, ...data })
@@ -127,7 +128,7 @@ f.setRespond(n => {
 })
 const result = await call('create', { objective: 'Implement and verify the goal.', acceptance: 'Result matches the committed inspection.',
   limits: { maxAutoRuns: input.phase === 'fork' ? 1 : 4, tokenBudget: null }, files: input.attachments ? ['input.txt','input.bin','large.txt'].map(name=>join(f.project,name)) : [], images: input.attachments ? [image] : [] })
-assert.equal(result.ok, true)
+assert.equal(result.ok, true, JSON.stringify(result))
 if(input.phase==='dismiss'){
   await until(()=>f.managed.goals.snapshot.status==='completed'&&idle())
   await call('dismiss')

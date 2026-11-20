@@ -894,7 +894,10 @@ function turnDurationMs(
     ?? openedBy?.timestamp ?? messages[0]?.timestamp ?? 0
   let end = Math.max(start, lastSteer?.completedAt ?? lastSteer?.timestamp ?? start)
   for (const message of messages) {
-    end = Math.max(end, message.completedAt ?? message.timestamp)
+    const native = message.durationMs
+    const finished = typeof native === 'number' && Number.isFinite(native) && native >= 0
+      ? message.timestamp + native : message.completedAt ?? message.timestamp
+    end = Math.max(end, finished)
     for (const part of message.content) {
       if (part.type !== 'toolCall') continue
       const result = toolResults.get(part.id)

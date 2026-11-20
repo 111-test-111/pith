@@ -38,11 +38,11 @@ try {
   Date.now = () => now
   const dispatch = (event) => store.dispatch({ ...event, sessionPath, eventSequence: ++sequence })
   const start = (id) => dispatch({ type: 'tool_execution_start', toolCallId: id, toolName: 'codemode', args: { code: id } })
-  const end = (id, isError = false) => dispatch({ type: 'tool_execution_end', toolCallId: id, toolName: 'codemode', result: { content: [] }, isError })
-  const result = (id, isError = false) => dispatch({
+  const end = (id, isError = false, durationMs) => dispatch({ type: 'tool_execution_end', toolCallId: id, toolName: 'codemode', result: { content: [] }, isError, durationMs })
+  const result = (id, isError = false, durationMs) => dispatch({
     type: 'message_end', message: {
       role: 'toolResult', toolCallId: id, toolName: 'codemode',
-      content: [], isError, timestamp: now
+      content: [], isError, timestamp: now, durationMs
     }
   })
   try {
@@ -74,6 +74,15 @@ try {
     assert.equal(runs.first.status, 'success')
     assert.equal(runs.second.status, 'success')
     assert.equal(runs['missing-end'].status, 'success')
+
+    start('native')
+    now = 5600
+    end('native', false, 86)
+    result('native')
+    assert.equal(store.getState().toolRuns.native.durationMs, 86, 'transport and batch latency do not replace the native duration')
+    start('instant')
+    result('instant', false, 0)
+    assert.equal(store.getState().toolRuns.instant.durationMs, 0, 'a persisted zero is a measured duration')
 
     now = 6000
     start('failed')

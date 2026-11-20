@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import { createPlanFixture, submitFixturePlan, planRepoRoot } from './lib/plan-fixture.mjs'
 
-const { transformMessages } = await import(new URL('../node_modules/@earendil-works/pi-ai/dist/api/transform-messages.js', import.meta.resolve('@earendil-works/pi-coding-agent')))
+const { transformMessages } = await import(new URL('./api/transform-messages.js', import.meta.resolve('@earendil-works/pi-ai')))
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async predicate => {
   const deadline = Date.now() + 10000

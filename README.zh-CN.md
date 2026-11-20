@@ -26,6 +26,8 @@ npm ci
 npm run dev
 ```
 
+Pith 使用 Pi SDK 1.6.0。首次启动时会迁移当前 Pi 配置中的旧 Azure 供应商标识和 Kimi Coding 接口地址。Azure 凭据和已选模型改用 `azure`，Responses 接口协议沿用 `azure-openai-responses`。OpenRouter 对话模型、上下文上限和价格随当前账号更新。
+
 安装脚本会应用当前 Pi SDK 版本的兼容补丁、准备终端原生辅助程序，并生成文件类型图标。不要使用 `--ignore-scripts` 跳过这些步骤。
 
 启动后，在「设置 → 供应商」登录或配置模型；打开项目文件夹，或直接创建无项目对话，再从输入框选择模型和权限模式开始工作。终端、文件预览及执行轨迹位于右侧面板。

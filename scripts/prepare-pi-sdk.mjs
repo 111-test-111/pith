@@ -1,6 +1,7 @@
 /** Version-checked, idempotent upstream compatibility patches. Never silently
  * apply a text patch to a different SDK release. Remove after upstream fixes. */
 import { readFile, writeFile } from 'node:fs/promises'
+import { findPackageJSON } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -15,11 +16,30 @@ const patches = [
      * boundary or while idle. Preserve manual hooks/events without aborting the run. */
     async compactAtBoundary(customInstructions) {
         this._compactionAbortController = new AbortController();`],
+  ['dist/core/agent-session.js', '        onStarted?.();',
+    `        try { onStarted?.(); }
+        catch (error) {
+            // local patch (pi-app): a host admission veto after preflight owns no active run.
+            this._isAgentRunActive = false;
+            this._resolveIdleWaitIfIdle();
+            throw error;
+        }`],
   ['dist/core/agent-session.d.ts',
     '    compact(customInstructions?: string): Promise<CompactionResult>;',
     `    compact(customInstructions?: string): Promise<CompactionResult>;
     /** local patch (pi-app): compact without abort; caller must own an idle or awaited completed-turn boundary. */
     compactAtBoundary(customInstructions?: string): Promise<CompactionResult>;`],
+  ['dist/core/agent-session.js',
+    '    async _queueSteer(text, images) {',
+    `    // local patch (pi-app): queue surgery restores inputs already accepted by
+    // extension input hooks. Both queue insertions must finish before the loop can drain.
+    restoreQueuedInput(behavior, text, images) {
+        return behavior === "steer" ? this._queueSteer(text, images) : this._queueFollowUp(text, images);
+    }
+    _queueSteer(text, images) {`],
+  ['dist/core/agent-session.js', '    async _queueFollowUp(text, images) {', '    _queueFollowUp(text, images) {'],
+  ['dist/core/agent-session.d.ts', '    private _queueSteer;',
+    '    restoreQueuedInput(behavior: "steer" | "followUp", text: string, images?: ImageContent[]): void;\n    private _queueSteer;'],
   ['dist/extensions/mcp/index.js',
     '        const emitChange = () => {\n            for (const listener of listeners)',
     `        const emitChange = () => {
@@ -38,9 +58,6 @@ const patches = [
         state: "connecting" | "connected" | "disconnected" | "needs-auth" | "failed" | "closed" | "disabled";
     }[]) => void;`],
   ['dist/extensions/mcp/index.js',
-    'if (/\\b(searchTools|describeNamespace|describeTool|ALL_TOOLS)\\b/.test(code))',
-    '// local patch (pi-app): resource helpers also wait for background MCP registration.\n    if (/\\b(searchTools|describeNamespace|describeTool|ALL_TOOLS|list_mcp_resources|list_mcp_resource_templates|read_mcp_resource)\\b/.test(code))'],
-  ['dist/extensions/mcp/index.js',
     'createMcpResourceToolDefinitions({ exposure: next, servers: resourceServers })',
     `createMcpResourceToolDefinitions({ exposure: next, servers: resourceServers,
                 // local patch (pi-app): diagnose capability, not resource count.
@@ -58,7 +75,33 @@ const patches = [
     '// local patch (pi-app): an empty listing is a successful result, not a capability error.\n        throw new Error(`${options.unavailableReason?.(name) ?? "MCP server is unavailable to this resource tool"}: "${name}"${available ? `. Servers exposing the resources capability: ${available}` : ""}`);'],
   ['dist/extensions/mcp/resources.d.ts',
     '    servers: () => readonly McpResourceServer[];',
-    '    servers: () => readonly McpResourceServer[];\n    /** local patch (pi-app): diagnostic for an inaccessible resource server. */\n    unavailableReason?: (name: string) => string;']
+    '    servers: () => readonly McpResourceServer[];\n    /** local patch (pi-app): diagnostic for an inaccessible resource server. */\n    unavailableReason?: (name: string) => string;'],
+  ['dist/core/usage-totals.js', '    totals.cost += usage.cost.total;',
+    '    totals.cost += usage.cost.total;\n    totals.totalFromProvider = totals.totalFromProvider !== false && usage.cost.totalFromProvider === true; // local patch (pi-app): fold provenance with the billed entries.'],
+  ['dist/core/agent-session.js', '            cost: usageTotals.cost,',
+    '            cost: usageTotals.cost,\n            totalFromProvider: usageTotals.totalFromProvider === true,'],
+  ['dist/core/agent-session.d.ts', 'export interface SessionStats {',
+    'export interface SessionStats {\n    totalFromProvider: boolean;'],
+  ['dist/core/sdk.js',
+    'getBranchSelection(sessionManager.getBranch(), (provider, modelId) => modelRuntime.getModel(provider, modelId));',
+    'getBranchSelection(sessionManager.getBranch(), (provider, modelId) => modelRuntime.getModel(provider === "azure-openai-responses" ? "azure" : provider, modelId));'],
+  ['dist/core/sdk.js',
+    'const restoredModel = modelRuntime.getModel(sessionModel.provider, sessionModel.modelId);',
+    'const restoredModel = modelRuntime.getModel(sessionModel.provider === "azure-openai-responses" ? "azure" : sessionModel.provider, sessionModel.modelId); // local patch (pi-app): resolve pre-rename selections without changing the branch.'],
+  ['dist/core/tools/read.js',
+    '                            // Check if offset is out of bounds.',
+    '                            ops.onTextSelection?.(totalFileLines, truncation); // local patch (pi-app): bounded selection before formatting notices.\n                            // Check if offset is out of bounds.'],
+  ['dist/core/tools/read.d.ts', 'export interface ReadOperations {',
+    'export interface ReadOperations {\n    onTextSelection?(totalFileLines: number, truncation: TruncationResult): void;'],
+  ['dist/core/remote-catalog-provider.js', 'import { VERSION } from "../config.js";',
+    'import { createHash } from "node:crypto"; // local patch (pi-app): scope the personalized cache.\nimport { VERSION } from "../config.js";'],
+  ['dist/core/remote-catalog-provider.js',
+    '            const restored = (context.stored?.models ?? []).filter((model) => model.provider === provider.id);',
+    `            const secret = context.credential?.type === "oauth" ? context.credential.access : context.credential?.key;
+            const scope = secret ? createHash("sha256").update(JSON.stringify([context.baseUrl ?? "", secret])).digest("hex") : undefined;
+            const restored = scope && scope === context.stored?.accountScope ? context.stored.models.filter((model) => model.provider === provider.id) : [];`],
+  ['dist/core/remote-catalog-provider.js', 'persist: { models: personalized, checkedAt: Date.now() }',
+    'persist: { models: personalized, checkedAt: Date.now(), accountScope: scope }']
 ]
 
 // The raw exception must be captured before each provider reduces it to errorMessage.
@@ -70,7 +113,7 @@ const providerErrorAdapters = [
 
 export async function preparePiSdk(root = dirname(dirname(fileURLToPath(import.meta.resolve('@earendil-works/pi-coding-agent'))))) {
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
-  if (manifest.version !== '1.0.0') throw new Error(`Review pi-app SDK patches before using Pi ${manifest.version}; expected 1.0.0`)
+  if (manifest.version !== '1.6.0') throw new Error(`Review pi-app SDK patches before using Pi ${manifest.version}; expected 1.6.0`)
   const changes = new Map()
   for (const [relative, before, after] of patches) {
     const path = join(root, relative), source = changes.get(path) ?? await readFile(path, 'utf8')
@@ -78,9 +121,9 @@ export async function preparePiSdk(root = dirname(dirname(fileURLToPath(import.m
     if (source.split(before).length !== 2) throw new Error(`Pi SDK patch drift: ${relative}; refusing to modify the package`)
     changes.set(path, source.replace(before, after))
   }
-  const aiRoot = join(root, 'node_modules/@earendil-works/pi-ai')
+  const aiRoot = dirname(findPackageJSON('@earendil-works/pi-ai', pathToFileURL(join(root, 'package.json')).href))
   const aiManifest = JSON.parse(await readFile(join(aiRoot, 'package.json'), 'utf8'))
-  if (aiManifest.version !== '1.0.0') throw new Error(`Review pi-app provider error patches before using pi-ai ${aiManifest.version}; expected 1.0.0`)
+  if (aiManifest.version !== '1.6.0') throw new Error(`Review pi-app provider error patches before using pi-ai ${aiManifest.version}; expected 1.6.0`)
   for (const adapter of providerErrorAdapters) {
     const relative = `dist/api/${adapter}.js`, path = join(aiRoot, relative)
     const original = await readFile(path, 'utf8')
@@ -108,5 +151,5 @@ export async function preparePiSdk(root = dirname(dirname(fileURLToPath(import.m
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const count = await preparePiSdk()
-  if (count) console.log(`Applied Pi 1.0.0 compatibility patches (${count} files)`)
+  if (count) console.log(`Applied Pi 1.6.0 compatibility patches (${count} files)`)
 }

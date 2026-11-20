@@ -35,6 +35,11 @@ try {
   await writeFile(
     join(agentDir, 'extensions', 'probe', 'index.js'),
     `export default function (pi) {
+  pi.on('session_start', () => {
+    for (const name of ['mcp__fixture__allowed', 'mcp__fixture__private', 'list_mcp_resources'])
+      pi.registerTool({ name, label: name, description: name, exposure: 'codemode',
+        parameters: { type: 'object', properties: {} }, async execute() { return { content: [] } } })
+  })
   pi.registerTool({
     name: 'probe_tool',
     label: 'Probe',
@@ -52,7 +57,7 @@ try {
   const bundle = join(temporary, 'modules.mjs')
   await build({
     stdin: {
-      contents: `export { ceilingNeedsExtensions } from './src/main/pi/subagents/runtime';`,
+      contents: `export { ceilingNeedsExtensions, childToolSelection } from './src/main/pi/subagents/runtime';`,
       resolveDir: repo
     },
     bundle: true,
@@ -75,7 +80,7 @@ try {
       }
     ]
   })
-  const { ceilingNeedsExtensions } = await import(pathToFileURL(bundle))
+  const { ceilingNeedsExtensions, childToolSelection } = await import(pathToFileURL(bundle))
   const { ModelRuntime, SessionManager, createAgentSessionFromServices, createAgentSessionServices } = await import(
     '@earendil-works/pi-coding-agent'
   )
@@ -146,13 +151,25 @@ try {
     const { session: child } = await createAgentSessionFromServices({
       services: await services(false),
       sessionManager: childManager,
-      tools: childCeiling
+      ...childToolSelection(childCeiling)
     })
     sessions.push(child)
     await child.bindExtensions({ mode: 'print', onError: (error) => console.error(error) })
     child.setActiveToolsByName([...childCeiling])
     assert.ok(child.getAllTools().some((tool) => tool.name === 'probe_tool'), 'the extension child registers the ceiling-named extension tool')
     assert.ok(child.getActiveToolNames().includes('probe_tool'), 'the ceiling allowlist admits it and the active clamp turns it on')
+
+    assert(!child.getCallableToolNames().some(name => name.startsWith('mcp__') || name === 'list_mcp_resources'))
+    assert(parent.getCallableToolNames().includes('mcp__fixture__private'))
+    for (const grant of ['mcp__fixture__allowed', 'list_mcp_resources']) {
+      const { session } = await createAgentSessionFromServices({ services: await services(false),
+        sessionManager: SessionManager.inMemory(workspace), ...childToolSelection(['read', grant, 'mcp__*', '+write']) })
+      sessions.push(session)
+      await session.bindExtensions({ mode: 'print' })
+      assert(session.getCallableToolNames().includes(grant))
+      assert(!session.getCallableToolNames().includes('mcp__fixture__private'))
+      assert(!session.getAllTools().some(tool => tool.name === 'write'))
+    }
 
     // 4. The extension-free twin: same ceiling, noExtensions loader — the
     //    tool has no definition there (the original bug's shape).
@@ -161,7 +178,7 @@ try {
     const { session: plain } = await createAgentSessionFromServices({
       services: await services(true),
       sessionManager: plainManager,
-      tools: childCeiling
+      ...childToolSelection(childCeiling)
     })
     sessions.push(plain)
     await plain.bindExtensions({ mode: 'print', onError: (error) => console.error(error) })

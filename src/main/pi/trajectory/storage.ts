@@ -226,9 +226,11 @@ export class TrajectoryStorage {
           const record: RecordMetadata = { id: `entry:${access.sessionId}:${entry.id}`, kind: m.role === 'toolResult' ? 'tool' : m.role === 'custom' ? 'notification' : m.role,
             name: m.toolName ?? m.customType ?? m.role, startedAt: m.timestamp ?? Date.parse(entry.timestamp),
             status: entry.trajectoryOmitted ? 'unavailable' : m.stopReason === 'aborted' ? 'cancelled' : m.isError || m.stopReason === 'error' ? 'failed' : 'completed', captured: false, ...(entry.trajectoryOmitted ? { captureError: true } : {}),
+            ...(Number.isFinite(m.durationMs) ? { durationMs: m.durationMs } : {}),
             ...(m.provider ? { provider: m.provider, model: m.model } : {}),
             ...(m.usage ? { usage: { input: m.usage.input ?? 0, output: m.usage.output ?? 0,
-              cacheRead: m.usage.cacheRead ?? 0, cacheWrite: m.usage.cacheWrite ?? 0, cost: m.usage.cost?.total ?? 0 } } : {}) }
+              cacheRead: m.usage.cacheRead ?? 0, cacheWrite: m.usage.cacheWrite ?? 0, cost: m.usage.cost?.total ?? 0,
+              ...(m.usage.cost?.totalFromProvider ? { totalFromProvider: true } : {}) } } : {}) }
           const documentRoots = { event: this.node(m) }
           const roots = JSON.stringify(documentRoots)
           const metadata = { ...record, ...this.excerpt(record, documentRoots) }

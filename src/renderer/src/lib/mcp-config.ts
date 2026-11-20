@@ -1,7 +1,7 @@
 /** Pure helpers for Pi's built-in MCP mcp.json shape. Files are written by main. */
 import type { McpConfigScope, McpExposure } from '../../../shared/types'
 import { MCP_EXPOSURES, MCP_SERVER_NAME, MCP_SERVER_FIELDS, collidingMcpServerNames, isSecureMcpUrl, mcpServerIssues, mcpServerKey, normalizeMcpExposure, type McpServerEntry, type McpConfigDocument } from '../../../shared/mcp'
-export { MCP_EXPOSURES } from '../../../shared/mcp'
+export { MCP_EXPOSURES, isMcpOverride, mcpServerKey, parseMcpConfigJson } from '../../../shared/mcp'
 export type { McpServerEntry, McpConfigDocument } from '../../../shared/mcp'
 
 export type McpTransportKind = 'stdio' | 'http'
@@ -28,6 +28,7 @@ export interface McpServerForm {
   url: string
   headers: McpKeyValue[]
   authProvider: string
+  oauthRegistration: NonNullable<McpServerEntry['oauth']>['clientRegistration']
   oauthClientName: string
   oauthAuthServerMetadataUrl: string
   oauthClientId: string
@@ -61,22 +62,6 @@ function rowsToRecord(rows: McpKeyValue[]): Record<string, string> | undefined {
   return entries.length > 0 ? Object.fromEntries(entries.map((row) => [row.key, row.value])) : undefined
 }
 
-export function parseMcpConfigJson(
-  text: string
-): { ok: true; config: McpConfigDocument } | { ok: false; error: string } {
-  if (!text.trim()) return { ok: true, config: { mcpServers: {} } }
-  let raw: unknown
-  try {
-    raw = JSON.parse(text)
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) }
-  }
-  if (!isRecord(raw)) return { ok: false, error: 'root value must be an object' }
-  if (raw.mcpServers !== undefined && !isRecord(raw.mcpServers)) {
-    return { ok: false, error: 'mcpServers must be an object' }
-  }
-  return { ok: true, config: { ...raw, mcpServers: (raw.mcpServers ?? {}) as Record<string, McpServerEntry> } }
-}
 
 export function serializeMcpConfig(config: McpConfigDocument): string {
   return `${JSON.stringify(config, null, 2)}\n`
@@ -98,6 +83,7 @@ export function createEmptyMcpServerForm(): McpServerForm {
     url: '',
     headers: [{ key: '', value: '' }],
     authProvider: '',
+    oauthRegistration: undefined,
     oauthClientName: '',
     oauthAuthServerMetadataUrl: '',
     oauthClientId: '',
@@ -131,6 +117,7 @@ export function serverEntryToForm(name: string, entry: McpServerEntry): McpServe
     url: typeof entry.url === 'string' ? entry.url : '',
     headers: recordToRows(toStringRecord(entry.headers)),
     authProvider: isRecord(entry.auth) && typeof entry.auth.provider === 'string' ? entry.auth.provider : '',
+    oauthRegistration: entry.oauth?.clientRegistration,
     oauthClientName: typeof oauth.clientName === 'string' ? oauth.clientName : '',
     oauthAuthServerMetadataUrl: typeof oauth.authServerMetadataUrl === 'string' ? oauth.authServerMetadataUrl : '',
     oauthClientId: typeof oauth.clientId === 'string' ? oauth.clientId : '',
@@ -155,6 +142,7 @@ export function formToServerEntry(form: McpServerForm): McpServerEntry {
     const headers = rowsToRecord(form.headers)
     if (headers) entry.headers = headers
     const oauth: NonNullable<McpServerEntry['oauth']> = {}
+    if (form.oauthRegistration) oauth.clientRegistration = form.oauthRegistration
     if (form.oauthClientName.trim()) oauth.clientName = form.oauthClientName.trim()
     if (form.oauthAuthServerMetadataUrl.trim()) oauth.authServerMetadataUrl = form.oauthAuthServerMetadataUrl.trim()
     if (form.oauthClientId.trim()) oauth.clientId = form.oauthClientId.trim()
@@ -191,7 +179,7 @@ export function parseMcpServerSnippet(
   | { ok: false; issue: McpSnippetIssue; detail?: string; count?: number } {
   let raw: unknown
   try {
-    raw = JSON.parse(text)
+    raw = JSON.parse(text.replace(/^\uFEFF/, ''))
   } catch (error) {
     return { ok: false, issue: 'json', detail: error instanceof Error ? error.message : String(error) }
   }

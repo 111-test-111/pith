@@ -13,7 +13,7 @@ const temp = await mkdtemp(join(tmpdir(), 'pith-sdk-patch-'))
 try {
   await writeFile(join(temp, 'package.json'), JSON.stringify({ version: '0.99.2' }))
   await assert.rejects(preparePiSdk(temp), /Review pi-app SDK patches/)
-  await writeFile(join(temp, 'package.json'), JSON.stringify({ version: '1.0.0' }))
+  await writeFile(join(temp, 'package.json'), JSON.stringify({ version: '1.6.0' }))
   // The patcher validates every affected SDK file before writing any change.
   // Include the core boundary-compaction adapter in this pinned-SDK fixture.
   for (const relative of ['dist/core/agent-session.js', 'dist/core/agent-session.d.ts']) {

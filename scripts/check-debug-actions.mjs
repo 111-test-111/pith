@@ -79,7 +79,7 @@ try {
   assert.equal(missing.structuredContent.error.code,'DEBUG_SESSION_NOT_FOUND')
   const stale=await tool.execute('stale',{debugId:b.id,stopId:b.stopId+1,request:{action:'stack'}},undefined,undefined,{cwd:temp})
   assert.equal(stale.structuredContent.error.code,'DEBUG_STALE_STOP')
-  const { validateToolArguments }=await import(new URL('../node_modules/@earendil-works/pi-ai/dist/index.js',import.meta.resolve('@earendil-works/pi-coding-agent')))
+  const { validateToolArguments }=await import('@earendil-works/pi-ai')
   for (const raw of [{action:'sessions'}, {debugId:b.id,request:{action:'breakpoints',file:'/file.c',items:[{line:2,condition:'x>0'}]}}, {debugId:b.id,stopId:1,request:{action:'disassemble',memoryReference:'0x2000000000000001',count:20}}]) {
     const prepared=tool.prepareArguments(raw)
     assert.deepEqual(validateToolArguments(tool,{id:'test',name:'debug',arguments:prepared}),prepared,'installed SDK validator must preserve nested action arguments')

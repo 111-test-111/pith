@@ -23,13 +23,13 @@ interface Host {
   accountingChanged?(goalId: string): void
   accounting?: GoalAccounting
   /** Checked before reservation AND again immediately before dispatch. */
-  available(): boolean
+  available(ownStartingPrompt?: boolean): boolean
   pending(): boolean
   unfinishedTodos(): boolean
   review(): 'ready' | 'waiting' | 'paused'
   reserve(): () => void
   stop(reason: GoalReason): void
-  run(content: string, initial: boolean, dispatchId: string, signal: AbortSignal, accepted: () => boolean, input?: GoalInput & { fileBlocks?: string }): Promise<void>
+  run(content: string, initial: boolean, dispatchId: string, signal: AbortSignal, accepted: (ownStartingPrompt?: boolean) => boolean, input?: GoalInput & { fileBlocks?: string }): Promise<void>
 }
 
 /** Session-owned wake owner. Neither model tools nor restored entries can resume it. */
@@ -495,7 +495,7 @@ export class GoalRuntime {
     let input = this.initialInput ?? undefined
     const counted = !initial || this.countInitial
     const generation = this.generation
-    const accepted = () => generation === this.generation && !controller.signal.aborted && this.live && !this.disposed && this.host.available() && !this.host.pending()
+    const accepted = (ownStartingPrompt = false) => generation === this.generation && !controller.signal.aborted && this.live && !this.disposed && this.host.available(ownStartingPrompt) && !this.host.pending()
     this.jobPromise = (async () => {
       try {
         if (initial && this.goal?.inputReceipt && !this.resumeAfterCheckout) {

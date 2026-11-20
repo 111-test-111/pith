@@ -139,10 +139,11 @@ export function imageUsage(raw: unknown): AssistantImages['usage'] {
   const prompt = count(usage.prompt_tokens)
   const cacheRead = Math.min(prompt, count(asRecord(usage.prompt_tokens_details)?.cached_tokens))
   const output = count(usage.completion_tokens)
-  const cost = typeof usage.cost === 'number' && Number.isFinite(usage.cost) && usage.cost >= 0 ? usage.cost : 0
+  const reported = typeof usage.cost === 'number' && Number.isFinite(usage.cost) && usage.cost >= 0
+  const cost = reported ? usage.cost as number : 0
   return { input: prompt - cacheRead, output, cacheRead, cacheWrite: 0,
     totalTokens: count(usage.total_tokens) || prompt + output,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: cost } }
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: cost, ...(reported ? { totalFromProvider: true } : {}) } }
 }
 
 export const IMAGE_REQUEST_TIMEOUT_MS = 180_000

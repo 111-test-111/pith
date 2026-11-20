@@ -8,7 +8,7 @@ export const MCP_SERVER_FIELDS = new Set([
   'enabled', 'exposure', 'toolExposure', 'timeout'
 ])
 const OAUTH_FIELDS = new Set([
-  'clientId', 'clientSecret', 'callbackPort', 'callbackUrl', 'scope', 'clientName', 'authServerMetadataUrl'
+  'clientRegistration', 'clientId', 'clientSecret', 'callbackPort', 'callbackUrl', 'scope', 'clientName', 'authServerMetadataUrl'
 ])
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 
@@ -23,6 +23,7 @@ export interface McpServerEntry {
   headers?: Record<string, string>
   auth?: { provider: string }
   oauth?: {
+    clientRegistration?: 'auto' | 'dcr' | 'cimd'
     clientId?: string
     clientSecret?: string
     callbackPort?: number
@@ -64,6 +65,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/** Parse without rewriting legacy documents: a user must explicitly migrate unsupported fields. */
+export function parseMcpConfigJson(text: string): { ok: true; config: McpConfigDocument } | { ok: false; error: string } {
+  if (!text.trim()) return { ok: true, config: { mcpServers: {} } }
+  let raw: unknown
+  try {
+    raw = JSON.parse(text.replace(/^\uFEFF/, ''))
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) }
+  }
+  if (!isRecord(raw)) return { ok: false, error: 'root value must be an object' }
+  if (raw.mcpServers !== undefined && !isRecord(raw.mcpServers)) {
+    return { ok: false, error: 'mcpServers must be an object' }
+  }
+  return { ok: true, config: { ...raw, mcpServers: (raw.mcpServers ?? {}) as Record<string, McpServerEntry> } }
+}
+
 function isStringRecord(value: unknown): boolean {
   return isRecord(value) && Object.values(value).every(item => typeof item === 'string')
 }
@@ -71,6 +88,10 @@ function isStringRecord(value: unknown): boolean {
 export interface McpServerIssue {
   code: 'invalidField' | 'invalidServer' | 'legacyField'
   field?: string
+}
+
+export function isMcpOverride(entry: McpServerEntry): boolean {
+  return entry.command === undefined && entry.url === undefined && entry.type === undefined
 }
 
 /** Data-only errors keep renderer prose localized and main writes equally strict. */
@@ -92,6 +113,10 @@ export function mcpServerIssues(name: string, value: unknown, scope: McpConfigSc
   }
   const http = typeof value.url === 'string' && (value.type === undefined || value.type === 'http' || value.type === 'streamable-http')
   const stdio = typeof value.command === 'string' && (value.type === undefined || value.type === 'stdio')
+  if (scope === 'project' && isMcpOverride(value)) {
+    for (const key of Object.keys(value)) if (!['enabled', 'exposure', 'toolExposure'].includes(key)) invalid(key)
+    return issues
+  }
   if (!http && !stdio) {
     issues.push({ code: 'invalidServer' })
     return issues
@@ -107,10 +132,14 @@ export function mcpServerIssues(name: string, value: unknown, scope: McpConfigSc
         for (const [field, item] of Object.entries(oauth)) {
           if (!OAUTH_FIELDS.has(field) || (field !== 'callbackPort' && typeof item !== 'string')) invalid(`oauth.${field}`)
         }
+        const registration = oauth.clientRegistration
+        if (registration !== undefined && !['auto', 'dcr', 'cimd'].includes(String(registration))) invalid('oauth.clientRegistration')
+        if (registration === 'cimd' && (oauth.clientId !== undefined || oauth.clientName !== undefined)) invalid('oauth.clientRegistration')
         const port = oauth.callbackPort
         if (port !== undefined && (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535)) invalid('oauth.callbackPort')
         if (typeof oauth.callbackUrl === 'string') {
           const url = URL.canParse(oauth.callbackUrl) ? new URL(oauth.callbackUrl) : null
+          if (registration === 'cimd' && (url?.hostname === '[::1]' || url?.pathname !== '/callback')) invalid('oauth.callbackUrl')
           if (!url || url.protocol !== 'http:' || !LOOPBACK_HOSTS.has(url.hostname) || url.search || url.hash || (url.port && port !== undefined && Number(url.port) !== port)) invalid('oauth.callbackUrl')
         }
         if (typeof oauth.clientName === 'string' && !oauth.clientName.trim()) invalid('oauth.clientName')

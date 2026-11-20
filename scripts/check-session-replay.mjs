@@ -107,6 +107,10 @@ try {
   const n = createReplayNormalizer({ workspace: '/different/root' })
   const handle = createSessionReplay({ calls: [ordinary.calls[0]], normalizer: n })
   const request = ordinary.calls[0].request
+  const distinct = createSessionReplay({ calls: [ordinary.calls[0]], normalizer: n })
+  await assert.rejects(distinct.streamFunction(n.restore(request.model), n.restore(request.context), {
+    ...n.restore(request.options), identity: { attribution: { name: 'custom-client' } }
+  }), /identity/, 'legacy recordings reject a different client identity')
   const stream = await handle.streamFunction(n.restore(request.model), n.restore(request.context), { ...n.restore(request.options), onPayload: () => ({ changed: true }) })
   await assert.rejects(async () => { for await (const _ of stream) { /* consume */ } }, /final payload/)
   assert.throws(() => handle.assertConsumed(), /final payload/)

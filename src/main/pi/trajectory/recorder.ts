@@ -140,13 +140,18 @@ export class TrajectoryRecorder {
       record.record.finishedAt = Date.now()
       record.record.status = message.stopReason === 'aborted' ? 'cancelled' : message.stopReason === 'error' ? 'failed' : 'completed'
       record.record.stopReason = message.stopReason
+      record.record.durationMs = message.durationMs
       record.record.usage = { input: message.usage.input, output: message.usage.output,
-        cacheRead: message.usage.cacheRead, cacheWrite: message.usage.cacheWrite, cost: message.usage.cost.total }
+        cacheRead: message.usage.cacheRead, cacheWrite: message.usage.cacheWrite, cost: message.usage.cost.total,
+        ...(message.usage.cost.totalFromProvider ? { totalFromProvider: true } : {}) }
       const input = message.usage.input + message.usage.cacheRead + message.usage.cacheWrite
       this.updateContext(record, { inputTokens: input > 0 || record.record.status === 'completed' ? input : null })
       if (this.run) {
         const usage = this.run.record.usage ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }
         for (const key of ['input', 'output', 'cacheRead', 'cacheWrite', 'cost'] as const) usage[key] += record.record.usage[key]
+        const allReported = (!this.run.record.usage || usage.totalFromProvider) && record.record.usage.totalFromProvider
+        if (allReported) usage.totalFromProvider = true
+        else delete usage.totalFromProvider
         this.run.record.usage = { ...usage }
       }
       if (!this.maintenance) {
@@ -262,6 +267,7 @@ export class TrajectoryRecorder {
       const record = this.tools.get(event.toolCallId)
       if (record) {
         record.record.finishedAt = Date.now()
+        record.record.durationMs = event.durationMs
         record.record.status = event.isError ? 'failed' : 'completed'
         void this.save(record, { output: event.result })
       }

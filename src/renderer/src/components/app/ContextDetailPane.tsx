@@ -342,7 +342,7 @@ export function ContextDetailPane({ store }: { store: PiStore }) {
             <h3 className="text-xs font-medium text-foreground">{t('contextDetail.billing')}</h3>
             <div data-context-billing className="pane-stat-grid context-session-grid mt-3">
               <Stat label={t('contextDetail.billedTokens')} value={formatCount(detail.tokens.total, locale)} />
-              <Stat label={t('contextDetail.cost')} value={formatCost(detail.cost, locale)} />
+              <Stat label={t('contextDetail.cost')} value={`${formatCost(detail.cost, locale)} · ${t(detail.totalFromProvider ? 'billing.reported' : 'billing.estimated')}`} />
               <Stat label={t('contextDetail.inputTokens')} value={formatCount(detail.tokens.input, locale)} />
               <Stat label={t('contextDetail.outputTokens')} value={formatCount(detail.tokens.output, locale)} />
               <Stat label={t('contextDetail.reasoningTokens')} value={reasoning !== null ? formatCount(reasoning, locale) : NONE} />

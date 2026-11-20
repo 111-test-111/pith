@@ -52,7 +52,7 @@ export function readModelsConfig(): ModelsConfigDTO {
   const path = modelsConfigPath()
   if (!existsSync(path)) return { providers: {} }
   try {
-    const parsed = JSON.parse(readFileSync(path, 'utf8')) as unknown
+    const parsed = JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, '')) as unknown
     if (!isRecord(parsed) || !isRecord(parsed.providers)) return { providers: {} }
     return parsed as unknown as ModelsConfigDTO
   } catch {
@@ -409,10 +409,22 @@ async function resolveDiscoveryAuth(
  * used only to fall back to the composed provider's baseUrl/api when the
  * models.json entry carries none.
  */
+export async function refreshOpenRouterModels(runtime: ModelRuntime): Promise<void> {
+  const result = await runtime.refresh({ providers: ['openrouter'], force: true, allowNetwork: process.env.PI_OFFLINE === undefined,
+    signal: AbortSignal.timeout(15_000) })
+  const error = result.errors.get('openrouter')
+  if (error) throw error
+  if (result.aborted) throw new Error('OpenRouter model discovery timed out')
+}
+
 export async function discoverModels(
   providerId: string,
   runtime: ModelRuntime
 ): Promise<DiscoveredModelDTO[]> {
+  if (providerId === 'openrouter' && runtime.hasConfiguredAuth(providerId)) {
+    await refreshOpenRouterModels(runtime)
+    return (await runtime.getAvailable(providerId)).map(({ id, name }) => ({ id, name }))
+  }
   const entry = readModelsConfig().providers[providerId] ?? {}
   let baseUrl = typeof entry.baseUrl === 'string' ? entry.baseUrl.trim() : ''
   let api = typeof entry.api === 'string' ? entry.api : undefined

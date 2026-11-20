@@ -35,8 +35,8 @@ function formatTokens(n: number): string {
   return String(n)
 }
 
-function formatCost(cost: number): string | null {
-  if (!(cost > 0)) return null
+function formatCost(cost: number, reported = false): string | null {
+  if (!(cost > 0) && !(reported && cost === 0)) return null
   return `$${cost.toFixed(4)}`
 }
 
@@ -75,7 +75,7 @@ export function ContextRing({ usage, onOpen }: { usage: ContextUsageDTO | null; 
   // cannot anchor one yet (e.g. right after compaction).
   const usedTokens =
     usage.tokens ?? (percent !== null ? Math.round((usage.contextWindow * percent) / 100) : null)
-  const cost = formatCost(usage.sessionCost)
+  const cost = formatCost(usage.sessionCost, usage.totalFromProvider)
   // One decimal: high-hit sessions sit near the ceiling and integer rounding
   // reports a misleading 100%.
   const cacheHit =
@@ -124,7 +124,7 @@ export function ContextRing({ usage, onOpen }: { usage: ContextUsageDTO | null; 
             </div>
             <div className="min-w-0">
               <p className="truncate text-micro font-medium uppercase tracking-wide text-muted-foreground/70">
-                {t('context.costLabel')}
+                {t('context.costLabel')}{cost && ` · ${t(usage.totalFromProvider ? 'billing.reported' : 'billing.estimated')}`}
               </p>
               <p className="mt-0.5 truncate text-xs font-medium tabular-nums text-foreground">
                 {cost ?? '—'}

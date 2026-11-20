@@ -1,6 +1,6 @@
 /** Real Pi SDK -> app tools -> QuickJS -> persisted result contract. Offline. */
 import assert from 'node:assert/strict'
-import { readFile, writeFile } from 'node:fs/promises'
+import { open, readFile, unlink, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { Type } from 'typebox'
 import { Check } from 'typebox/value'
@@ -65,7 +65,7 @@ createAppCodemodeExtension()({
 const onlyLoadout = compactDefinition.prepareLoadout({
   declared: [probe, compactDefinition], callable: [probe], registered: [probe, compactDefinition],
   getExposure: name => name === 'codemode' ? 'model-only' : 'direct',
-  getNamespace: () => undefined
+  getNamespace: () => undefined, getPromptGuidelines: () => []
 })
 assert.deepEqual(onlyLoadout.hiddenDeclarations, [probe.name], 'codemode-only still hides direct declarations')
 assert.deepEqual(Object.keys(onlyLoadout.descriptions), ['codemode'], 'only codemode presentation is replaced')
@@ -157,6 +157,31 @@ text(outcomes.map(o => ({status:o.status, ok:o.value?.ok, code:o.value?.error?.c
   await writeFile(join(fixture.project, 'empty.txt'), '')
   await writeFile(join(fixture.project, 'short.txt'), 'x\n'.repeat(2200))
   await writeFile(join(fixture.project, 'pixel.jpg'), Buffer.from(jpeg, 'base64'))
+  const bigPath = join(fixture.project, 'sparse.txt')
+  const large = await open(bigPath, 'w+')
+  const prefix = Buffer.from('中文\r\n')
+  const size = 32 * 1024 * 1024
+  await large.write(prefix)
+  await large.write(Buffer.from('\n尾\n'), 0, 5, size)
+  const inode = (await large.stat()).ino
+  const handle = Object.getPrototypeOf(large)
+  const readWhole = handle.readFile
+  await large.close()
+  handle.readFile = async function (...args) {
+    assert.notEqual((await this.stat()).ino, inode, 'text pagination must never buffer the whole file')
+    return readWhole.apply(this, args)
+  }
+  try {
+    await run(`
+const first=(await tools.read({path:'sparse.txt',offset:1,limit:1})).data;
+if(first.text!=='中文\\r' || first.totalLines!==4 || first.totalBytes!==${size + 5})throw new Error('streamed CRLF or line count');
+const huge=(await tools.read({path:'sparse.txt',offset:2,limit:1,version:first.version})).data;
+if(huge.mode!=='bytes'||huge.byteOffset!==${prefix.length}||huge.nextByteOffset!==${prefix.length+51200}||huge.text.length!==51200)throw new Error('oversized second line cursor');
+const tail=(await tools.read({path:'sparse.txt',offset:3,version:first.version})).data;
+if(tail.text!=='尾\\n'||!tail.eof||tail.nextOffset!==null)throw new Error('streamed trailing newline');
+text('bounded');
+`)
+  } finally { handle.readFile = readWhole }
   const failureBoundaries = await run(`
 const results=await Promise.allSettled([
   tools.read({path:'missing-file.txt'}),
@@ -176,6 +201,8 @@ let r=await checked(tools.read({path:'long.txt'})), textValue=r.data.text, count
 while (!r.data.eof) { r=await checked(tools.read({path:'long.txt',byteOffset:r.data.nextByteOffset,version:r.data.version,maxBytes:4097})); textValue+=r.data.text; if(++count>100)throw new Error('no progress'); }
 if(textValue !== ${JSON.stringify(long)}) throw new Error('byte page loss');
 if(!(await checked(tools.read({path:'empty.txt'}))).data.eof) throw new Error('empty EOF');
+const emptyBytes=(await checked(tools.read({path:'empty.txt',byteOffset:0}))).data;
+if(!emptyBytes.eof||emptyBytes.totalBytes!==0||emptyBytes.text!=='')throw new Error('empty byte page');
 const capped=(await checked(tools.read({path:'short.txt'}))).data;
 if(capped.eof||capped.nextOffset!==2001)throw new Error('line cap');
 const byteCapped=(await checked(tools.read({path:'lines.txt'}))).data;
@@ -186,6 +213,20 @@ store('version',version); text({pages:pages.length,bytePages:count});
 `)
   await writeFile(join(fixture.project, 'lines.txt'), 'changed')
   await run(`const r=await tools.read({path:'lines.txt',offset:2,version:load('version')}); if(r.ok || r.error.code!=='FILE_CHANGED')throw new Error('missed mutation'); text(r.error.code)`)
+  const removedPath = join(fixture.project, 'removed.txt')
+  await writeFile(removedPath, 'first\nsecond')
+  await run(`const page=await tools.read({path:'removed.txt',limit:1}); store('removedVersion',page.data.version)`)
+  await unlink(removedPath)
+  await run(`const r=await tools.read({path:'removed.txt',byteOffset:0,version:load('removedVersion')}); if(r.ok || r.error.code!=='FILE_CHANGED')throw new Error('missed deletion'); text(r.error.code)`)
+  if (process.platform === 'linux') {
+    const procVersion = await readFile('/proc/version', 'utf8')
+    await run(`
+const first=(await tools.read({path:'/proc/version'})).data;
+const page=(await tools.read({path:'/proc/version',byteOffset:4,maxBytes:8})).data;
+if(first.text!==${JSON.stringify(procVersion)} || first.totalBytes!==${Buffer.byteLength(procVersion)} || page.text!==${JSON.stringify(procVersion.slice(4,12))})throw new Error('size-zero regular file');
+text('procfs');
+`)
+  }
   await run(`
 const failure=await tools.bash({command:'printf broken; exit 7'});
 if(failure.ok || failure.error.code!=='COMMAND_FAILED' || failure.data.task.exitCode!==7)throw new Error('failed command lost');
@@ -226,7 +267,7 @@ const ended=await tools.debug({...ref,request:{action:'stack'}});
 if(ended.error?.code!=='DEBUG_SESSION_ENDED')throw new Error('ended diagnosis');
 text({debug:true,frames:stack.frames.length});
 `)
-  // Pi 1.0's real QuickJS models API, with only the provider request replaced.
+  // Pi's real QuickJS models API, with only the provider request replaced.
   const registry = await fixture.app.runtime()
   const imageModel = { type: 'image', id: 'offline-image', name: 'Offline image', provider: 'fixture-image',
     api: 'fixture-images', baseUrl: 'http://127.0.0.1:1', headers: { authorization: 'fixture-private' } }
@@ -269,5 +310,5 @@ text(failed.errorMessage);
   assert.equal((await fixture.app.contextDetail()).cost, fixture.session.getSessionStats().cost, 'app context billing includes image usage without adding nested costs again')
   const generatedEntry = fixture.session.sessionManager.getBranch().find(entry => entry.type === 'message' && entry.message.role === 'toolResult' && entry.message.toolCallId === generatedResult.toolCallId)
   assert(generatedEntry, 'the generated result is committed to the selected SDK branch')
-  console.log('PASS codemode contracts: compact discovery, validation/reload/mode-only, Pi 1.0 model images/billing, browser images/errors, exact paging, durable logs and debug lifecycle')
+  console.log('PASS codemode contracts: compact discovery, validation/reload/mode-only, SDK model images/billing, browser images/errors, exact paging, durable logs and debug lifecycle')
 } finally { await fixture?.close() }

@@ -32,7 +32,7 @@ try {
     outfile: bundle
   })
   const { compactedContextTokens } = await import(bundle)
-  const { getCurrentSystemMessage } = await import(new URL('../node_modules/@earendil-works/pi-ai/dist/index.js', import.meta.resolve('@earendil-works/pi-coding-agent')))
+  const { getCurrentSystemMessage } = await import('@earendil-works/pi-ai')
 
   const user = (timestamp, text) => ({ role: 'user', timestamp, content: text })
   const assistant = (timestamp, text) => ({

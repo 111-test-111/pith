@@ -20,7 +20,7 @@ export {capturePresentedImage,hydrateImagePresentations,imagePresentationDetails
 export {uncoveredWrites} from './src/main/rewind/coverage';`, resolveDir: planRepoRoot },
     outfile: module, bundle: true, platform: 'node', format: 'esm' })
   const api = await import(pathToFileURL(module).href)
-  fixture = await createPlanFixture()
+  fixture = await createPlanFixture({ modelInput: ['text', 'image'] })
   await fixture.managed.lifecyclePromise
   const png = new Resvg('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="3"><rect width="4" height="3" fill="blue"/></svg>').render().asPng()
   await writeFile(join(fixture.project, 'reference.png'), png)
@@ -58,6 +58,7 @@ export {uncoveredWrites} from './src/main/rewind/coverage';`, resolveDir: planRe
   assert.equal(recorded.fileHashes[generated.details.files[0].path], createHash('sha256').update(png).digest('hex'), 'committed image identity is saved privately at generation time')
   assert(!JSON.stringify(generated.details).includes('fileHashes'), 'file fingerprints never enter public tool results')
   const delivered = fixture.session.messages.find(message => message.role === 'toolResult' && message.toolCallId === 'deliver-images')
+  assert(delivered, JSON.stringify(fixture.session.messages.map(m => [m.role, m.toolCallId, m.errorMessage])))
   const files = api.parsePresentResult(delivered.details).files
   assert.equal(files.length, 3)
   assert.equal(files.filter(file => file.generation).length, 2, 'only files with actual image receipts receive the generated display')

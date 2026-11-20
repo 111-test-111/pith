@@ -165,9 +165,11 @@ function outputProps(status: ToolResultStatus) {
 }
 
 /** Live marker or run duration; the label itself is localized by the caller. */
-function metaOf(run: ToolRun | undefined): { live: boolean; seconds?: number } {
+function metaOf(run: ToolRun | undefined, result?: ToolResultMsg): { live: boolean; seconds?: number } {
   // Only an executing run is live: a settled one whose result message has not
   // arrived yet (or never will — the turn was stopped) reports its duration.
+  const native = result?.durationMs ?? run?.durationMs
+  if (typeof native === 'number' && Number.isFinite(native) && native >= 0) return { live: false, seconds: native / 1000 }
   if (run?.status === 'running') return { live: true }
   if (run?.startedAt && run.endedAt) {
     return { live: false, seconds: Math.max(0.1, (run.endedAt - run.startedAt) / 1000) }
@@ -353,7 +355,7 @@ export const ToolCallView = memo(function ToolCallView({ call, result, run, cwd 
   /** Body text when the call produced nothing of its own. */
   const placeholder = (fallback: string) =>
     neverRan(status, run) ? t('tool.notRun') : fallback
-  const metaInfo = metaOf(run)
+  const metaInfo = metaOf(run, result)
   const meta = metaInfo.live
     ? t('tool.live')
     : metaInfo.seconds !== undefined

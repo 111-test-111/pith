@@ -1,3 +1,6 @@
+import { getSupportedThinkingLevels } from '@earendil-works/pi-ai/models'
+import { migratePiProfile, migrateTrustedProjectSettings } from './config-migration'
+import { canonicalPiModelSpec, canonicalPiProvider } from '../../shared/pi-provider'
 import { createPresentTool } from './present'
 import { PRESENT_TOOL_NAME } from '../../shared/present'
 import { createImageTool } from './image'
@@ -24,6 +27,7 @@ import {
   estimateTokens,
   getAgentDir,
   SessionManager,
+  ProjectTrustStore,
   sessionEntryToContextMessages,
   ModelRuntime,
   SettingsManager,
@@ -135,6 +139,7 @@ import { VISION_TOOL_NAME, normalizeVisionModel, supportsImageInput, type Vision
 import {
   MAX_CONCURRENT_SUBAGENTS_DEFAULT,
   MAX_CONCURRENT_SUBAGENTS_LIMIT,
+  childToolSelection,
   SubagentParentState,
   SubagentRuntime,
   type ChildSessionHandle,
@@ -165,6 +170,7 @@ import {
   builtinProviderIds,
   configuredModels,
   discoverModels,
+  refreshOpenRouterModels,
   hiddenModelKeys,
   providerInventory,
   readModelsConfig,
@@ -1056,7 +1062,7 @@ export class PiManager {
       tokens: null,
       contextWindow: model?.contextWindow ?? 0,
       percent: null,
-      sessionCost: stats.cost,
+      sessionCost: stats.cost, totalFromProvider: stats.totalFromProvider,
       cacheHitRate: cacheHitRate(stats.tokens)
     }
     const header = session.sessionManager.getHeader()
@@ -1133,7 +1139,7 @@ export class PiManager {
         tokens: null,
         contextWindow: 0,
         percent: null,
-        sessionCost: stats.cost,
+        sessionCost: stats.cost, totalFromProvider: stats.totalFromProvider,
         cacheHitRate: cacheHitRate(stats.tokens)
       },
       meta: {
@@ -1409,6 +1415,7 @@ export class PiManager {
       resolveModelSpec: async (spec, fallback) => {
         const runtime = await this.runtime()
         if (spec) {
+          spec = canonicalPiModelSpec(spec)
           const [providerId, ...rest] = spec.split('/')
           const modelId = rest.join('/')
           if (providerId && modelId && runtime.getModel(providerId, modelId)) return { spec }
@@ -1494,19 +1501,39 @@ export class PiManager {
     this.rememberFolder(cwd)
   }
 
-  private async runtime(): Promise<ModelRuntime> {
-    if (!this.modelRuntime) {
-      this.modelRuntime = await ModelRuntime.create({
-        allowModelNetwork: true,
-        modelRefreshTimeoutMs: 10_000
-      })
-      // Publish OpenRouter's native image endpoint as a first-class Pi image API
-      // so the `image` tool and codemode reach the models that OpenRouter serves
-      // only there. Best-effort: a missing credential or unreachable catalog
-      // must never block a session from starting.
-      await ensureOpenRouterNativeImages(this.modelRuntime)
+  private migratedAgentDir?: string
+  private ensurePiProfile(): void {
+    const dir = getAgentDir()
+    if (this.migratedAgentDir !== dir) {
+      migratePiProfile(dir)
+      this.migratedAgentDir = dir
     }
-    return this.modelRuntime
+  }
+
+  private piSettings(cwd: string): SettingsManager {
+    this.ensurePiProfile()
+    const agentDir = getAgentDir()
+    const decision = new ProjectTrustStore(agentDir).get(cwd)
+    const settings = SettingsManager.create(cwd, agentDir, { projectTrusted: false })
+    // Keep Pith's existing workspace default while respecting stored Pi decisions.
+    if (decision ?? (settings.getDefaultProjectTrust() !== 'never')) {
+      migrateTrustedProjectSettings(cwd)
+      settings.setProjectTrusted(true)
+    }
+    return settings
+  }
+
+  private runtimeLoading?: Promise<ModelRuntime>
+  private async runtime(): Promise<ModelRuntime> {
+    if (this.modelRuntime) return this.modelRuntime
+    this.ensurePiProfile()
+    this.runtimeLoading ??= ModelRuntime.create({ allowModelNetwork: true, modelRefreshTimeoutMs: 10_000 })
+      .then(async runtime => {
+        await ensureOpenRouterNativeImages(runtime)
+        this.modelRuntime = runtime
+        return runtime
+      }).finally(() => { this.runtimeLoading = undefined })
+    return this.runtimeLoading
   }
 
   /** Runtime facts belong to the same loader as the native MCP extension. */
@@ -1521,7 +1548,7 @@ export class PiManager {
     // provider timeout can be applied as an in-memory override before the
     // session's first request; `SettingsManager.create(cwd, agentDir)` is
     // exactly the SDK's own default for this path.
-    const settingsManager = SettingsManager.create(cwd, getAgentDir())
+    const settingsManager = this.piSettings(cwd)
     this.applyResponseTimeout(settingsManager)
     const loadNativeTools = !recoveryOnly && (subagent === undefined || subagent.extensions === true)
     const mcpStatuses = new Map<string, { name: string; status: McpRuntimeStatus }>()
@@ -1789,6 +1816,7 @@ export class PiManager {
           ...run,
           status: (event as any).isError ? 'error' : 'success',
           endedAt: Date.now(),
+          durationMs: event.durationMs,
           partial: (event as any).result ?? run.partial
         }
       }
@@ -2319,13 +2347,13 @@ export class PiManager {
     let scheduledModel: ReturnType<ModelRuntime['getModel']>
     if (isScheduled && scheduledRole?.model) {
       const runtime = await this.runtime()
-      scheduledModel = runtime.getModel(scheduledRole.model.provider, scheduledRole.model.modelId)
+      scheduledModel = runtime.getModel(canonicalPiProvider(scheduledRole.model.provider), scheduledRole.model.modelId)
       if (!scheduledModel)
         throw new Error(`The scheduled task's model ${scheduledRole.model.provider}/${scheduledRole.model.modelId} is not configured`)
     }
     const { session } = await preserveInitialSelections(sessionManager, () => createAgentSessionFromServices({ services, sessionManager,
       ...(isChild ? {
-        tools: role!.resource.tools,
+        ...childToolSelection(role!.resource.tools),
         ...(role!.model ? { model: role!.model } : {}),
         ...(role!.resource.thinkingLevel ? { thinkingLevel: role!.resource.thinkingLevel as any } : {})
       } : {}),
@@ -2411,9 +2439,9 @@ export class PiManager {
       accountingChanged: goalId => queueMicrotask(() => {
         for (const other of this.sessions.values()) if (other !== managed && other.goals?.snapshot?.id === goalId) other.goals.syncAccounting()
       }),
-      available: () => !this.closing && !managed.disposing && !managed.initializing && !managed.lifecyclePromise &&
+      available: ownStartingPrompt => !this.closing && !managed.disposing && !managed.initializing && !managed.lifecyclePromise &&
         plan.workCount <= (managed.goals?.preparing ? 1 : 0) &&
-        session.isIdle && !managed.imageReplay && !managed.continuationRequest && !plan.restricted && !plan.submissionLocked &&
+        (ownStartingPrompt ? !session.isCompacting : session.isIdle) && !managed.imageReplay && !managed.continuationRequest && !plan.restricted && !plan.submissionLocked &&
         !this.checkoutCoordinator.needsRecovery(managed.cwd) && this.planToolAdmitted(managed),
       pending: () => { const f = this.planFacts(managed); return !!(f.tasks || f.subagents || f.deliveries || f.questions || f.escalations || f.queuedMessages) },
       unfinishedTodos: () => !!(managed.todos.snapshot?.items.length ? managed.todos.snapshot.items : managed.todos.snapshot?.retainedItems)?.some(t => t.status === 'pending' || t.status === 'in_progress'),
@@ -2903,7 +2931,7 @@ export class PiManager {
     let model: any
     if (options.resource.model) {
       const runtime = await this.runtime()
-      const [providerId, ...rest] = options.resource.model.split('/')
+      const [providerId, ...rest] = canonicalPiModelSpec(options.resource.model).split('/')
       model = providerId && rest.length ? runtime.getModel(providerId, rest.join('/')) : undefined
     }
     return { parentPath: options.parentSessionPath, resource: options.resource, ...(model ? { model } : {}) }
@@ -3725,7 +3753,7 @@ export class PiManager {
     // still refresh (including the first request through a virtual model).
     if (!usage || !usage.contextWindow) return {
       tokens: null, contextWindow: usage?.contextWindow ?? 0, percent: null,
-      sessionCost: stats.cost, cacheHitRate: cacheHitRate(stats.tokens), revision
+      sessionCost: stats.cost, totalFromProvider: stats.totalFromProvider, cacheHitRate: cacheHitRate(stats.tokens), revision
     }
     const live = managed.streaming ? estimateTokens(managed.streaming as any) : 0
     const reported = usage.tokens === null || usage.tokens === undefined
@@ -3736,7 +3764,7 @@ export class PiManager {
       tokens,
       contextWindow: usage.contextWindow,
       percent: tokens === null ? null : (tokens / usage.contextWindow) * 100,
-      sessionCost: stats.cost,
+      sessionCost: stats.cost, totalFromProvider: stats.totalFromProvider,
       cacheHitRate: cacheHitRate(stats.tokens),
       revision
     }
@@ -4247,9 +4275,8 @@ export class PiManager {
    * Per-item queue surgery. The SDK has no single-item dequeue, so both
    * operations rebuild the queues: clearQueue() then re-queue the surviving
    * MIRROR items (payload included) in order, all in ONE synchronous block —
-   * steer()/followUp() push into the queues without awaiting (their
-   * skill/template expansion is synchronous), so the agent loop cannot
-   * interleave a drain mid-rebuild. The SDK's intermediate queue_updates are
+   * restoreQueuedInput inserts an already admitted input without repeating
+   * async extension input hooks. The SDK's intermediate queue_updates are
    * swallowed (`queueRebuilding`) and one final state is emitted, so the
    * renderer never flashes an empty panel. Residual race: a message the loop
    * already drained for the upcoming turn (not yet message_start-ed) can be
@@ -4296,8 +4323,8 @@ export class PiManager {
       // The mirror reflects the intended end state even if a requeue call
       // throws midway — later SDK queue_updates re-reconcile toward truth.
       managed.queueMirror = { steering: nextSteering, followUp: nextFollowUp }
-      for (const item of nextSteering) session.steer(item.text, item.images)
-      for (const item of nextFollowUp) session.followUp(item.text, item.images)
+      for (const item of nextSteering) session.restoreQueuedInput('steer', item.text, item.images)
+      for (const item of nextFollowUp) session.restoreQueuedInput('followUp', item.text, item.images)
     } catch (error) {
       this.emitSessionError(managed, error)
     } finally {
@@ -4540,7 +4567,7 @@ export class PiManager {
 
   /** Uses the same SDK continuation, wake ownership and checkout lease as Continue. */
   private async runGoal(managed: ManagedSession, content: string, initial: boolean, dispatchId: string,
-    signal: AbortSignal, accepted: () => boolean, input?: GoalInput & Partial<PreparedGoalInput>): Promise<void> {
+    signal: AbortSignal, accepted: (ownStartingPrompt?: boolean) => boolean, input?: GoalInput & Partial<PreparedGoalInput>): Promise<void> {
     const session = managed.session
     const owners = [managed.notifications, managed.askUser, managed.subagents?.notifications].filter(owner => owner != null)
     for (const owner of owners) { owner.holdWake(); owner.resume() }
@@ -4579,7 +4606,8 @@ export class PiManager {
         await session.prompt(blocks ? `${content}\n\n${blocks}` : content, { images: input?.images,
           preflightResult: disposition => {
             if (disposition !== 'started') return
-            if (!accepted() || signal.aborted || this.closing || managed.disposing) throw new Error('goal-dispatch-cancelled')
+            // Pi already owns the active run at this callback. Keep every other admission fence.
+            if (!accepted(true) || signal.aborted || this.closing || managed.disposing) throw new Error('goal-dispatch-cancelled')
             started = true
           } })
         if (!started && !signal.aborted) { this.stopManaged(managed, 'error'); return }
@@ -4908,9 +4936,9 @@ export class PiManager {
         custom,
         api,
         baseUrl: builtinBaseUrls.get(provider.id),
-        discoverable: custom
+        discoverable: provider.id === 'openrouter' || (custom
           ? supportsModelDiscovery(config.providers[provider.id]?.api ?? api)
-          : supportsModelDiscovery(api),
+          : supportsModelDiscovery(api)),
         modelCount: providerModels.length
       })
       seen.add(provider.id)
@@ -4944,14 +4972,18 @@ export class PiManager {
   // ---- models.json editing (Settings → Providers) ----
 
   modelsConfig(): ModelsConfigDTO {
+    this.ensurePiProfile()
     return readModelsConfig()
   }
 
   /** Persist the edited config and reload the shared runtime in place, so
    * every session built on it sees new providers/models immediately. */
   async saveModelsConfig(config: ModelsConfigDTO): Promise<ModelsConfigDTO> {
+    this.ensurePiProfile()
     const written = writeModelsConfig(config)
-    await (await this.runtime()).refresh()
+    const runtime = await this.runtime()
+    await runtime.refresh()
+    await ensureOpenRouterNativeImages(runtime)
     return written
   }
 
@@ -4982,7 +5014,7 @@ export class PiManager {
   // ---- default model (~/.pi/agent/settings.json, shared with the pi CLI) ----
 
   private settingsManager(): SettingsManager {
-    this.settingsManagerInstance ??= SettingsManager.create(this.cwd ?? homedir())
+    this.settingsManagerInstance ??= this.piSettings(this.cwd ?? homedir())
     return this.settingsManagerInstance
   }
 
@@ -5261,7 +5293,7 @@ export class PiManager {
     return new DefaultPackageManager({
       cwd,
       agentDir,
-      settingsManager: SettingsManager.create(cwd, agentDir)
+      settingsManager: this.piSettings(cwd)
     })
   }
 
@@ -5325,12 +5357,13 @@ export class PiManager {
   private mcpStatusKey = ''
   private publishMcpStatusIfChanged(): void {
     if (this.closing) return
-    const cwd = this.activeSession?.cwd
-    if (!cwd) return
+    const managed = this.activeSession
+    if (!managed) return
+    const { cwd } = managed
     const agentDir = getAgentDir()
-    const projectTrusted = SettingsManager.create(cwd, agentDir).isProjectTrusted()
+    const projectTrusted = managed.session.settingsManager.isProjectTrusted()
     const rows = buildMcpRoster({ cwd, agentDir, projectTrusted, live: this.mcpLiveTools() })
-    const push: McpStatusPushDTO = { cwd, sessionPath: this.activeSession!.path, servers: rows.map(row => ({
+    const push: McpStatusPushDTO = { cwd, sessionPath: managed.path, servers: rows.map(row => ({
       name: row.name, status: row.status ?? 'configured', toolCount: row.toolCount, disabled: row.disabled
     })) }
     const key = JSON.stringify(push)
@@ -5343,7 +5376,7 @@ export class PiManager {
   async mcpState(): Promise<McpStateDTO> {
     const cwd = this.activeSession?.cwd ?? null
     const agentDir = getAgentDir()
-    const projectTrusted = cwd ? SettingsManager.create(cwd, agentDir).isProjectTrusted() : false
+    const projectTrusted = this.activeSession?.session.settingsManager.isProjectTrusted() ?? false
     return {
       projectCwd: cwd,
       sessionPath: this.activeSession?.path ?? null,
@@ -5356,9 +5389,9 @@ export class PiManager {
   }
 
   /** The project file participates in MCP only after Pi trusts the project. */
-  private assertMcpProjectWriteAllowed(cwd: string | null, agentDir: string, targetPath: string | null): void {
+  private assertMcpProjectWriteAllowed(cwd: string | null, targetPath: string | null): void {
     if (!cwd || targetPath !== join(cwd, '.pi', 'mcp.json')) return
-    if (!SettingsManager.create(cwd, agentDir).isProjectTrusted()) {
+    if (!this.activeSession?.session.settingsManager.isProjectTrusted()) {
       throw new Error('Trust this project before editing its MCP configuration')
     }
   }
@@ -5371,8 +5404,8 @@ export class PiManager {
   async writeMcpConfig(scope: 'global' | 'project', content: string): Promise<McpStateDTO> {
     const cwd = this.activeSession?.cwd ?? null
     const agentDir = getAgentDir()
-    if (scope === 'project') this.assertMcpProjectWriteAllowed(cwd, agentDir, cwd ? join(cwd, '.pi', 'mcp.json') : null)
-    writeMcpConfigFile(scope, content, cwd, agentDir, cwd ? SettingsManager.create(cwd, agentDir).isProjectTrusted() : false)
+    if (scope === 'project') this.assertMcpProjectWriteAllowed(cwd, cwd ? join(cwd, '.pi', 'mcp.json') : null)
+    writeMcpConfigFile(scope, content, cwd, agentDir, this.activeSession?.session.settingsManager.isProjectTrusted() ?? false)
     this.catalogCache = null
     await this.reloadLiveSessions()
     return this.mcpState()
@@ -5382,7 +5415,7 @@ export class PiManager {
   async setMcpServerDisabled(name: string, disabled: boolean): Promise<McpStateDTO> {
     const cwd = this.activeSession?.cwd ?? null
     const agentDir = getAgentDir()
-    const projectTrusted = cwd ? SettingsManager.create(cwd, agentDir).isProjectTrusted() : false
+    const projectTrusted = this.activeSession?.session.settingsManager.isProjectTrusted() ?? false
     setMcpServerDisabled(name, disabled, { cwd, agentDir, projectTrusted })
     this.catalogCache = null
     await this.reloadLiveSessions()
@@ -5402,8 +5435,8 @@ export class PiManager {
   async mcpUpsertServer(payload: McpUpsertServerPayload): Promise<McpStateDTO> {
     const cwd = this.activeSession?.cwd ?? null
     const agentDir = getAgentDir()
-    this.assertMcpProjectWriteAllowed(cwd, agentDir, payload.targetPath ?? (payload.scope === 'project' && cwd ? join(cwd, '.pi', 'mcp.json') : null))
-    upsertMcpServerEntry(payload, { cwd, agentDir, projectTrusted: cwd ? SettingsManager.create(cwd, agentDir).isProjectTrusted() : false })
+    this.assertMcpProjectWriteAllowed(cwd, payload.targetPath ?? (payload.scope === 'project' && cwd ? join(cwd, '.pi', 'mcp.json') : null))
+    upsertMcpServerEntry(payload, { cwd, agentDir, projectTrusted: this.activeSession?.session.settingsManager.isProjectTrusted() ?? false })
     this.catalogCache = null
     await this.reloadLiveSessions()
     return this.mcpState()
@@ -5413,8 +5446,8 @@ export class PiManager {
   async mcpDeleteServer(path: string, name: string): Promise<McpStateDTO> {
     const cwd = this.activeSession?.cwd ?? null
     const agentDir = getAgentDir()
-    this.assertMcpProjectWriteAllowed(cwd, agentDir, path)
-    deleteMcpServerEntry(path, name, { cwd, agentDir, projectTrusted: cwd ? SettingsManager.create(cwd, agentDir).isProjectTrusted() : false })
+    this.assertMcpProjectWriteAllowed(cwd, path)
+    deleteMcpServerEntry(path, name, { cwd, agentDir, projectTrusted: this.activeSession?.session.settingsManager.isProjectTrusted() ?? false })
     this.catalogCache = null
     await this.reloadLiveSessions()
     return this.mcpState()
@@ -5488,32 +5521,20 @@ export class PiManager {
     // Hidden models stay usable by id (default model, sessions already on
     // them) but never appear in a selector.
     const hidden = hiddenModelKeys(readModelsConfig())
-    const available = new Set(
-      (await runtime.getAvailable().catch(() => [])).map((m: any) => `${m.provider}/${m.id}`)
-    )
-    const providerName = new Map(runtime.getProviders().map((p) => [p.id, p.name]))
+    const available = new Map((await runtime.getAvailable().catch(() => [])).map(model => [`${model.provider}/${model.id}`, model]))
     const models: ModelDTO[] = []
     for (const provider of runtime.getProviders()) {
-      for (const model of provider.getModels()) {
-        const anyModel = model as any
-        if (hidden.has(`${anyModel.provider}/${anyModel.id}`)) continue
+      const scoped = provider.id === 'openrouter' && runtime.hasConfiguredAuth(provider.id)
+      const catalog = scoped ? [...available.values()].filter(model => model.provider === provider.id) : runtime.getModels(provider.id)
+      for (const entry of catalog) {
+        const key = `${entry.provider}/${entry.id}`
+        if (hidden.has(key)) continue
+        const model = available.get(key) ?? entry
         models.push({
-          providerId: anyModel.provider,
-          providerName: providerName.get(anyModel.provider) ?? anyModel.provider,
-          id: anyModel.id,
-          name: anyModel.name ?? anyModel.id,
-          reasoning: Boolean(anyModel.reasoning),
-          thinkingLevels: !anyModel.reasoning ? ['off'] : (['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as ThinkingLevel[]).filter((level) => {
-            const mapped = anyModel.thinkingLevelMap?.[level]
-            if (mapped === null) return false
-            return level === 'xhigh' || level === 'max' ? mapped !== undefined : true
-          }),
-          input: (anyModel.input ?? ['text']) as string[],
-          contextWindow: anyModel.contextWindow ?? 0,
-          maxTokens: anyModel.maxTokens ?? 0,
-          available: available.has(`${anyModel.provider}/${anyModel.id}`),
-          costInputPerM: (anyModel.cost?.input ?? 0) * 1_000_000,
-          costOutputPerM: (anyModel.cost?.output ?? 0) * 1_000_000
+          providerId: model.provider, providerName: provider.name, id: model.id, name: model.name ?? model.id,
+          reasoning: model.reasoning, thinkingLevels: getSupportedThinkingLevels(model),
+          input: model.input, contextWindow: model.contextWindow, maxTokens: model.maxTokens,
+          available: available.has(key), costInputPerM: model.cost.input, costOutputPerM: model.cost.output
         })
       }
     }
@@ -5604,6 +5625,11 @@ export class PiManager {
 
     try {
       await runtime.login(providerId, kind, interaction as any)
+      if (providerId === 'openrouter') {
+        // The credential is already committed. Discovery has its own retry and error surface.
+        await refreshOpenRouterModels(runtime).catch(() => {})
+        await ensureOpenRouterNativeImages(runtime)
+      }
     } finally {
       if (this.loginAborts.get(providerId) === controller) this.loginAborts.delete(providerId)
       for (const [requestId, pending] of this.pendingAuth) {
@@ -5642,6 +5668,10 @@ export class PiManager {
   async logout(providerId: string): Promise<void> {
     const runtime = await this.runtime()
     await runtime.logout(providerId)
+    if (providerId === 'openrouter') {
+      await ensureOpenRouterNativeImages(runtime)
+      if (runtime.hasConfiguredAuth(providerId)) await refreshOpenRouterModels(runtime).catch(() => {})
+    }
   }
 
   async searchFiles(query: string) {

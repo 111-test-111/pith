@@ -10,7 +10,8 @@ import type {
   McpToolDTO
 } from '../../shared/types'
 
-import { MCP_SERVER_NAME, collidingMcpServerNames, mcpServerIssues, mcpServerKey, normalizeMcpExposure, type McpServerEntry, type McpConfigDocument } from '../../shared/mcp'
+import { MCP_SERVER_NAME, isMcpOverride, collidingMcpServerNames, mcpServerIssues, mcpServerKey, normalizeMcpExposure, parseMcpConfigJson, type McpServerEntry, type McpConfigDocument } from '../../shared/mcp'
+export { parseMcpConfigJson }
 export type { McpServerEntry, McpConfigDocument } from '../../shared/mcp'
 
 /** Configuration files consumed by Pi's built-in MCP extension. */
@@ -18,22 +19,6 @@ export const MAX_MCP_CONFIG_LENGTH = 200_000
 const PROJECT_CONFIG_NAME = join('.pi', 'mcp.json')
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-/** Parse without rewriting legacy documents: a user must explicitly migrate unsupported fields. */
-export function parseMcpConfigJson(text: string): { ok: true; config: McpConfigDocument } | { ok: false; error: string } {
-  if (!text.trim()) return { ok: true, config: { mcpServers: {} } }
-  let raw: unknown
-  try {
-    raw = JSON.parse(text)
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) }
-  }
-  if (!isRecord(raw)) return { ok: false, error: 'root value must be an object' }
-  if (raw.mcpServers !== undefined && !isRecord(raw.mcpServers)) {
-    return { ok: false, error: 'mcpServers must be an object' }
-  }
-  return { ok: true, config: { ...raw, mcpServers: (raw.mcpServers ?? {}) as Record<string, McpServerEntry> } }
 }
 
 export function serializeMcpConfig(config: McpConfigDocument): string {
@@ -65,7 +50,7 @@ export function readMcpConfigFile(
 }
 
 /** Translate config problems into data so the renderer can localize them. */
-function documentIssues(config: McpConfigDocument, scope: 'global' | 'project'): McpConfigIssueDTO[] {
+function documentIssues(config: McpConfigDocument, scope: 'global' | 'project', global?: McpConfigDocument): McpConfigIssueDTO[] {
   const issues: McpConfigIssueDTO[] = []
   if (config['mcp-servers'] !== undefined) issues.push({ scope, code: 'legacyAlias', field: 'mcp-servers' })
   if (config.autoEnableCodemode !== undefined && typeof config.autoEnableCodemode !== 'boolean') {
@@ -77,6 +62,8 @@ function documentIssues(config: McpConfigDocument, scope: 'global' | 'project'):
     }
   }
   for (const [name, value] of Object.entries(config.mcpServers)) {
+    if (scope === 'project' && isRecord(value) && isMcpOverride(value) && !Object.hasOwn(global?.mcpServers ?? {}, name))
+      issues.push({ scope, name, code: 'invalidServer' })
     issues.push(...mcpServerIssues(name, value, scope).map(issue => ({ ...issue, scope, name })))
   }
   for (const name of collidingMcpServerNames(Object.keys(config.mcpServers))) {
@@ -90,6 +77,7 @@ export function readMcpConfigIssues(cwd: string | null, agentDir: string, projec
   if (cwd && existsSync(join(cwd, '.mcp.json'))) issues.push({ scope: 'project', code: 'legacyProjectPath' })
   if (existsSync(join(agentDir, 'mcp-adapter.json'))) issues.push({ scope: 'global', code: 'adapterConfigPath' })
   if (cwd && existsSync(join(cwd, '.pi', 'mcp-adapter.json'))) issues.push({ scope: 'project', code: 'adapterConfigPath' })
+  let global: McpConfigDocument | undefined
   for (const scope of ['global', 'project'] as const) {
     const file = readMcpConfigFile(scope, cwd, agentDir)
     if (!file || !file.exists) continue
@@ -102,7 +90,8 @@ export function readMcpConfigIssues(cwd: string | null, agentDir: string, projec
       issues.push({ scope, code: 'invalidJson', detail: parsed.error })
       continue
     }
-    issues.push(...documentIssues(parsed.config, scope))
+    if (scope === 'global') global = parsed.config
+    issues.push(...documentIssues(parsed.config, scope, global))
   }
   const roster = buildMcpRoster({ cwd, agentDir, projectTrusted })
   for (const name of collidingMcpServerNames(roster.map(row => row.name))) {
@@ -121,7 +110,11 @@ interface McpWriteOptions {
 }
 
 function validateForWrite(config: McpConfigDocument, scope: 'global' | 'project', options: McpWriteOptions): void {
-  const issue = documentIssues(config, scope)[0]
+  const other = scope === 'project' || options.projectTrusted
+    ? readMcpConfigFile(scope === 'global' ? 'project' : 'global', options.cwd, options.agentDir) : null
+  const parsed = other && !other.parseError ? parseMcpConfigJson(other.content) : null
+  const counterpart = parsed?.ok ? parsed.config : undefined
+  const issue = documentIssues(config, scope, scope === 'project' ? counterpart : undefined)[0]
   if (issue) {
     const target = issue.name ? `server "${issue.name}"` : 'config'
     throw new Error(`Invalid native MCP ${target}: ${issue.field ?? issue.code}`)
@@ -129,9 +122,7 @@ function validateForWrite(config: McpConfigDocument, scope: 'global' | 'project'
   // Same-name project overrides are valid; different names sharing a namespace
   // are rejected by Pi even when they come from two different files.
   if (scope === 'project' || options.projectTrusted) {
-    const other = readMcpConfigFile(scope === 'global' ? 'project' : 'global', options.cwd, options.agentDir)
-    const parsed = other && !other.parseError ? parseMcpConfigJson(other.content) : null
-    const names = new Set([...Object.keys(config.mcpServers), ...(parsed?.ok ? Object.keys(parsed.config.mcpServers) : [])])
+    const names = new Set([...Object.keys(config.mcpServers), ...Object.keys(counterpart?.mcpServers ?? {})])
     const collision = collidingMcpServerNames(names)[0]
     if (collision) throw new Error(`Invalid native MCP server "${collision}": name conflicts with another server namespace`)
   }
@@ -216,10 +207,10 @@ export interface McpRosterOptions {
   live?: Map<string, McpLiveServer> | null
 }
 
-/** Mirror the built-in extension's precedence: trusted project replaces global by name. */
+/** Trusted projects can replace a global server or override its exposure and enabled state. */
 export function buildMcpRoster(options: McpRosterOptions): McpServerDTO[] {
   const { cwd, agentDir, projectTrusted, live } = options
-  const merged = new Map<string, { entry: McpServerEntry; scope: 'global' | 'project'; path: string }>()
+  const merged = new Map<string, { entry: McpServerEntry; effective: McpServerEntry; scope: 'global' | 'project'; path: string }>()
   for (const scope of ['global', 'project'] as const) {
     if (scope === 'project' && !projectTrusted) continue
     const file = readMcpConfigFile(scope, cwd, agentDir)
@@ -228,23 +219,29 @@ export function buildMcpRoster(options: McpRosterOptions): McpServerDTO[] {
     if (!parsed.ok) continue
     for (const [name, entry] of Object.entries(parsed.config.mcpServers)) {
       if (!MCP_SERVER_NAME.test(name) || !isRecord(entry)) continue
-      merged.set(name, { entry, scope, path: file.path })
+      let effective = entry
+      if (scope === 'project' && isMcpOverride(entry)) {
+        const base = merged.get(name)
+        if (!base || mcpServerIssues(name, entry, scope).length) continue
+        effective = { ...base.entry, ...entry }
+      }
+      merged.set(name, { entry, effective, scope, path: file.path })
     }
   }
-  const rows: McpServerDTO[] = [...merged].map(([name, { entry, scope, path }]) => {
+  const rows: McpServerDTO[] = [...merged].map(([name, { entry, effective, scope, path }]) => {
     const available = live?.get(mcpServerKey(name))
-    const disabled = entry.enabled === false
+    const disabled = effective.enabled === false
     return {
       name,
-      transport: inferTransport(entry),
-      summary: serverSummary(entry),
+      transport: inferTransport(effective),
+      summary: serverSummary(effective),
       disabled,
       scope,
       sourcePath: path,
       editable: true,
       status: disabled ? 'disabled' : (available?.status ?? 'configured'),
       toolCount: available ? available.tools.length : null,
-      exposure: normalizeMcpExposure(entry.exposure) ?? 'codemode',
+      exposure: normalizeMcpExposure(effective.exposure) ?? 'codemode',
       entry
     }
   })
@@ -291,7 +288,7 @@ export function setMcpServerDisabled(
     const current = config.mcpServers[name]
     if (!isRecord(current)) continue
     const entry = { ...current }
-    if (disabled) entry.enabled = false
+    if (disabled || isMcpOverride(current)) entry.enabled = !disabled
     else delete entry.enabled
     config.mcpServers[name] = entry
     writeConfigDocument(path, config, options)

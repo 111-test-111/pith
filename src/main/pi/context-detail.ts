@@ -35,6 +35,7 @@ export interface ContextStatsLike {
   totalMessages: number
   tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number }
   cost: number
+  totalFromProvider?: boolean
 }
 
 export interface ContextDetailInput {
@@ -81,6 +82,7 @@ export function statsFromEntries(entries: readonly any[]): ContextStatsLike {
   let cacheRead = 0
   let cacheWrite = 0
   let cost = 0
+  let totalFromProvider: boolean | undefined
   const addUsage = (usage: any): void => {
     if (!usage) return
     input += usage.input ?? 0
@@ -88,6 +90,7 @@ export function statsFromEntries(entries: readonly any[]): ContextStatsLike {
     cacheRead += usage.cacheRead ?? 0
     cacheWrite += usage.cacheWrite ?? 0
     cost += usage.cost?.total ?? 0
+    totalFromProvider = totalFromProvider !== false && usage.cost?.totalFromProvider === true
   }
   for (const entry of entries) {
     if ((entry?.type === 'usage' || entry?.type === 'branch_summary' || entry?.type === 'compaction') && entry.usage) addUsage(entry.usage)
@@ -113,7 +116,7 @@ export function statsFromEntries(entries: readonly any[]): ContextStatsLike {
     toolResults,
     totalMessages,
     tokens: { input, output, cacheRead, cacheWrite, total: input + output + cacheRead + cacheWrite },
-    cost
+    cost, totalFromProvider: totalFromProvider === true
   }
 }
 
@@ -178,6 +181,7 @@ export function buildContextDetail(input: ContextDetailInput): ContextDetailDTO 
       total: stats.tokens.total
     },
     cost: stats.cost,
+    totalFromProvider: stats.totalFromProvider === true,
     usage,
     breakdown: input.request?.breakdown ?? projection.breakdown,
     projectionEstimate: projection.breakdown.total,

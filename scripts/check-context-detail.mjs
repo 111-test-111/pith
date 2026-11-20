@@ -42,7 +42,7 @@ try {
     outfile: bundle
   })
   const { buildBreakdown, buildContextDetail, cacheHitRate, contextComposition, reasoningTokens, statsFromEntries } = await import(bundle)
-  const { getCurrentSystemMessage } = await import(new URL('../node_modules/@earendil-works/pi-ai/dist/index.js', import.meta.resolve('@earendil-works/pi-coding-agent')))
+  const { getCurrentSystemMessage } = await import('@earendil-works/pi-ai')
 
   const user = (text) => ({ role: 'user', content: text })
   const assistant = (text, extra = {}) => ({ role: 'assistant', content: [{ type: 'text', text }], ...extra })
@@ -216,7 +216,7 @@ try {
 
   // Billing, live usage and composition remain independent; no body is carried.
   const { messages: contextMessages } = manager.buildSessionContext()
-  const detail = buildContextDetail({
+  const detailInput = {
     messages: contextMessages,
     entries: fileEntries,
     stats: mine,
@@ -233,7 +233,14 @@ try {
       createdAt: Date.now(),
       lastActivity: Date.now()
     }
-  })
+  }
+  const detail = buildContextDetail(detailInput)
+  const billed = { cost: { total: 0, totalFromProvider: true } }
+  const free = { type: 'usage', usage: billed }
+  assert.equal(buildContextDetail({ ...detailInput, entries: [free], stats: statsFromEntries([free]) }).totalFromProvider, true)
+  assert.equal(statsFromEntries([free, { type: 'compaction', usage: { cost: { total: 0.5 } } }]).totalFromProvider, false)
+  assert.equal(mine.totalFromProvider, sdkStats.totalFromProvider)
+  assert.equal(detail.totalFromProvider, false)
   assert.equal(detail.totalMessages, sdkStats.totalMessages, 'the DTO carries the stats verbatim')
   assert.equal(detail.userMessages, sdkStats.userMessages)
   assert.equal(detail.assistantMessages, sdkStats.assistantMessages)

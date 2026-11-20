@@ -57,7 +57,7 @@ window.pushShell=patch=>{shell=Object.assign({},shell,patch);for(const fn of lis
 window.fixtureShell=()=>shell;
 // The stub serves the same readout main would: pushing a new ring payload also
 // moves what the next contextDetail call answers with.
-window.moveRing=usage=>{DETAIL.usage=usage;DETAIL.cost=usage.sessionCost;window.pushShell({contextUsage:usage})};
+window.moveRing=usage=>{DETAIL.usage=usage;DETAIL.cost=usage.sessionCost;DETAIL.totalFromProvider=usage.totalFromProvider;window.pushShell({contextUsage:usage})};
 const pane={files:new FileBrowserStore(),terminals:{},onNewTerminal:()=>{},onTerminalsEmpty:()=>{},
  store,reviewTurnId:null,sideChat:null,sideChatDraft:'',onSideChatDraftChange:()=>{},sideChatOnCurrentSession:true,onSideChatRebind:()=>{},agentRuns:new Map(),onOpenSessionInChat:()=>{}};
 window.opened=[];
@@ -160,7 +160,7 @@ try {
   assert.equal(stats['Reasoning tokens'], '503')
   assert.equal(stats['Cache hit'], '93.01%', 'the cache rate keeps its second decimal')
   assert.equal(stats['Cached tokens (read / write)'], '52,224 / 0')
-  assert.equal(stats['Total cost'], '$1.2345', 'the cost is not rounded away')
+  assert.equal(stats['Total cost'], '$1.2345 · Includes estimates', 'the cost is not rounded away')
   assert.equal(stats.Usage, '26.9%')
   assert.equal(stats['User messages'], '1')
   assert.equal(stats['Assistant messages'], '19')
@@ -296,7 +296,7 @@ try {
   // 6. It follows the ring: main's 2s readout moving re-reads the pane, so the
   //    numbers here are never a snapshot of a session that has moved on.
   const callsBefore = await evaluate('window.calls.length')
-  await evaluate(`window.moveRing({tokens:100000,contextWindow:200000,percent:50,sessionCost:2.5,cacheHitRate:0.5})`)
+  await evaluate(`window.moveRing({tokens:100000,contextWindow:200000,percent:50,sessionCost:2.5,totalFromProvider:true,cacheHitRate:0.5})`)
   await pause(150)
   assert.equal(await evaluate('window.calls.length'), callsBefore + 1, 'a new ring readout triggers exactly one re-read')
   await evaluate('window.answer()')
@@ -304,7 +304,7 @@ try {
   assert.equal(await evaluate(`window.stat('Context tokens')`), '~100,000', 'the context size follows the ring')
   assert.equal(await evaluate(`window.stat('Usage')`), '50.0%')
   assert.equal(await evaluate(`window.stat('Cache hit')`), '50.00%')
-  assert.equal(await evaluate(`window.stat('Total cost')`), '$2.50')
+  assert.equal(await evaluate(`window.stat('Total cost')`), '$2.50 · Provider reported')
   assert.equal(await evaluate(`window.stat('Composition estimate')`), '~53,754', 'current usage never changes the last-request estimate')
   await evaluate(`window.moveRing({...window.DETAIL.usage,revision:'metadata-only'})`)
   await pause(150)

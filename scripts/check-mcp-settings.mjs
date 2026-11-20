@@ -500,7 +500,7 @@ app.on('window-all-closed',()=>app.quit());`
   const projectAdd = (await evaluate(`window.calls.filter((c) => c[0] === 'mcpUpsertServer')`)).at(-1)
   assert.equal(projectAdd[1].scope, 'project', 'visual add targets .pi/mcp.json')
 
-  // Pi 1.0 native fields round-trip through the actual visual editor.
+  // Native credentials and the OAuth registration mode survive visual edits.
   const beforeNativeEdit = await evaluate(`window.calls.filter(c => c[0] === 'mcpUpsertServer').length`)
   await evaluate(`document.querySelector(${JSON.stringify(rowSelector('context7'))} + ' button[aria-label="Edit"]').click()`)
   await pause(250)
@@ -515,13 +515,16 @@ app.on('window-all-closed',()=>app.quit());`
   assert.equal(await evaluate(`window.calls.filter(c => c[0] === 'mcpUpsertServer').length`), beforeNativeEdit, 'unsafe metadata URL never reaches IPC')
   assert.ok(await evaluate(`document.querySelector('[role=dialog]').textContent.includes('must use HTTPS')`))
   await typeField('Authorization server metadata URL', 'https://auth.example/new-metadata')
-  await typeField('OAuth client name', 'Pith 1.0')
+  await typeField('OAuth client name', 'Pith')
+  await click('[role=dialog] [aria-label="OAuth client registration"]')
+  await evaluate(`[...document.querySelectorAll('[role=option]')].find(option => option.textContent.includes('Dynamic registration')).click()`)
+  await pause(100)
   await evaluate(`[...document.querySelectorAll('[role=dialog] button')].find(b => b.textContent.trim() === 'Save').click()`)
   await pause(250)
   const nativeEdit = (await evaluate(`window.calls.filter(c => c[0] === 'mcpUpsertServer')`)).at(-1)[1]
   assert.deepEqual(nativeEdit.entry, {
     url: 'https://mcp.context7.com/mcp', headers: { CONTEXT7_API_KEY: 'x' }, description: 'Context documentation',
-    auth: { provider: 'anthropic' }, oauth: { clientId: 'existing-id', clientSecret: 'existing-secret', clientName: 'Pith 1.0',
+    auth: { provider: 'anthropic' }, oauth: { clientId: 'existing-id', clientSecret: 'existing-secret', clientName: 'Pith', clientRegistration: 'dcr',
       scope: 'read', authServerMetadataUrl: 'https://auth.example/new-metadata' }
   }, 'editing new OAuth fields preserves existing credentials and provider auth')
 

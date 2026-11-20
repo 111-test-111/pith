@@ -14,7 +14,7 @@ try {
     bundle: true, platform: 'node', format: 'esm', outfile })
   const { createUsageAccumulator, accumulateSessionFile, finalizeUsage } = await import(pathToFileURL(outfile).href)
   const usage = n => ({ input: n, output: n, cacheRead: n, cacheWrite: n, totalTokens: n * 4,
-    cost: { input: n, output: n, cacheRead: n, cacheWrite: n, total: n * 4 } })
+    cost: { input: n, output: n, cacheRead: n, cacheWrite: n, total: n * 4, ...(n === 6 ? {} : { totalFromProvider: true }) } })
   const manager = SessionManager.inMemory(temporary)
   manager.appendModelChange('chat-provider', 'chat-model')
   const user = manager.appendMessage({ role: 'user', content: 'First turn', timestamp: Date.now() })
@@ -47,6 +47,10 @@ try {
   assert.equal(bucket('chat-provider/chat-model').totalTokens, 32)
   assert.equal(bucket('vision-provider/vision-model').totalTokens, 24)
   assert.equal(bucket('unknown/unknown').totalTokens, 20, 'unattributed tool usage must not be charged to the chat model')
+  assert.equal(result.totalFromProvider, false)
+  assert.equal(bucket('warm-provider/warm-model').totalFromProvider, true)
+  assert.equal(bucket('vision-provider/vision-model').totalFromProvider, false)
+  assert(result.records.some(record => record.totalFromProvider) && result.records.some(record => !record.totalFromProvider))
   console.log('PASS: SDK cache-warming, compaction, branch summaries, tool usage and legacy records count once with correct turn/model attribution; torn lines are ignored.')
 } finally {
   await rm(temporary, { recursive: true, force: true })

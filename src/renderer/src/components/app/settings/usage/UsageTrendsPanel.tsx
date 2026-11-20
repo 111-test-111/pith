@@ -441,7 +441,7 @@ function UsageRecordsTable({
                   {model.label}
                 </td>
                 <td className="px-1 py-1.5 text-right tabular-nums">{formatTokenCount(r.tokens)}</td>
-                <td className="px-1 py-1.5 text-right tabular-nums">{formatCost(r.cost)}</td>
+                <td className="px-1 py-1.5 text-right tabular-nums">{formatCost(r.cost)} <span className="text-muted-foreground">{t(r.totalFromProvider ? 'billing.reported' : 'billing.estimated')}</span></td>
               </tr>
             )
           })}
@@ -523,7 +523,7 @@ export function UsageTrendsPanel({ stats, today }: { stats: UsageStatsDTO; today
   // the chart itself does not draw — requests and cost per selected range.
   const statCards = [
     { label: t('settings.usage.requests'), value: model.totalRequests, format: (v: number) => v.toLocaleString(locale) },
-    { label: t('settings.usage.cost'), value: Math.round(model.totalCost * 10000), format: (v: number) => formatUsd(v / 10000) }
+    { label: t('settings.usage.cost'), source: t(model.totalFromProvider ? 'billing.reported' : 'billing.estimated'), value: Math.round(model.totalCost * 10000), format: (v: number) => formatUsd(v / 10000) }
   ]
 
   return (
@@ -532,7 +532,7 @@ export function UsageTrendsPanel({ stats, today }: { stats: UsageStatsDTO; today
       <div className="grid grid-cols-1 gap-3 min-[560px]:grid-cols-2">
         {statCards.map((card) => (
           <div key={card.label} data-usage-stat={card.label} className="rounded-card border border-border/70 bg-card px-4 py-3.5">
-            <div className="text-xs text-muted-foreground">{card.label}</div>
+            <div className="text-xs text-muted-foreground">{card.label}{card.source && ` · ${card.source}`}</div>
             <div className="mt-1 text-base font-semibold tabular-nums text-foreground">
               <NumberTicker
                 value={card.value}

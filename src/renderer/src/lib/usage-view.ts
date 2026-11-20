@@ -208,6 +208,7 @@ export interface UsageChartModel {
   maxTotal: number
   totalTokens: number
   totalCost: number
+  totalFromProvider: boolean
   totalRequests: number
   todayIndex: number
 }
@@ -232,6 +233,7 @@ export function buildUsageChartModel(
   const days = usageRangeDays(range, today, stats.firstDay)
   const dayIndex = new Map(days.map((d, i) => [d, i]))
 
+  let allReported = true
   interface Group { label: string; daily: number[]; cost: number; requests: number; total: number }
   const groups = new Map<string, Group>()
   for (const m of stats.models) {
@@ -247,6 +249,7 @@ export function buildUsageChartModel(
       const i = dayIndex.get(day)
       if (i === undefined) continue
       g.daily[i] += p.tokens
+      if (p.requests > 0) allReported &&= p.totalFromProvider === true
       g.cost += p.cost
       g.requests += p.requests
       g.total += p.tokens
@@ -314,6 +317,7 @@ export function buildUsageChartModel(
     maxTotal: running.reduce((a, b) => Math.max(a, b), 0),
     totalTokens,
     totalCost,
+    totalFromProvider: totalRequests > 0 && allReported,
     totalRequests,
     todayIndex: days.indexOf(today)
   }

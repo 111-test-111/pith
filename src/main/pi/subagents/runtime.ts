@@ -62,13 +62,23 @@ export function ceilingNeedsExtensions(
   })
 }
 
+const mcpResourceNames = ['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource']
+
+/** Unlike the CLI, a child grants only literal frozen names, including late MCP registrations. */
+export function childToolSelection(ceiling: readonly string[]): { tools: string[]; excludeTools: string[] } {
+  const tools = ceiling.filter(name => !name.includes('*') && !/^[+-]/.test(name))
+  const excludeTools = tools.some(name => name.startsWith('mcp__')) ? []
+    : ['mcp__*', ...mcpResourceNames.filter(name => !tools.includes(name))]
+  return { tools, excludeTools }
+}
+
 /** Native MCP definitions remain callable from codemode while absent from
  * `getActiveToolNames()` (the model-facing declaration set). A role may name
  * those definitions explicitly, and `tools: all` includes them. Historical
  * adapter proxies have only one separator and remain governed by the active
  * set. Resource tools are callable MCP definitions without an `mcp__` prefix. */
 function isNativeMcpCallable(name: string): boolean {
-  if (name === 'list_mcp_resources' || name === 'list_mcp_resource_templates' || name === 'read_mcp_resource') return true
+  if (mcpResourceNames.includes(name)) return true
   return /^mcp__.+__.+$/.test(name)
 }
 

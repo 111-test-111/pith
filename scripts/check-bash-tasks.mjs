@@ -392,6 +392,7 @@ export { CheckoutCoordinator } from './src/main/rewind/coordinator';`, resolveDi
   assert(heldRounds.every((m) => m.changeScopeId === heldRounds[0].changeScopeId))
 
   // Exercise the app's real queue rebuild, including image payload preservation.
+  const queuedPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=='
   let cleared = false
   const queue = await setup('queue', (n, context, _options, state) => {
     if (n === 1) return stream(message([call('queue-task', nodeCommand('setTimeout(()=>console.log("QUEUE_DONE"),100)'), 'background')]))
@@ -401,7 +402,7 @@ export { CheckoutCoordinator } from './src/main/rewind/coordinator';`, resolveDi
     app.checkoutCoordinator = new CheckoutCoordinator()
     app.rewindClient = { call: async () => { throw new Error('Checkpoint storage is outside this fixture') } }
       app.emit = () => {}
-      const image = { type: 'image', mimeType: 'image/png', data: 'fixture-image' }
+      const image = { type: 'image', mimeType: 'image/png', data: queuedPng }
       const item = { text: 'keep user payload', originalText: 'keep user payload', images: [image], filePaths: ['/fixture/file'] }
       const managed = { plan: state.managed.plan, askUser: state.managed.askUser, session: state.session, notifications: state.outbox, path: state.path, cwd: temporary, queueMirror: { steering: [], followUp: [item] }, pendingQueuePayloads: [], pendingStreamEvents: new Map(), eventSequence: 0 }
       app.activeSession = managed
@@ -414,7 +415,7 @@ export { CheckoutCoordinator } from './src/main/rewind/coordinator';`, resolveDi
   await queue.session.prompt('queue race')
   assert(cleared, JSON.stringify(queue.session.messages.at(-1)))
   assert.equal(queue.session.messages.filter((m) => m.role === 'custom').length, 1)
-  assert(queue.session.messages.some((m) => m.role === 'user' && JSON.stringify(m).includes('fixture-image')))
+  assert(queue.session.messages.some((m) => m.role === 'user' && Array.isArray(m.content) && m.content.some(block => block.type === 'image' && block.data === queuedPng)))
   const queueRounds = queue.app.snapshotOf(queue.app.activeSession).messages.filter((m) => m.role === 'assistant')
   assert(queueRounds.every((m) => m.changeScopeId === queueRounds[0].changeScopeId), 'user steer preserves cumulative change scope')
 

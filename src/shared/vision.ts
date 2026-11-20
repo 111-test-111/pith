@@ -1,3 +1,5 @@
+import { canonicalPiProvider } from './pi-provider'
+
 /** Main-owned image analysis. References never contain image bytes or file paths. */
 export const VISION_TOOL_NAME = 'vision_analyze'
 export const VISION_ANALYSIS_ENTRY = 'pith_vision_analysis_v1'
@@ -9,7 +11,7 @@ export function normalizeVisionModel(value: unknown): VisionModelSelection | nul
   const model = value as VisionModelSelection
   return typeof model.providerId === 'string' && !!model.providerId.trim() && model.providerId.length <= 256 &&
     typeof model.modelId === 'string' && !!model.modelId.trim() && model.modelId.length <= 512
-    ? { providerId: model.providerId, modelId: model.modelId } : null
+    ? { providerId: canonicalPiProvider(model.providerId), modelId: model.modelId } : null
 }
 export function supportsImageInput(model: { input?: readonly string[] } | null | undefined): boolean {
   return model?.input?.includes('image') === true

@@ -328,6 +328,7 @@ export function createImageTool(options: ImageToolOptions) {
         if (!next) return
         if (!usage) { usage = { ...next, cost: { ...next.cost } }; return }
         for (const key of ['input', 'output', 'cacheRead', 'cacheWrite', 'totalTokens'] as const) usage[key] += next[key]
+        usage.cost.totalFromProvider = usage.cost.totalFromProvider === true && next.cost.totalFromProvider === true
         for (const key of ['input', 'output', 'cacheRead', 'cacheWrite', 'total'] as const) usage.cost[key] += next.cost[key]
       }
       const details = (error?: string, text?: string): ImageToolResult => ({
@@ -335,7 +336,7 @@ export function createImageTool(options: ImageToolOptions) {
         ...(error ? { error } : {}), ...(text ? { text } : {}), ...(renamed ? { renamed: true } : {}),
         ...(used === 'chat' && ignored.length ? { ignoredParameters: ignored } : {}),
         ...(usage ? { usage: { inputTokens: usage.input + usage.cacheRead + usage.cacheWrite,
-          outputTokens: usage.output, totalTokens: usage.totalTokens, costUsd: usage.cost.total } } : {})
+          outputTokens: usage.output, totalTokens: usage.totalTokens, costUsd: usage.cost.total, ...(usage.cost.totalFromProvider ? { totalFromProvider: true } : {}) } } : {})
       })
       const timeoutMs = options.getTimeoutMs?.() ?? IMAGE_REQUEST_TIMEOUT_MS
       const deadline = new AbortController()

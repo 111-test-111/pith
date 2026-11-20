@@ -141,10 +141,11 @@ export interface UsageDTO {
   cacheRead: number
   cacheWrite: number
   totalTokens: number
-  cost: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number }
+  cost: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number; totalFromProvider?: boolean }
 }
 
 export interface AssistantMsg extends CompletedAt {
+  durationMs?: number
   /** App-only cumulative change ownership; independent of user-message folds. */
   changeScopeId?: string
   role: 'assistant'
@@ -159,6 +160,8 @@ export interface AssistantMsg extends CompletedAt {
 }
 
 export interface ToolResultMsg extends CompletedAt {
+  durationMs?: number
+  usage?: UsageDTO
   /** App-owned stamp, attached only after a valid submission is persisted. */
   planSubmission?: PlanSubmissionRef
   role: 'toolResult'
@@ -531,6 +534,7 @@ export interface SessionSearchResultDTO {
 // ---------------------------------------------------------------------------
 
 export interface UsageDayPointDTO {
+  totalFromProvider?: boolean
   tokens: number
   /** USD; 0 when the provider has no pricing configured. */
   cost: number
@@ -538,6 +542,7 @@ export interface UsageDayPointDTO {
 }
 
 export interface UsageModelSeriesDTO {
+  totalFromProvider?: boolean
   /** "provider/model" — the grouping key. */
   key: string
   provider: string
@@ -552,6 +557,7 @@ export interface UsageModelSeriesDTO {
 /** One conversation turn — everything the model ran between two user
  * messages (or file boundaries), merged across requests and models. */
 export interface UsageTurnRecordDTO {
+  totalFromProvider?: boolean
   /** Turn start (the user message), epoch ms; falls back to the first request. */
   startTs: number
   /** Last request end in the turn, epoch ms. */
@@ -565,6 +571,7 @@ export interface UsageTurnRecordDTO {
 }
 
 export interface UsageStatsDTO {
+  totalFromProvider?: boolean
   generatedAt: number
   /** Local YYYY-MM-DD of the earliest/latest day with usage; null when empty. */
   firstDay: string | null
@@ -596,6 +603,7 @@ export interface ContextUsageDTO {
   percent: number | null
   /** Session running cost in USD, SDK totals over all entries. */
   sessionCost: number
+  totalFromProvider?: boolean
   /** Cache hit rate 0–1 over the session (cacheRead / (cacheRead + cacheWrite + input)),
    * or null before any cacheable usage arrives. */
   cacheHitRate: number | null
@@ -655,6 +663,7 @@ export interface ContextRequestDTO {
  * are explicit estimates, independent of provider usage and cumulative billing.
  */
 export interface ContextDetailDTO {
+  totalFromProvider?: boolean
   sessionId: string
   sessionPath: string | null
   /** Session name, or the first user message; null when the file has neither. */
@@ -812,6 +821,7 @@ export interface ToolCatalogDTO {
 }
 
 export interface ToolRunDTO {
+  durationMs?: number
   toolCallId: string
   toolName: string
   args: any

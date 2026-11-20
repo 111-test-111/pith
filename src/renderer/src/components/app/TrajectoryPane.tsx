@@ -97,7 +97,7 @@ function RecordInspector({ path, record, revision, initial }: { path: string; re
     : shown.kind === 'run' || shown.kind === 'user' ? t(`trajectory.kind.${shown.kind}`) : shown.name
   const facts: Array<[string, string]> = [
     [t('trajectory.started'), new Date(shown.startedAt).toLocaleString(locale)],
-    [t('trajectory.duration'), shown.finishedAt === undefined ? '—' : duration(shown.finishedAt - shown.startedAt)],
+    [t('trajectory.duration'), shown.durationMs !== undefined ? duration(shown.durationMs) : shown.finishedAt === undefined ? '—' : duration(shown.finishedAt - shown.startedAt)],
     [t('trajectory.firstToken'), shown.firstTokenAt === undefined ? '—' : duration(shown.firstTokenAt - shown.startedAt)],
     ...(shown.provider ? [[t('trajectory.model'), `${shown.provider} / ${shown.model}`] as [string, string]] : []),
     ...(shown.httpStatus ? [[t('trajectory.http'), String(shown.httpStatus)] as [string, string]] : []),
@@ -105,7 +105,7 @@ function RecordInspector({ path, record, revision, initial }: { path: string; re
     ...(shown.usage ? [
       [t('trajectory.tokens'), `${shown.usage.input.toLocaleString(locale)} / ${shown.usage.output.toLocaleString(locale)}`] as [string, string],
       [t('trajectory.cache'), `${shown.usage.cacheRead.toLocaleString(locale)} / ${shown.usage.cacheWrite.toLocaleString(locale)}`] as [string, string],
-      [t('trajectory.cost'), shown.usage.cost.toLocaleString(locale, { style: 'currency', currency: 'USD', maximumFractionDigits: 6 })] as [string, string],
+      [`${t('trajectory.cost')} · ${t(shown.usage.totalFromProvider ? 'billing.reported' : 'billing.estimated')}`, shown.usage.cost.toLocaleString(locale, { style: 'currency', currency: 'USD', maximumFractionDigits: 6 })] as [string, string],
       ...(shown.firstTokenAt !== undefined && shown.finishedAt !== undefined && shown.finishedAt > shown.firstTokenAt
         ? [[t('trajectory.speed'), `${(shown.usage.output * 1000 / (shown.finishedAt - shown.firstTokenAt)).toFixed(1)} token/s`] as [string, string]] : [])
     ] : [])

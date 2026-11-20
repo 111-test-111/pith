@@ -18,7 +18,6 @@ import Moonshot from '@lobehub/icons-static-svg/icons/moonshot.svg?url'
 import Nvidia from '@lobehub/icons-static-svg/icons/nvidia.svg?url'
 import OpenAI from '@lobehub/icons-static-svg/icons/openai.svg?url'
 import OpenCode from '@lobehub/icons-static-svg/icons/opencode.svg?url'
-import OpenRouter from '@lobehub/icons-static-svg/icons/openrouter.svg?url'
 import Qwen from '@lobehub/icons-static-svg/icons/qwen.svg?url'
 import Together from '@lobehub/icons-static-svg/icons/together.svg?url'
 import Vercel from '@lobehub/icons-static-svg/icons/vercel.svg?url'
@@ -30,6 +29,10 @@ import ZAI from '@lobehub/icons-static-svg/icons/zai.svg?url'
  * pi-ai provider ids (see pi-ai/dist/providers/*.models.js) → brand icon from
  * the dependency-free static SVG pack. Anything missing falls back to an initial-letter tile, so
  * custom providers stay recognizable.
+ *
+ * OpenRouter is a deliberate exception: it keeps the initial-letter tile
+ * instead of the pack's `openrouter.svg`, matching its native-images sibling.
+ * Do not add it to the table.
  */
 const PROVIDER_ICONS: Record<string, string> = {
   anthropic: Claude,
@@ -46,7 +49,6 @@ const PROVIDER_ICONS: Record<string, string> = {
   'qwen-token-plan-individual': Qwen,
   mistral: Mistral,
   groq: Groq,
-  openrouter: OpenRouter,
   moonshotai: Moonshot,
   'moonshotai-cn': Moonshot,
   'kimi-coding': Kimi,
@@ -54,6 +56,7 @@ const PROVIDER_ICONS: Record<string, string> = {
   minimax: Minimax,
   'minimax-cn': Minimax,
   'amazon-bedrock': Bedrock,
+  azure: Azure,
   'azure-openai-responses': Azure,
   huggingface: HuggingFace,
   together: Together,

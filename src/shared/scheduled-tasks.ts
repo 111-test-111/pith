@@ -1,3 +1,4 @@
+import { canonicalPiProvider } from './pi-provider'
 /**
  * Scheduled task contracts and calendar math — renderer-safe, no Node imports.
  *
@@ -143,7 +144,7 @@ export function normalizeScheduledTaskInput(value: unknown): ScheduledTaskInput 
   let model: ScheduledTaskInput['model']
   if (input.model !== undefined && input.model !== null) {
     const raw = object(input.model, 'model')
-    model = { provider: text(raw.provider, 'provider', 200), modelId: text(raw.modelId, 'modelId', 200) }
+    model = { provider: canonicalPiProvider(text(raw.provider, 'provider', 200)), modelId: text(raw.modelId, 'modelId', 200) }
   }
   const thinking = input.thinkingLevel
   const permission = input.permissionMode

@@ -1,4 +1,5 @@
 /** Public Pi SDK stream recording/replay. Test support only; no provider I/O. */
+import { PI_ATTRIBUTION } from '@earendil-works/pi-ai'
 import { readFile, writeFile } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
 
@@ -96,9 +97,14 @@ export function createReplayNormalizer({ workspace, profile, sessions, secretVal
     if (Array.isArray(value)) return value.map(item => walk(item, null, '', redactCredentials, data))
     if (typeof value === 'object') {
       const result = {}
-      for (const field of Object.keys(value).sort()) if (value[field] !== undefined) Object.defineProperty(result, field, {
-        value: walk(value[field], value, field, redactCredentials, data || ['arguments', 'args', 'details', 'metadata'].includes(field)), enumerable: true, configurable: true, writable: true
-      })
+      for (const field of Object.keys(value).sort()) {
+        if (value[field] === undefined) continue
+        // SDK elapsed time varies with scheduling, even under a deterministic provider.
+        if (!data && field === 'durationMs' && (['assistant', 'toolResult'].includes(value.role) || value.type === 'tool_execution_end')) continue
+        Object.defineProperty(result, field, {
+          value: walk(value[field], value, field, redactCredentials, data || ['arguments', 'args', 'details', 'metadata'].includes(field)), enumerable: true, configurable: true, writable: true
+        })
+      }
       return result
     }
     throw new Error(`session-replay-non-json-value:${key}`)
@@ -270,7 +276,14 @@ export function createSessionReplay({ calls, normalizer }) {
     const index = cursor++
     const call = calls[index]
     if (!call) throw latch(new ReplayMismatch(`Replay exhausted at provider call ${index + 1}`))
-    try { assertReplayEqual(requestOf(model, context, options, normalizer), call.request, `Provider call ${index + 1} request`) }
+    try {
+      const request = requestOf(model, context, options, normalizer)
+      // Pre-identity recordings use Pi's default client. Explicit identities in
+      // newer recordings and custom identities presented to old ones stay strict.
+      const identity = request.options.identity
+      if (!Object.hasOwn(call.request.options, 'identity') && isDeepStrictEqual(identity, { attribution: PI_ATTRIBUTION })) delete request.options.identity
+      assertReplayEqual(request, call.request, `Provider call ${index + 1} request`)
+    }
     catch (error) { throw latch(error) }
     const state = { exchanges: 0, result: false }
     // SDK correlation requires a stable timestamp throughout one response.
@@ -330,6 +343,14 @@ export async function loadSessionReplay(path) {
   const fixture = JSON.parse(source)
   if (fixture.format !== SESSION_REPLAY_FORMAT || typeof fixture.scenario?.id !== 'string' || !fixture.expected) throw new Error('session-replay-invalid-fixture')
   validateCalls(fixture.calls)
+  if (fixture.calls.length && fixture.calls.every(call => !Object.hasOwn(call.request.options, 'identity'))) {
+    for (const event of fixture.expected.toolEvents ?? []) {
+      if (event.type !== 'tool_execution_end' || event.toolName !== 'read' || event.isError || !event.result || Object.hasOwn(event.result, 'structuredContent')) continue
+      const text = event.result.content.find(block => block.type === 'text')?.text ?? ''
+      const image = event.result.content.find(block => block.type === 'image')
+      event.result.structuredContent = image ? { type: 'image', data: image.data, mimeType: image.mimeType, note: text } : text
+    }
+  }
   return fixture
 }
 

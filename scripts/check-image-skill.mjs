@@ -113,7 +113,7 @@ export { setDisableModelInvocation } from './src/main/pi/skill-frontmatter';`, r
   // transport with their controls intact. No real image/provider request occurs.
   const examples = [...original['references/parameters.md'].matchAll(/```json\n([\s\S]*?)\n```/g)].map(match => JSON.parse(match[1]))
   assert(examples.length > 0)
-  const { validateToolArguments } = await import(new URL('../node_modules/@earendil-works/pi-ai/dist/index.js', import.meta.resolve('@earendil-works/pi-coding-agent')))
+  const { validateToolArguments } = await import('@earendil-works/pi-ai')
   const requests = []
   const runtime = {
     getAuth: async () => undefined,

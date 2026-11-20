@@ -26,6 +26,8 @@ npm ci
 npm run dev
 ```
 
+Pith pins Pi SDK 1.6.0. At startup it migrates legacy Azure provider IDs and Kimi Coding base URLs in the active Pi profile. Saved Azure credentials and model selections use `azure`. The Responses transport retains its `azure-openai-responses` name. OpenRouter chat model lists, limits and prices follow the active account.
+
 Install scripts apply compatibility patches for the pinned Pi SDK, prepare the terminal's native helpers and generate file-type icons. Keep these scripts enabled; do not pass `--ignore-scripts`.
 
 After launching, sign in or configure a model under **Settings → Providers**. Open a project folder or create a projectless chat, then select a model and permission mode in the composer. The right panel contains terminals, file previews and the execution trajectory.

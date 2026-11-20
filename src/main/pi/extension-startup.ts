@@ -30,7 +30,7 @@ export function desktopExtension(extension: Extension): Extension {
           extension.handlers.get('session_start')?.length === 1 && prepare?.length === 1) {
         const handlers = new Map(extension.handlers)
         handlers.set('session_start', [(_event, ctx) => prepare[0]({
-          type: 'before_agent_start', prompt: '', systemPrompt: ''
+          type: 'before_agent_start', messageType: 'user', prompt: '', systemPrompt: ''
         }, ctx)])
         result = { ...extension, handlers }
       }

@@ -28,6 +28,11 @@ export function createAppCodemodeExtension(): ExtensionFactory {
           return register({
             ...definition,
             description: withDiscoveryGuidance(definition.description),
+            reachesTools: (input) => {
+              const reach = definition.reachesTools?.(input) ?? []
+              return reach !== 'all' && reach.some(name => ['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'].includes(name))
+                ? 'all' : reach
+            },
             prepareLoadout: (loadout) => {
               const changes = prepareLoadout?.(loadout)
               return {

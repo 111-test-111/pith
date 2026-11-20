@@ -1,10 +1,10 @@
 # Native MCP and codemode
 
-Normal sessions load Pi SDK 1.0.0's native MCP, codemode and tool_search extensions. The desktop loader excludes the historical `pi-mcp-adapter`; global Pi CLI package removal is a separate user configuration change.
+Normal sessions load Pi SDK 1.6.0's native MCP, codemode and tool_search extensions. The desktop loader excludes the historical `pi-mcp-adapter`; global Pi CLI package removal is a separate user configuration change.
 
 ## Configuration and discovery
 
-Use `mcpServers` in `<agentDir>/mcp.json` or trusted `<cwd>/.pi/mcp.json`, with stdio `command/args` or streamable HTTP `url/headers`. Native disablement is `enabled:false`. Settings reports compatibility issues without silently dropping unknown fields. Exposure is `codemode` by default, plus `deferred`, `direct` and `hidden`, with per-tool `toolExposure` overrides. The historical `codemode-deferred` alias remains accepted and displays as `codemode`; raw JSON and toggles preserve its original spelling. Both codemode and deferred configs register deferred SDK tool definitions; they differ in which discovery tool the MCP extension activates.
+Use `mcpServers` in `<agentDir>/mcp.json` or trusted `<cwd>/.pi/mcp.json`, with stdio `command/args` or streamable HTTP `url/headers`. Native disablement is `enabled:false`. A trusted project can override only `enabled`, `exposure` and `toolExposure` on a same-name global server. The editor writes only the project fields. HTTP OAuth accepts Pi’s `auto`, `dcr` and `cimd` client registration modes. Settings reports compatibility issues without silently dropping unknown fields. Exposure is `codemode` by default, plus `deferred`, `direct` and `hidden`, with per-tool `toolExposure` overrides. The historical `codemode-deferred` alias remains accepted and displays as `codemode`; raw JSON and toggles preserve its original spelling. Both codemode and deferred configs register deferred SDK tool definitions; they differ in which discovery tool the MCP extension activates.
 
 Server `description`, HTTP `auth:{provider}` and OAuth `clientName` / `authServerMetadataUrl` are supported in both JSON and the visual editor. Provider authentication is global-only and requires HTTPS or loopback HTTP. OAuth metadata URLs have the same transport restriction. Main and renderer share the schema/validation in `shared/mcp.ts`; rejected writes leave the complete file unchanged.
 
@@ -16,7 +16,7 @@ Inside scripts, `ALL_TOOLS` lists callable nested definitions. Await `searchTool
 
 The app's codemode wrapper uses the SDK's `inlineBudget:0`: resident guidance keeps helpers and the model API reference, while nested tool declarations are queried on demand. Direct tools retain their original descriptions and full JSON parameter schemas, without the SDK-generated duplicate TypeScript input/output declaration. Full output schemas remain in the callable registry; `describeTool(name)` resolves to their complete declaration as a string. Query a few candidates, inspect unfamiliar contracts before calling or reading result fields, and avoid printing the whole catalog. The SDK's `codemode.mode` and MCP exposure settings still apply.
 
-The wrapper preserves Pi 1.0's compact runtime introduction and reference-document paths verbatim, adding app discovery/result guidance. Deferred contracts and opaque server instructions enter context only through discovery. `models.generateImages()` uses the registry-owned image model and request-time credentials; forwarded `image(block)` output persists unchanged in the delivered result, and its SDK usage contributes to billing once. Nested model rows carry model identity/status/cost, without image pixels or prompts.
+The wrapper preserves Pi's compact runtime introduction and reference-document paths verbatim, adding app discovery/result guidance. Deferred contracts and opaque server instructions enter context only through discovery. `models.generateImages()` uses the registry-owned image model and request-time credentials; forwarded `image(block)` output persists unchanged in the delivered result, and its SDK usage contributes to billing once. Nested model rows carry model identity/status/cost, without image pixels or prompts.
 
 Subagent roles grant individual MCP/resource permissions under the frozen parent ceiling and `codemode` for script access. Plain read-only children avoid loading extension hosts. Historical explicit MCP names containing hyphens must be reselected using current catalog names for new dispatches. Frozen child/scheduled ceilings are never widened by automatic name migration.
 
@@ -28,7 +28,7 @@ Receipt-dependent app tools (`present`, Todo, ask-user, plan submission, schedul
 
 ## Script results and completeness
 
-Default app read/bash/bash_task/browser/debug definitions advertise outputSchema. Script projection is `{ok,isError,data,content,error?}`; transcript content/details remain the existing presentation. Installed Normal-mode read overrides retain their own contract; Plan substitutes a trusted definition.
+Default app read/bash/bash_task/browser/debug definitions advertise outputSchema. Script projection is `{ok,isError,data,content,error?}`; transcript content/details remain the existing presentation. The first-party text reader streams bounded chunks, preserves the SDK’s line selection and returns byte cursors for oversized lines. Installed Normal-mode read overrides retain their own contract; Plan substitutes a trusted definition.
 
 Handle both promise rejection and resolved business failures. `Promise.allSettled` fulfillment alone is not success. Native MCP CallToolResult uses `isError/content/structuredContent`; resource helpers return direct resource payloads, without requiring `ok`. Never parse Error.message as JSON.
 
@@ -55,7 +55,7 @@ Completion is explicit:
 - browser: use latest active-page snapshot refs; invalid syntax, absent refs and invalidated snapshots have distinct errors. Snapshot window/offset describes one capture, not a frozen page across actions.
 - debug: result paths and passive wait semantics are in [debug contracts](debug-implementation.md#action-registry-and-compatibility).
 
-`scripts/prepare-pi-sdk.mjs` applies pinned 1.0.0 patches for native status observation, resource capability diagnostics and resource-helper waits during background registration. Multiple changes to one SDK file are composed before writing. Preparation is idempotent, rejects version/anchor drift, and leaves the SDK as sole MCP owner. Review/remove the patches when upgrading to equivalent upstream behavior.
+`scripts/prepare-pi-sdk.mjs` applies pinned 1.6.0 patches for native status observation and resource capability diagnostics. The host uses the SDK’s `reachesTools` hook to wait for resource helpers during background registration. Multiple changes to one SDK file are composed before writing. Preparation is idempotent, rejects version/anchor drift, and leaves the SDK as sole MCP owner. Review/remove the patches when upgrading to equivalent upstream behavior.
 
 ## Verification
 

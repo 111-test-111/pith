@@ -85,8 +85,17 @@ const WrittenFileDiff = memo(function WrittenFileDiff({ file, layout, onLayoutCh
   // A theme change starts a new snapshot; a cold visit still stays plain.
   const tokens = useMemo(() => code ? getCachedAgentCodeTokens(code, PREVIEW_LANGUAGE, themes) ?? null : null, [code, themes])
   if (!lines.length) return null
+  // The hover row can sit outside the panel's viewport, so the header repeats
+  // the file's project-relative path next to the controls.
+  const slash = file.displayPath.lastIndexOf('/')
+  const dir = slash >= 0 ? file.displayPath.slice(0, slash) : ''
+  const name = file.displayPath.slice(slash + 1)
   return <>
-    <div data-written-diff-toolbar className="flex h-7 items-center justify-end gap-1 border-b border-border/60 px-1">
+    <div data-written-diff-toolbar className="flex h-7 items-center gap-1 border-b border-border/60 px-1">
+      <span data-written-diff-path className="min-w-0 flex-1 truncate px-1.5 text-xs">
+        {dir ? <span className="text-muted-foreground/60">{dir}/</span> : null}
+        <span className="text-foreground">{name}</span>
+      </span>
       <DiffLayoutButton layout={layout} onChange={onLayoutChange} className="size-6" />
       <DiffWrapButton wrap={wrap} onChange={onWrapChange} className="size-6" />
     </div>

@@ -52,6 +52,7 @@ export interface ImageToolUsage {
   outputTokens: number
   totalTokens: number
   /** USD as reported by OpenRouter for this call, when it reported one. */
+  totalFromProvider?: boolean
   costUsd: number
 }
 
@@ -144,7 +145,7 @@ export function parseImageToolResult(value: unknown): ImageToolResult | null {
     const { inputTokens, outputTokens, totalTokens, costUsd } = usage
     if (!isCount(inputTokens) || !isCount(outputTokens) || !isCount(totalTokens)) return null
     if (typeof costUsd !== 'number' || !Number.isFinite(costUsd) || costUsd < 0) return null
-    parsedUsage = { inputTokens, outputTokens, totalTokens, costUsd }
+    parsedUsage = { inputTokens, outputTokens, totalTokens, costUsd, ...(usage.totalFromProvider === true ? { totalFromProvider: true } : {}) }
   }
   return {
     kind: IMAGE_TOOL_KIND, action, model, protocol, prompt, files: parsed,

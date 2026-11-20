@@ -26,6 +26,8 @@ import { AgentDisclosure } from '@/components/agents/agent-disclosure'
 import {
   MCP_DOCS_URL,
   MCP_EXPOSURES,
+  isMcpOverride,
+  mcpServerKey,
   createEmptyMcpServerForm,
   formToServerEntry,
   parseMcpConfigJson,
@@ -148,8 +150,8 @@ export function McpSection() {
       form: serverEntryToForm(server.name, server.entry),
       targetPath: server.sourcePath,
       scope: server.scope === 'project' ? 'project' : 'global',
-      mode: 'visual',
-      snippet: ''
+      mode: isMcpOverride(server.entry) ? 'json' : 'visual',
+      snippet: JSON.stringify({ [server.name]: server.entry }, null, 2)
     })
   }
 
@@ -167,25 +169,31 @@ export function McpSection() {
         )
         return
       }
-      // The raw snippet entry is the payload (extras survive untouched); the
-      // form round-trip only reuses the validator's name/endpoint rules. A new
-      // server has no rename source, so originalName must stay empty — else
-      // the duplicate check exempts the pasted name against itself.
-      const snippetForm = serverEntryToForm(parsed.name, parsed.entry)
-      delete snippetForm.originalName
-      const snippetIssues = validateMcpServerForm(snippetForm, existingNames, editor.scope)
-      const invalidNativeField = validateMcpServerEntry(parsed.name, parsed.entry, editor.scope)
-      if (snippetIssues.length > 0 && snippetIssues[0] !== 'legacyField') {
-        setEditorError(t(`mcp.error.${snippetIssues[0]}` as MessageKey, { name: parsed.name }))
+      const override = editor.scope === 'project' && isMcpOverride(parsed.entry)
+      const duplicate = data.servers.some(server => server.name !== editor.form.originalName &&
+        mcpServerKey(server.name) === mcpServerKey(parsed.name) &&
+        !(override && server.scope === 'global' && server.name === parsed.name))
+      if (duplicate) {
+        setEditorError(t('mcp.error.duplicate', { name: parsed.name }))
         return
       }
+      if (!override) {
+        const form = { ...serverEntryToForm(parsed.name, parsed.entry), originalName: editor.form.originalName }
+        const [issue] = validateMcpServerForm(form, [], editor.scope)
+        if (issue && issue !== 'legacyField') {
+          setEditorError(t(`mcp.error.${issue}` as MessageKey, { name: parsed.name }))
+          return
+        }
+      }
+      const invalidNativeField = validateMcpServerEntry(parsed.name, parsed.entry, editor.scope)
       if (invalidNativeField) {
         setEditorError(t(unsupportedMcpField(parsed.entry) ? 'mcp.error.legacyField' : 'mcp.error.configField', { field: invalidNativeField }))
         return
       }
       const ok = await upsertMcpServer({
         scope: editor.scope,
-        originalName: null,
+        targetPath: editor.targetPath,
+        originalName: editor.form.originalName ?? null,
         name: parsed.name,
         entry: parsed.entry
       })
@@ -604,7 +612,7 @@ function ServerEditorDialog({
   const form = editor?.form ?? null
   const [oauthExpanded, setOauthExpanded] = useState(false)
   const hasOauthSettings = Boolean(form && (
-    form.oauthClientId || form.oauthClientSecret || form.oauthCallbackPort || form.oauthCallbackUrl || form.oauthScope || form.oauthClientName || form.oauthAuthServerMetadataUrl
+    form.oauthRegistration || form.oauthClientId || form.oauthClientSecret || form.oauthCallbackPort || form.oauthCallbackUrl || form.oauthScope || form.oauthClientName || form.oauthAuthServerMetadataUrl
   ))
   const oauthOpen = oauthExpanded || hasOauthSettings
   const set = (patch: Partial<McpServerForm>) => {
@@ -781,6 +789,17 @@ function ServerEditorDialog({
                     <ChevronRight className={cn('size-3.5 transition-transform', oauthOpen && 'rotate-90')} />
                   </Button>
                   <AgentDisclosure id="mcp-oauth-options" open={oauthOpen} className="grid gap-5 pt-2 md:grid-cols-2">
+                <div>
+                  <p className={FORM_FIELD_HEADING}>{t('mcp.oauthRegistration')}</p>
+                  <Select value={form.oauthRegistration ?? 'auto'} onValueChange={value => set({ oauthRegistration: value as McpServerForm['oauthRegistration'] })}>
+                    <SelectTrigger aria-label={t('mcp.oauthRegistration')}><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto">{t('mcp.registrationAuto')}</SelectItem>
+                      <SelectItem value="dcr">{t('mcp.registrationDcr')}</SelectItem>
+                      <SelectItem value="cimd">{t('mcp.registrationCimd')}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
                 <Input
                   label={t('mcp.oauthClientName')}
                   value={form.oauthClientName}
