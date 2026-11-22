@@ -4,7 +4,7 @@ import { SessionManager } from '@earendil-works/pi-coding-agent'
 import type { AgentSession, AgentSessionEvent, SessionManager as SessionManagerType } from '@earendil-works/pi-coding-agent'
 import type { BashTaskManager } from '../../bash/manager'
 import { taskIsLive } from '../../bash/task-status.ts'
-import type { ChatMessage, SubagentRunDTO, SubagentRunStatus, SubagentWrittenFileDTO, ThinkingLevel } from '../../../shared/types'
+import type { ChatMessage, ImageContent, PromptPayload, SubagentRunDTO, SubagentRunStatus, SubagentWrittenFileDTO, ThinkingLevel } from '../../../shared/types'
 import { SUBAGENT_MAX_TURNS_LIMIT } from '../../../shared/types.ts'
 import type { SubagentProfile } from './profiles.ts'
 import { extractSubagentWrittenFiles, loadSubagentInputFiles, parentContextText } from './derive.ts'
@@ -114,18 +114,22 @@ export interface StartSubagentRequest {
   inputFiles?: string[]
 }
 
-/** Model-driven overrides for a continuation: the fresh dispatch's tool
- * call id (receipt barrier + dispatch record), the new description and the
- * new background choice. The panel's IPC path passes only `expectedRunId` —
- * the stored run's own dispatch values still apply. */
+type SubagentAttachments = Pick<PromptPayload, 'images' | 'files'>
+
+/** Continuation settings from a new delegation or a pinned child composer. */
 export interface ResumeSubagentOptions {
   parentToolCallId?: string
   description?: string
   runInBackground?: boolean
   /** Model request only; runtime rechecks the user's override grant. */
   maxTurns?: number
-  /** Panel-only optimistic concurrency token. Model-driven reuse omits it. */
+  /** Human sends pin the visible run. Model-driven reuse omits it. */
   expectedRunId?: string
+  /** Verified child file when the parent's roster has not recovered yet. */
+  childPath?: string
+  attachments?: SubagentAttachments
+  /** Explicit human selection for this new run. */
+  modelSpec?: string
   /** The continuing tool call's abort signal (a foreground dispatch): wired
    * for the run's WHOLE lifetime, exactly like `start`'s external signal. */
   foregroundSignal?: AbortSignal
@@ -143,6 +147,7 @@ export interface ChildSessionHandle {
   /** Resource snapshot actually applied — what a later reopen must restore. */
   resource: SubagentRunStartData['resource']
   goalOwner?: SubagentRunStartData['goalOwner']
+  preflightImages: (images: ImageContent[]) => void
   /** Stop everything the child owns: its notification wake path, its queues,
    * its background bash processes and its SDK run. Awaitable. */
   halt: () => Promise<void>
@@ -178,6 +183,7 @@ export interface SubagentHost {
    * snapshots while its subagent is writing.
    */
   acquireRunLease(cwd: string, sessionPath: string): () => void
+  readFileBlocks(files: string[], cwd: string): Promise<string>
   createChildSession(options: {
     mode: 'new' | 'reopen'
     cwd: string
@@ -187,10 +193,12 @@ export interface SubagentHost {
     resource: SubagentRunStartData['resource']
     /** Profile name, for the ask-user source badge in the parent's panel. */
     profile?: string
+    images?: ImageContent[]
+    changeModel?: boolean
     /** Child session file, required for `reopen`. */
     sessionPath?: string
   }): Promise<ChildSessionHandle>
-  emitSubagents(parentSessionId: string, parentSessionPath: string, runs: SubagentRunDTO[]): void
+  emitSubagents(parentSessionId: string, parentSessionPath: string, runs: SubagentRunDTO[], subagentListChanged?: true): void
   /** Resolve/validate a "provider/modelId" spec. With no spec, returns the
    * PARENT's live model as a spec so children inherit it instead of falling
    * back to the default model selection. */
@@ -203,6 +211,9 @@ interface LiveRun {
   child: ChildSessionHandle
   suppressNotify: boolean
   userAborted: boolean
+  acceptingSteers: boolean
+  steering: Set<Promise<void>>
+  steerAdmission: Promise<void>
   completion: Promise<SubagentRunDTO>
   halting?: Promise<void>
 }
@@ -436,15 +447,17 @@ export class SubagentRuntime {
     if (this.host.isClosing()) throw new SubagentError('Application is shutting down')
     if (!this.host.subagentsEnabled()) throw new SubagentError('Subagents are disabled in Settings')
     const text = message.trim()
-    if (!text) throw new SubagentError('Resume message is required')
+    const { images, files } = options.attachments ?? { images: [], files: [] }
+    if (!text && !images.length && !files.length) throw new SubagentError('Resume message is required')
     const rosterEntry = state.roster.get(sessionId)
-    if (options.expectedRunId !== undefined && rosterEntry?.runId !== options.expectedRunId) {
+    if (rosterEntry && options.expectedRunId !== undefined && rosterEntry.runId !== options.expectedRunId) {
       throw new SubagentError('Subagent run changed; choose the action again')
     }
-    if (!rosterEntry) throw new SubagentError(`Subagent session not found: ${sessionId}`)
-    if (rosterEntry.status === 'running' || state.resuming.has(sessionId) || this.liveRunOf(state, sessionId)) throw new SubagentError('Subagent is already running')
+    const childPath = rosterEntry?.sessionPath ?? options.childPath
+    if (!childPath) throw new SubagentError(`Subagent session not found: ${sessionId}`)
+    if (rosterEntry?.status === 'running' || state.resuming.has(sessionId) || this.liveRunOf(state, sessionId)) throw new SubagentError('Subagent is already running')
     const cwd = parentSession.sessionManager.getCwd()
-    const current = this.readChildRuns(rosterEntry.sessionPath)[0]
+    const current = this.readChildRuns(childPath)[0]
     if (options.expectedRunId !== undefined && current?.start.runId !== options.expectedRunId) {
       throw new SubagentError('Subagent run changed; choose the action again')
     }
@@ -452,7 +465,7 @@ export class SubagentRuntime {
     // B1: the child's latest run is only continuable while the parent's
     // SELECTED branch still owns its dispatch — a resume after a rewind past
     // the dispatch would continue a branch the conversation abandoned.
-    if (!this.dispatchOwnedByBranch(parentSession.sessionManager.getBranch(), current)) {
+    if (!this.dispatchOwnedByBranch(parentSession.sessionManager.getBranch(), current, childPath)) {
       throw new SubagentError('This subagent run is no longer part of the current conversation branch')
     }
     const releaseSlot = state.reserve(this.host.maxConcurrentSubagents())
@@ -480,7 +493,11 @@ export class SubagentRuntime {
         (parentAvailable.has(name) || (name === MESSAGE_PARENT_TOOL_NAME && this.host.subagentCommsEnabled())) &&
         !(SUBAGENT_EXCLUDED_TOOLS as readonly string[]).includes(name))
       const { extensions: _extensions, maxTurns: _previousMaxTurns, ...previousResource } = current.start.resource
+      const input = { text: await this.withFileBlocks(text, files, cwd), images }
+      const model = options.modelSpec ? (await this.host.resolveModelSpec(options.modelSpec, parentSession)).spec : previousResource.model
+      if (controller.signal.aborted) throw new SubagentError('Subagent cancelled before launch')
       const resource: SubagentRunStartData['resource'] = { ...previousResource, tools,
+        ...(model ? { model } : {}),
         ...(planRestricted ? { planRestricted: true as const } : {}),
         ...(!planRestricted && ceilingNeedsExtensions(tools, parentSession.getAllTools()) ? { extensions: true as const } : {}) }
       if (!tools.length) throw new SubagentError('The resumed subagent has no tools within the current parent ceiling')
@@ -491,7 +508,9 @@ export class SubagentRuntime {
         runId,
         resource,
         profile: current.start.profile,
-        sessionPath: rosterEntry.sessionPath
+        images,
+        changeModel: options.modelSpec !== undefined,
+        sessionPath: childPath
       })
       const releaseRunLease = await this.leaseChild(child)
       releaseCreationLease()
@@ -504,7 +523,7 @@ export class SubagentRuntime {
         runInBackground: options.runInBackground ?? current.start.runInBackground,
         maxTurns: options.maxTurns,
         createdAt: current.start.createdAt
-      }, releaseRunLease, controller.signal, options.foregroundSignal, text, parentSession.sessionManager)
+      }, releaseRunLease, controller.signal, options.foregroundSignal, input, parentSession.sessionManager)
       return { run, completion }
     } finally {
       state.resuming.delete(sessionId)
@@ -521,12 +540,12 @@ export class SubagentRuntime {
    * branch: an explicit `pith_subagent_dispatch` entry for the runId, or —
    * for legacy records written before dispatch entries existed — a visible
    * `agent` tool result carrying its parent tool call id. */
-  private dispatchOwnedByBranch(branch: readonly unknown[], run: DiskSubagentRun): boolean {
+  private dispatchOwnedByBranch(branch: readonly unknown[], run: DiskSubagentRun, childPath: string): boolean {
     if (run.start.parentDispatch === true) {
       return branch.some((entry) => {
         if ((entry as any).type !== 'custom' || (entry as any).customType !== SUBAGENT_DISPATCH_TYPE) return false
-        const data = (entry as any).data as { runId?: unknown } | undefined
-        return data?.runId === run.start.runId
+        const data = (entry as any).data as { runId?: unknown; sessionPath?: unknown } | undefined
+        return data?.runId === run.start.runId && data.sessionPath === childPath
       })
     }
     return branch.some((entry) => {
@@ -554,13 +573,50 @@ export class SubagentRuntime {
     }
   }
 
-  steer(state: SubagentParentState, sessionId: string, message: string, expectedRunId?: string): void {
+  private async withFileBlocks(text: string, files: string[], cwd: string): Promise<string> {
+    const blocks = files.length ? await this.host.readFileBlocks(files, cwd) : ''
+    const prompt = blocks && /^\/skill:\S+$/.test(text) ? `${text} ` : text
+    return [prompt, blocks].filter(Boolean).join('\n\n')
+  }
+
+  steer(state: SubagentParentState, sessionId: string, message: string, expectedRunId?: string, attachments?: SubagentAttachments): Promise<void> {
     const live = this.liveRunOf(state, sessionId)
     if (expectedRunId !== undefined && live?.run.runId !== expectedRunId) {
       throw new SubagentError('Subagent run changed; choose the action again')
     }
-    if (!live) throw new SubagentError('Subagent is not running')
-    live.child.session.steer(message)
+    if (!live?.acceptingSteers || live.userAborted) throw new SubagentError('Subagent is not running')
+    const { session } = live.child
+    if (expectedRunId === undefined) return Promise.resolve(session.steer(message)).then(() => {})
+
+    // The SDK queues with steer priority while streaming. If it settles
+    // during input processing, the same managed run still owns the new round.
+    const stopped = () => live.userAborted || !live.acceptingSteers || this.host.isClosing()
+    const admission = new Promise<void>((resolve, reject) => {
+      const delivery = live.steerAdmission.then(async () => {
+        if (stopped()) throw new SubagentError('Subagent stopped before accepting the message')
+        const { images, files } = attachments ?? { images: [], files: [] }
+        if (images.length) live.child.preflightImages(images)
+        const text = await this.withFileBlocks(message, files, live.child.cwd)
+        if (stopped()) throw new SubagentError('Subagent stopped before accepting the message')
+        return session.prompt(text, {
+          source: 'rpc',
+          images,
+          expandPromptTemplates: false,
+          streamingBehavior: 'steer',
+          preflightResult: (disposition) => {
+            if (stopped()) {
+              if (disposition === 'queued') session.clearQueue()
+              throw new SubagentError('Subagent stopped before accepting the message')
+            }
+            resolve()
+          }
+        })
+      })
+      live.steering.add(delivery)
+      void delivery.then(resolve, reject).finally(() => live.steering.delete(delivery))
+    })
+    live.steerAdmission = admission.catch(() => {})
+    return admission
   }
 
   /** Abort one run. Suppression keeps the completion from waking the parent:
@@ -769,7 +825,7 @@ export class SubagentRuntime {
     /** The tool call's abort signal (foreground runs): wired for the run's
      * WHOLE lifetime, not just the launch. */
     externalSignal?: AbortSignal,
-    promptOverride?: string,
+    input?: Pick<PromptPayload, 'text' | 'images'>,
     parentManager?: SessionManagerType
   ): Promise<{ run: SubagentRunDTO; completion: Promise<SubagentRunDTO> }> {
     const runId = child.runId
@@ -838,7 +894,11 @@ export class SubagentRuntime {
       // The full row goes back to the caller (the `agent` tool result and the
       // subagent_completion notice carry the patches); the roster keeps only
       // the panel metadata that every tick re-serializes.
-      if (state.apply(slimRunForRoster(run))) this.host.emitSubagents(state.sessionId, parentSessionPath, state.snapshot())
+      const previous = state.roster.get(run.sessionId)
+      if (state.apply(slimRunForRoster(run))) {
+        const changed = previous?.runId !== run.runId || previous.status !== run.status
+        this.host.emitSubagents(state.sessionId, parentSessionPath, state.snapshot(), changed ? true : undefined)
+      }
       return run
     }
     publish({})
@@ -883,7 +943,12 @@ export class SubagentRuntime {
       }
     })
 
-    const live: LiveRun = { run: base, child, suppressNotify: false, userAborted: false, completion: null as any }
+    let releaseInitialAdmission!: () => void
+    const steerAdmission = new Promise<void>((resolve) => { releaseInitialAdmission = resolve })
+    const live: LiveRun = {
+      run: base, child, suppressNotify: false, userAborted: false,
+      acceptingSteers: true, steering: new Set(), steerAdmission, completion: null as any
+    }
     // The tool call's abort is live for the WHOLE run (a foreground parent
     // round aborted mid-run must halt its subagent, not just its launch).
     const onExternalAbort = () => { void this.haltLiveRun(state, live).catch(() => {}) }
@@ -895,16 +960,21 @@ export class SubagentRuntime {
         // The stop raced the launch: never prompt, settle as aborted.
         live.userAborted = true
         live.suppressNotify = true
+        releaseInitialAdmission()
         await child.halt()
       } else {
         try {
-          await child.session.prompt(promptOverride ?? identity.task, { source: 'rpc' })
-          await this.drainChildBackgroundTasks(child)
+          await child.session.prompt(input?.text ?? identity.task, { source: 'rpc', images: input?.images, preflightResult: releaseInitialAdmission })
+          releaseInitialAdmission()
+          await this.drainChildBackgroundTasks(live)
         } catch (error) {
+          live.acceptingSteers = false
+          releaseInitialAdmission()
           promptError = error instanceof Error ? error.message : String(error)
           await child.halt()
         }
       }
+      live.acceptingSteers = false
 
       // Status derivation never trusts prompt() resolving on its own: an
       // errored final assistant round resolves normally, so the SDK's own
@@ -994,15 +1064,20 @@ export class SubagentRuntime {
    * AND has no live background commands. Bounded cycles guard a pathological
    * task that keeps re-arming.
    */
-  private async drainChildBackgroundTasks(child: ChildSessionHandle): Promise<void> {
+  private async drainChildBackgroundTasks(run: LiveRun): Promise<void> {
+    const { child } = run
     const tasks = this.host.commandTasks()
     const deadline = Date.now() + 5 * 60_000
+    const settled = () => !run.steering.size && (child.isSettled?.() ?? child.session.isIdle)
     for (let cycle = 0; cycle < DRAIN_MAX_CYCLES; cycle++) {
       // Process completion and its notification are separate handoffs. Give
       // queued delivery a turn before deciding that an empty task list is done.
       await sleep(0)
       const live = tasks?.list(child.path).filter((task) => task.background && taskIsLive(task)) ?? []
-      if (!live.length && (child.isSettled?.() ?? child.session.isIdle)) return
+      if (!live.length && settled()) {
+        run.acceptingSteers = false
+        return
+      }
       if (live.length && tasks) {
         let timer: ReturnType<typeof setTimeout> | undefined
         try {
@@ -1011,15 +1086,11 @@ export class SubagentRuntime {
           })])
         } finally { clearTimeout(timer) }
       }
-      await this.waitForChildSettle(child, deadline)
+      while (!settled()) {
+        if (Date.now() >= deadline) throw new SubagentError('Subagent completion delivery did not settle')
+        await sleep(25)
+      }
     }
     throw new SubagentError('Subagent background work exceeded its continuation limit')
-  }
-
-  private async waitForChildSettle(child: ChildSessionHandle, deadline: number): Promise<void> {
-    while (!(child.isSettled?.() ?? child.session.isIdle)) {
-      if (Date.now() >= deadline) throw new SubagentError('Subagent completion delivery did not settle')
-      await sleep(25)
-    }
   }
 }

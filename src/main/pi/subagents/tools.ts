@@ -9,16 +9,16 @@ import type { StartSubagentRequest, SubagentParentState, SubagentRuntime } from 
 const BACKGROUND_GUIDANCE = 'This subagent is still running. Its completion status and final result will arrive automatically as a subagent_completion message, including if you end this response now. Continue independent work; if none remains, briefly report that the subtask is pending and end this response without claiming completion. Do not start another subagent or a polling command just to wait for this one.'
 
 const parameters = Type.Object({
-  subagent_type: Type.String({ description: 'Profile name of the subagent to use. Available profiles and their tool sets are listed in this tool\'s description.' }),
-  prompt: Type.String({ description: 'The complete, self-contained task for the subagent. Include every goal, constraint and file path it needs; it cannot ask you clarifying questions. When continuing an existing subagent (continue_session_id), this is the continuation instruction.' }),
-  description: Type.String({ maxLength: 200, description: 'Short (5-10 word) description of what this subtask does, shown to the user in the tasks panel.' }),
-  run_in_background: Type.Optional(Type.Boolean({ description: 'True: return immediately and receive the result later as a subagent_completion message (use for parallel work). False: block until it finishes. Omit to use the profile default (false when unconfigured).' })),
-  model: Type.Optional(Type.String({ description: 'Optional "provider/modelId" override for this run; defaults to the profile or the parent model.' })),
-  thinking: Type.Optional(Type.Union(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map((level) => Type.Literal(level)), { description: 'Optional thinking level override, clamped to what the model supports.' })),
-  max_turns: Type.Optional(Type.Integer({ minimum: 1, maximum: SUBAGENT_MAX_TURNS_LIMIT, description: 'Optional override of the user-configured turn limit for this run or continuation; it is told to wrap up at the limit.' })),
-  inherit_context: Type.Optional(Type.Boolean({ description: 'Whether to give the subagent the parent conversation as background context (default from the profile).' })),
-  input_files: Type.Optional(Type.Array(Type.String(), { maxItems: 8, description: 'Optional workspace-relative file paths whose contents are appended to the task (8 files / 512 KiB max).' })),
-  continue_session_id: Type.Optional(Type.String({ description: 'Session id of an existing FINISHED subagent to continue instead of starting a new one: the subagent keeps its conversation context, tool set and model, and `prompt` is the continuation instruction. Only valid when that subagent has finished; a running one is steered with agent_steer instead (when available). Requires subagent reuse to be enabled.' }))
+  subagent_type: Type.String({ description: 'Enabled profile name from the roster. Use the original profile for continuations.' }),
+  prompt: Type.String({ description: 'Self-contained task or continuation with goals, constraints, file paths and expected report.' }),
+  description: Type.String({ maxLength: 200, description: 'User-visible task label, 5–10 words.' }),
+  run_in_background: Type.Optional(Type.Boolean({ description: 'true returns run and session IDs immediately, with a later subagent_completion. false waits for the final report. Defaults to the profile setting or false.' })),
+  model: Type.Optional(Type.String({ description: 'provider/modelId override for a new child. Defaults to the profile or parent model.' })),
+  thinking: Type.Optional(Type.Enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], { type: 'string', description: 'New-child thinking override, clamped to supported levels. Defaults to the profile setting.' })),
+  max_turns: Type.Optional(Type.Integer({ minimum: 1, maximum: SUBAGENT_MAX_TURNS_LIMIT, description: 'Override the Settings limit for this run or continuation. The child is told to wrap up at the limit.' })),
+  inherit_context: Type.Optional(Type.Boolean({ description: 'Give a new child the parent conversation as background. Defaults to the profile setting.' })),
+  input_files: Type.Optional(Type.Array(Type.String(), { maxItems: 8, description: 'Workspace-relative paths whose contents are appended to a new task (8 files and 512 KiB total max).' })),
+  continue_session_id: Type.Optional(Type.String({ description: 'Finished child session ID. Reuse preserves its context, model and permitted tools. Requires reuse in Settings.' }))
 })
 // Only an optional argument differs; execute keeps the full argument type so
 // stale calls can be accepted safely after the user revokes the grant.
@@ -69,16 +69,14 @@ export function subagentToolDescription(profiles: readonly SubagentProfile[], fl
     ? enabled.map((profile) => `  - ${profile.name}: ${profile.description} (tools: ${describeProfileTools(profile)}${profile.model ? `; model: ${profile.model}` : ''})`).join('\n')
     : '  (no enabled profiles — edit or create profiles under ~/.pi/agent/agents or .pi/agents in the project)'
   const capabilities = [
-    ...(flags.steer ? ['steer a running subagent mid-task with agent_steer'] : []),
-    ...(flags.reuse ? ['continue a finished subagent (keeping its context) by passing its session id as continue_session_id'] : [])
+    ...(flags.steer ? ['Steer running children with agent_steer.'] : []),
+    ...(flags.reuse ? ['Continue finished children with continue_session_id.'] : [])
   ]
-  const capabilityLine = capabilities.length
-    ? `\nThis session can also ${capabilities.join(', and ')}.`
-    : ''
+  const capabilityLine = capabilities.length ? `\n${capabilities.join(' ')}` : ''
   const turnLimitLine = flags.turnLimitOverride
-    ? '\nYou may override the user-configured turn limit with max_turns; omitting it uses the user setting.'
-    : '\nThe user controls the turn limit in Settings. Do not supply max_turns; model arguments and profile limits cannot override it.'
-  return `Launch a subagent: an independent agent session with its own context that works on one delegated task and reports a final result. Choose a profile:\n${roster}\nThe subagent shares this workspace but not this conversation; give it everything it needs in the prompt. Foreground blocks until it finishes and returns its final report; run_in_background returns immediately with a run id and the report arrives later as subagent_completion. Omitting model, thinking, inherit_context or run_in_background uses the profile's defaults; explicit arguments override them.${capabilityLine}${turnLimitLine}`
+    ? '\nmax_turns may override the Settings limit for this run.'
+    : '\nThe user controls the turn limit in Settings.'
+  return `Delegate one task to an independent session that shares this workspace. Give it a self-contained prompt even when inheriting context. Choose a profile:\n${roster}${capabilityLine}${turnLimitLine}`
 }
 
 export interface SubagentToolDeps {
@@ -214,8 +212,8 @@ export function createSubagentTool(deps: SubagentToolDeps): ToolDefinition<typeo
 }
 
 const steerParameters = Type.Object({
-  session_id: Type.String({ description: 'Session id of the RUNNING subagent to steer (from the agent tool\'s dispatch receipt or result).' }),
-  message: Type.String({ description: 'The steering message. It is delivered at the subagent\'s next model/tool boundary and appears in its transcript as a message from you. Use it to correct the goal, request an interim report, or tell it to wrap up now and report.' })
+  session_id: Type.String({ description: 'Running child session ID from agent.' }),
+  message: Type.String()
 })
 
 export interface AgentSteerToolDeps {
@@ -234,7 +232,7 @@ export function createAgentSteerTool(deps: AgentSteerToolDeps): ToolDefinition<t
     name: AGENT_STEER_TOOL_NAME,
     label: AGENT_STEER_TOOL_NAME,
     parameters: steerParameters,
-    description: 'Steer one of your RUNNING subagents: the message is delivered at its next model/tool boundary and lands in its transcript as a message from you. Use it to correct a goal mid-task, request an interim report, or tell a subagent to wrap up immediately and report. This is not a progress poll — running subagents report through their completion (or a message they send you). A finished subagent cannot be steered; continue it with the agent tool\'s continue_session_id instead.',
+    description: 'Steer a running child at its next model/tool boundary. The message appears in its transcript as yours. Use to adjust the goal, request a needed interim report or ask it to wrap up. Rely on child messages and completion notices for routine progress. Continue a finished child with agent and continue_session_id when reuse is enabled.',
     promptSnippet: 'Steer a running subagent mid-task.',
     promptGuidelines: [
       'agent_steer corrects a running child\'s task or requests a needed interim report; never use it to poll.'
@@ -244,7 +242,7 @@ export function createAgentSteerTool(deps: AgentSteerToolDeps): ToolDefinition<t
       if (!deps.canSteer()) throw new Error('Steering subagents is disabled in Settings')
       const sessionId = args.session_id.trim()
       try {
-        runtime.steer(state, sessionId, args.message)
+        await runtime.steer(state, sessionId, args.message)
       } catch (error) {
         return {
           content: [{
@@ -266,7 +264,7 @@ export function createAgentSteerTool(deps: AgentSteerToolDeps): ToolDefinition<t
 }
 
 const messageParentParameters = Type.Object({
-  message: Type.String({ description: 'The message for the parent agent: a progress report, a clarifying question whose answer changes your next step, or a direction check before a decision that is hard to reverse.' })
+  message: Type.String()
 })
 
 export interface MessageParentToolDeps {
@@ -286,7 +284,7 @@ export function createMessageParentTool(deps: MessageParentToolDeps): ToolDefini
     name: MESSAGE_PARENT_TOOL_NAME,
     label: MESSAGE_PARENT_TOOL_NAME,
     parameters: messageParentParameters,
-    description: 'Send a message to the parent agent that delegated this task: report meaningful progress, ask a clarifying question whose answer would change your next step, or check direction before a consequential decision. The call returns immediately with a delivery receipt — it does NOT wait for a reply, so keep working with your best current understanding; if the parent answers, its reply arrives here as an ordinary steering message.',
+    description: 'Send the parent a meaningful update, a question that changes your next step or a direction check before a consequential decision. The call returns a delivery receipt immediately. Keep working with your best judgment. Replies arrive as steering messages.',
     promptSnippet: 'Message the parent agent mid-task.',
     promptGuidelines: [
       'message_parent is asynchronous: send meaningful updates/questions, keep working, and include unanswered questions in your final report.'

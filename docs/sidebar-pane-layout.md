@@ -10,7 +10,9 @@
 | 48rem | Four columns; navigation/inspector side by side |
 | 72rem | Six columns |
 
-`pane-readable` caps prose/chat/composer at 48rem; `pane-data` structured data at 72rem; `pane-picker` empty pickers at 28rem. Source/diff/terminal/browser/table/media canvases retain available width.
+`pane-readable` caps prose/chat/composer at 48rem, `pane-data` caps structured data at 72rem, and `pane-picker` caps the new-tab page at 44rem. Source/diff/terminal/browser/table/media canvases retain available width.
+
+The new-tab page shows two pane cards per row, using the same icons as the open tabs. Shortcut hints follow the current bindings and collapse at narrow widths. Recently opened pages and files sit below the cards and can share a row in a wider pane. Web entries show the full URL beneath the title. Each list has its own clear action.
 
 Context separates current context, composition, latest-request metadata and cumulative session statistics. The four current measurements cap at four columns. Source fields cap at two columns; request metadata uses three columns/two rows from the wide-pane breakpoint. Composition has independent instruction/tool and conversation columns there, with aligned token/share columns and collapsed named entries; expanding one list does not insert gaps into the other. Billing and activity also share the wide pane. Long estimate explanations expand on demand. All layouts follow the named pane container and preserve mounted readouts and expansion state during resizing and polling.
 
@@ -31,6 +33,10 @@ Audio and video previews share beUI playback controls (Button, Range Slider and 
 Each conversation owns its right-rail tabs, active destination, picker and closed, docked or fullscreen mode. A session file identifies one conversation and its execution directory, so two chats in one project and two projectless chats have independent rails. A new conversation starts with the rail closed. The window keeps its preferred docked width across conversations.
 
 Recent layouts, open file paths and views, file-tree preferences and the selected review turn are saved in renderer preferences. During a run of the app, each chat also retains its Git navigation, review file disclosures and side-chat draft and answers. File readers use the timed retention described in [file previews](file-preview.md), with independent state even when two chats open the same path. Switching conversations detaches terminal screens. A live shell keeps its process, current directory and scrollback and reattaches when its chat is selected again. Explicitly closing the Terminal tab closes that chat's shells. A restored Terminal tab can start a new shell after an app restart.
+
+The recent-file list keeps the five latest explicitly opened files per project folder. Sessions in that folder share the list, and it survives app restart. Opens from the file tree, conversation links and previews update the order. Reopening a recent file uses the current conversation's file viewer. Clearing the list removes that project's history while keeping its open tabs. Projectless chats show the browser's recent pages.
+
+Side chat uses the shared composer. Each question can include images and bounded file previews. It inherits the owning session's model until the user picks one for the side chat. The override, draft and exchanges live in memory until the tab closes. Answers use a separate no-tools request.
 
 Browser hosts can keep running while their conversations are in the background. Browser links, tab popups, downloads, SSH sessions and debug-launched terminals are routed to their owning conversations. Background activity can add a tab to its owner without changing the visible conversation's pane. Closing a browser or terminal panel releases the corresponding resources for its chat. See [embedded browser](architecture/embedded-browser.md) for guest lifetime and restore behavior.
 

@@ -1,7 +1,8 @@
 /** Real SDK receipts, autonomous runs and durable accounting in an isolated profile. */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { readFile, writeFile, readdir, unlink } from 'node:fs/promises'
+import fsPromises, { readFile, writeFile, readdir, unlink } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createPlanFixture, submitFixturePlan } from './lib/plan-fixture.mjs'
@@ -34,7 +35,12 @@ try {
   const branch = f.manager.getBranch()
   const completeResult=branch.find(e=>e.type==='message'&&e.message.role==='toolResult'&&e.message.toolName==='update_goal'&&!e.message.isError)
   assert(completeResult.message.content.some(c=>c.type==='text'&&c.text.includes('Completed in the Goal panel means finalization is already finished.')),'committed tool receipts explain automatic finalization instead of promising a later review')
-  assert(JSON.stringify(f.requests.at(-1).messages).includes('there is no later system-review job'),'the model receives truthful final-reply guidance')
+  assert(JSON.stringify(f.requests.at(-1).messages).includes('The app finalizes completion at turn settlement'),'the model receives truthful final-reply guidance')
+  const beforeComplete = f.requests.at(-2).messages
+  assert.deepEqual(f.requests.at(-1).messages.slice(0, beforeComplete.length), beforeComplete, 'Goal proof updates preserve the previous request prefix')
+  const guidance = branch.filter(e => e.type === 'custom_message' && e.customType === 'pith_goal_guidance')
+  assert.equal(guidance.length, 2, 'Goal guidance accompanies the initial run and the continuation once each')
+  assert(guidance.every(e => e.display === false), 'Goal guidance is hidden in the conversation')
   assert.equal(branch.filter(e => e.type === 'message' && e.message.role === 'user').length, 1, 'only the explicit goal start adds a user turn')
   assert.equal(branch.filter(e => e.type === 'custom_message' && e.customType === 'pith_goal_step_v1').length, 1, 'automatic runs are hidden continuations')
   assert.equal(f.store.getState().goal.status, 'completed')
@@ -68,6 +74,14 @@ try {
   assert.equal((await call(f, 'resume')).ok, true)
   assert.equal(goal(f).status, 'active')
   await writeFile(join(f.project, 'baseline.txt'), 'user change\n')
+  const stalePreview = await f.app.rewindPreview(f.managed.path, checkpoints.value.checkpoints[0].id)
+  assert.equal(stalePreview.error, undefined)
+  const staleLeaf = f.manager.getLeafId()
+  await writeFile(join(f.project, 'baseline.txt'), 'updated since preview\n')
+  const staleRestore = await f.app.rewindRestore({ sessionPath: f.managed.path, token: stalePreview.value.token, mode: 'files', operationId: randomUUID() })
+  assert.equal(staleRestore.error?.code, 'changed')
+  assert.equal(goal(f).status, 'active', 'a rejected Rewind leaves the Goal live')
+  assert.equal(f.manager.getLeafId(), staleLeaf, 'a rejected Rewind preserves the exact SDK leaf')
   const livePreview = await f.app.rewindPreview(f.managed.path, checkpoints.value.checkpoints[0].id)
   assert.equal(livePreview.error, undefined)
   const beforeFiles = f.manager.getLeafId()
@@ -273,6 +287,53 @@ try {
   assert.equal(goal(tokenCapped).tokens, 2)
   assert.equal(goal(tokenCapped).autoRuns, 0)
 
+  const exactlyVerified = await fixture()
+  exactlyVerified.setRespond(n => {
+    if (n === 1) return [evidenceRead(exactlyVerified)]
+    // Force an automatic summary at the post-tool SDK boundary.
+    exactlyVerified.session.settingsManager.applyOverrides({ compaction: {
+      enabled: true, keepRecentTokens: 1, reserveTokens: exactlyVerified.session.model.contextWindow
+    } })
+    return [tool('exact-cap-complete', 'update_goal', completion(exactlyVerified, 'Verified at the token cap.'))]
+  })
+  await create(exactlyVerified, { maxAutoRuns: 20, tokenBudget: 4 })
+  await until(() => goal(exactlyVerified)?.status === 'completed' && idle(exactlyVerified), 'verified goal at the exact token cap')
+  assert.equal(goal(exactlyVerified).tokens, 4)
+  assert.equal(goal(exactlyVerified).autoRuns, 0)
+  assert.equal(exactlyVerified.requests.length, 2, 'settlement after a verification receipt requires no additional provider request')
+  assert(exactlyVerified.events.some(event => event.type === 'compaction_end' && event.reason === 'threshold' && event.aborted),
+    'settlement also skips the SDK automatic summary at the token cap')
+  assert(exactlyVerified.manager.getBranch().filter(e => e.type === 'message' && e.message.role === 'assistant').every(e => e.message.stopReason === 'toolUse'),
+    'token-limited settlement adds no synthetic abort response')
+
+  const remote = await fixture()
+  const sshId = 'goal-fixture-ssh'
+  remote.setRespond(n => {
+    if (n === 1) {
+      // Seed a connected shell without a live SSH host. Its close follows the
+      // real manager's terminal-state callback and panel IPC path below.
+      remote.app.sshManager.sessions.set(sshId, {
+        dto: { id: sshId, sessionPath: remote.managed.path, status: 'connected', persistence: 'shell', revision: 0, outputChars: 0 },
+        batch: '', closing: false, epoch: 0, listeners: new Set(), lastScreen: ''
+      })
+      return [evidenceRead(remote)]
+    }
+    if (n === 2) return [tool('remote-complete', 'update_goal', completion(remote, 'Verified, waiting for the terminal to close.'))]
+    return [text('Verified.')]
+  })
+  await create(remote)
+  await until(() => goal(remote)?.status === 'verifying' && goal(remote).waiting && idle(remote), 'Goal awaits the connected SSH terminal')
+  const remoteLeaf = remote.manager.getLeafId()
+  const planBlocked = await remote.app.setSessionMode({ sessionPath: remote.managed.path, mode: 'plan' })
+  assert.equal(planBlocked.code, 'tasks')
+  assert.equal(remote.managed.plan.snapshot.mode, 'normal')
+  assert.equal(goal(remote).status, 'verifying', 'a rejected Plan transition preserves Goal verification')
+  assert.equal(remote.manager.getLeafId(), remoteLeaf)
+  const closed = await remote.app.sshPanelAction({ sessionPath: remote.managed.path, id: sshId, action: 'close' })
+  assert.equal(closed.session.status, 'closed')
+  await until(() => goal(remote).status === 'completed' && idle(remote), 'the panel close releases Goal verification')
+  assert.equal(remote.requests.length, 3, 'closing the terminal performs only local validation')
+
   const stalled = await fixture({ respond: () => [text('Still working, without new evidence.')] })
   await create(stalled)
   await until(() => goal(stalled)?.reason === 'no_progress' && idle(stalled), 'no progress')
@@ -335,6 +396,59 @@ try {
   assert.equal(goal(manual).autoRuns, 2)
   assert.equal(goal(manual).tokens, 12, 'a live Goal bills manual work once without counting an extra dispatch')
   assert(manual.requests[3].messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes('Inspect my new evidence')))
+
+  for (const streamingBehavior of ['followUp', 'steer']) {
+    // Hold the second read inside Goal's pre-tool file observation. A queued
+    // instruction must leave both the reading tool and the current proof intact.
+    const queued = await fixture()
+    const verificationRead = 'queued-verification-read'
+    const queuedText = `Check the current result when ${streamingBehavior} is delivered.`
+    const proofPath = join(queued.project, 'fixture-evidence.txt')
+    const observation = deferred()
+    const stat = fsPromises.stat
+    let holdNextStat = false
+    let observing = false
+    let committedStatus
+    fsPromises.stat = async (...args) => {
+      if (holdNextStat && args[0] === proofPath) {
+        holdNextStat = false
+        observing = true
+        await observation.promise
+      }
+      return stat(...args)
+    }
+    syncBuiltinESMExports()
+    try {
+      queued.setRespond(n => {
+        if (n === 1) return [evidenceRead(queued)]
+        if (n === 2) return [tool('first-proof', 'update_goal', completion(queued, 'Verified from the first read.'))]
+        if (n === 3) {
+          holdNextStat = true
+          return [evidenceRead(queued, verificationRead)]
+        }
+        const user = queued.manager.getBranch().findLast(e => e.type === 'message' && e.message.role === 'user')
+        if (committedStatus === undefined && user?.message.content.some(part => part.type === 'text' && part.text === queuedText)) {
+          committedStatus = goal(queued).status
+          return [tool('renewed-proof', 'update_goal', completion(queued, 'Verified again after the new user instruction.'))]
+        }
+        return [text('Verified.')]
+      })
+      assert.equal((await create(queued)).ok, true)
+      await until(() => observing, 'Goal pre-tool file observation')
+      assert.equal(goal(queued).status, 'verifying')
+      assert.equal(queued.app.prompt({ text: queuedText, files: [], images: [], streamingBehavior }).accepted, true)
+      await until(() => (streamingBehavior === 'steer' ? queued.session.getSteeringMessages() : queued.session.getFollowUpMessages()).length === 1, 'queued user message')
+      assert.equal(goal(queued).status, 'verifying', 'queueing alone cannot invalidate the completion candidate')
+    } finally {
+      fsPromises.stat = stat
+      syncBuiltinESMExports()
+      observation.resolve()
+    }
+    await until(() => goal(queued).status === 'completed' && idle(queued), 'verified outcome after queued user instruction')
+    assert.equal(committedStatus, 'active', 'persisting the queued user instruction invalidates the completion candidate')
+    const read = queued.manager.getBranch().find(e => e.type === 'message' && e.message.role === 'toolResult' && e.message.toolCallId === verificationRead)
+    assert.equal(read?.message.isError, false, 'queueing must not cancel the current tool')
+  }
 
   // Creation returns while attachments are still being read. The actual first
   // turn preserves the composer text/images, uses a user checkpoint, and is
@@ -501,18 +615,19 @@ try {
   await submitFixturePlan(plan)
   assert.equal((await call(plan, 'create', { objective: 'Do work', acceptance: 'Verified', limits: { maxAutoRuns: 2, tokenBudget: null } })).code, 'plan', 'goal cannot bypass exact approval')
 
-  // Simulate a hard crash between committed SDK usage and accounting, then reopen.
+  // Standalone SDK usage still bills from its committed entry after a crash.
   const recovered = await fixture({ respond: () => [text('Not complete.')] })
   await create(recovered, { maxAutoRuns: 1, tokenBudget: null })
   await until(() => goal(recovered)?.reason === 'runs' && idle(recovered))
   const modules = await import(pathToFileURL(join(recovered.temporary, 'modules.mjs')).href)
   const storage = new modules.GoalStorage(recovered.userData, recovered.session.sessionId)
   const oldGoal = goal(recovered)
-  const entries = recovered.manager.getEntries()
-  const latestAssistant = entries.findLast(e => e.type === 'message' && e.message.role === 'assistant')
+  const beforeUsage = recovered.manager.getEntries().map(e => e.id)
+  const latestAssistant = recovered.manager.getEntries().findLast(e => e.type === 'message' && e.message.role === 'assistant').message
+  recovered.manager.appendUsage('fixture-standalone', latestAssistant.provider, latestAssistant.model, latestAssistant.usage)
+  const recoveredTotal = oldGoal.tokens + 2
   storage.update(oldGoal.id, l => {
-    l.tokens -= 2; l.billed = l.billed.filter(id => id !== latestAssistant.id)
-    l.run = { id: 'crashed-dispatch', state: 'started', before: entries.filter(e => e.id !== latestAssistant.id).map(e => e.id) }
+    l.run = { id: 'crashed-dispatch', state: 'started', before: beforeUsage }
   })
   recovered.manager.appendCustomEntry('pith_goal_v1', { ...oldGoal, status: 'active', reason: null })
   // Disconnect without orderly goal teardown; ledger and branch mimic a killed process.
@@ -525,14 +640,14 @@ try {
   storage.update(oldGoal.id, l => { l.run = { id: 'claimed-before-crash', state: 'claimed', before: recovered.manager.getEntries().map(e => e.id) } })
   fresh.goals.restore('interrupted')
   assert.equal(storage.read(oldGoal.id).run, null)
-  assert.equal(fresh.goals.snapshot.tokens, 4)
+  assert.equal(fresh.goals.snapshot.tokens, recoveredTotal)
   assert.equal(recovered.requests.length, 2, 'a claimed dispatch is never replayed either')
-  assert.equal(fresh.goals.snapshot.tokens, 4, 'crash recovery bills the committed result once')
+  assert.equal(fresh.goals.snapshot.tokens, recoveredTotal, 'crash recovery bills the committed result once')
   assert.equal(storage.read(oldGoal.id).run, null, 'old claimed/started dispatch is consumed, never replayed')
   await sleep(40)
   assert.equal(recovered.requests.length, 2)
   fresh.goals.restore('rewound')
-  assert.equal(fresh.goals.snapshot.tokens, 4, 'branch restores cannot refund usage')
+  assert.equal(fresh.goals.snapshot.tokens, recoveredTotal, 'branch restores cannot refund usage')
   assert.equal(fresh.goals.snapshot.autoRuns, 1)
 
   const ledgerFiles = await readdir(join(recovered.userData, 'goals'))
@@ -561,7 +676,7 @@ try {
   fresh.goals.store.update = durableUpdate
   fresh.goals.restore('interrupted')
   assert.equal(fresh.goals.snapshot.autoRuns, 2, 'recovery retains the durable charge, never the stale in-memory amount')
-  assert.equal(fresh.goals.snapshot.tokens, 4)
+  assert.equal(fresh.goals.snapshot.tokens, recoveredTotal)
   assert.equal(storage.read(oldGoal.id).run, null)
   assert.equal(recovered.requests.length, 2, 'claim recovery never automatically replays')
   console.log('PASS goals: receipts, Todo, continuation, quotas, Plan, revisions and crash accounting')

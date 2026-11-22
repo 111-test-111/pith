@@ -11,6 +11,7 @@ import { codeLineHeight, useCodeFontSize } from '@/lib/typography'
 import { useI18n } from '@/i18n'
 import { EMPTY_FILE_SEARCH, type FileSearchResult } from '@/lib/file-search'
 import { useFileSearchHighlights } from '@/lib/hooks/use-file-search-highlights'
+import { useFilePreviewActive } from '@/lib/file-preview-activity'
 import type { FileBrowserStore, FileTab } from '@/state/file-browser-store'
 import type { DebugBreakpointDTO } from '../../../../shared/types'
 
@@ -25,6 +26,7 @@ const WRAP_SETTLE_MS = 120
  * measurement. Even one huge logical line mounts only its visible segments. */
 export function FileSource({ text, tab, store, search, wrap, debugBreakpoints, onToggleBreakpoint }: { text: string; tab: FileTab; store: FileBrowserStore; search?: { result: FileSearchResult; current: number }; wrap: boolean; debugBreakpoints?: DebugBreakpointDTO[]; onToggleBreakpoint?: (line: number) => void }) {
   const { t } = useI18n()
+  const previewActive = useFilePreviewActive()
   const rowHeight = codeLineHeight(useCodeFontSize())
   const ref = useRef<HTMLDivElement>(null)
   const ruler = useRef<HTMLSpanElement>(null)
@@ -34,7 +36,6 @@ export function FileSource({ text, tab, store, search, wrap, debugBreakpoints, o
   const positioned = useRef<{ store: FileBrowserStore; path: string; visit: number; line?: number } | null>(null)
   const lines = useMemo(() => text.split('\n'), [text])
   const gutterColumns = Math.max(3, String(lines.length).length)
-  const tokens = useFileTokens(text, fileLanguage(tab.path))
   const lineStarts = useMemo(() => { let offset = 0; return lines.map(line => { const start = offset; offset += line.length + 1; return start }) }, [lines])
   const active = search?.result.matches[search.current]
   const wrapped = useMemo(() => wrap && columns >= 8 ? wrapCodeLines(lines, columns) : null, [wrap, columns, lines])
@@ -99,7 +100,10 @@ export function FileSource({ text, tab, store, search, wrap, debugBreakpoints, o
     ref.current!.scrollTop = Math.max(0, rowTop(active.line, active.start - lineStarts[active.line - 1]) - ref.current!.clientHeight / 3)
     onScroll()
   }, [active, wrapped, lineStarts, rowHeight, onScroll])
-  const highlightVersion = useMemo(() => ({ tokens, wrapped, rowHeight }), [tokens, wrapped, rowHeight])
+  const tokensForLine = useFileTokens(text, fileLanguage(tab.path), lines.length, {
+    start: firstLine, end: wrap && !wrapped ? 0 : lastLine + 1, active: previewActive
+  })
+  const highlightVersion = useMemo(() => ({ tokensForLine, wrapped, rowHeight }), [tokensForLine, wrapped, rowHeight])
   useFileSearchHighlights(ref, lineStarts, search?.result.matches ?? EMPTY_FILE_SEARCH.matches, search?.current ?? 0, highlightVersion, start, end)
   /** The gutter cell: a red dot for a bound breakpoint (hollow when unbound),
    * and the line number as a toggle button while a debug session is live. */
@@ -139,7 +143,7 @@ export function FileSource({ text, tab, store, search, wrap, debugBreakpoints, o
               const firstSegment = Math.max(start, wrapped.prefix[number - 1])
               const lastSegment = Math.min(end, wrapped.prefix[number])
               const offset = wrapped.boundaries[firstSegment * 2]
-              const lineTokens = tokens?.[firstLine + index]
+              const lineTokens = tokensForLine(firstLine + index)
               return <span key={number} data-source-line={number} data-source-offset={offset} className={cn('grid grid-cols-[var(--source-gutter)_minmax(0,1fr)]', !search && tab.line === number && 'bg-primary/10')}>
                 {gutterCell(number, firstSegment === wrapped.prefix[number - 1])}
                 <span className="min-w-0 pr-4">
@@ -152,7 +156,7 @@ export function FileSource({ text, tab, store, search, wrap, debugBreakpoints, o
             })
           : lines.slice(start, end).map((line, index) => <span key={start + index} data-source-line={start + index + 1} className={cn('grid h-[var(--app-line-code)] grid-cols-[var(--source-gutter)_minmax(0,1fr)]', !search && tab.line === start + index + 1 && 'bg-primary/10')}>
               {gutterCell(start + index + 1, true)}
-              <AgentCodeLine code={line} tokens={tokens?.[start + index]} className="whitespace-pre pr-4" />
+              <AgentCodeLine code={line} tokens={tokensForLine(start + index)} className="whitespace-pre pr-4" />
             </span>)}
       </code>
     </pre>

@@ -1,4 +1,5 @@
-import type { SideChatEvent, SideChatHistoryEntry } from '../../../shared/types'
+import type { ImageContent, ModelRefDTO, PromptPayload, SideChatAskResult, SideChatEvent, SideChatHistoryEntry } from '../../../shared/types'
+import { ComposerDraft } from './composer-draft'
 
 export type SideChatStatus = 'streaming' | 'done' | 'error' | 'aborted'
 
@@ -6,6 +7,8 @@ export type SideChatStatus = 'streaming' | 'done' | 'error' | 'aborted'
 export interface SideChatExchange {
   id: string
   question: string
+  images: ImageContent[]
+  files: string[]
   /** Answer text so far — final once `status` is no longer `streaming`. */
   answer: string
   status: SideChatStatus
@@ -16,7 +19,8 @@ export interface SideChatExchange {
 
 export interface SideChatState {
   exchanges: SideChatExchange[]
-  draft: string
+  model: Pick<ModelRefDTO, 'providerId' | 'id'> | null
+  admissionError: Extract<SideChatAskResult, { accepted: false }>['code'] | null
   /** The exchange currently streaming, if any. */
   activeId: string | null
 }
@@ -27,15 +31,14 @@ type Listener = () => void
  * The side chat's exchanges, owned entirely by the renderer.
  *
  * Main holds no side-chat state (each question is a stateless no-tools
- * completion), so closing the tab discards everything: there is no session, no
- * file and nothing to clean up — hence "closing the tab destroys it" costs
- * nothing to implement.
+ * completion), so closing the tab discards the draft, model and exchanges.
  *
  * Streaming deltas churn this store up to ~20×/s. Only the pane subscribes, so
  * an answering side question never re-renders the workspace or the transcript.
  */
 export class SideChatStore {
-  private state: SideChatState = { exchanges: [], activeId: null, draft: '' }
+  readonly draft = new ComposerDraft()
+  private state: SideChatState = { exchanges: [], activeId: null, model: null, admissionError: null }
   private listeners = new Set<Listener>()
   private unsubscribe?: () => void
   /**
@@ -61,7 +64,10 @@ export class SideChatStore {
     for (const listener of this.listeners) listener()
   }
 
-  setDraft = (draft: string): void => { this.set({ draft }) }
+  setModel = ({ providerId, id }: ModelRefDTO): void => {
+    if (this.state.activeId) return
+    this.set({ model: { providerId, id }, admissionError: null })
+  }
 
   private patch(id: string, patch: Partial<SideChatExchange>): void {
     const exchanges = this.state.exchanges.map((exchange) =>
@@ -72,15 +78,17 @@ export class SideChatStore {
 
   /** Settle an exchange and stop treating it as the running one. */
   private finish(id: string, patch: Partial<SideChatExchange>): void {
-    if (!this.state.exchanges.some((exchange) => exchange.id === id)) return
-    this.patch(id, patch)
-    if (this.state.activeId === id) this.set({ activeId: null })
+    if (this.state.activeId !== id) return
+    this.set({
+      exchanges: this.state.exchanges.map(exchange => exchange.id === id ? { ...exchange, ...patch } : exchange),
+      activeId: null
+    })
   }
 
   /** Ask a side question. Ignored while another answer is still streaming. */
-  ask(question: string): void {
-    const text = question.trim()
-    if (!text || this.state.activeId) return
+  ask = async ({ text, images, files }: Pick<PromptPayload, 'text' | 'images' | 'files'>): Promise<boolean> => {
+    const question = text.trim()
+    if ((!question && !images.length && !files.length) || this.state.activeId) return false
     this.unsubscribe ??= window.pi.onSideChatEvent(event => this.dispatch(event))
     const id = `btw-${crypto.randomUUID()}`
     // Only settled exchanges replay into the next prompt: a failed or stopped
@@ -93,30 +101,44 @@ export class SideChatStore {
         ...this.state.exchanges,
         {
           id,
-          question: text,
+          question,
+          images,
+          files,
           answer: '',
           status: 'streaming',
           error: null,
           timestamp: Date.now()
         }
       ],
-      activeId: id
+      activeId: id,
+      admissionError: null
     })
-    void window.pi
-      .sideChatAsk({ exchangeId: id, sessionPath: this.boundSessionPath, question: text, history })
-      .catch((error) => {
-        this.finish(id, {
-          status: 'error',
-          error: error instanceof Error ? error.message : String(error)
-        })
+    try {
+      const result = await window.pi.sideChatAsk({
+        exchangeId: id, sessionPath: this.boundSessionPath, question, history,
+        ...(images.length ? { images } : {}),
+        ...(files.length ? { files } : {}),
+        ...(this.state.model ? { model: this.state.model } : {})
       })
+      if (result.accepted || this.state.activeId !== id) return true
+      this.set({
+        exchanges: this.state.exchanges.filter(exchange => exchange.id !== id),
+        activeId: null,
+        admissionError: result.code
+      })
+      return false
+    } catch (error) {
+      if (this.state.activeId !== id) return true
+      this.finish(id, { status: 'error', error: error instanceof Error ? error.message : String(error) })
+      return false
+    }
   }
 
   /** Stop the running answer; the text already streamed stays on screen. */
-  abort(): void {
+  abort = (): void => {
     const id = this.state.activeId
     if (!id) return
-    void window.pi.sideChatAbort(id)
+    void window.pi.sideChatAbort(id).catch(() => {})
     // Settle locally too, so the composer unlocks without waiting for the
     // stream's own end event.
     this.finish(id, { status: 'aborted' })
@@ -130,6 +152,7 @@ export class SideChatStore {
   }
 
   dispatch(event: SideChatEvent): void {
+    if (event.exchangeId !== this.state.activeId) return
     switch (event.type) {
       case 'delta':
         this.patch(event.exchangeId, {

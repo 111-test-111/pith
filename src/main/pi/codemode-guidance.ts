@@ -1,6 +1,6 @@
 import { createCodemodeExtension, type ExtensionFactory, type ToolDefinition } from '@earendil-works/pi-coding-agent'
 
-const DISCOVERY_GUIDANCE = `Nested-tool contracts are discovered on demand: use \`await searchTools("query", {limit:4})\` to find a few candidates, \`await describeTool("tool_name")\` for the full input/output declaration (a string), and \`await describeNamespace("namespace")\` for server instructions. Await discovery before inspecting ALL_TOOLS while MCP connects in the background. Inspect unfamiliar contracts before calls or reading output fields; avoid printing the full catalog or bulk declarations. Test presence with \`"name" in tools\` or \`"name" in models\`; accessing a missing member throws.`
+const DISCOVERY_GUIDANCE = `While MCP connects, await searchTools before inspecting ALL_TOOLS. Keep search limits small (e.g. 4) and avoid printing catalogs or bulk declarations. Use describeTool for the full input/output declaration string before unfamiliar calls or reading their results. Use describeNamespace for server instructions. Test presence with \`"name" in tools\` or \`"name" in models\`. Accessing a missing member throws.`
 
 const RESULT_GUIDANCE = `Result contracts: app read, bash/bash_task, browser_* and debug return {ok,isError,data,content,error?}; native mcp__* returns CallToolResult. Check every resolved result for isError/ok===false and every rejection: fulfilled alone is not success. SDK resource helpers return direct payloads and reject on failure, without ok/isError. Use discovered output schemas; never JSON.parse objects or Error.message.
 models.classify()/generateImages() succeed with stopReason==='stop'; resolved provider failures carry errorMessage. Generated image blocks are in result.output.
@@ -16,7 +16,7 @@ function withDiscoveryGuidance(description: string): string {
 /** Keep complete contracts in Pi's callable registry for on-demand discovery.
  * Direct tools already declare their parameters as JSON Schema; repeating the
  * generated input/output TypeScript in each description inflates every request. */
-export function createAppCodemodeExtension(): ExtensionFactory {
+export function createAppCodemodeExtension(planRestricted: () => boolean): ExtensionFactory {
   const upstream = createCodemodeExtension({ inlineBudget: 0 })
   return (api) => upstream(new Proxy(api, {
     get(target, property) {
@@ -34,6 +34,9 @@ export function createAppCodemodeExtension(): ExtensionFactory {
                 ? 'all' : reach
             },
             prepareLoadout: (loadout) => {
+              // The SDK prepares the Normal selection before the Plan gate
+              // removes codemode. Plan's admitted tools need direct declarations.
+              if (planRestricted()) return
               const changes = prepareLoadout?.(loadout)
               return {
                 ...changes,

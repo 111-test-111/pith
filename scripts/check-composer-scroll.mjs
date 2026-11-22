@@ -4,7 +4,7 @@
  * transcript viewport above it must keep a reader who is at the live edge
  * pinned to the bottom — instantly — and leave a reader who scrolled away
  * exactly where they were. Covers both directions for the image tray and the
- * file card.
+ * file card. Also checks first-frame transcript layout when sending a draft.
  */
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
@@ -42,6 +42,7 @@ window.sent=[];
 window.plan={seq:1,mode:'normal',planId:null,latest:null,revisionPending:false,approval:null,configuredSandboxMode:'workspace-write',effectiveSandboxMode:'workspace-write',shellEnforcement:'full',blockers:{switch:[],submit:[],approve:[]}};
 window.pi={
  setSessionMode:async()=>({ok:true,value:window.plan}),
+ prompt:async payload=>{window.sent.push(payload);return {accepted:true}},
  searchFiles:async()=>[],queueAction:async()=>{},onBashTask:()=>()=>{},listBashTasks:async()=>[],
  pathForFile:file=>'/tmp/'+file.name,
  readFile:async path=>({path,relPath:'src/'+path.split('/').pop(),kind:'text',size:321}),
@@ -50,23 +51,39 @@ window.pi={
  exportPlan:async()=>({ok:true,value:{cancelled:true}})};
 window.store=new PiStore();
 const turns=[];
-for(let i=0;i<28;i++){
- turns.push({role:'user',content:'Question '+i+' — how does the composer attachment tray behave when it grows?',timestamp:1000+i*100});
- turns.push({role:'assistant',timestamp:1050+i*100,stopReason:'stop',content:[{type:'text',text:'Answer '+i+'. The transcript needs enough rows to overflow the viewport so the scroll-following behavior is observable. Padding sentence for turn '+i+'.'}]});
+const params=new URLSearchParams(location.search);
+const withFiles=params.has('files');
+for(let i=params.has('short')?27:0;i<28;i++){
+ const timestamp=1000+i*100;
+ const changeScopeId='scope-'+i;
+ turns.push({role:'user',content:'Question '+i+' — how does the composer attachment tray behave when it grows?',timestamp});
+ if(withFiles&&i===27){
+  const writes=[0,1,2].map(n=>({type:'toolCall',id:'write-'+n,name:'write',arguments:{path:'/tmp/src/file-'+n+'.ts',content:'export const value = '+n+';\n'}}));
+  turns.push({role:'assistant',timestamp:timestamp+10,stopReason:'toolUse',changeScopeId,content:writes});
+  for(const [n,write] of writes.entries()){
+   turns.push({role:'toolResult',toolCallId:write.id,toolName:'write',timestamp:timestamp+20+n,content:[],isError:false});
+  }
+ }
+ turns.push({role:'assistant',timestamp:timestamp+50,stopReason:'stop',changeScopeId,content:[{type:'text',text:'Answer '+i+'. The transcript needs enough rows to overflow the viewport so the scroll-following behavior is observable. Padding sentence for turn '+i+'.'}]});
 }
-window.store.applySnapshot({sessionPath:'/fixture.jsonl',sessionId:'fixture',cwd:'/tmp',projectless:false,model:null,thinkingLevel:'off',isStreaming:false,eventSequence:1,plan:window.plan,messages:turns});
+// A settled snapshot retains the previous change scope, just like a store
+// that has observed agent_start and agent_settled for the preceding turn.
+window.store.applySnapshot({sessionPath:'/fixture.jsonl',sessionId:'fixture',cwd:'/tmp',projectless:false,model:null,thinkingLevel:'off',isStreaming:false,activeChangeScopeId:'scope-27',eventSequence:1,plan:window.plan,messages:turns});
 function App(){
  const [plan]=React.useState(window.plan);
  const [showQuestion,setShowQuestion]=React.useState(false);
+ const [scrollResetKey,setScrollResetKey]=React.useState(0);
+ const shell=React.useSyncExternalStore(window.store.subscribe,window.store.getShell);
+ const onSend=payload=>{setScrollResetKey(value=>value+1);return window.store.sendPrompt(payload)};
  const [queued,setQueued]=React.useState({steering:[],followUp:[]});
  window.setShowQuestion=setShowQuestion;
  window.setQueued=setQueued;
  return h(I18nProvider,null,h(ImagePreviewProvider,null,
   h('div',{id:'conversation',className:'chat-layout',style:{display:'flex',flexDirection:'column',height:'760px',width:'720px',margin:'0 auto'}},
    h('div',{style:{flex:'1 1 0%',minHeight:0,display:'flex',flexDirection:'column'}},
-    h(ChatView,{store:window.store})),
+    h(ChatView,{store:window.store,scrollResetKey})),
    showQuestion?h(AskUserPanel,{request:{requestId:'alignment',sessionPath:'/fixture.jsonl',createdAt:0,questions:[{question:'Which layout should we use?',options:[{label:'Compact'},{label:'Regular'}]}]},onEngage:()=>{},onRespond:()=>{}}):null,
-   h(Composer,{models:[],model:null,thinkingLevel:'off',availableThinkingLevels:['off'],busy:false,plan,sessionPath:'/fixture.jsonl',queued,onSend:p=>window.sent.push(p),onQueue:p=>window.sent.push(p),onRecallQueue:async()=>[],onModelChange:()=>{},onThinkingLevelChange:()=>{}}))));
+   h(Composer,{models:[],model:null,thinkingLevel:'off',availableThinkingLevels:['off'],busy:shell.isStreaming,plan,sessionPath:'/fixture.jsonl',queued,onSend,onQueue:p=>window.sent.push(p),onRecallQueue:async()=>[],onModelChange:()=>{},onThinkingLevelChange:()=>{}}))));
 }
 createRoot(document.getElementById('root')).render(h(App));
 </script></body></html>`
@@ -90,6 +107,7 @@ try {
   const page = await app.firstWindow()
   page.on('pageerror', error => errors.push(String(error)))
 
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.goto(url)
   const viewport = page.locator('[data-slot="message-scroller"] section')
   await viewport.waitFor()
@@ -294,8 +312,113 @@ try {
   await afterPaint()
   assert.ok((await state()).distance <= 1, 'opening the queue again keeps a reader at the live edge')
 
+  // Send multiline drafts in short and overflowing transcripts. Check the
+  // first painted frame, including the already-visible contents above the echo.
+  const checkSend = async ({ withFiles, overflowing }) => {
+    const promptArea = page.locator('[data-prompt-viewport]')
+    const compactHeight = await promptArea.evaluate(el => el.clientHeight)
+    const prompt = 'Keep going with the next step.'
+    const editor = page.locator('[data-prompt-editor]')
+    await editor.fill([prompt, 'Check the details.', 'Keep the layout.', 'Verify the result.', 'Report back.'].join('\n'))
+    await page.waitForFunction(height => {
+      const area = document.querySelector('[data-prompt-viewport]')
+      const v = document.querySelector('[data-slot="message-scroller"] section')
+      return area.clientHeight > height + 40 && area.getAnimations().length === 0 && v.scrollHeight - v.scrollTop - v.clientHeight <= 1
+    }, compactHeight)
+    const before = await page.evaluate(prompt => {
+      const viewport = document.querySelector('[data-slot="message-scroller"] section')
+      const area = document.querySelector('[data-prompt-viewport]')
+      const bounds = element => {
+        const { top, bottom } = element.getBoundingClientRect()
+        return [top, bottom]
+      }
+      const [viewTop, viewBottom] = bounds(viewport)
+      const replies = [...viewport.querySelectorAll('[data-assistant-group]')].filter(reply => {
+        const [top, bottom] = bounds(reply)
+        return bottom > viewTop && top < viewBottom
+      })
+      const preceding = replies.at(-1)
+      const initialCard = preceding?.querySelector('[data-written-files]')
+      const sample = bubble => {
+        const card = preceding?.querySelector('[data-written-files]')
+        const spinner = bubble?.closest('[data-rail-id]').nextElementSibling
+        return {
+          ...(bubble && { bubble: bounds(bubble), rowOffset: bubble.closest('[data-rail-id]').offsetTop }),
+          spinner: spinner?.matches('[data-spinner-loader]') ? bounds(spinner) : null,
+          replies: replies.map(reply => {
+            const prose = reply.querySelector('[data-markdown]')
+            return { row: bounds(reply), prose: prose?.checkVisibility({ contentVisibilityAuto: true }) ? bounds(prose) : null }
+          }),
+          files: card?.querySelectorAll('[data-written-file]').length ?? 0,
+          sameCard: card === initialCard,
+          card: card?.checkVisibility({ contentVisibilityAuto: true }) ? bounds(card) : null,
+          editorHeight: area.clientHeight,
+          visible: getComputedStyle(viewport).visibility === 'visible',
+          top: viewport.scrollTop,
+          overflowing: viewport.scrollHeight > viewport.clientHeight,
+          gap: viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight,
+          acknowledged: window.store.getState().messages.at(-1).sessionEntryId === 'sent-prompt'
+        }
+      }
+      const frames = window.bubbleFrames = []
+      const capture = () => requestAnimationFrame(() => setTimeout(() => {
+        const userRows = [...viewport.querySelectorAll('[data-slot="message-group"] > [data-rail-id]')]
+        const bubble = userRows.at(-1)?.querySelector('[data-slot="message-bubble-content"]')
+        if (bubble?.textContent.startsWith(prompt)) {
+          frames.push(sample(bubble))
+          if (frames.length === 2) {
+            // As in a real send, the run owns a fresh scope and the persisted
+            // prompt has its own timestamp.
+            const sessionPath = '/fixture.jsonl'
+            const { content, timestamp } = window.store.getState().messages.at(-1)
+            window.store.dispatch({ type: 'agent_start', sessionPath, eventSequence: 2, changeScopeId: 'scope-28' })
+            window.store.dispatch({ type: 'message_end', sessionPath, eventSequence: 3,
+              message: { role: 'user', content, timestamp: timestamp + 20, sessionEntryId: 'sent-prompt' } })
+          }
+        }
+        if (frames.length < 6) capture()
+      }, 0))
+      capture()
+      return sample()
+    }, prompt)
+    await editor.press('Enter')
+    await page.waitForFunction(() => window.bubbleFrames.length === 6)
+    const frames = await page.evaluate(() => window.bubbleFrames)
+    const final = frames.at(-1)
+    const trace = JSON.stringify({ withFiles, overflowing, before, frames })
+    const stable = (values, expected) => values && expected
+      ? values.every((value, index) => Math.abs(value - expected[index]) <= 1)
+      : values === expected
+    assert.equal(before.overflowing, overflowing, 'the fixture has the expected scroll geometry: ' + trace)
+    assert.ok(before.replies.at(-1)?.prose && before.gap <= 1, 'the last reply was visible before sending: ' + trace)
+    assert.equal(before.files, withFiles ? 3 : 0, 'the fixture has the expected changed files: ' + trace)
+    assert.ok(!withFiles || before.card, 'the changed-files card was rendered before sending: ' + trace)
+    assert.ok(!frames[0].acknowledged && final.acknowledged, 'the send trace spans the optimistic echo and persisted prompt: ' + trace)
+    assert.equal(frames[0].editorHeight, compactHeight, 'the editor has already cleared on the first painted prompt frame: ' + trace)
+    assert.ok(final.spinner && frames.every(frame => frame.visible && frame.gap <= 1 &&
+      stable(frame.bubble, final.bubble) && stable(frame.spinner, final.spinner)),
+      'the new bubble and spinner stay in their final positions from first paint through acknowledgement: ' + trace)
+    assert.ok((!withFiles || final.card) && frames.every(frame => frame.sameCard && frame.files === before.files && stable(frame.card, final.card)),
+      'the preceding changed-files card keeps its node and final bounds from first paint through acknowledgement: ' + trace)
+    // Layout of skipped rows may change both scrollTop and DOM offsets without
+    // moving pixels in the viewport. Compare painted bounds, not those offsets.
+    assert.ok(frames.every(frame => frame.replies.every((reply, index) => {
+      const expected = final.replies[index]
+      return stable(reply.row, expected.row) && stable(reply.prose, expected.prose)
+    })), 'preceding replies are already in their final positions on the first painted frame: ' + trace)
+  }
+  await page.evaluate(() => window.setQueued({ steering: [], followUp: [] }))
+  await queueToggle.waitFor({ state: 'detached' })
+  await checkSend({ withFiles: false, overflowing: true })
+  for (const overflowing of [true, false]) {
+    await page.goto(url + '?files' + (overflowing ? '' : '&short'))
+    await viewport.waitFor()
+    await page.locator('[data-written-files]').waitFor()
+    await checkSend({ withFiles: true, overflowing })
+  }
+
   assert.deepEqual(errors, [])
-  console.log('PASS: composer attachment and queue resize keep the transcript pinned at the live edge, untouched when scrolled away')
+  console.log('PASS: composer resizing preserves scroll; sent bubbles and preceding replies/cards stay in place from first paint through acknowledgement (28 turns plain, 28 turns with files, 1 turn with files)')
 } finally {
   await app?.close().catch(() => {})
   await server?.close().catch(() => {})

@@ -24,7 +24,6 @@ import {
   Minimize2,
   RefreshCw,
   Settings as SettingsIcon,
-  TextAlignCenter,
 } from '@/lib/icons'
 import { ChatApp } from '@/components/agents/chat-app'
 import { SessionsSidebar } from './SessionsSidebar'
@@ -65,6 +64,7 @@ import { SidebarGlassWash, sidebarGlassPanelClassName } from './SidebarGlass'
 import type { StreamingBehavior } from '@/lib/streaming-behavior'
 import { ChatView } from './ChatView'
 import { Composer } from './Composer'
+import { SubagentComposer } from './SubagentComposer'
 import { BROWSER_ANNOTATION_EVENT } from './BrowserAnnotate'
 import type { NewSessionContext } from './NewSession'
 import { EditMessageDialog, type EditMessagePayload } from './EditMessageDialog'
@@ -112,7 +112,6 @@ import { isInlineAuthClaimed } from '@/lib/inline-auth'
 import { AlertTriangle, ArrowLeftFromLine } from '@/lib/icons'
 import { RewindDialog } from './RewindDialog'
 import { ConfirmDialog } from './ConfirmDialog'
-import { SystemPromptDialog } from './SystemPromptDialog'
 import type { AuthNotifyDTO, AuthPromptDTO } from '../../../../shared/types'
 import type { UiStyle } from '@/lib/ui-style'
 
@@ -195,7 +194,7 @@ export function Workspace({ store, accent, onAccentChange, uiStyle, onUiStyleCha
   // Errors/notices still belong to ChatView, even before the first message.
   const isNewSession = useSyncExternalStore(store.subscribe, () => {
     const state = store.getState()
-    return state.ready && state.messages.length === 0 && !state.isStreaming &&
+    return state.ready && !state.subagentChild && state.messages.length === 0 && !state.isStreaming &&
       !state.streaming && !state.error && !state.notice
   })
   const [models, setModels] = useState<ModelDTO[]>([])
@@ -218,10 +217,10 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
   const { unreadCount: scheduledUnread } = useScheduledTasks()
   const [panes] = useState(() => new WorkspacePanes())
   const scope = panes.forSession(paneSessionKey(shell))
-  const { cwd: scopeCwd, sessionId: scopeSessionId, subagentParentPath } = shell
+  const { cwd: scopeCwd, sessionId: scopeSessionId, projectless, subagentParentPath } = shell
   useLayoutEffect(() => {
-    panes.identify(scope.key, { cwd: scopeCwd, sessionId: scopeSessionId, subagentParentPath })
-  }, [panes, scope.key, scopeCwd, scopeSessionId, subagentParentPath])
+    panes.identify(scope.key, { cwd: scopeCwd, sessionId: scopeSessionId, projectless, subagentParentPath })
+  }, [panes, scope.key, scopeCwd, scopeSessionId, projectless, subagentParentPath])
   const { mode: sidePanelMode, tabs: sidePanelTabs, active: sidePanelTab, pickerOpen, reviewTurnId, reviewWrapLines } =
     useSyncExternalStore(scope.subscribe, scope.getSnapshot)
   const sidePanelOpen = sidePanelMode !== 'closed'
@@ -315,15 +314,8 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     })
   }, [panes, store])
 
-  /** Browser annotation → composer draft insert (Task 16). The MAIN
-   * composer's draft state is fully internal to Composer — there is no
-   * external setter and no shared store — so the narrowest intrusion is a
-   * one-way "append to draft" payload: Workspace owns the window-event
-   * subscription and hands Composer a fresh { text, seq } per annotation;
-   * Composer appends it with selectStarter's semantics (existing draft kept,
-   * \n\n separator) and focuses the field. The seq (not just the object)
-   * matters because two annotations can compose identical text — a value
-   * prop alone would not re-fire. */
+  /** Each browser annotation gets a fresh append request. Composer inserts it
+   * through the native editor so text, selection and undo stay in sync. */
   const [composerAppend, setComposerAppend] = useState<{ text: string; seq: number } | null>(null)
   const composerAppendSeqRef = useRef(0)
   useEffect(() => {
@@ -462,6 +454,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
         event.type === 'agent_settled' ||
         event.type === 'pi_error' ||
         event.type === 'session_info_changed' ||
+        (event.type === 'subagents_update' && event.subagentListChanged) ||
         (event.type === 'message_end' && event.message?.role === 'user')
       ) {
         void refreshSessions()
@@ -762,22 +755,6 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     }
   }, [store, t, toast])
 
-  /**
-   * The overflow menu's "View system prompt" entry. The prompt is fetched
-   * from main on EVERY open — never cached renderer-side — so the dialog
-   * always shows the session's current effective system prompt: the SDK
-   * rebuilds it on model, tool and resource changes, and a reload lands in
-   * the next read.
-   */
-  const [systemPromptText, setSystemPromptText] = useState<string | null>(null)
-  const showSystemPrompt = useCallback(async () => {
-    try {
-      setSystemPromptText(await window.pi.systemPrompt(store.getShell().sessionPath ?? undefined))
-    } catch {
-      toast.error({ title: t('systemPrompt.loadFailed') })
-    }
-  }, [store, t, toast])
-
   /** Fork the session at an assistant message: the fork opens as the active
    * session, gets its localized "Fork of …" title, and joins the sidebar. */
   const handleFork = useCallback(
@@ -991,10 +968,12 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
 
   /** Top-level action starts a chat without a project; project + passes cwd. */
   const newSession = useCallback(
-    async (cwd?: string) => {
+    async (cwd?: string, carryDraft = false) => {
       const request = ++navigationRequest.current
+      const sourcePath = store.getShell().sessionPath
       const snapshot: SessionSnapshotDTO = await window.pi.newSession(cwd)
       if (request !== navigationRequest.current) return
+      if (carryDraft && snapshot.sessionPath) store.moveComposerDraft(sourcePath, snapshot.sessionPath)
       store.applySnapshot(snapshot)
       void refreshSessions()
       void refreshFolders()
@@ -1045,7 +1024,10 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
         removed.add(path)
         if (owner.sessionId) browsers.add(owner.sessionId)
       }
-      for (const path of removed) panes.forget(path)
+      for (const path of removed) {
+        panes.forget(path)
+        store.forgetComposerDraft(path)
+      }
       for (const id of browsers) forgetBrowser(id)
       if (snapshot && request === navigationRequest.current) store.applySnapshot(snapshot)
       persistSidebarPreferences((current) => forgetSidebarSessions(current, removed))
@@ -1137,7 +1119,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
       projectName: active ? basename(active) : null,
       cwd: active,
       projects: newSessionProjects,
-      onProjectChange: (cwd) => newSession(cwd ?? undefined),
+      onProjectChange: (cwd) => newSession(cwd ?? undefined, true),
       // "New project…": ask for a folder that is not a known project yet and
       // start the chat there. `newSession` remembers it as a folder, so the
       // sidebar lists it (and its sessions) from that moment on.
@@ -1145,7 +1127,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
         try {
           const result = await window.pi.pickDirectory()
           if ('cancelled' in result) return
-          await newSession(result.cwd)
+          await newSession(result.cwd, true)
         } catch (error) {
           console.error('project pick failed', error)
         }
@@ -1292,14 +1274,6 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
                 icon: <RefreshCw className="size-4" />,
                 disabled: !shell.sessionPath || shell.scheduledTaskSession,
                 onSelect: () => void handleReload()
-              },
-              {
-                id: 'system-prompt',
-                label: t('workspace.systemPrompt'),
-                icon: <TextAlignCenter className="size-4" />,
-                // Always available: the manager falls back to the active
-                // session, so an unpersisted chat has a prompt to show too.
-                onSelect: () => void showSystemPrompt()
               },
               {
                 id: 'picture-in-picture',
@@ -1471,7 +1445,8 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
                 scrollResetKey={scrollResetKey}
                 onDismissError={dismissChatError}
                 onResend={shell.scheduledTaskSession ? undefined : handleResend}
-                onContinue={shell.scheduledTaskSession || (shell.sessionPath !== null && continuingPaths.has(shell.sessionPath)) ? undefined : handleContinue}
+                onContinue={shell.scheduledTaskSession ? undefined : handleContinue}
+                continuing={shell.sessionPath !== null && continuingPaths.has(shell.sessionPath)}
                 onEditMessage={shell.scheduledTaskSession ? undefined : handleEditMessage}
                 onRewindMessage={shell.scheduledTaskSession ? undefined : rewindMessage}
                 onUndoFiles={shell.scheduledTaskSession ? undefined : undoFilesTurn}
@@ -1518,15 +1493,26 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
               initializing={shell.initializing}
               allowMidRunChanges={allowMidRunChanges}
               readOnly={shell.subagentChild || shell.scheduledTaskSession}
-              readOnlyKind={shell.scheduledTaskSession ? 'scheduled' : 'subagent'}
-              readOnlyParentPath={shell.subagentParentPath}
-              onOpenSession={(path) => void openSession(path)}
+              childComposer={shell.subagentChild && !shell.scheduledTaskSession && shell.sessionPath ? (
+                <SubagentComposer
+                  key={shell.sessionPath}
+                  store={store}
+                  models={models}
+                  draft={panes.draftForChild(shell.sessionPath, shell.subagentParentPath)}
+                  onOpenParent={(path) => void openSession(path)}
+                  onSent={(path) => {
+                    if (store.getShell().sessionPath === path) setScrollResetKey((value) => value + 1)
+                  }}
+                  escapeStopsRun={!settingsOpen && !scheduledOpen && !authPrompt}
+                />
+              ) : undefined}
               escapeStopsRun={!settingsOpen && !scheduledOpen && !authPrompt}
               plan={shell.plan}
               onPlanState={(path, plan) => store.dispatch({ type: 'plan_state_update', sessionPath: path, plan })}
               sandboxMode={shell.sandboxMode}
               sandbox={shell.sandbox}
               sessionPath={shell.sessionPath}
+              sessionDraft={store.composerDraftFor(shell.sessionPath)}
               goalEnabled={shell.goalUI.enabled}
               goalPending={shell.goalUI.pending}
               goalError={shell.goalUI.error}
@@ -1576,6 +1562,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
             tabs={sidePanelTabs}
             activeTab={sidePanelTab}
             scopeKey={scope.key}
+            projectCwd={projectless ? null : scopeCwd}
             pickerOpen={pickerOpen}
             onTogglePicker={scope.togglePicker}
             browserHosts={browserHosts}
@@ -1602,6 +1589,8 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
               onReviewCollapsedChange: scope.setReviewCollapsed,
               sideChat,
               agentRuns,
+              models,
+              draftForChild: path => panes.draftForChild(path, shell.sessionPath),
               onOpenSessionInChat: (path) => void openSession(path)
             }}
           />
@@ -1662,8 +1651,6 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
         onConfirm={() => void confirmDelete()}
         onClose={() => setPendingDelete(null)}
       />
-
-      <SystemPromptDialog prompt={systemPromptText} onClose={() => setSystemPromptText(null)} />
 
       <EditMessageDialog
         open={editTarget !== null}

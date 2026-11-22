@@ -91,7 +91,7 @@ try {
   await send('Runtime.enable')
   // Native Enter must reach the fixture independently of desktop focus.
   await send('Emulation.setFocusEmulationEnabled', { enabled: true })
-  const trigger = `document.querySelector('[data-default-model-slot="vision"] button[aria-haspopup="listbox"]')`
+  const trigger = `document.querySelector('[data-default-model-slot="vision"] button[aria-controls="default-model-picker-vision"]')`
   const panel = `document.getElementById(${trigger}.getAttribute('aria-controls'))`
   await waitFor(`${trigger} && !${trigger}.disabled && document.querySelector('[data-prompt-editor]')`)
   assert.equal(await evaluate(`document.querySelector('[data-default-model-slot="advisor"] button').disabled`), true)

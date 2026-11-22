@@ -283,7 +283,7 @@ export class PlanController {
    * entry is appended and fsynced first, and a failure rolls the in-memory leaf
    * back and publishes nothing.
    */
-  async setMode(mode: SessionMode, prepare?: () => Promise<void>): Promise<PlanStateDTO> {
+  async setMode(mode: SessionMode, hooks?: { prepare: () => Promise<void>; committed: () => void }): Promise<PlanStateDTO> {
     if (mode !== 'normal' && mode !== 'plan') throw new Error(`Unknown session mode: ${String(mode)}`)
     await this.transition(async () => {
       if (this.approvalRecovery) throw new PlanAdmissionError('plan-recovery-required', ['recovery'])
@@ -311,8 +311,9 @@ export class PlanController {
       this.sealedToolCallId = null
       this.branchState = reconstructPlan(manager.getBranch())
       this.publish(this.build())
+      hooks?.committed()
       this.trackWakeAdmission()
-    }, prepare)
+    }, hooks?.prepare)
     return this.build()
   }
 

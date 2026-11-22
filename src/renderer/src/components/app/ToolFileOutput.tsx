@@ -155,17 +155,18 @@ function ReadOutput({ text, args, cwd, range }: ToolFileOutputProps) {
   const path = typeof args.path === 'string' ? args.path : ''
   const content = useMemo(() => splitReadOutput(text, range), [text, range])
   const preview = useOutputWindow(content.code)
-  const tokens = useFileTokens(preview.text, fileLanguage(path))
+  const lines = useMemo(() => preview.text.split('\n'), [preview.text])
+  const tokensForLine = useFileTokens(preview.text, fileLanguage(path), lines.length)
   const numbered = range && Number.isSafeInteger(range.offset) && range.offset > 0 && Number.isSafeInteger(range.endLine) && range.endLine >= range.offset
   const width = `${String(range?.endLine ?? 1).length + 1}ch`
   return <div data-tool-output="read" className="font-mono text-code text-foreground/85">
-    {preview.text.split('\n').map((line, index) => <div key={index} data-tool-read-line={numbered ? range.offset + index : undefined}
+    {lines.map((line, index) => <div key={index} data-tool-read-line={numbered ? range.offset + index : undefined}
       className="grid min-h-[var(--app-line-code)] grid-cols-[max-content_minmax(0,1fr)]">
       {numbered && <Button variant="ghost" size="sm" className={LINE_NUMBER} style={{ minWidth: width }}
         aria-label={t('tool.openMatch', { path, line: range.offset + index })} title={`${path}:${range.offset + index}`}
         onClick={() => navigation.openPath(resolveFromCwd(path, cwd), range.offset + index)}>{range.offset + index}</Button>}
       <pre className={cn('m-0 min-w-0 whitespace-pre-wrap font-mono text-code [overflow-wrap:anywhere]', !numbered && 'col-span-2')}><code>
-        <AgentCodeLine code={line} tokens={tokens?.[index]} />
+        <AgentCodeLine code={line} tokens={tokensForLine(index)} />
       </code></pre>
     </div>)}
     <OutputNote>{content.note}</OutputNote>

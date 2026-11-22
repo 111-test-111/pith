@@ -1,8 +1,8 @@
-import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { ChevronLeft, ChevronRight, Diff, WrapText } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
 import { Tooltip } from '@/components/motion/tooltip'
-import { useNearViewport } from '@/lib/hooks/use-near-viewport'
+import { refreshViewportVisibility, useViewportVisibility } from '@/lib/hooks/use-viewport-visibility'
 import type { DiffLayout } from '@/lib/diff-layout'
 import { cn } from '@/lib/utils'
 import {
@@ -12,25 +12,9 @@ import {
 } from '@/lib/turn-written-files'
 import type { PiStore } from '@/state/pi-store'
 import { useI18n } from '@/i18n'
-import { ReviewCollapseButton, ReviewFileHeader, ReviewDiffBody } from './ReviewDiff'
+import { estimateDiffHeight, ReviewCollapseButton, ReviewFileHeader, ReviewDiffBody, useDiffBodyHeight } from './ReviewDiff'
 import { DiffLayoutButton } from './DiffControls'
-
-/** Diff row height, matching `FileDiff`'s own 20px line box. */
-const DIFF_LINE_PX = 20
-/** Placeholder cap: a pathological diff must not create a huge scroll range. */
-const PLACEHOLDER_MAX_PX = 16_000
-const PLACEHOLDER_MIN_PX = 64
-
-/**
- * Height reserved for a diff body that has not mounted yet. Changed lines plus
- * the hunk headers and context around them (~1.35×) is close enough that the
- * scrollbar barely moves when the real body replaces it.
- */
-function placeholderHeight(file: WrittenFile): number {
-  const changed = Math.max(0, (file.added ?? 0) + (file.removed ?? 0))
-  const lines = Math.max(3, Math.ceil(changed * 1.35) + 1)
-  return Math.min(PLACEHOLDER_MAX_PX, Math.max(PLACEHOLDER_MIN_PX, lines * DIFF_LINE_PX))
-}
+import { codeLineHeight, useCodeFontSize } from '@/lib/typography'
 
 interface ReviewPaneProps {
   store: PiStore
@@ -85,6 +69,8 @@ export const ReviewPane = memo(function ReviewPane({ store, focusTurnId, onSelec
     onCollapsedChange?.(next)
   }
   const bodyRef = useRef<HTMLDivElement | null>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const rowHeight = codeLineHeight(useCodeFontSize())
 
   useEffect(() => {
     if (!onSelectTurn) setLocalSelectedId(focusTurnId)
@@ -100,9 +86,10 @@ export const ReviewPane = memo(function ReviewPane({ store, focusTurnId, onSelec
   const turnId = turn?.id ?? null
 
   // Switching turns starts at the top of the new review.
-  useEffect(() => {
+  useLayoutEffect(() => {
     bodyRef.current?.scrollTo({ top: 0 })
   }, [turnId])
+  useLayoutEffect(() => refreshViewportVisibility(bodyRef), [collapsed, turn, layout, rowHeight])
 
   if (!turn) {
     return (
@@ -184,54 +171,65 @@ export const ReviewPane = memo(function ReviewPane({ store, focusTurnId, onSelec
         ref={bodyRef}
         className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain"
       >
-        {turn.files.map((file) => (
-          <ReviewFile
-            key={`${turn.id}:${file.filePath}`}
-            file={file}
-            scrollRootRef={bodyRef}
-            layoutKey={collapsed}
-            wrap={wrapLines}
-            layout={layout}
-            collapsed={Boolean(collapsed[collapseKey(file)])}
-            onToggle={() =>
-              updateCollapsed({ ...collapsed, [collapseKey(file)]: !collapsed[collapseKey(file)] })
-            }
-          />
-        ))}
+        <div ref={contentRef}>
+          {turn.files.map((file) => (
+            <ReviewFile
+              key={collapseKey(file)}
+              file={file}
+              scrollRootRef={bodyRef}
+              scrollContentRef={contentRef}
+              layoutKey={collapsed}
+              wrap={wrapLines}
+              layout={layout}
+              rowHeight={rowHeight}
+              collapsed={Boolean(collapsed[collapseKey(file)])}
+              onToggle={() =>
+                updateCollapsed({ ...collapsed, [collapseKey(file)]: !collapsed[collapseKey(file)] })
+              }
+            />
+          ))}
+        </div>
       </div>
     </div>
   )
 })
 
-/** One file: sticky header, then its diff (mounted once it nears the viewport). */
+/** Keep the sticky header and replace distant diff bodies with their heights. */
 function ReviewFile({
   file,
   collapsed,
   onToggle,
   scrollRootRef,
+  scrollContentRef,
   layoutKey,
   wrap,
-  layout
+  layout,
+  rowHeight
 }: {
   file: WrittenFile
   collapsed: boolean
   onToggle: () => void
   scrollRootRef: RefObject<HTMLElement | null>
+  scrollContentRef: RefObject<HTMLElement | null>
   layoutKey: unknown
   wrap: boolean
   layout: DiffLayout
+  rowHeight: number
 }) {
   const { t } = useI18n()
-  const { ref, near } = useNearViewport<HTMLElement>(scrollRootRef)
+  const { ref, showBody } = useViewportVisibility<HTMLElement>(scrollRootRef, !collapsed)
+  const body = useDiffBodyHeight(showBody && !!file.patch, estimateDiffHeight(file.added, file.removed, rowHeight, layout))
   return (
     <section ref={ref}>
       <ReviewFileHeader displayPath={file.displayPath} fullPath={file.filePath} collapsed={collapsed} onToggle={onToggle} added={file.added} removed={file.removed} />
 
       {collapsed ? null : file.patch ? (
-        near ? (
-          <ReviewDiffBody patch={file.patch} displayPath={file.displayPath} scrollRootRef={scrollRootRef} layoutKey={layoutKey} wrap={wrap} layout={layout} />
+        showBody ? (
+          <div ref={body.ref}>
+            <ReviewDiffBody patch={file.patch} displayPath={file.displayPath} scrollRootRef={scrollRootRef} scrollContentRef={scrollContentRef} layoutKey={layoutKey} wrap={wrap} layout={layout} />
+          </div>
         ) : (
-          <div aria-hidden="true" style={{ height: placeholderHeight(file) }} />
+          <div aria-hidden="true" style={{ height: body.height }} />
         )
       ) : (
         <p className="px-3 py-2 text-xs text-muted-foreground">{t('tool.noDiff')}</p>

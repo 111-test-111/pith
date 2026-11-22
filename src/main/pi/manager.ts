@@ -1,4 +1,4 @@
-import { getSupportedThinkingLevels } from '@earendil-works/pi-ai/models'
+import { clampThinkingLevel, getSupportedThinkingLevels } from '@earendil-works/pi-ai/models'
 import { migratePiProfile, migrateTrustedProjectSettings } from './config-migration'
 import { canonicalPiModelSpec, canonicalPiProvider } from '../../shared/pi-provider'
 import { createPresentTool } from './present'
@@ -16,7 +16,8 @@ import type { TraceAccess } from './trajectory/protocol'
 import type { TrajectoryQuery, TrajectoryNodeRequest } from '../../shared/types'
 import type { ContinuePayload, RewindPatchDTO, RewindStatsDTO, RewindStatsTargetDTO } from '../../shared/types'
 import { continuationTarget } from '../../shared/continuation'
-import { continuationContent, CONTINUATION_MESSAGE_TYPE } from './continuation'
+import { continuationContent, CONTINUATION_MESSAGE_TYPE, readTurnStop, recordTurnStop } from './continuation'
+import { TURN_STOP_REASONS, type TurnStopReason } from '../../shared/types'
 import {
   buildSessionContext,
   createAgentSessionFromServices,
@@ -54,7 +55,7 @@ import { SshSessionManager } from '../ssh/manager'
 import { createSshTools, SSH_TOOL_NAMES } from './ssh-tools'
 import type { SshOutputRequest, SshPanelRequest, SshPanelResult, SshSessionDTO } from '../../shared/ssh'
 import { createAppCodemodeExtension } from './codemode-guidance'
-import { createPromptFormatExtension } from './prompt-format'
+import { buildBuiltInSystemPrompt, createPromptFormatExtension } from './prompt-format'
 import { createDebugTools, APP_DEBUG_TOOL_NAMES, type DebugRunInTerminal } from '../debug/tools'
 import { DebugManager } from '../debug/manager'
 import { dispatchDebugPanel, dispatchDebugAction } from '../debug/action-registry'
@@ -82,7 +83,7 @@ import {
 } from '../../shared/scheduled-tasks'
 import { taskIsLive } from '../bash/task-status'
 import { sandboxStatus } from '../sandbox/broker'
-import { resolveEscalatedMode, PLAN_ESCALATION_REFUSED } from '../sandbox/escalation'
+import { offersEscalation, resolveEscalatedMode, PLAN_ESCALATION_REFUSED } from '../sandbox/escalation'
 import type { SandboxEscalationOperationDTO } from '../../shared/types'
 import { clearSessionEscalations, listPendingEscalations, respondToEscalation } from '../sandbox/pending'
 import { clearSessionAskUserRequests, clearSubagentAskUserRequests, createAskUserTool, engageAskUser as engageAskUserRequest, listPendingAskUser, respondAskUserRequest } from './ask-user'
@@ -148,18 +149,18 @@ import {
 import { SubagentNotifications } from './subagents/notifications'
 import { AskUserNotifications } from './ask-user-notifications'
 import { AskUserRecords } from './ask-user-records'
-import { SUBAGENT_TOOL_NAME, AGENT_STEER_TOOL_NAME, MESSAGE_PARENT_TOOL_NAME, SUBAGENT_MESSAGE_TYPE, readDiskSubagentRuns, currentDiskRun } from './subagents/protocol'
+import { SUBAGENT_TOOL_NAME, AGENT_STEER_TOOL_NAME, MESSAGE_PARENT_TOOL_NAME, SUBAGENT_MESSAGE_TYPE, readDiskSubagentRuns, currentDiskRun, diskRunToDTO } from './subagents/protocol'
 import type { SubagentMessageDetails, SubagentRunStartData } from './subagents/protocol'
 import { createSubagentTool, createAgentSteerTool, createMessageParentTool, installSubagentResultHook } from './subagents/tools'
 import { subagentModelSpecError } from './subagents/model-spec'
 import { ensureDefaultProfiles, createSubagentProfileFile, listSubagentProfiles, toSubagentProfileDTO, writeSubagentProfileDefaults, writeSubagentProfileTools } from './subagents/profiles'
 import { isSubagentSessionFile } from './subagents/session-filter'
-import { SessionListIndex, rowFromSessionManager } from './session-list'
+import { SessionListIndex, rowFromSessionManager, sidebarSubagents } from './session-list'
 import { SessionNaming } from './session-naming'
 import { normalizeSessionNamingModel, type SessionNamingModelSelection } from '../../shared/session-naming'
 import { BASH_MIN_WAIT_MS, BASH_MAX_WAIT_MS, SDK_BUILTIN_TOOL_NAMES, SUBAGENT_MAX_TURNS_LIMIT, type StartupSessionMode, type SubagentProfileCreatePayload, type SubagentProfileDefaultsPayload, type SubagentProfileDTO, type SubagentProfilesDTO } from '../../shared/types'
 import { FileIndex, readAttachment } from './files'
-import { compactedContextTokens } from './context-estimate'
+import { compactedContextTokens, estimateContextTokens } from './context-estimate'
 import { buildContextDetail, cacheHitRate, statsFromEntries, type ContextStatsLike } from './context-detail'
 import { SessionSearch } from './session-search'
 import { UsageAggregator } from './usage'
@@ -192,6 +193,7 @@ import {
 } from './side-chat'
 import type {
   AppendPromptDTO,
+  BuiltInSystemPromptDTO,
   BashTaskDTO,
   BashTaskRequest,
   BashTaskOutputDTO,
@@ -223,6 +225,7 @@ import type {
   ProviderDTO,
   ProviderModelDTO,
   PromptPayload,
+  QueuedDeliveryDTO,
   QueuedItemDTO,
   QueueActionPayload,
   RecalledItemDTO,
@@ -239,6 +242,7 @@ import type {
   SessionSearchResultDTO,
   SessionSummaryDTO,
   SideChatAskPayload,
+  SideChatAskResult,
   SideChatHistoryEntry,
   TestModelResultDTO,
   UsageStatsDTO,
@@ -249,6 +253,7 @@ import type {
   SkillContentDTO,
   SubagentActionPayload,
   SubagentRunDTO,
+  SubagentRunRefDTO,
   McpRuntimeStatus,
   McpToolDTO,
   McpServerDetailDTO,
@@ -344,9 +349,21 @@ function transcriptMessages(manager: SessionManager, changeScopes = new ChangeSc
   // They belong to provider context, not the visible conversation.
   const presentations = imagePresentationDetails(manager)
   const processes = compactionProcesses(manager)
-  return manager.getBranch().flatMap(entry => sessionEntryToContextMessages(entry).map(message => {
+  const branch = manager.getBranch()
+  const omitted = new Set<string>()
+  for (const entry of branch) {
+    if (entry.type !== 'context_edit') continue
+    if (entry.replacement === null) omitted.add(entry.targetId)
+    else omitted.delete(entry.targetId)
+  }
+  return branch.flatMap(entry => sessionEntryToContextMessages(entry).map(message => {
     if (message.role === 'compactionSummary') return { ...message, sessionEntryId: entry.id, process: processes.get(entry.id) }
-    if (message.role === 'user' || message.role === 'assistant') return changeScopes.stamp(message, entry.id)
+    if (message.role === 'user' || message.role === 'assistant') {
+      const stamped = changeScopes.stamp(message, entry.id)
+      return message.role === 'assistant' && message.stopReason === 'error' && omitted.has(entry.id)
+        ? { ...stamped, omittedFromContext: true }
+        : stamped
+    }
     const details = presentations.get(entry.id)
     return details && message.role === 'toolResult' && message.toolName === 'present' ? { ...message, details } : message
   }))
@@ -481,6 +498,7 @@ interface ManagedSession {
    * (its notification cue stays silent for a stop). Cleared on `agent_start`
    * as well, so a stop issued while idle cannot linger onto a later run. */
   userAborted?: boolean
+  turnStopReason?: TurnStopReason
   /** Owns Continue from admission through settle; Stop also cancels preparation. */
   continuationRequest?: AbortController
   /** Direct UI execution; private entries, never assistant/model messages. */
@@ -680,6 +698,7 @@ export class PiManager {
         const managed = this.sessions.get(event.session.sessionPath)
         event.session.readOnly = Boolean(managed?.subagentChild || managed?.scheduledTask)
         managed?.plan.refresh()
+        if (event.session.status === 'closed' && !this.sshManagerInstance?.liveCount(event.session.sessionPath)) managed?.goals?.flush()
       }
       this.emit('ssh:event', event)
     })
@@ -1002,15 +1021,35 @@ export class PiManager {
    * for. The raw selected branch is projected for display so compaction markers
    * and the history they summarized remain visible without re-entering context.
    */
-  peekSession(path: string): SessionSnapshotDTO {
+  async peekSession(path: string): Promise<SessionSnapshotDTO> {
     const managed = this.sessions.get(path)
-    if (managed) return this.snapshotOf(managed)
+    if (managed && !managed.disposing) return this.snapshotOf(managed)
     const manager = SessionManager.open(path)
+    const entries = manager.getEntries()
     const messages = serialize(transcriptMessages(manager)) as ChatMessage[]
     this.stampCompletedAt(manager, messages)
-    const runs = readDiskSubagentRuns(manager.getEntries() as any[])
-    const current = runs[runs.length - 1]
+    const current = readDiskSubagentRuns(entries).at(-1)
     const cwd = manager.getCwd()
+    const eventSequence = current ? this.childTranscriptSequences?.get(path) ?? 0 : 0
+    const projection = current ? manager.buildSessionProjection() : null
+    const persistedModel = projection?.model
+    const spec = current?.start.resource.model ?? (persistedModel && `${persistedModel.provider}/${persistedModel.modelId}`)
+    const [providerId, ...modelId] = spec ? canonicalPiModelSpec(spec).split('/') : []
+    const runtime = providerId && modelId.length ? await this.runtime().catch(() => null) : null
+    const reopened = this.sessions.get(path)
+    if (reopened && !reopened.disposing) return this.snapshotOf(reopened)
+    const model = runtime?.getModel(providerId, modelId.join('/'))
+    const contextWindow = model?.contextWindow ?? 0
+    let contextUsage: ContextUsageDTO | null = null
+    if (contextWindow > 0 && projection) {
+      const tokens = estimateContextTokens(projection.messages)
+      const stats = statsFromEntries(entries)
+      contextUsage = {
+        tokens, contextWindow, percent: tokens / contextWindow * 100,
+        sessionCost: stats.cost, totalFromProvider: stats.totalFromProvider, cacheHitRate: cacheHitRate(stats.tokens),
+        revision: manager.getLeafId() ?? undefined
+      }
+    }
     return {
       sessionId: manager.getSessionId(),
       sessionPath: path,
@@ -1018,20 +1057,25 @@ export class PiManager {
       projectless: isDefaultWorkspace(cwd),
       initializing: false,
       messages,
+      turnStop: readTurnStop(manager),
       todos: null,
       streaming: null,
       toolRuns: {},
       queue: { steering: [], followUp: [] },
-      model: null,
-      thinkingLevel: 'off',
-      availableThinkingLevels: [],
+      model: modelRef(model),
+      thinkingLevel: (projection?.thinkingLevel ?? 'off') as ThinkingLevel,
+      availableThinkingLevels: model ? getSupportedThinkingLevels(model) : [],
       isStreaming: false,
-      contextUsage: null,
+      contextUsage,
       subagents: [],
       subagentChild: current !== undefined,
-      scheduledTaskSession: scheduledTaskRoleFromEntries(manager.getEntries()) !== undefined,
-      ...(current ? { subagentParentPath: current.start.parentSessionPath } : {}),
-      eventSequence: 0
+      scheduledTaskSession: scheduledTaskRoleFromEntries(entries) !== undefined,
+      ...(current ? {
+        subagentParentPath: current.start.parentSessionPath,
+        subagentRun: this.subagentRunRef(current.start.parentSessionPath, manager.getSessionId(),
+          () => diskRunToDTO(current, manager.getSessionId(), path))
+      } : {}),
+      eventSequence
     }
   }
 
@@ -1169,26 +1213,76 @@ export class PiManager {
     return managed.trajectory?.systemPrompt() ?? managed.session.systemPrompt
   }
 
-  /**
-   * Panel actions on a parent's subagent runs. `resume` continues a finished
-   * child session under a fresh run, sharing the dispatch admission path.
-   */
-  async subagentAction(payload: SubagentActionPayload): Promise<void> {
-    const managed = this.sessions.get(payload.sessionPath)
-    const state = managed?.subagents
-    if (!managed || !state) throw new Error('Subagents are only available on an open session')
+  builtInSystemPrompt(): BuiltInSystemPromptDTO {
+    return { text: buildBuiltInSystemPrompt() }
+  }
+
+  private subagentRunRef(parentPath: string, childId: string, diskRun: () => SubagentRunDTO | null): SubagentRunRefDTO | undefined {
+    const run = this.sessions.get(parentPath)?.subagents?.roster.get(childId) ?? diskRun()
+    return run ? { runId: run.runId, status: run.status, seq: run.seq, ...(run.model ? { model: run.model } : {}) } : undefined
+  }
+
+  /** Human controls on a parent's managed subagent runs. */
+  async subagentAction(payload: SubagentActionPayload): Promise<PromptAdmissionDTO | void> {
     const expectedRunId = payload.expectedRunId?.trim()
     if (!expectedRunId) throw new Error('Subagent run identity is required')
-    if (payload.action === 'steer') {
-      if (!payload.message?.trim()) throw new Error('Steering message is required')
-      this.subagentRuntime.steer(state, payload.sessionId, payload.message, expectedRunId)
-      return
-    }
+    if (this.closing) throw new Error('Application is shutting down')
     if (payload.action === 'abort') {
+      const state = this.sessions.get(payload.sessionPath)?.subagents
+      if (!state) throw new Error('Subagents are only available on an open session')
       this.subagentRuntime.abort(state, payload.sessionId, expectedRunId)
       return
     }
-    await this.subagentRuntime.resume(state, managed.session, payload.sessionId, payload.message ?? '', { expectedRunId })
+    if (payload.action !== 'send') throw new Error('Unknown subagent action')
+    const message = payload.message?.trim() ?? ''
+    const attachments = { images: payload.images ?? [], files: payload.files ?? [] }
+    if (!message && !attachments.images.length && !attachments.files.length) throw new Error('Subagent message is required')
+    const childPath = payload.childPath
+    if (!existsSync(childPath)) throw new Error('Subagent session is unavailable')
+    const child = this.sessions.get(childPath)?.session.sessionManager ?? SessionManager.open(childPath)
+    const childId = child.getSessionId()
+    const entries = child.getEntries()
+    const diskRun = readDiskSubagentRuns(entries).at(-1)
+    if (!diskRun || diskRun.start.runId !== expectedRunId) throw new Error('Subagent run changed')
+
+    // A child can be opened first after restart. Load its recorded owner
+    // without navigating away. Resume can use the verified child file while
+    // the owner's roster scan is still running.
+    const { parentSessionPath, parentSessionId } = diskRun.start
+    if (child.getHeader()?.parentSession !== parentSessionPath || scheduledTaskRoleFromEntries(entries)) {
+      throw new Error('Subagent session is unavailable')
+    }
+    let parent = this.sessions.get(parentSessionPath)
+    if (!parent) {
+      if (!existsSync(parentSessionPath)) throw new Error('Parent session is unavailable')
+      parent = await this.ensureManagedSessionHeadless(parentSessionPath)
+    }
+    await parent.lifecyclePromise
+    const state = parent.subagents
+    if (this.closing || parent.disposing || !state || state.sessionId !== parentSessionId || parent.cwd !== child.getCwd()) {
+      throw new Error('Subagent owner is unavailable')
+    }
+    const run = state.roster.get(childId)
+    if (run && (run.sessionPath !== childPath || run.runId !== expectedRunId)) throw new Error('Subagent run changed')
+    try {
+      if (run?.status === 'running') {
+        if (payload.model) throw new Error('A running subagent keeps its current model')
+        await this.subagentRuntime.steer(state, childId, message, expectedRunId, attachments)
+      } else {
+        // Terminal status can arrive just before the old run releases its lease.
+        const previous = this.subagentRuntime.liveRunOf(state, childId)
+        if (previous) {
+          await previous.completion
+          if (parent.disposing) throw new Error('Subagent owner is unavailable')
+        }
+        const modelSpec = payload.model ? `${payload.model.providerId}/${payload.model.id}` : undefined
+        await this.subagentRuntime.resume(state, parent.session, childId, message, { expectedRunId, childPath, attachments, modelSpec })
+      }
+    } catch (error) {
+      if (error instanceof VisionFailure) return { accepted: false, visionError: error.dto }
+      throw error
+    }
+    return { accepted: true }
   }
 
   /** Toggle subagents; applies to sessions created afterwards (the tool is
@@ -1330,6 +1424,9 @@ export class PiManager {
   private compactionProcessRevision = 0
   /** Every currently active or background-running SDK session, keyed by file. */
   private sessions = new Map<string, ManagedSession>()
+  // Rail views can outlive the managed child. Keep their transcript clock
+  // monotonic when the next send reopens the same file.
+  private childTranscriptSequences?: Map<string, number>
   private imageReplayRevisions = new Map<string, number>()
   private visionRevisions = new Map<string, number>()
   private activeSession: ManagedSession | null = null
@@ -1406,11 +1503,13 @@ export class PiManager {
         if (managed && !this.planToolAdmitted(managed)) throw new Error('plan-subagent-admission-blocked')
         return this.checkoutCoordinator.acquire(cwd, 'subagent', sessionPath)
       },
+      readFileBlocks: (files, cwd) => this.readFileBlocks(files, cwd),
       createChildSession: (options) => this.createSubagentChildSession(options),
-      emitSubagents: (sessionId, sessionPath, runs) => {
+      emitSubagents: (sessionId, sessionPath, runs, subagentListChanged) => {
+        if (subagentListChanged) this.sessionListRevision += 1
         // Sequence-free metadata ping (same rule as context_usage): roster
         // updates are not steps of the transcript's event log.
-        this.emit('pi:event', serialize({ type: 'subagents_update', sessionId, sessionPath, subagents: runs }))
+        this.emit('pi:event', serialize({ type: 'subagents_update', sessionId, sessionPath, subagents: runs, subagentListChanged }))
       },
       resolveModelSpec: async (spec, fallback) => {
         const runtime = await this.runtime()
@@ -1454,8 +1553,7 @@ export class PiManager {
    */
   private pollContextUsage(): void {
     for (const managed of this.sessions.values()) {
-      // A subagent child the user is not viewing has no visible ring; its
-      // progress reaches the renderer through throttled roster events instead.
+      // The rail child ring uses usage from committed message boundaries.
       if (managed.subagentChild && managed !== this.activeSession) continue
       const usage = this.contextUsageOf(managed)
       const key = JSON.stringify(usage)
@@ -1539,7 +1637,17 @@ export class PiManager {
   /** Runtime facts belong to the same loader as the native MCP extension. */
   private mcpRuntimeStatuses = new WeakMap<ResourceLoader, Map<string, { name: string; status: McpRuntimeStatus }>>()
 
-  private async servicesFor(cwd: string, todos: TodoState, recoveryOnly = false, subagent?: { appendSystemPrompt?: string; extensions?: boolean }, planContext?: ReturnType<typeof createPlanContextExtension>, compactionProcess?: ReturnType<typeof createCompactionProcessExtension>, goalContext?: ReturnType<typeof createGoalContextExtension>, visionContext?: ReturnType<typeof createVisionModelExtension>): Promise<AgentSessionServices> {
+  private async servicesFor(
+    cwd: string,
+    todos: TodoState,
+    planRestricted: () => boolean,
+    recoveryOnly = false,
+    subagent?: { appendSystemPrompt?: string; extensions?: boolean },
+    planContext?: ReturnType<typeof createPlanContextExtension>,
+    compactionProcess?: ReturnType<typeof createCompactionProcessExtension>,
+    goalContext?: ReturnType<typeof createGoalContextExtension>,
+    visionContext?: ReturnType<typeof createVisionModelExtension>
+  ): Promise<AgentSessionServices> {
     // A loader owns mutable extension closures and an ExtensionRuntime whose
     // actions bind to ONE session. Sharing it by cwd lets another session's
     // bind/reload/dispose overwrite or invalidate a still-live MCP context.
@@ -1574,7 +1682,7 @@ export class PiManager {
           // override, including one registered lazily by another inline factory.
           { name: 'native-read', factory: api => api.registerTool(createAppReadTool(cwd)), hidden: true },
           ...(loadNativeTools ? [
-            { name: 'native-codemode', factory: createAppCodemodeExtension(), hidden: true },
+            { name: 'native-codemode', factory: createAppCodemodeExtension(planRestricted), hidden: true },
             { name: 'native-tool-search', factory: createToolSearchExtension(), hidden: true },
             { name: 'native-mcp', factory: (api: ExtensionAPI) => {
               const generation = ++mcpGeneration
@@ -1647,6 +1755,10 @@ export class PiManager {
     if (managed.subagentChild) clearSubagentAskUserRequests(managed.path)
     if (managed.disposePromise) return managed.disposePromise
     managed.disposing = true
+    if (managed.subagentChild) {
+      const sequences = this.childTranscriptSequences ??= new Map()
+      sequences.set(managed.path, managed.eventSequence)
+    }
     managed.naming?.dispose()
     managed.goals?.dispose()
     managed.manualCompaction?.dispose()
@@ -1766,8 +1878,13 @@ export class PiManager {
       ...(managed.userAborted ? { userAborted: true } : {}),
       eventSequence: managed.eventSequence
     } as PiEvent
-    if (event.type === 'agent_start') managed.userAborted = false
-    else if (event.type === 'agent_settled') managed.userAborted = false
+    if (event.type === 'agent_settled' && event.aborted && managed.turnStopReason) {
+      routed.turnStop = recordTurnStop(managed.session.sessionManager, managed.turnStopReason)
+    }
+    if (event.type === 'agent_start' || event.type === 'agent_settled') {
+      managed.userAborted = false
+      managed.turnStopReason = undefined
+    }
 
     // Usage (and cost) move on completed messages and compaction boundaries;
     // attach the payload so those updates land in the same render as the
@@ -1828,7 +1945,7 @@ export class PiManager {
       // The rows that just left the queue were consumed by the run: naming them
       // lets the renderer echo their user rows in the same commit as the card's
       // removal, instead of waiting for the persisted message.
-      if (consumed.length) (routed as any).delivered = consumed.map(dtoOf)
+      if (consumed.length) routed.delivered = consumed
       // A queued user message is a live Plan fact.
       managed.plan.refresh()
     } else if (event.type === 'agent_end') {
@@ -1954,11 +2071,14 @@ export class PiManager {
    * queueing, template-expanded texts), and leftovers from a silent SDK-side
    * clear simply disappear with the rebuild.
    */
-  private reconcileQueue(managed: ManagedSession, steering: readonly string[], followUp: readonly string[]): QueuedItem[] {
+  private reconcileQueue(managed: ManagedSession, steering: readonly string[], followUp: readonly string[]): QueuedDeliveryDTO[] {
     const nextSteering = this.reconcileSide(managed, managed.queueMirror.steering, steering)
     const nextFollowUp = this.reconcileSide(managed, managed.queueMirror.followUp, followUp)
     managed.queueMirror = { steering: nextSteering.items, followUp: nextFollowUp.items }
-    return [...nextSteering.consumed, ...nextFollowUp.consumed]
+    return [
+      ...nextSteering.consumed.map((item) => ({ ...dtoOf(item), queuedDelivery: 'steer' as const })),
+      ...nextFollowUp.consumed.map((item) => ({ ...dtoOf(item), queuedDelivery: 'followUp' as const }))
+    ]
   }
 
   /** One queue's worth of {@link reconcileQueue} — see it for the ordering rules.
@@ -2112,10 +2232,14 @@ export class PiManager {
     const isScheduled = scheduled !== undefined
     const todos = new TodoState(sessionManager)
     const askRecords = new AskUserRecords(sessionManager)
+    let managed: ManagedSession
+    // The SDK can prepare a loadout during construction. Wait for the session's
+    // live Plan policy before letting codemode hide any direct declarations.
+    const planRestricted = () => managed?.plan.restricted ?? true
     const fullServices = await this.servicesFor(
-      sessionManager.getCwd(), todos, recoveryOnly,
+      sessionManager.getCwd(), todos, planRestricted, recoveryOnly,
       isChild ? { appendSystemPrompt: role!.resource.appendSystemPrompt, extensions: role!.resource.extensions } : undefined,
-      createPlanContextExtension({ restricted: () => managed.plan.restricted, isChild: () => isChild,
+      createPlanContextExtension({ restricted: planRestricted, isChild: () => isChild,
         toolNames: () => managed.gate?.tools().map(t => t.name) ?? [],
         previousPlan: () => {
           const latest = managed.plan.branch.latest
@@ -2140,6 +2264,13 @@ export class PiManager {
     let askUserNotifications: AskUserNotifications | undefined
     const parentSessionRef: { session: import('@earendil-works/pi-coding-agent').AgentSession | null } = { session: null }
     const subagentState = isChild ? null : new SubagentParentState(sessionManager.getSessionId())
+    const initialSandboxMode = sandboxModeFromBranch(sessionManager.getBranch(), this.defaultSandboxMode)
+    // Schema getters can run during SDK construction. Execution uses the live
+    // effective mode, including Plan and a child's inherited parent mode.
+    const liveSandboxMode = (): SandboxMode => managed ? this.effectiveSandboxMode(managed) : initialSandboxMode
+    const toolPlanRestricted = () => managed?.plan.restricted === true
+    const sandboxAccess = { mode: liveSandboxMode, isPlanRestricted: toolPlanRestricted, hasApproval: !isChild && !isScheduled }
+    let declaredEscalation = offersEscalation(sandboxAccess)
     // Plan state exists before any tool is built: the tool gate reads
     // `restricted` live on every call, so the controller must already be
     // readable when createAgentSessionFromServices freezes customTools.
@@ -2154,16 +2285,18 @@ export class PiManager {
       // not only after the next registry rebuild. The base names stay the app's
       // last authoritative set, re-read from the CURRENT registry by refresh().
       changed: () => {
+        const declareEscalation = offersEscalation(sandboxAccess)
+        if (declareEscalation !== declaredEscalation) {
+          // Refresh the SDK registry so direct and codemode calls see the same
+          // schemas without replacing the app-owned tool definitions.
+          declaredEscalation = declareEscalation
+          managed.resourceLoader.getExtensions().runtime.refreshTools()
+        }
         this.publishPlanState(managed)
         managed.gate?.refresh()
       },
       nextSeq: () => this.nextPlanSeq(planPath)
     })
-    // The mode the tools read per call. A subagent child follows its parent
-    // session's live choice — a delegation must never run wider than the chat
-    // that dispatched it — and its denials are final: the child has no
-    // composer, so an escalation question there could never be answered.
-    const liveSandboxMode = (): SandboxMode => this.effectiveSandboxMode(managed)
     const escalateForTools = (input: {
       toolCallId: string
       toolName: 'bash' | 'edit' | 'write' | 'debug'
@@ -2188,17 +2321,17 @@ export class PiManager {
         maxWaitMs: () => this.bashMaxWaitMs, sandboxMode: liveSandboxMode,
         // Live Plan reads: the shell capability and the denial wording both
         // come from the session's own Plan state, per call.
-        isPlanRestricted: () => managed.plan.restricted,
+        isPlanRestricted: toolPlanRestricted,
         planShellEnforcement: () => managed.plan.snapshot.shellEnforcement,
-        ...(isChild || isScheduled ? {} : { escalate: escalateForTools }),
+        ...(sandboxAccess.hasApproval ? { escalate: escalateForTools } : {}),
         canStart: () => (notifications?.canStart ?? false) && this.planToolAdmitted(managed) }),
       // The file sandbox replaces the SDK's own edit/write so every mutation
       // passes the DSH path policy; reads are untouched.
       ...createSandboxFileTools({
         cwd: services.cwd,
         getMode: liveSandboxMode,
-        isPlanRestricted: () => managed.plan.restricted,
-        ...(isChild || isScheduled ? {} : { escalate: escalateForTools })
+        isPlanRestricted: toolPlanRestricted,
+        ...(sandboxAccess.hasApproval ? { escalate: escalateForTools } : {})
       }),
       createPresentTool({ cwd: services.cwd, canStart: () => (notifications?.canStart ?? false) && this.planToolAdmitted(managed),
         generatedImage: (path, size) => capturePresentedImage(sessionManager, path, size) }),
@@ -2219,9 +2352,8 @@ export class PiManager {
       createJevTool(this.jevService, sessionManager.getSessionFile() ?? `memory:${sessionManager.getSessionId()}`,
         () => !this.closing && !this.jevUpdating && (notifications?.canStart ?? false) && this.planToolAdmitted(managed)),
       // ask_user_question suspends on the pending registry until the user
-      // answers. A subagent child has no composer of its own, so its
-      // questions register under the PARENT's path with a source badge —
-      // the parent's panel answers them and the child's call resolves.
+      // answers. A child's questions register under the parent's path with
+      // a source badge. The parent's panel answers them and the child's call resolves.
       // A scheduled-run session has no human surface at all: the tool stays
       // unregistered so the model can never block on an unanswerable ask.
       ...(isScheduled ? [] : [createAskUserTool({
@@ -2308,8 +2440,8 @@ export class PiManager {
         sessionPath: sessionManager.getSessionFile()!,
         enabled: () => this.debugEnabledFlag && !this.closing,
         sandboxMode: liveSandboxMode,
-        isPlanRestricted: () => managed.plan.restricted,
-        ...(isChild || isScheduled ? {} : { escalate: escalateForTools }),
+        isPlanRestricted: toolPlanRestricted,
+        ...(sandboxAccess.hasApproval ? { escalate: escalateForTools } : {}),
         canStart: () => (notifications?.canStart ?? false) && this.planToolAdmitted(managed),
         runInTerminal: () => this.debugTerminalBridge
       }),
@@ -2385,7 +2517,7 @@ export class PiManager {
     notifications = new TaskNotifications(session, this.commandTasks)
     askUserNotifications = new AskUserNotifications(session)
     const path = session.sessionFile ?? `memory:${session.sessionId}`
-    const managed: ManagedSession = {
+    managed = {
       recoveryOnly,
       todos,
       askRecords,
@@ -2400,7 +2532,7 @@ export class PiManager {
       disposing: false,
       changeScopes: new ChangeScopes(sessionManager),
       // Fold this session's own mode before anything can call a tool.
-      sandboxMode: sandboxModeFromBranch(sessionManager.getBranch(), this.defaultSandboxMode),
+      sandboxMode: initialSandboxMode,
       notifications,
       askUser: askUserNotifications,
       session,
@@ -2414,7 +2546,7 @@ export class PiManager {
       queueMirror: { steering: [], followUp: [] },
       pendingQueuePayloads: [],
       queueRebuilding: false,
-      eventSequence: 0,
+      eventSequence: isChild ? this.childTranscriptSequences?.get(path) ?? 0 : 0,
       contextUsageKey: null,
       reloadPending: false
     }
@@ -2445,6 +2577,10 @@ export class PiManager {
         !this.checkoutCoordinator.needsRecovery(managed.cwd) && this.planToolAdmitted(managed),
       pending: () => { const f = this.planFacts(managed); return !!(f.tasks || f.subagents || f.deliveries || f.questions || f.escalations || f.queuedMessages) },
       unfinishedTodos: () => !!(managed.todos.snapshot?.items.length ? managed.todos.snapshot.items : managed.todos.snapshot?.retainedItems)?.some(t => t.status === 'pending' || t.status === 'in_progress'),
+      completedTodos: () => {
+        const todos = managed.todos.snapshot
+        return (todos?.items.length ? todos.items : todos?.retainedItems ?? []).filter(t => t.status === 'completed').map(t => t.id)
+      },
       review: () => managed.jevWorkflow?.paused ? 'paused' : this.jevPreferences.mode !== 'workflow' ||
         managed.jevWorkflow?.snapshot?.phase === 'completed' && managed.jevWorkflow.snapshot.goalReviewKey === managed.goals?.reviewKey() ? 'ready' : 'waiting',
       reserve: () => plan.beginWork('background'),
@@ -2579,7 +2715,7 @@ export class PiManager {
       if (event.message.role === 'user') plan.observeCommittedUser(leaf.id)
       else if (parsePlanSubmission(event.message)) plan.observeCommittedSubmission(event.message.toolCallId)
       observeEvent(event)
-      await managed.goals?.committed(event)
+      await managed.goals?.committed(event, leaf.id)
       if (event.message.role === 'user') managed.naming?.committed('user')
     })
     managed.unsubscribe = () => { unsubscribeSession(); unsubscribeCommitted() }
@@ -2603,6 +2739,7 @@ export class PiManager {
     // Claim only primary provider requests. A denied/failed visual analysis
     // must not create an uncertain primary-response billing ticket.
     if (isChild) managed.disposeGoalBillingStream = this.installChildBillingStream(managed)
+    else managed.disposeGoalBillingStream = managed.goals?.installPrimaryBilling()
     managed.disposeContextBudget = installContextBudgetOverlay(session, model => services.settingsManager.getCompactionSettings(model))
     managed.disposeImageReplayContext = installImageReplayContextGuard(session)
     managed.disposeTextOnlyImages = installTextOnlyImageOverlay(session)
@@ -2610,15 +2747,17 @@ export class PiManager {
       selection: () => loadSettings().visionModel,
       available: () => !this.closing && !managed.disposing && !managed.recoveryOnly && this.planToolAdmitted(managed) &&
         (!managed.subagentChild || managed.subagentChild.toolCeiling.includes(VISION_TOOL_NAME)),
-      beforeRequest: signal => {
+      beforeRequest: (signal, claim) => {
         signal.throwIfAborted()
         if (managed.goals && !managed.goals.admitModelRequest(signal)) throw new VisionFailure('cancelled')
+        if (managed.goals && claim) return managed.goals.openProviderRequest(claim, signal)
         const billing = managed.goalBilling
         if (billing) {
           const parent = this.sessions.get(managed.subagentChild!.parentPath)
           const budget = parent?.goals?.snapshot?.id === billing.owner.goalId ? parent.goals.snapshot.limits.tokenBudget : billing.owner.tokenBudget
           try { billing.check(budget) }
           catch (error) { parent?.goals?.pause(error instanceof GoalAccountingError && error.code === 'quota' ? 'tokens' : 'accounting'); throw error }
+          if (claim) return this.goalAccounting.providerRequest({ ...billing.owner, tokenBudget: budget }, managed.session.sessionId, claim, billing.runId)
         }
       },
       timeoutMs: () => this.responseTimeoutMs,
@@ -2640,7 +2779,7 @@ export class PiManager {
       canStart: () => !this.closing && !managed.disposing && !this.jevUpdating && notifications!.canStart,
       pending: () => { const facts = this.planFacts(managed); return !!(facts.tasks || facts.subagents || facts.deliveries || facts.questions || facts.escalations) },
       sealed: () => plan.submissionLocked,
-      goalContext: () => managed.goals?.reviewContext() ?? null,
+      goalContext: () => managed.goals?.workflowReviewContext() ?? null,
       goalEvidence: () => managed.goals?.workflowEvidence(),
       changed: jevWorkflow => this.emit('pi:event', serialize({ type: 'jev_workflow_update', sessionPath: path, jevWorkflow, jevWorkflowSeq: managed.jevWorkflow?.revision ?? 0 }))
     })
@@ -2722,6 +2861,8 @@ export class PiManager {
     resource: SubagentRunStartData['resource']
     /** Profile name, for the ask-user source badge. */
     profile?: string
+    images?: ImageContent[]
+    changeModel?: boolean
     sessionPath?: string
   }): Promise<ChildSessionHandle> {
     const sessionManager = options.mode === 'new'
@@ -2736,6 +2877,9 @@ export class PiManager {
     }
     if (options.mode === 'new') this.materializeSession(sessionManager)
     const path = sessionManager.getSessionFile()
+    const selectedRole = options.changeModel ? await this.resolveSubagentRole(options) : undefined
+    if (options.changeModel && !selectedRole?.model) throw new Error('The selected subagent model is unavailable')
+    const selectedModel = selectedRole?.model
     const existing = path ? this.sessions.get(path) : undefined
     // Reuse only a settled instance: a live run owns the child right now, and
     // a second driver (resume racing the run, or steering mid-flight) would
@@ -2749,7 +2893,8 @@ export class PiManager {
       // opened while resume is still resolving the model/loading resources.
       let pending = this.sessionBuilds.get(path!)
       if (!pending) {
-        pending = this.resolveSubagentRole(options).then(role => this.createManagedSession(sessionManager, role))
+        pending = (selectedRole ? Promise.resolve(selectedRole) : this.resolveSubagentRole(options))
+          .then(role => this.createManagedSession(sessionManager, role))
         this.sessionBuilds.set(path!, pending)
       }
       try { managed = await pending }
@@ -2761,10 +2906,26 @@ export class PiManager {
     if (!managed.subagentChild || managed.subagentChild.parentPath !== options.parentSessionPath) {
       throw new Error('Subagent session does not belong to this parent')
     }
-    managed.subagentChild.toolCeiling = managed.subagentChild.toolCeiling.filter(name => options.resource.tools.includes(name))
+    const tools = managed.subagentChild.toolCeiling.filter(name => options.resource.tools.includes(name))
+    try {
+      if (options.images?.length) {
+        const model = selectedModel ?? managed.session.model
+        if (!supportsImageInput(model) && !tools.includes(VISION_TOOL_NAME)) throw new VisionFailure('unavailable')
+        managed.vision?.preflight(options.images, model)
+      }
+      const currentModel = managed.session.model
+      if (selectedModel && (currentModel?.provider !== selectedModel.provider || currentModel?.id !== selectedModel.id)) {
+        await managed.session.setModel(selectedModel, { persist: false })
+      }
+    } catch (error) {
+      if (this.activeSession !== managed) await this.disposeManaged(managed)
+      throw error
+    }
+    if (managed.disposing || this.closing) throw new Error('Subagent session closed during preparation')
+    managed.subagentChild.toolCeiling = tools
     if (options.resource.planRestricted) managed.subagentChild.planRestricted = true
     managed.plan.restore()
-    this.setActiveTools(managed, managed.subagentChild.toolCeiling)
+    this.applyActiveTools(managed, managed.resourceLoader)
     // A stopped child kept open for viewing has paused its own bash owner.
     // Resume is the sole write admission for that view and reopens this owner.
     managed.notifications.resume()
@@ -2783,6 +2944,7 @@ export class PiManager {
       runId: options.runId,
       parentSessionId: options.parentSessionId,
       resource: options.resource,
+      preflightImages: images => managed.vision?.preflight(images),
       ...(billing ? { goalOwner: billing.owner } : {}),
       isSettled: () => managed.session.isIdle && !managed.notifications.hasPendingCompletions && !managed.askUser.hasPendingDeliveries &&
         !this.sshManagerInstance?.liveCount(managed.path),
@@ -3559,11 +3721,15 @@ export class PiManager {
     try {
       const goals = managed.goals
       const drainGoal = mode === 'plan' && managed.session.isIdle && goals && (goals.live || goals.preparing)
-      // Other admitted preparation owns the session. Refuse synchronously so
-      // the transition lock cannot interrupt its next asynchronous boundary.
-      if (drainGoal && managed.plan.workCount > (goals.preparing ? 1 : 0)) throw new PlanAdmissionError('The session is busy', ['busy'])
-      const value = await managed.plan.setMode(mode, drainGoal ? async () => {
-        goals.pause('plan'); await goals.idle()
+      if (drainGoal) {
+        // Only the Goal's own reservation can be drained by this transition.
+        if (managed.plan.workCount > (goals.preparing ? 1 : 0)) throw new PlanAdmissionError('The session is busy', ['busy'])
+        const blockers = managed.plan.snapshot.blockers.switch.filter(blocker => blocker !== 'busy')
+        if (blockers.length) throw new PlanAdmissionError('The session is not ready for a mode change', blockers)
+      }
+      const value = await managed.plan.setMode(mode, drainGoal ? {
+        prepare: () => goals.quiesce(),
+        committed: () => goals.pause('plan', false)
       } : undefined)
       return { ok: true, value }
     } catch (error) {
@@ -3671,6 +3837,7 @@ export class PiManager {
       // are listed under this owner path by construction).
       pendingAskUser: listPendingAskUser(managed.path),
       messages,
+      turnStop: readTurnStop(managed.session.sessionManager),
       todos: managed.todos.snapshot,
       askUserRecords: managed.askRecords.snapshot,
       activeChangeScopeId: managed.changeScopes.current,
@@ -3691,7 +3858,11 @@ export class PiManager {
       subagents: managed.subagents?.snapshot() ?? [],
       subagentChild: Boolean(managed.subagentChild),
       scheduledTaskSession: Boolean(managed.scheduledTask),
-      ...(managed.subagentChild ? { subagentParentPath: managed.subagentChild.parentPath } : {}),
+      ...(managed.subagentChild ? {
+        subagentParentPath: managed.subagentChild.parentPath,
+        subagentRun: this.subagentRunRef(managed.subagentChild.parentPath, managed.session.sessionId,
+          () => currentDiskRun(managed.session.sessionManager.getEntries(), managed.session.sessionId, managed.path))
+      } : {}),
       plan: managed.plan.snapshot,
       jevWorkflow: managed.jevWorkflow?.snapshot ?? null,
       jevWorkflowSeq: managed.jevWorkflow?.revision ?? 0,
@@ -3847,37 +4018,57 @@ export class PiManager {
    * cannot enter the session file, queue behind a running prompt, or reach the
    * extension runner, so a side chat can never disturb the run it asks about.
    */
-  async sideChatAsk(payload: SideChatAskPayload): Promise<{ exchangeId: string }> {
+  async sideChatAsk(payload: SideChatAskPayload): Promise<SideChatAskResult> {
     const bound = payload.sessionPath ? this.sessions.get(payload.sessionPath) : this.activeSession
-    if (!bound) throw new Error('Pi session is not initialized')
-    const model = bound.session.model
-    if (!model) throw new Error('No model selected for the side question')
-    // Inherit the bound session's effort too: the side answer is about that
-    // run, so it should reason at the same level (no separate setting).
-    const reasoning = bound.session.thinkingLevel
+    if (!bound || bound.disposing || this.closing) throw new Error('Pi session is not available')
     const question = payload.question.trim().slice(0, SIDE_CHAT_QUESTION_CHAR_LIMIT)
-    if (!question) throw new Error('The side question is empty')
+    const images = payload.images ?? []
+    const files = payload.files ?? []
+    if (!question && !images.length && !files.length) throw new Error('The side question is empty')
     const history = sanitizeSideChatHistory(payload.history)
+    const { model: inheritedModel, thinkingLevel, messages } = bound.session
+    // SAFETY: the SDK chat messages match the structure consumed by buildSideChatContext.
+    const sessionMessages = [...messages] as unknown as ChatMessage[]
 
     // The renderer owns the id, so its optimistic exchange and the stream that
     // answers it line up without a remap race.
     const exchangeId = payload.exchangeId.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 64)
-    if (!exchangeId) throw new Error('The side question has no exchange id')
+    if (!exchangeId || this.sideChats.has(exchangeId)) throw new Error('Invalid or already active side question')
     const controller = new AbortController()
     this.sideChats.set(exchangeId, controller)
-    const runtime = await this.runtime()
-    // SAFETY: the SDK chat messages match the structure consumed by buildSideChatContext.
-    const sessionMessages = bound.session.messages as unknown as ChatMessage[]
-    void runSideChatAnswer({
-      runtime,
-      model,
-      reasoning: reasoning === 'off' ? undefined : reasoning,
-      exchangeId,
-      context: buildSideChatContext({ sessionMessages, history, question, cwd: bound.cwd }),
-      signal: controller.signal,
-      emit: (event) => this.emit('pi:side-chat', event)
-    }).finally(() => this.sideChats.delete(exchangeId))
-    return { exchangeId }
+    const release = () => {
+      if (this.sideChats.get(exchangeId) === controller) this.sideChats.delete(exchangeId)
+    }
+    let launched = false
+    try {
+      const runtime = await this.runtime()
+      controller.signal.throwIfAborted()
+      const choice = payload.model
+      const model = choice ? runtime.getModel(canonicalPiProvider(choice.providerId), choice.id) : inheritedModel
+      if (!model || (choice && !runtime.hasConfiguredAuth(model.provider))) {
+        return { accepted: false, code: 'model-unavailable' }
+      }
+      if (images.length && !supportsImageInput(model)) return { accepted: false, code: 'model-text-only' }
+      const fileBlocks = files.length ? await this.readFileBlocks(files, bound.cwd) : ''
+      controller.signal.throwIfAborted()
+      if (bound.disposing) throw new Error('Pi session is not available')
+
+      const reasoning = clampThinkingLevel(model, thinkingLevel)
+      const context = buildSideChatContext({ sessionMessages, history, question, images, fileBlocks, cwd: bound.cwd })
+      void runSideChatAnswer({
+        runtime,
+        model,
+        reasoning: reasoning === 'off' ? undefined : reasoning,
+        exchangeId,
+        context,
+        signal: controller.signal,
+        emit: (event) => this.emit('pi:side-chat', event)
+      }).finally(release)
+      launched = true
+      return { accepted: true, exchangeId }
+    } finally {
+      if (!launched) release()
+    }
   }
 
   /** Stop a side-chat answer. The partial text already streamed stays on screen. */
@@ -3894,9 +4085,8 @@ export class PiManager {
   async listSessions(): Promise<SessionSummaryDTO[]> {
     this.sessionSearch.warm()
     this.sessionListInFlight ??= (async () => {
-      // A fast naming response can arrive after this refresh read the row.
-      // All callers share the re-read so the title event cannot receive an
-      // older in-flight result and leave the sidebar displaying the fallback.
+      // A title, branch selection or child run may change after this refresh
+      // read a row or enumerated the files. All callers share the re-read.
       let revision: number
       let summaries: SessionSummaryDTO[]
       do {
@@ -3916,6 +4106,10 @@ export class PiManager {
       return (managed ? rowFromSessionManager(managed.session.sessionManager) : null) ?? undefined
     })
     const infos = this.sessionIndex.list()
+    const childrenByParent = sidebarSubagents(infos, (parentPath, childPath, childId, runId) => {
+      const run = this.sessions.get(parentPath)?.subagents?.roster.get(childId)
+      return run?.sessionPath === childPath && run.runId === runId ? run.status : undefined
+    })
     const byFolder = new Map<string, typeof infos>()
     for (const info of infos) {
       if (!info.cwd) continue
@@ -3945,9 +4139,8 @@ export class PiManager {
         // A freshly materialized session has a header but no messages yet; keep
         // it off the sidebar until its first user message exists to name it.
         if (s.messageCount === 0) continue
-        // Subagent children are reachable through their parent's roster, not
-        // the sidebar. Only the persisted run marker separates them from
-        // forks (which also carry parentSessionPath and do show here).
+        // Subagent children may be nested under their parent, but never
+        // become standalone rows. Fork headers alone do not mark children.
         if (s.parentSessionPath && s.subagentChild) continue
         // Scheduled-run sessions are reachable through the scheduled tasks
         // view (runs record their sessionPath), never through the sidebar.
@@ -3957,6 +4150,7 @@ export class PiManager {
         // history in that number while its selected branch is empty. The branch
         // decides: it would otherwise be listed but open as a new chat.
         if (!s.branchHasMessages) continue
+        const subagents = childrenByParent.get(s.path)
         summaries.push({
           path: s.path,
           id: s.id ?? '',
@@ -3968,7 +4162,8 @@ export class PiManager {
           messageCount: s.messageCount,
           cwd: folder,
           projectless: isDefaultWorkspace(folder),
-          running: this.sessions.get(s.path)?.session.isStreaming ?? false
+          running: this.sessions.get(s.path)?.session.isStreaming ?? false,
+          ...(subagents ? { subagents } : {})
         })
       }
     }
@@ -3980,9 +4175,15 @@ export class PiManager {
     return { ...result, hits: result.hits.map((hit) => ({ ...hit, projectless: isDefaultWorkspace(hit.cwd) })) }
   }
 
-  /** Cross-session usage stats for Settings → Usage (worker-aggregated, TTL-cached). */
-  usageStats(): Promise<UsageStatsDTO> {
-    return this.usageAggregator.stats()
+  startUsageStats(): void {
+    this.usageAggregator.start(join(app.getPath('userData'), 'usage-stats-cache.json'), stats => {
+      this.emit('pi:usageStatsUpdated', stats)
+    })
+  }
+
+  /** The latest published snapshot. Reading it never schedules a scan. */
+  usageStats(): UsageStatsDTO | null {
+    return this.usageAggregator.getSnapshot()
   }
 
   /** Drop a folder from the known list (and stop treating it as active). */
@@ -4102,11 +4303,9 @@ export class PiManager {
     const session = managed?.session
     if (this.closing || managed?.disposing || payload.sessionPath && payload.sessionPath !== managed?.path) return { accepted: false }
     if (managed?.imageReplay) { this.notifyError('An image retry is running. Wait for it to finish or stop it first.'); return { accepted: false } }
-    // An opened subagent child is a READ-ONLY view: it carries no checkpoint
-    // recorder and its runs are owned by the parent's runtime, so a direct
-    // user prompt would bypass every execution protection.
+    // Child input goes through subagentAction so the parent's run owns it.
     if (managed?.subagentChild) {
-      this.notifyError('This subagent session is read-only. Open its parent session to continue work.')
+      this.notifyError('This subagent session is read-only to ordinary prompts. Use the subagent message input.')
       return { accepted: false }
     }
     // A scheduled-run session is likewise read-only for interactive paths: its
@@ -4145,7 +4344,7 @@ export class PiManager {
     // and a mode switch must not slip in. A user turn may be requested while a
     // planning turn is sealed; only its own message_start lifts that seal.
     const releasePlanWork = managed.plan.beginWork('user')
-    managed.goals?.userPrompt()
+    managed.goals?.userPrompt(!!preparingGoal)
     managed.notifications.holdWake()
     managed.askUser.holdWake()
     managed.subagents?.notifications?.holdWake()
@@ -4247,6 +4446,7 @@ export class PiManager {
       followUp: recallOf(managed.queueMirror.followUp)
     }
     if (stopping) {
+      managed.turnStopReason = 'stopped'
       managed.vision?.cancel()
       managed.goals?.pause('stopped')
       managed.manualCompaction?.cancel()
@@ -4286,7 +4486,7 @@ export class PiManager {
   queueAction(payload: QueueActionPayload): void {
     const managed = this.activeSession
     if (!managed) return
-    if (managed.subagentChild || managed.scheduledTask) return // read-only view: nothing to rebuild
+    if (managed.subagentChild || managed.scheduledTask) return // ordinary queue controls belong to user sessions
     // A mode change owns the session: rebuilding the queues inside it would
     // race the branch write. The action is a no-op (nothing is lost).
     try {
@@ -4637,7 +4837,7 @@ export class PiManager {
     // A continuation cannot lift a submitted plan's seal or bypass approval.
     if (managed.plan.branchWork) throw new Error('continue-busy')
     const releasePlan = managed.plan.beginWork('background')
-    managed.goals?.userPrompt()
+    managed.goals?.userPrompt(managed.goals.preparing)
     const request = managed.continuationRequest = new AbortController()
     const owners = [managed.notifications, managed.askUser, managed.subagents?.notifications].filter(owner => owner != null)
     for (const owner of owners) { owner.holdWake(); owner.resume() }
@@ -4868,6 +5068,7 @@ export class PiManager {
     managed.jevWorkflow?.cancel()
     managed.planApproval?.cancelOpening()
     managed.userAborted = true
+    managed.turnStopReason = TURN_STOP_REASONS.find(stopReason => stopReason === reason)
     managed.notifications.pause()
     managed.askUser.pause()
     // Stop closes the wake path BEFORE aborting: a subagent completing during
@@ -5177,7 +5378,8 @@ export class PiManager {
       ...(entry.definition?.promptGuidelines ? { promptGuidelines: [...entry.definition.promptGuidelines] } : {}),
       provenance: entry.provenance
     }))
-    const key = `${managed.path}\u0000${[...this.disabledExtensions].sort().join('\u0000')}\u0000${registeredTools}\u0000${activeToolNames.join(',')}\u0000${effectiveTools.map((tool) => `${tool.name}:${tool.provenance}`).join(',')}`
+    const { mode, effectiveSandboxMode } = managed.plan.snapshot
+    const key = `${managed.path}\u0000${mode}:${effectiveSandboxMode}\u0000${[...this.disabledExtensions].sort().join('\u0000')}\u0000${registeredTools}\u0000${activeToolNames.join(',')}\u0000${effectiveTools.map((tool) => `${tool.name}:${tool.provenance}`).join(',')}`
     if (this.catalogCache?.key === key) return this.catalogCache.value
     const packages = await loadPackageResources(cwd, getAgentDir()).catch(
       () => new Map<string, PackageResources>()
@@ -5812,6 +6014,7 @@ export class PiManager {
       // file's abandoned history: record whether this selection has anything
       // to show. `session-branch.ts` reads it back without a second full read.
       empty: !manager.getBranch().some(entry => entry.type === 'message' && entry.message.role !== 'system') })
+    this.sessionListRevision += 1
     const file = await openFile(managed.path, 'r')
     try { await file.sync() } finally { await file.close() }
     managed.todos.restore(); managed.askRecords.restore(); managed.changeScopes.restore(); managed.eventSequence += 1
@@ -5828,8 +6031,6 @@ export class PiManager {
     return this.rewindResult(async () => {
       const managed = this.rewindSession(request.sessionPath)
       if (!managed.session.isIdle || this.sshManagerInstance?.liveCount(managed.path)) throw new RewindFailure('busy')
-      // Invalidate the wake without changing the leaf bound by the preview.
-      managed.goals?.pause('rewound', false)
       if (!['files', 'conversation', 'all'].includes(request.mode)) throw new RewindFailure('missing')
       let releasePlanWork: () => void
       try { releasePlanWork = managed.plan.beginWork('branch') }
@@ -5837,8 +6038,11 @@ export class PiManager {
         if (error instanceof PlanAdmissionError) throw new RewindFailure('busy')
         throw error
       }
+      const releaseGoal = managed.goals?.holdCheckout()
+      const wakeOwners = [managed.notifications, managed.askUser, managed.subagents?.notifications]
+      for (const owner of wakeOwners) owner?.holdWake()
       try {
-        await managed.goals?.idle()
+        await managed.goals?.quiesce()
         await managed.lifecyclePromise
         await managed.rewind?.idle()
         return await this.checkoutCoordinator.withExclusive(managed.cwd, 'restore', async () => {
@@ -5857,18 +6061,17 @@ export class PiManager {
           const before = session.sessionManager.getLeafId()
           if (before !== known.leaf) throw new RewindFailure('changed')
           if (known.target !== null && !session.sessionManager.getEntry(known.target)) throw new RewindFailure('missing')
-          managed.notifications.pause()
-          managed.askUser.pause()
-          managed.subagents?.notifications?.pause()
           // Awaited: the restore's exclusive window must not collide with the
           // runs' coordinator leases (a restore would read as busy forever).
           await this.subagentRuntime.stopAll(managed.subagents)
           const operation = await this.rewindClient.call('prepare', managed.cwd, session.sessionId, request.token,
             request.mode, request.operationId, before, request.mode === 'files' ? before : known.target, managed.path,
             { uncovered: known.uncovered ?? [], confirmed: request.skipUncovered === true })
+          for (const owner of wakeOwners) owner?.pause()
           try {
             if (request.mode !== 'files') await this.rewindLeaf(managed, known.target, operation.id)
             const committed = await this.rewindClient.call('finish', managed.cwd, session.sessionId, operation.id, true)
+            managed.goals?.pause('rewound', false)
             await managed.goals?.inspect()
             this.emit('pi:rewind', { sessionPath: managed.path })
             void this.fileIndex?.refresh(true).catch(() => {})
@@ -5882,6 +6085,7 @@ export class PiManager {
               // A committed journal wins over a lost IPC response. Compensating
               // only the conversation here would split an already committed pair.
               if (saved?.status === 'committed') {
+                managed.goals?.pause('rewound', false)
                 this.emit('pi:rewind', { sessionPath: managed.path })
                 return { operation: saved, ...(this.activeSession === managed ? { snapshot: this.snapshot() } : {}) }
               }
@@ -5891,13 +6095,15 @@ export class PiManager {
             throw error
           }
         })
-      } finally { releasePlanWork() }
-    }).then(result => {
-      if ('error' in result && result.error.code === 'recovery') {
-        const managed = this.sessions.get(request.sessionPath)
-        if (managed) this.checkoutCoordinator.setRecovery(managed.cwd, result.error.operationId ?? request.operationId)
+      } catch (error) {
+        const failure = rewindFailure(error)
+        if (failure.code === 'recovery') this.checkoutCoordinator.setRecovery(managed.cwd, failure.operationId ?? request.operationId)
+        throw error
+      } finally {
+        releaseGoal?.()
+        releasePlanWork()
+        for (const owner of wakeOwners) owner?.releaseWake()
       }
-      return result
     })
   }
 

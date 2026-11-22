@@ -6,6 +6,34 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const patches = [
+  ['dist/index.js',
+    'export { DefaultResourceLoader, loadProjectContextFiles } from "./core/resource-loader.js";',
+    `export { DefaultResourceLoader, loadProjectContextFiles } from "./core/resource-loader.js";
+// local patch (pi-app): render built-in prompt sections without a session or loader.
+export { buildSystemPromptSections } from "./core/system-prompt.js";`],
+  ['dist/index.d.ts',
+    'export { DefaultResourceLoader, loadProjectContextFiles } from "./core/resource-loader.ts";',
+    `export { DefaultResourceLoader, loadProjectContextFiles } from "./core/resource-loader.ts";
+export { buildSystemPromptSections } from "./core/system-prompt.ts";`],
+  ['dist/core/extensions/runner.js',
+    ` * prefix. A changed one gets the replayed prompt sections and tool declarations as one
+ * leading system message, so pruning, windowing, or slicing from a compaction summary
+ * cannot drop them.
+ */
+function restoreSystemMessages(current, visible, returned) {
+    if (sameMessages(returned, visible))
+        return current;
+    const head = getCurrentSystemMessage(current);`,
+    ` * prefix. A structural change gets the replayed prompt sections and tool declarations as
+ * one leading system message, so pruning, windowing, or slicing cannot drop them.
+ */
+function restoreSystemMessages(current, visible, returned) {
+    if (sameMessages(returned, visible))
+        return current;
+    // local patch (pi-app): an append leaves every system anchor in its original position.
+    if (returned.length > visible.length && visible.every((message, index) => returned[index] === message))
+        return [...current, ...returned.slice(visible.length)];
+    const head = getCurrentSystemMessage(current);`],
   ['dist/core/agent-session.js',
     '    async compact(customInstructions) {\n        await this.abort();\n        this._compactionAbortController = new AbortController();',
     `    async compact(customInstructions) {

@@ -42,10 +42,17 @@ try {
     ? `export const ${prefix}${i} = "${'长'.repeat(140)}${prefix === 'original' ? 'OLD' : 'NEW'}_TAIL_OF_DIFF";`
     : `export const ${prefix}${i} = ${i};`).join('\n')+'\n'
   await writeFile(longDiffPath,longDiffText('original'))
-  await writeFile(join(project, 'README.md'), '# File preview\n\n**中文粗体**\n\n打开[Open source](src/App.tsx:2)查看。\n\n[Guide](docs/guide.md) · [Website](https://example.com) · [Section](#file-preview)\n\n```python\nprint("hello")\n```\n')
+  const nonFileLinks = '[Website](https://example.com) · [Section](#file-preview)'
+  await writeFile(join(project, 'README.md'), '# File preview\n\n**中文粗体**\n\n打开[Open source](src/App.tsx:2)查看。\n\n[Guide](docs/guide.md) · ' + nonFileLinks + '\n\n```python\nprint("hello")\n```\n')
   const skillFrontmatter = 'name: preview-example\ndescription: |\n  Use the preview to read a longer description that wraps naturally within the narrow sidebar while keeping the YAML block scalar indentation and all original line breaks.\n  Second line.'
   const skillPreview = `---\n${skillFrontmatter}\n---\n\n# Preview example\n\n<outer>\n  <inner>\n    Keep the original indentation.\n  </inner>\n</outer>\n\n**Rendered Markdown**\n\n\`\`\`xml\n<code-tag>\n  remains code\n</code-tag>\n\`\`\`\n`
   await writeFile(join(project, 'SKILL.md'), skillPreview)
+  await writeFile(join(project, 'find-preview.md'), [
+    '# Preview search',
+    'Needle **phrase** [中文](src/new.ts)',
+    ...Array.from({ length: 75 }, (_, index) => `Paragraph ${index + 1} keeps the next match offscreen.`),
+    'needle *phrase* 中文'
+  ].join('\n\n'))
   await writeFile(join(project, 'find.txt'), 'SDK SDK sdk SDKish\n中文 SDK sdk 文档\n'+'long '.repeat(200)+'SDK\n'+Array.from({length:1000},(_,i)=>'row '+i).join('\n')+'\n'+'a'.repeat(10000)+'!\nSDK')
   await writeFile(join(project, 'package.json'), '{}\n')
   await writeFile(join(project, 'data.json'), '{}\n')
@@ -176,7 +183,7 @@ window.resolveFile=localFileTarget;window.setFixtureUiStyle=setUiStyle;window.st
 window.shownAll=selector=>Array.from(document.querySelectorAll(selector)).filter(node=>!node.closest('[data-sidebar-file-preview=retained], [data-panel=right][aria-hidden=true]'));
 window.shown=selector=>window.shownAll(selector)[0]??null;
 const open=FileBrowserStore.prototype.open;FileBrowserStore.prototype.open=function(...args){window.files=this;return open.apply(this,args)};
-window.setSession=async (cwd,id=cwd)=>{await window.pi.init(cwd);store.applySnapshot({cwd,sessionId:id,sessionPath:'/fixture/'+encodeURIComponent(id),messages:[{role:'user',timestamp:0,content:'<file path="'+cwd+'/file#25%.txt">literal attachment path</file>'},{role:'assistant',timestamp:1,content:[{type:'text',text:'[Deep source](${deepRelative}) · [Open README](README.md) · [Open source](src/App.tsx:2) · [URL file](file://'+cwd+'/README.md) · [Spaced note](My Notes.md) · '+${JSON.stringify('[Home file]('+encodeURI(homePath(join(outside,'plain.md')))+')')}}]}],model:null,thinkingLevel:'off',availableThinkingLevels:['off'],isStreaming:false})};
+window.setSession=async (cwd,id=cwd,projectless=false)=>{await window.pi.init(cwd);store.applySnapshot({cwd,projectless,sessionId:id,sessionPath:'/fixture/'+encodeURIComponent(id),messages:[{role:'user',timestamp:0,content:'<file path="'+cwd+'/file#25%.txt">literal attachment path</file>'},{role:'assistant',timestamp:1,content:[{type:'text',text:'[Deep source](${deepRelative}) · [Open README](README.md) · [Open source](src/App.tsx:2) · [Far source line](large.ts:13000) · [URL file](file://'+cwd+'/README.md) · [Spaced note](My Notes.md) · '+${JSON.stringify('[Home file]('+encodeURI(homePath(join(outside,'plain.md')))+')\n\n'+nonFileLinks)}}]}],model:null,thinkingLevel:'off',availableThinkingLevels:['off'],isStreaming:false})};
 window.escalate=(requests)=>store.dispatch({type:'sandbox_escalation',requests});
 await setSession(${JSON.stringify(project)});window.root=createRoot(document.getElementById('root'));
 root.render(React.createElement(React.StrictMode,null,React.createElement(ThemeProvider,{attribute:'class',defaultTheme:'light'},React.createElement(I18nProvider,null,React.createElement(LocaleBridge),React.createElement(ImagePreviewProvider,null,React.createElement(ToastProvider,null,React.createElement(Workspace,{store,accent:'indigo',onAccentChange:()=>{}})))))));
@@ -187,10 +194,11 @@ window.fixtureReady=true;</script></body></html>`
   const main=join(temporary,'main.cjs')
   await build({stdin:{contents:`import {app,BrowserWindow,ipcMain} from 'electron';import {listFileDirectory,readFileDocument,readFileGitDiff} from ${JSON.stringify(join(repo,'src/main/file-browser.ts'))};
 import {resolveFilePath} from ${JSON.stringify(join(repo,'src/main/file-path.ts'))};
+import {registerRecentFilesIpc} from ${JSON.stringify(join(repo,'src/main/recent-files.ts'))};
 import {registerGitIpc} from ${JSON.stringify(join(repo,'src/main/git/ipc.ts'))};import {CheckoutCoordinator} from ${JSON.stringify(join(repo,'src/main/rewind/coordinator.ts'))};
 app.setPath('userData',${JSON.stringify(join(temporary,'profile'))});app.commandLine.appendSwitch('remote-debugging-port','0');
 const io={directories:[],documents:[],diffs:[],gitTrees:[],opened:[],saved:[],revealed:[],escalationAnswers:[]};let diffGate,releaseDiff,active,git;app.whenReady().then(async()=>{ipcMain.handle('app:info',()=>({fileIo:io,cwd:${JSON.stringify(project)},folders:[${JSON.stringify(project)}],contextFiles:true,version:'test'}));ipcMain.handle('pi:models',()=>[]);ipcMain.handle('pi:listSessions',()=>[]);
-ipcMain.handle('pi:init',(_,cwd)=>{active=cwd});git=registerGitIpc({checkoutCoordinator:new CheckoutCoordinator(),gitWorkspace:()=>({cwd:active,writable:true})});const treeStatus=git.treeStatus.bind(git);git.treeStatus=async request=>{const result=await treeStatus(request);io.gitTrees.push({cwd:request.cwd,ok:result.ok});return result};
+ipcMain.handle('pi:init',(_,cwd)=>{active=cwd});git=registerGitIpc({checkoutCoordinator:new CheckoutCoordinator(),gitWorkspace:()=>({cwd:active,writable:true})});const treeStatus=git.treeStatus.bind(git);git.treeStatus=request=>{io.gitTrees.push(request.cwd);return treeStatus(request)};
 ipcMain.handle('files:directory',async(_,r,offset)=>{io.directories.push({path:r.path,offset,time:Date.now()});if(${perfOnly})await new Promise(r=>setTimeout(r,30));return listFileDirectory(r,offset)});ipcMain.handle('files:document',(_,r)=>{io.documents.push({path:r.path,time:Date.now()});return readFileDocument(r)});
 ipcMain.handle('files:gitDiff',async(_,r)=>{if(r.path==='__hold_diff__'){diffGate=new Promise(resolve=>releaseDiff=resolve);return {gitRoot:null,patch:'',binary:false}}if(r.path==='__release_diff__'){releaseDiff?.();diffGate=null;return {gitRoot:null,patch:'',binary:false}}io.diffs.push(r);if(diffGate)await diffGate;return readFileGitDiff(r)});
 ipcMain.handle('files:resolvePath',(_,request)=>resolveFilePath(request));
@@ -198,7 +206,9 @@ ipcMain.handle('files:defaultApp',()=>null);
 ipcMain.handle('files:saveCopy',(_,path)=>{io.saved.push(path);return {status:'cancelled'}});ipcMain.handle('shell:showInFolder',(_,path)=>{io.revealed.push(path)});ipcMain.handle('shell:openPath',(_,path)=>{io.opened.push(path);return io.opened.length===1?'failed to open':''});ipcMain.handle('shell:openExternal',()=>{});
 ipcMain.handle('sandbox:respondEscalation',(_,requestId,sessionPath,decision)=>{io.escalationAnswers.push({requestId,sessionPath,decision});return true});
 ipcMain.handle('browser:theme',()=>{});
-const w=new BrowserWindow({show:false,width:1500,height:950,webPreferences:{preload:${JSON.stringify(join(repo,'out/preload/index.mjs'))},contextIsolation:true,nodeIntegration:false,sandbox:false,backgroundThrottling:false}});w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}${fixturePath}`)});});app.on('window-all-closed',async()=>{await git?.dispose();app.quit()});`,resolveDir:repo,loader:'ts'},bundle:true,platform:'node',format:'cjs',packages:'external',outfile:main})
+const w=new BrowserWindow({show:false,width:1500,height:950,webPreferences:{preload:${JSON.stringify(join(repo,'out/preload/index.mjs'))},contextIsolation:true,nodeIntegration:false,sandbox:false,backgroundThrottling:false}});
+registerRecentFilesIpc(()=>{if(!w.isDestroyed())w.webContents.send('files:recentChanged')});
+w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}${fixturePath}`)});});app.on('window-all-closed',async()=>{await git?.dispose();app.quit()});`,resolveDir:repo,loader:'ts'},bundle:true,platform:'node',format:'cjs',packages:'external',outfile:main})
   child=spawn(electron,[main],{stdio:['ignore','ignore','pipe']})
   let stderr=''
   const endpoint=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error(stderr)),15000);child.once('exit',code=>{clearTimeout(timer);reject(new Error('Electron exited '+code+' '+stderr))});child.stderr.on('data',chunk=>{stderr+=chunk;const m=/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.exec(stderr);if(m){clearTimeout(timer);resolve('http://127.0.0.1:'+m[1])}})})
@@ -275,10 +285,6 @@ const w=new BrowserWindow({show:false,width:1500,height:950,webPreferences:{prel
   await click('a[href="README.md"]')
   await waitFor('shown("[data-file-markdown] strong")','markdown by conversation link')
   assert.equal(await evaluate('shown("[data-file-markdown] strong").textContent'),'中文粗体'); console.log('PASS: conversation link opens Markdown')
-  assert.deepEqual(await evaluate(`['https://example.com', '#file-preview'].map(href => {
-    const anchor = shown('[data-file-markdown] a[href="' + href + '"]')
-    return anchor?.querySelector('[data-file-icon]') === null
-  })`), [true, true], 'web and fragment links have no file icons')
   const hoverLink = async (link, target = link) => {
     const point = await evaluate(`(() => {
       const { x, y, width, height } = ${target}.getClientRects()[0]
@@ -287,6 +293,7 @@ const w=new BrowserWindow({show:false,width:1500,height:950,webPreferences:{prel
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
     await waitFor(`${link}.matches(':hover')`, `hovered ${link}`)
   }
+  const decorationLine = link => evaluate(`getComputedStyle(${link}).textDecorationLine`)
   for (const region of ['[data-from="assistant"]', '[data-file-markdown]']) {
     const link = `shown(${JSON.stringify(`${region} a[href="src/App.tsx:2"]`)})`
     const icon = `${link}.querySelector('[data-file-icon]')`
@@ -336,8 +343,7 @@ const w=new BrowserWindow({show:false,width:1500,height:950,webPreferences:{prel
     }
     await evaluate('getSelection().removeAllRanges()')
 
-    const decorationLine = () => evaluate(`getComputedStyle(${link}).textDecorationLine`)
-    assert.equal(await decorationLine(), 'none', `${region} link has no underline at rest`)
+    assert.equal(await decorationLine(link), 'none', `${region} link has no underline at rest`)
     const labelRange = `(() => {
       const range = document.createRange()
       range.selectNode(${link}.lastChild)
@@ -345,18 +351,16 @@ const w=new BrowserWindow({show:false,width:1500,height:950,webPreferences:{prel
     })()`
     for (const [part, target] of [['icon', icon], ['label', labelRange]]) {
       await hoverLink(link, target)
-      assert.equal(await decorationLine(), 'none', `${region} hovering the ${part} leaves the file link without an underline`)
+      assert.equal(await decorationLine(link), 'none', `${region} hovering the file link ${part} shows no underline`)
+    }
+    for (const href of ['https://example.com', '#file-preview']) {
+      const otherLink = `shown(${JSON.stringify(`${region} a[href="${href}"]`)})`
+      assert.ok(await evaluate(`${otherLink}?.querySelector('[data-file-icon]') === null`), `${region} ${href} has no file icon`)
+      await hoverLink(otherLink)
+      assert.equal(await decorationLine(otherLink), 'none', `${region} ${href} shows no underline on hover`)
     }
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
-    await waitFor(`!${link}.matches(':hover')`, `${region} link hover ends`)
   }
-  const webLink = `shown('[data-file-markdown] a[href="https://example.com"]')`
-  await hoverLink(webLink)
-  assert.deepEqual(await evaluate(`(() => {
-    const style = getComputedStyle(${webLink})
-    return [style.textDecorationLine, style.textDecorationStyle, style.textUnderlineOffset]
-  })()`), ['underline', 'dotted', '3px'], 'web links retain the dotted underline on hover')
-  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
   for (const [style, pack] of [['rounded', 'pierre'], ['squircle', 'pierre'], ['square', 'pierre-square']]) {
     await evaluate(`setFixtureUiStyle(${JSON.stringify(style)})`)
     await waitFor(`(() => {
@@ -364,7 +368,7 @@ const w=new BrowserWindow({show:false,width:1500,height:950,webPreferences:{prel
       return icons.length === 2 && icons.every(icon => icon.getAttribute('src') === './file-icons/${pack}/react.svg' && icon.naturalWidth > 0)
     })()`, `both file links show ${style} artwork`)
   }
-  console.log('PASS: Markdown file links share file-type artwork, single-space gaps, native selection and hover decoration')
+  console.log('PASS: Markdown file icons preserve spacing and selection, and file, web and fragment links share hover styling')
   // A conversation link opens the preview on its own: the tab's tree column
   // stays folded, and showing it is the toolbar's own action for that tab.
   assert.equal(await evaluate('!!shown("[data-file-tree-column]")'),false,'a conversation link does not expand the file tree')
@@ -676,11 +680,15 @@ const w=new BrowserWindow({show:false,width:1500,height:950,webPreferences:{prel
   await evaluate(`files.open(${JSON.stringify(project)},{path:${JSON.stringify(join(project,'many/304.txt'))}})`)
   await waitFor('shown("[role=treeitem][aria-selected=true]")?.querySelector("[data-file-icon]").dataset.fileIcon.endsWith("/many/304.txt")','linked file beyond directory page')
   await waitFor(selectedTreeVisible,'paged tree reveals selected file')
-  await evaluate(`files.open(${JSON.stringify(project)},{path:${JSON.stringify(join(project,'large.ts'))},line:13000})`)
+  await click('[data-file-tree] [role=treeitem][aria-label="large.ts"]')
+  await waitFor('shown(\'[data-source-line="1"] [data-agent-code-token]\')?.closest("[data-source-line]").textContent.includes("line1")','opening the large file from the tree highlights its first line')
+  await click('[data-sidebar-tabs] [aria-label="Close large.ts"]')
+  await click('a[href="large.ts:13000"]')
   await waitFor('shown("[data-source-line=\\"13000\\"]")','far line')
   assert.ok(await evaluate('shownAll("[data-source-line]").length<150'))
   assert.ok(await evaluate('shown("[data-file-source]").scrollTop>200000'))
-  await waitFor('shown("[data-file-source] [style*=agent-code-light]")','large source worker highlight')
+  await waitFor('shown(\'[data-source-line="13000"] [data-agent-code-token]\')','the source link highlights its target line')
+  await click('[aria-label="Show file tree"]')
   // Wrapping must survive a live tree drag without flicker: re-segmentation is
   // settle-debounced, so the gesture itself performs zero row re-renders.
   await click('[aria-label="Wrap lines"]')
@@ -748,6 +756,15 @@ const w=new BrowserWindow({show:false,width:1500,height:950,webPreferences:{prel
   const geometry=await evaluate(`(()=>{const bar=shown('[data-file-find]'),input=bar.querySelector('input'),mode=bar.querySelector('[aria-label="Match case"]'),b=bar.getBoundingClientRect(),f=input.parentElement.getBoundingClientRect(),i=input.getBoundingClientRect();return {height:bar.offsetHeight,fullyVisible:i.top>=f.top&&i.bottom<=f.bottom&&f.top>=b.top&&f.bottom<=b.bottom,modeVisible:mode.getBoundingClientRect().width,overflow:bar.scrollWidth>bar.clientWidth}})()`)
   assert.ok(geometry.fullyVisible,'find input fits its field and toolbar');assert.equal(geometry.overflow,false);assert.ok(geometry.modeVisible>0)
   const firstMatch=await activeMatch();assert.equal(firstMatch.text,'SDK')
+  const highlightColors = (passive, active) => evaluate(`(() => {
+    const r = [...CSS.highlights.get(${JSON.stringify(active)})][0];
+    const element = r.startContainer.parentElement;
+    return [${JSON.stringify(passive)}, ${JSON.stringify(active)}].map(name => {
+      const style = getComputedStyle(element, '::highlight(' + name + ')');
+      return [style.backgroundColor, style.color];
+    });
+  })()`)
+  assert.deepEqual(await highlightColors('file-search-matches', 'file-search-active'), [['rgb(255, 219, 89)', 'rgb(39, 23, 9)'], ['rgb(255, 158, 97)', 'rgb(39, 23, 9)']], 'source uses the browser gold/orange pair')
   await evaluate('shown("[data-file-find] input").focus()');await press('Enter',13);await findCount('2 / 8')
   assert.equal(await findInputWidth(),initialInputWidth,'count digits never resize the input')
   assert.ok((await activeMatch()).left>firstMatch.left,'next occurrence on the same line has distinct bounds')
@@ -798,6 +815,36 @@ const w=new BrowserWindow({show:false,width:1500,height:950,webPreferences:{prel
   assert.ok(await evaluate(`shown('[data-file-source]').scrollWidth>shown('[data-file-source]').clientWidth`),'unwrap restores horizontal scrolling')
   await selectTab('App.tsx');await click('[aria-label="Close find.txt"]')
   console.log('PASS: 36px search, per-occurrence/Unicode highlights, case/whole-word/regex, horizontal/virtual navigation, cancellation/timeout; max frame '+searchFrameMax.toFixed(1)+'ms')
+
+  await evaluate(`files.open(${JSON.stringify(project)},{path:${JSON.stringify(join(project,'find-preview.md'))}})`)
+  await waitFor('shown("[data-file-markdown]")?.textContent.includes("Preview search")', 'rendered find fixture')
+  await click('[aria-label="Find in file"]')
+  assert.ok(await evaluate('shown("[data-file-markdown]") && !shown("[data-file-source]")'), 'opening find does not change view')
+  await setQuery('src/new.ts'); await findCount('0 / 0')
+  // Give the worker time to prove source-only link destinations never enter its index.
+  await pause(150); await findCount('0 / 0')
+  await setQuery('needle phrase 中文'); await findCount('1 / 2')
+  assert.deepEqual(await highlightColors('file-markdown-search-matches', 'file-markdown-search-active'), [['rgb(255, 219, 89)', 'rgb(39, 23, 9)'], ['rgb(255, 158, 97)', 'rgb(39, 23, 9)']], 'rendered Markdown shares the source palette')
+  const markdownMatch = () => evaluate(`(() => {
+    const ranges = [...CSS.highlights.get('file-markdown-search-active')];
+    const bounds = shown('[data-file-markdown]').getBoundingClientRect();
+    const rect = ranges[0].getClientRects()[0];
+    return { text: ranges.map(r => r.toString()).join('').replace(/\\s+/g, ' '), visible: rect.top >= bounds.top && rect.bottom <= bounds.bottom };
+  })()`)
+  assert.deepEqual(await markdownMatch(), {text:'Needle phrase 中文', visible:true}, 'matches text across Markdown inline markup and links')
+  await evaluate(`window.markdownMatches = CSS.highlights.get('file-markdown-search-matches'); window.markdownStrong = shown('[data-file-markdown] strong'); shown('[data-file-find] input').focus()`)
+  await press('Enter',13); await findCount('2 / 2')
+  assert.deepEqual(await markdownMatch(), {text:'needle phrase 中文', visible:true}, 'find scrolls to an offscreen rendered match')
+  assert.equal(await evaluate(`markdownMatches === CSS.highlights.get('file-markdown-search-matches') && markdownStrong === shown('[data-file-markdown] strong')`), true, 'stepping preserves cached matches and rendered Markdown nodes')
+  await press('Enter',13); await findCount('1 / 2')
+  await selectTab('App.tsx')
+  assert.equal(await evaluate(`!CSS.highlights.has('file-markdown-search-active') && !CSS.highlights.has('file-markdown-search-matches')`), true, 'inactive retained previews release their ranges')
+  await selectTab('find-preview.md'); await findCount('1 / 2')
+  await click('[aria-label="Close find"]')
+  assert.equal(await evaluate(`!CSS.highlights.has('file-markdown-search-active') && !CSS.highlights.has('file-markdown-search-matches')`), true, 'closing find clears rendered Markdown highlights')
+  await selectTab('App.tsx'); await click('[aria-label="Close find-preview.md"]')
+  await evaluate('delete window.markdownMatches;delete window.markdownStrong')
+  console.log('PASS: rendered Markdown search matches inline text, stays in Preview, scrolls, wraps and releases highlights')
 
   await click('[aria-label="Toggle sidebar"][aria-pressed]');await pause(350)
   await click('[aria-label="Toggle sidebar"][aria-pressed]');await waitFor('shown("[data-file-source]")','rail restores file')
@@ -1011,6 +1058,11 @@ const w=new BrowserWindow({show:false,width:1500,height:950,webPreferences:{prel
   assert.equal(await railTabCount(), 1, 'close-others leaves exactly the tab that was right-clicked')
   console.log('PASS: rail tab context menu — resolved from the right-clicked tab, offers close/close-others/close-all, and close-others leaves one tab')
   const savedTab = await evaluate('shown("[data-sidebar-tabs] [role=tab][aria-selected=true]").textContent')
+  const recentFiles = cwd => evaluate(`window.pi.listRecentFiles(${JSON.stringify(cwd)})`)
+  const pathIn = (cwd, path) => join(cwd, path).replaceAll('\\', '/')
+  const beforeReload = await recentFiles(project)
+  assert.equal(beforeReload[0], pathIn(project, 'package.json'))
+  assert.equal(beforeReload.length, 5, 'history keeps only the five newest files')
   await click('[data-titlebar-action="sidebar-fullscreen"]')
   await evaluate('window.beforePaneReload = true')
   await send('Page.reload')
@@ -1018,14 +1070,131 @@ const w=new BrowserWindow({show:false,width:1500,height:950,webPreferences:{prel
     shown("[data-sidebar-tabs] [role=tab][aria-selected=true]")?.textContent === ${JSON.stringify(savedTab)}`,
   'the session restores its file, selection and fullscreen rail after reload')
   console.log('PASS: each workspace restores its own file tabs, active file and fullscreen state')
+
+  const recentRows = '[data-sidebar-tab-picker] [data-sidebar-recent]'
+  const expectedRows = paths => `JSON.stringify(shownAll(${JSON.stringify(recentRows)}).map(row=>row.dataset.sidebarRecent))===${JSON.stringify(JSON.stringify(paths))}`
+  const newTab = '[data-sidebar-tabs] [aria-label="New tab"]'
+  const openRail = '[aria-label="Toggle sidebar"][aria-pressed]'
+  const clearRecent = '[aria-label="Clear recent files for this project"]'
+  const recentFile = path => `[data-sidebar-recent=${JSON.stringify(path)}]`
+  await click(newTab)
+  await waitFor(expectedRows(beforeReload), 'project file history survives a fresh renderer')
+  await click(clearRecent)
+  await waitFor('shown("[data-sidebar-tab-picker]")?.textContent.includes("No recent files in this project")', 'clear recent file list')
+  assert.equal(await railTabCount(), 1, 'clearing history keeps the restored file tab')
+
+  await click('a[href="My%20Notes.md"]')
+  await waitFor('shown("[data-file-markdown] strong")?.textContent === "带空格的文件"', 'record Markdown link')
+  await click('[data-from="assistant"] a[href="src/App.tsx:2"]')
+  await waitFor('shown("[data-file-source]")', 'record source link')
+  const note = pathIn(project, 'My Notes.md')
+  const source = pathIn(project, 'src/App.tsx')
+  assert.deepEqual(await recentFiles(project), [source, note])
+  await evaluate(`setSession(${JSON.stringify(project)}, 'second-project-chat')`)
+  await click(openRail)
+  await waitFor(expectedRows([source, note]), 'another chat in the same project sees recent files')
+  assert.equal(await railTabCount(), 0, 'the second chat starts with its own tabs')
+  assert.match(await evaluate(`shown(${JSON.stringify(recentFile(source))}).textContent`), /App\.tsx\s*src/)
+
+  const twoCardsPerRow = `(() => {
+    const cards = [...shownAll('[data-sidebar-pane-choices] button')].map(button => button.getBoundingClientRect());
+    return cards.length >= 4 && cards.every((rect, i) => i % 2
+      ? rect.left > cards[i-1].right && Math.abs(rect.top-cards[i-1].top) < 1 && Math.abs(rect.width-cards[i-1].width) < 1
+      : i === 0 || rect.top > cards[i-2].bottom);
+  })()`
+  await waitFor(twoCardsPerRow, 'docked picker places two equal cards per row')
+  const paneCards = '[data-sidebar-pane-choices] button'
+  const cardIcons = await evaluate(`shownAll(${JSON.stringify(paneCards)}).map(card => [card.getAttribute('aria-label'), card.firstElementChild?.dataset.appIcon])`)
+  assert.deepEqual(Object.fromEntries(cardIcons), {
+    Git: 'GitFork', Review: 'CheckSquareOffset', Context: 'Chart',
+    Terminal: 'SquareTerminal', Debug: 'Bug', Browser: 'Globe', Files: 'Folder', 'Side chat': 'ChatAdd'
+  }, 'each visible pane choice has its own tab icon and the trajectory card is hidden')
+  for (const [selector, label] of [[paneCards + '[aria-label="Git"]', 'Git'], [recentFile(source), source]]) {
+    const row = `shown(${JSON.stringify(selector)})`
+    await evaluate(`${row}.scrollIntoView({block:'nearest'})`)
+    await hoverLink(row)
+    await pause(300)
+    assert.equal(await evaluate(`Array.from(document.querySelectorAll('[role=tooltip]')).some(tooltip => tooltip.textContent === ${JSON.stringify(label)})`), false, 'hovering a pane card or recent file keeps the tooltip hidden')
+  }
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
+  await evaluate(`(() => {
+    const rail = shown('[data-panel=right]');
+    rail.style.width = rail.firstElementChild.style.width = '260px';
+  })()`)
+  await waitFor(`shown('[data-panel=right]').offsetWidth === 260 && ${twoCardsPerRow} &&
+    shown('[data-sidebar-tab-picker]').scrollWidth === shown('[data-sidebar-tab-picker]').clientWidth`,
+  'minimum rail width keeps two cards per row without horizontal overflow')
+  if (process.env.PI_PANE_SCREENSHOT_DIR) {
+    await mkdir(process.env.PI_PANE_SCREENSHOT_DIR, { recursive: true })
+    const { data } = await send('Page.captureScreenshot', { format: 'png' })
+    await writeFile(join(process.env.PI_PANE_SCREENSHOT_DIR, 'new-tab-narrow.png'), Buffer.from(data, 'base64'))
+  }
+  await click('[data-titlebar-action="sidebar-fullscreen"]')
+  await waitFor(`shown('[data-panel-fullscreen="true"]') && ${twoCardsPerRow}`, 'fullscreen picker remains two columns')
+  if (process.env.PI_PANE_SCREENSHOT_DIR) {
+    await mkdir(process.env.PI_PANE_SCREENSHOT_DIR, { recursive: true })
+    const { data } = await send('Page.captureScreenshot', { format: 'png' })
+    await writeFile(join(process.env.PI_PANE_SCREENSHOT_DIR, 'new-tab-fullscreen.png'), Buffer.from(data, 'base64'))
+  }
+  await click('[data-titlebar-action="sidebar-fullscreen"]')
+  await click(recentFile(note))
+  await waitFor('shown("[data-file-markdown] strong")?.textContent === "带空格的文件"', 'recent file reopens in the second chat')
+  assert.deepEqual(await recentFiles(project), [note, source], 'reopening moves the file to the front without a duplicate')
+  assert.equal(await evaluate('!!shown("[data-file-tree-column]")'), false, 'recent files open preview-first')
+
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'T', code: 'KeyT', windowsVirtualKeyCode: 84, modifiers: 10 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'T', code: 'KeyT', windowsVirtualKeyCode: 84 })
+  await waitFor('shown("[data-trajectory-pane]")', 'the shortcut still opens the trajectory pane')
+  await click('[aria-label="Close Trajectory"]')
+  await waitFor('shown("[data-file-markdown]")', 'closing trajectory returns to the file')
+
+  const outsideReadme = pathIn(outside, 'README.md')
+  await evaluate(`setSession(${JSON.stringify(outside)}, 'other-project')`)
+  await click(openRail)
+  await waitFor(expectedRows([outsideReadme]), 'another project shows its own history')
+  await click(recentFile(outsideReadme))
+  await waitFor('shown("[data-file-markdown]")?.textContent.includes("A different workspace")', 'other project opens its own file')
+  await evaluate(`setSession(${JSON.stringify(project)}, 'second-project-chat')`)
+  await click(newTab)
+  await waitFor(expectedRows([note, source]), 'history remains isolated after switching back')
+  await click(clearRecent)
+  await waitFor('shown("[data-sidebar-tab-picker]")?.textContent.includes("No recent files in this project")', 'clear updates the shared project list')
+  assert.deepEqual(await recentFiles(outside), [outsideReadme], 'clear affects only its project')
+  await evaluate(`setSession(${JSON.stringify(outside)}, 'no-project', true)`)
+  await click(openRail)
+  await waitFor('shown("[data-sidebar-tab-picker]")', 'projectless picker')
+  assert.equal(await evaluate(`Boolean(shown(${JSON.stringify(clearRecent)}))`), false, 'projectless picker has no project file history')
+  await click('a[href="README.md"]')
+  await evaluate(`files.open(${JSON.stringify(outside)}, {path:${JSON.stringify(pathIn(outside, 'plain.md'))}})`)
+  assert.deepEqual(await recentFiles(outside), [outsideReadme], 'projectless preview does not record to a project')
+  const record = path => `window.pi.recordRecentFile(${JSON.stringify({ cwd: project, path })})`
+  await evaluate(`Promise.all([${record(source)}, window.pi.clearRecentFiles(${JSON.stringify(project)}),
+    ${record(note)}, ${record('missing.txt')}, ${record('src')}])`)
+  assert.deepEqual(await recentFiles(project), [note], 'a clear wins over earlier opens, and missing paths and directories stay out')
+  console.log('PASS: recent files share project history across chats and reloads, reopen without duplicates, and clear independently')
+
   // Validate Vite's emitted worker and grammar chunks from packaged file://,
   // since a dev-server-only worker check misses origin and output-format bugs.
   const workerAsset=(await readdir(join(repo,'out/renderer/assets'))).find(name=>/^file-highlight-worker-.*\.js$/.test(name))
   assert.ok(workerAsset,'built highlight worker')
   const workerHTML=join(temporary,'worker.html')
-  await writeFile(workerHTML,`<script>window.workerResult=null;const worker=new Worker(${JSON.stringify(pathToFileURL(join(repo,'out/renderer/assets',workerAsset)).href)},{type:'module'});worker.onmessage=e=>{window.workerResult=e.data;worker.terminate()};worker.onerror=e=>window.workerError=e.message;worker.postMessage({code:'const builtWorker = true;',language:'typescript'});</script>`)
+  const workerLines = ['const builtWorker = true;', '/*', ...Array(140).fill('const comment = true;'), '*/']
+  const workerCode = workerLines.join('\r\n')
+  await writeFile(workerHTML,`<script>
+    window.highlightWorker=new Worker(${JSON.stringify(pathToFileURL(join(repo,'out/renderer/assets',workerAsset)).href)},{type:'module'});
+    highlightWorker.onmessage=e=>{window.workerResult=e.data};
+    highlightWorker.postMessage({id:1,start:0,end:1,source:{code:${JSON.stringify(workerCode)},language:'typescript',lineCount:${workerLines.length}}});
+  </script>`)
   await send('Page.navigate',{url:pathToFileURL(workerHTML).href})
-  await waitFor('window.workerResult?.[0]?.some(token=>token.light)','packaged worker and grammar chunks')
+  await waitFor('window.workerResult?.lines[0]?.some(token=>token.light)','packaged worker and grammar chunks')
+  assert.deepEqual(await evaluate('[workerResult.start, workerResult.lines.length]'),[0,1],'the packaged worker returns only the requested lines')
+  await evaluate('highlightWorker.postMessage({id:2,start:140,end:141})')
+  await waitFor('window.workerResult?.id===2','packaged worker distant window')
+  const distant = await evaluate('highlightWorker.terminate(); workerResult')
+  assert.deepEqual([distant.start,distant.lines.length],[140,1])
+  assert.equal(distant.lines[0].map(token=>token.content).join(''),'const comment = true;\r')
+  assert.equal(distant.lines[0][0].offset,workerLines.slice(0,140).join('\r\n').length+2,'distant tokens retain file offsets')
+  assert.equal(new Set(distant.lines[0].flatMap(token=>token.light ?? [])).size,1,'distant code retains the multiline comment color')
   const searchAsset=(await readdir(join(repo,'out/renderer/assets'))).find(name=>/^file-search-worker-.*\.js$/.test(name))
   assert.ok(searchAsset,'built search worker')
   await evaluate(`new Promise((resolve,reject)=>{const worker=new Worker(${JSON.stringify(pathToFileURL(join(repo,'out/renderer/assets',searchAsset)).href)},{type:'module'});worker.onmessage=e=>{worker.terminate();window.packagedSearch=e.data;resolve(true)};worker.onerror=reject;worker.postMessage({text:'SDK SDK sdk',query:'SDK',options:{matchCase:false,wholeWord:true,regex:false}})})`)

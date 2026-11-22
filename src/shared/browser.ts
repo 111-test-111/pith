@@ -187,6 +187,23 @@ export interface BrowserGuestAppShortcutInfo {
   repeat: boolean
 }
 
+export const BROWSER_FIND_QUERY_LIMIT = 4096
+
+/** Empty text clears the tab's search. Steps are relative to the revision's current match. */
+export interface BrowserFindRequest {
+  guestId: number
+  revision: number
+  query: string
+  step?: number
+}
+
+export interface BrowserFindResult {
+  guestId: number
+  revision: number
+  ordinal: number
+  matches: number
+}
+
 /** browser:seen reports an unknown guest for state registration, wcId mapping and pending agent-popup navigation. */
 export interface BrowserSeenPayload {
   id: string

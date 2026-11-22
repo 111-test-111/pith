@@ -65,7 +65,7 @@ function Fixture({side,portal}){
 }
 const root=createRoot(document.getElementById('root'));
 window.mount=(side,portal)=>flushSync(()=>root.render(h(I18nProvider,null,h(ToastProvider,null,h(Fixture,{key:side+portal,side,portal})))));
-const trigger=(id)=>document.querySelector('#'+id+' button[aria-haspopup=listbox]');
+const trigger=(id)=>document.querySelector('#'+id+' button[aria-expanded]');
 window.toggle=(open)=>flushSync(()=>{
  for(const id of ['model-holder','sandbox-holder']){const t=trigger(id);if((t.getAttribute('aria-expanded')==='true')!==open)t.click()}
  window.changeOpen(open);
@@ -238,7 +238,7 @@ try {
   await evaluate(`document.querySelector('[data-model-option="fixture/m0"]').click()`)
   await waitFor(`Boolean(document.querySelector('[data-thinking-panel]'))`)
   await pause(250)
-  const levelClose = await evaluate(`(()=>{const row=document.querySelector('[data-thinking-option=max]');row.focus();row.click();const panel=document.querySelector('[data-thinking-panel]');return{inert:panel.inert,pointer:getComputedStyle(panel).pointerEvents,focus:document.activeElement===document.querySelector('#model-holder button[aria-haspopup=listbox]'),picks:window.picks}})()`)
+  const levelClose = await evaluate(`(()=>{const row=document.querySelector('[data-thinking-option=max]');row.focus();row.click();const panel=document.querySelector('[data-thinking-panel]');return{inert:panel.inert,pointer:getComputedStyle(panel).pointerEvents,focus:document.activeElement===document.querySelector('#model-holder button[aria-haspopup=dialog]'),picks:window.picks}})()`)
   assert.equal(levelClose.picks.at(-1), 'max', 'the thinking selection still acts')
   await pause(30)
   assert(await evaluate(`document.querySelector('[data-thinking-panel]')?.inert===true`), 'the exiting thinking panel releases keyboard ownership')

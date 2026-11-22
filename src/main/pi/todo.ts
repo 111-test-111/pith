@@ -1,50 +1,40 @@
 import { Type } from 'typebox'
-import type { AgentSessionEvent, InlineExtension, SessionManager, ToolDefinition } from '@earendil-works/pi-coding-agent'
+import { getLatestCompactionEntry, type AgentSessionEvent, type InlineExtension, type SessionManager, type ToolDefinition } from '@earendil-works/pi-coding-agent'
 import type { TodoSnapshotDTO } from '../../shared/types'
 import { identifyTodos, normalizeTodoItems, parseTodoResult, reconstructTodos, retainClearedTodos, TODO_KIND, TODO_MAX_ITEMS, TODO_TOOL_NAME, todoText, unfinishedTodos } from './todo-protocol'
 
 /** Session-owned projection of committed results. No sidecar files or automatic turns. */
 export class TodoState {
   snapshot: TodoSnapshotDTO | null = null
-  private activity = 0
-  private modelVisibleActivity = 0
-  private stale = false
-  private due = true
-  private synced = false
+  private compaction: { id: string; timestamp: number; note?: string } | null = null
 
   constructor(private manager: SessionManager) { this.restore() }
 
   restore(): void {
-    const next = reconstructTodos(this.manager.getBranch())
+    const branch = this.manager.getBranch()
+    const next = reconstructTodos(branch)
     if (JSON.stringify(next) !== JSON.stringify(this.snapshot)) this.snapshot = next
-    this.activity = this.modelVisibleActivity = 0
-    this.synced = false
-    this.stale = true // A restored snapshot may predate unfinished work or a crash.
-    this.due = true
-  }
+    const compaction = getLatestCompactionEntry(branch)
+    if (compaction?.id === this.compaction?.id) return
+    if (!compaction) { this.compaction = null; return }
 
-  activityOccurred(): void {
-    this.activity++
-    this.stale = this.due = true
-    this.synced = false
+    // Freeze the note at the compaction boundary. Later results follow it in
+    // the transcript, so updating or clearing the list never rewrites the prefix.
+    const end = branch.indexOf(compaction)
+    const firstKept = branch.findIndex(entry => entry.id === compaction.firstKeptEntryId)
+    const kept = firstKept >= 0 ? reconstructTodos(branch.slice(firstKept, end)) : null
+    const compacted = kept ? null : reconstructTodos(branch.slice(0, end))
+    this.compaction = { id: compaction.id, timestamp: Date.parse(compaction.timestamp),
+      ...(compacted && unfinishedTodos(compacted.items) ? {
+        note: `Task list at compaction. Later successful todo_write results supersede this snapshot.\n${todoText(compacted.items)}`
+      } : {}) }
   }
 
   observe(event: AgentSessionEvent): void {
     if (event.type === 'agent_start') this.restore() // Includes idle custom-message wakeups.
     if (event.type !== 'message_end') return
-    const message = event.message
-    const next = parseTodoResult(message)
-    if (next) {
-      this.snapshot = retainClearedTodos(next, this.snapshot)
-      // A todo emitted with other tools cannot acknowledge results the model
-      // has not seen, regardless of callback ordering within that batch.
-      this.synced = this.activity <= this.modelVisibleActivity
-      this.stale = this.due = !this.synced
-    } else if (message.role === 'custom') {
-      this.activityOccurred() // Bash completion is new evidence, including during steering.
-    } else if (message.role === 'assistant' && !this.synced && message.content.some((block) => block.type === 'text' && block.text.trim())) {
-      this.stale = true
-    }
+    const next = parseTodoResult(event.message)
+    if (next) this.snapshot = retainClearedTodos(next, this.snapshot)
   }
 
   extension(): InlineExtension {
@@ -52,24 +42,14 @@ export class TodoState {
       pi.on('session_start', () => this.restore())
       pi.on('session_tree', () => this.restore())
       pi.on('before_agent_start', () => this.restore()) // Covers the app's manual leaf rewind.
-      pi.on('session_compact', () => { this.due = true })
-      pi.on('tool_result', (event) => { if (event.toolName !== TODO_TOOL_NAME) this.activityOccurred() })
-      pi.on('context', (event) => {
-        this.modelVisibleActivity = this.activity
-        if (!this.due || !this.snapshot || !unfinishedTodos(this.snapshot.items)) return
-        // The SDK gives extensions a clone before convertToLlm. An ephemeral
-        // user message also works after custom/summary/assistant tails without
-        // mutating their content or separating calls from pending tool results.
-        // The wording is directive and never asks for a verdict: a comparison
-        // request used to be answered in visible prose ("the list is
-        // accurate, continuing…") on every round. The list still ships so a
-        // full update stays exact, and the pressure to update stays on.
-        const instruction = this.stale
-          ? 'If the latest results changed a task\'s status or scope, call todo_write with the full corrected list; if nothing changed, leave the list untouched.'
-          : 'Mark an item in_progress when you start it and completed only after verification.'
-        const reminder = `<system-reminder>\nCurrent task list:\n${todoText(this.snapshot.items)}\n${instruction}\nTask state is written only through todo_write and is already shown in the UI. Never restate, summarize or acknowledge this list or its statuses in your reply; do not announce that it is accurate, unchanged or up to date. Talk about the work itself.\nA background command is unfinished until its result is known and verified. Preserve IDs when updating tasks. Mark abandoned work cancelled, never completed. Do not mention this reminder to the user.\n</system-reminder>`
-        this.due = false
-        return { messages: [...event.messages, { role: 'user', content: reminder, timestamp: Date.now() }] }
+      pi.on('session_compact', () => this.restore())
+      pi.on('context_with_system', event => {
+        const checkpoint = this.compaction
+        if (!checkpoint?.note) return
+        const summary = event.messages.find(message => message.role === 'compactionSummary' && message.timestamp === checkpoint.timestamp)
+        if (summary?.role !== 'compactionSummary') return
+        return { messages: event.messages.map(message => message === summary
+          ? { ...summary, summary: `${summary.summary}\n\n${checkpoint.note}` } : message) }
       })
     } }
   }

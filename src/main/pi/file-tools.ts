@@ -24,7 +24,7 @@ import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { buildSandboxPolicy, writableRoots } from '../sandbox/policy'
 import { isSandboxPathWithin, resolveSandboxPath } from '../sandbox/paths'
-import { escalationHintMarker, PLAN_ESCALATION_REFUSED, planFileDenialMarker, SANDBOX_ESCALATION_PROPERTIES, sandboxDenialMarker } from '../sandbox/escalation'
+import { escalationHintMarker, offersEscalation, PLAN_ESCALATION_REFUSED, planFileDenialMarker, SANDBOX_ESCALATION_PROPERTIES, sandboxDenialMarker, withSandboxEscalation } from '../sandbox/escalation'
 import { SandboxFileDeniedError, type SandboxMode } from '../sandbox/types'
 import type { SandboxEscalationOperationDTO } from '../../shared/types'
 
@@ -128,9 +128,10 @@ function writeOperations(cwd: string, mode: SandboxMode): WriteOperations {
  * denial is raised in `execute` BEFORE the SDK's own edit/write wrapper (which
  * collapses the operations error into a plain message) can swallow the reason.
  */
-function withHint(error: unknown, mode: SandboxMode): never {
+function withHint(error: unknown, mode: SandboxMode, offerApproval = true): never {
   if (error instanceof SandboxFileDeniedError) {
-    throw new Error(`${sandboxDenialMarker(mode)}\n${error.message}\n${escalationHintMarker('operation')}`)
+    const hint = offerApproval ? `\n${escalationHintMarker('operation')}` : ''
+    throw new Error(`${sandboxDenialMarker(mode)}\n${error.message}${hint}`)
   }
   throw error
 }
@@ -150,6 +151,7 @@ function planFileDenied(input: EscalationInput): never {
 export function createSandboxFileTools(options: SandboxFileToolOptions): ToolDefinition<any, any, any>[] {
   const { cwd, getMode, escalate } = options
   const inPlan = () => options.isPlanRestricted?.() === true
+  const sandboxAccess = { mode: getMode, isPlanRestricted: inPlan, hasApproval: !!escalate }
 
   /** One answer per call: the approval is for this call, not for the session. */
   const modeForCall = async (
@@ -158,7 +160,8 @@ export function createSandboxFileTools(options: SandboxFileToolOptions): ToolDef
     input: EscalationInput,
     signal?: AbortSignal
   ): Promise<SandboxMode> => {
-    if (!escalate) return getMode()
+    const mode = getMode()
+    if (!escalate || mode === 'danger-full-access') return mode
     return escalate({
       toolCallId,
       toolName,
@@ -170,21 +173,22 @@ export function createSandboxFileTools(options: SandboxFileToolOptions): ToolDef
   }
 
   const editBase = createEditToolDefinition(cwd)
-  // SAFETY: every field but `description`/`parameters`/`execute` is spread from
+  // SAFETY: every field but `parameters`/`execute` is spread from
   // the SDK's own definition, so the runtime shape is the SDK's. The schema
   // cannot be expressed in `ToolDefinition` because it is *widened* with the
   // escalation properties, and the SDK's parameter schema is invariant.
   const edit = {
     ...editBase,
-    description: `${editBase.description} If a file-effect denial says escalation is available, retry that exact operation once with sandbox_permissions and justification.`,
     parameters: Type.Object({ ...editBase.parameters.properties, ...SANDBOX_ESCALATION_PROPERTIES }),
     executionMode: 'sequential' as const,
     async execute(toolCallId: string, params: unknown, signal?: AbortSignal, onUpdate?: unknown, context?: unknown) {
       const input = params as EscalationInput
       if (inPlan()) planFileDenied(input)
       const mode = await modeForCall('edit', toolCallId, input, signal)
+      const operation = mode === 'danger-full-access'
+        ? editBase : createEditToolDefinition(cwd, { operations: editOperations(cwd, mode) })
       try {
-        return await createEditToolDefinition(cwd, { operations: editOperations(cwd, mode) }).execute(
+        return await operation.execute(
           toolCallId,
           params as never,
           signal,
@@ -192,7 +196,7 @@ export function createSandboxFileTools(options: SandboxFileToolOptions): ToolDef
           context as never
         )
       } catch (error) {
-        withHint(error, mode)
+        withHint(error, mode, offersEscalation(sandboxAccess))
       }
     }
   } as unknown as EditToolDefinition
@@ -202,15 +206,16 @@ export function createSandboxFileTools(options: SandboxFileToolOptions): ToolDef
   // and only the schema is widened, so the assertion cannot hide a shape drift.
   const write = {
     ...writeBase,
-    description: `${writeBase.description} If a file-effect denial says escalation is available, retry that exact operation once with sandbox_permissions and justification.`,
     parameters: Type.Object({ ...writeBase.parameters.properties, ...SANDBOX_ESCALATION_PROPERTIES }),
     executionMode: 'sequential' as const,
     async execute(toolCallId: string, params: unknown, signal?: AbortSignal, onUpdate?: unknown, context?: unknown) {
       const input = params as EscalationInput
       if (inPlan()) planFileDenied(input)
       const mode = await modeForCall('write', toolCallId, input, signal)
+      const operation = mode === 'danger-full-access'
+        ? writeBase : createWriteToolDefinition(cwd, { operations: writeOperations(cwd, mode) })
       try {
-        return await createWriteToolDefinition(cwd, { operations: writeOperations(cwd, mode) }).execute(
+        return await operation.execute(
           toolCallId,
           params as never,
           signal,
@@ -218,10 +223,10 @@ export function createSandboxFileTools(options: SandboxFileToolOptions): ToolDef
           context as never
         )
       } catch (error) {
-        withHint(error, mode)
+        withHint(error, mode, offersEscalation(sandboxAccess))
       }
     }
   } as unknown as WriteToolDefinition
 
-  return [edit, write]
+  return [withSandboxEscalation(edit, sandboxAccess), withSandboxEscalation(write, sandboxAccess)]
 }

@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { Button } from '@/components/motion/button'
 import { Input } from '@/components/motion/input'
 import { Tooltip } from '@/components/motion/tooltip'
-import { ChevronLeft, ChevronRight, FileText, LoaderCircle, Maximize2, Minimize2, ZoomIn, ZoomOut, type IconComponent } from '@/lib/icons'
+import { ChevronLeft, ChevronRight, FileText, LoaderCircle, Maximize2, Minimize2, Search, ZoomIn, ZoomOut, type IconComponent } from '@/lib/icons'
 import { useI18n } from '@/i18n'
+import { FileFindBar } from './FileFindBar'
+import { useFilePreviewActive } from '@/lib/file-preview-activity'
+import type { FileSearchOptions } from '@/lib/file-search'
 import { cn } from '@/lib/utils'
 import { opensInFilePane } from '../../../../shared/preview'
 import type { FileTab } from '@/state/file-browser-store'
@@ -29,10 +32,17 @@ const ZOOM_MIN = 0.25
 const ZOOM_MAX = 8
 const ZOOM_STEP = 1.25
 
-type PdfStatus = 'loading' | 'password' | 'ready' | 'error'
+const FIND_MODES = ['matchCase', 'wholeWord'] as const
+const FIND_QUERY_LIMIT = 500
+const FIND_DELAY_MS = 250
+const DEFAULT_FIND_OPTIONS: FileSearchOptions = { matchCase: false, wholeWord: false, regex: false }
+const NO_MATCHES = { current: 0, total: 0 }
 
-function ToolButton({ label, icon: Icon, onClick, disabled }: { label: string; icon: IconComponent; onClick: () => void; disabled?: boolean }) {
-  return <Tooltip content={label}><Button variant="ghost" size="icon" className="size-7 shrink-0" aria-label={label} disabled={disabled} onClick={onClick}><Icon aria-hidden className="size-3.5" /></Button></Tooltip>
+type PdfStatus = 'loading' | 'password' | 'ready' | 'error'
+type FindCountEvent = { matchesCount: typeof NO_MATCHES }
+
+function ToolButton({ label, icon: Icon, onClick, disabled, pressed }: { label: string; icon: IconComponent; onClick: () => void; disabled?: boolean; pressed?: boolean }) {
+  return <Tooltip content={label}><Button variant="ghost" size="icon" className={cn('size-7 shrink-0', pressed && 'bg-muted text-primary')} aria-label={label} aria-pressed={pressed} disabled={disabled} onClick={onClick}><Icon aria-hidden className="size-3.5" /></Button></Tooltip>
 }
 
 function PdfNotice({ children, loading = false }: { children: ReactNode; loading?: boolean }) {
@@ -43,6 +53,7 @@ function PdfNotice({ children, loading = false }: { children: ReactNode; loading
 
 export function FilePdf({ tab, onOpenFile }: { tab: FileTab; /** Opens a linked workspace file in the app instead of leaving it. */ onOpenFile?: (path: string) => void }) {
   const { t } = useI18n()
+  const active = useFilePreviewActive()
   const scrollerRef = useRef<HTMLDivElement>(null)
   const viewerRef = useRef<HTMLDivElement>(null)
   const runtimeRef = useRef<PdfViewer | null>(null)
@@ -56,6 +67,40 @@ export function FilePdf({ tab, onOpenFile }: { tab: FileTab; /** Opens a linked 
   /** Why the viewer gave up; surfaced on the root for diagnostics. */
   const [failure, setFailure] = useState('')
   const [fileError, setFileError] = useState<PdfStatDTO['error']>()
+  const findInputRef = useRef<HTMLInputElement>(null)
+  const findButtonRef = useRef<HTMLDivElement>(null)
+  const [findReady, setFindReady] = useState(false)
+  const [findOpen, setFindOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [findOptions, setFindOptions] = useState(DEFAULT_FIND_OPTIONS)
+  const [count, setCount] = useState(NO_MATCHES)
+  const [searching, setSearching] = useState(false)
+  const findTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const finding = useRef(false)
+
+  const stopFind = useCallback(() => {
+    clearTimeout(findTimer.current)
+    findTimer.current = undefined
+    if (finding.current) {
+      finding.current = false
+      runtimeRef.current?.eventBus.dispatch('findbarclose', { source: null })
+    }
+  }, [])
+
+  const resetFind = useCallback(() => {
+    stopFind()
+    setFindOpen(false)
+    setQuery('')
+    setCount(NO_MATCHES)
+    setSearching(false)
+  }, [stopFind])
+
+  useLayoutEffect(() => { if (!active) resetFind() }, [active, resetFind])
+  const focusFindInput = useCallback(() => {
+    findInputRef.current?.focus({ preventScroll: true })
+    findInputRef.current?.select()
+  }, [])
+  useLayoutEffect(() => { if (active && findOpen) focusFindInput() }, [active, findOpen, focusFindInput])
 
   useEffect(() => {
     const scroller = scrollerRef.current
@@ -73,6 +118,8 @@ export function FilePdf({ tab, onOpenFile }: { tab: FileTab; /** Opens a linked 
     setPages(0)
     setPage(1)
     setScale(1)
+    setFindReady(false)
+    resetFind()
 
     void (async () => {
       try {
@@ -130,6 +177,19 @@ export function FilePdf({ tab, onOpenFile }: { tab: FileTab; /** Opens a linked 
 
         const eventBus = new viewerModule.EventBus()
         const linkService = new viewerModule.PDFLinkService({ eventBus })
+        // The native text highlighter calls this hook after inserting a match,
+        // including on lazily painted pages. Its stock scrollIntoView scrolls
+        // every ancestor, which can hide the rail chrome outside this PDF.
+        class PreviewFindController extends viewerModule.PDFFindController {
+          override scrollMatchIntoView({ element, pageIndex, matchIndex }: Parameters<InstanceType<typeof viewerModule.PDFFindController>['scrollMatchIntoView']>[0]) {
+            if (!this._scrollMatches || this.selected?.pageIdx !== pageIndex || this.selected.matchIdx !== matchIndex) return
+            this._scrollMatches = false
+            if (!finding.current || !scroller?.contains(element)) return
+            const options: ScrollIntoViewOptions & { container: 'nearest' } = { block: 'start', inline: 'center', container: 'nearest' }
+            element.scrollIntoView(options)
+          }
+        }
+        const findController = new PreviewFindController({ eventBus, linkService })
         // A link to the outside world must leave the app: the window-open handler
         // routes it to the system browser instead of replacing our UI.
         linkService.externalLinkTarget = viewerModule.LinkTarget.BLANK
@@ -140,6 +200,7 @@ export function FilePdf({ tab, onOpenFile }: { tab: FileTab; /** Opens a linked 
           viewer: viewerEl,
           eventBus,
           linkService,
+          findController,
           abortSignal: signal,
           // Links and annotation appearance render; form fields stay read-only.
           annotationMode: pdfjs.AnnotationMode.ENABLE,
@@ -153,11 +214,23 @@ export function FilePdf({ tab, onOpenFile }: { tab: FileTab; /** Opens a linked 
         // The scale can only be applied once the viewer has built its first page:
         // setting it right after setDocument is silently dropped, which leaves
         // every page at zero height and nothing ever renders.
-        eventBus.on('pagesinit', () => { viewer.currentScaleValue = 'page-width' })
-        eventBus.on('pagechanging', (event: { pageNumber: number }) => setPage(event.pageNumber))
-        eventBus.on('scalechanging', (event: { scale: number }) => setScale(event.scale))
-        viewer.setDocument(doc)
+        eventBus.on('pagesinit', () => { viewer.currentScaleValue = 'page-width' }, { signal })
+        eventBus.on('pagechanging', (event: { pageNumber: number }) => setPage(event.pageNumber), { signal })
+        eventBus.on('scalechanging', (event: { scale: number }) => setScale(event.scale), { signal })
+        // PDFViewer attaches the document to PDFFindController before it emits
+        // pagesloaded. The controller extracts other pages only upon searching.
+        eventBus.on('pagesloaded', () => setFindReady(true), { signal })
+        eventBus.on('updatefindmatchescount', ({ matchesCount }: FindCountEvent) => {
+          if (finding.current) setCount(matchesCount)
+        }, { signal })
+        eventBus.on('updatefindcontrolstate', ({ state, matchesCount }: FindCountEvent & { state: number }) => {
+          if (!finding.current) return
+          const pending = state === viewerModule.FindState.PENDING
+          setSearching(pending)
+          if (!pending) setCount(matchesCount)
+        }, { signal })
         linkService.setDocument(doc, null)
+        viewer.setDocument(doc)
         setPages(doc.numPages)
         setStatus('ready')
       } catch (error) {
@@ -167,6 +240,7 @@ export function FilePdf({ tab, onOpenFile }: { tab: FileTab; /** Opens a linked 
 
     return () => {
       passwordRef.current = null
+      stopFind()
       const viewer = runtimeRef.current
       runtimeRef.current = null
       // pdf.js accepts null here to detach the document and cancel page renders.
@@ -175,7 +249,73 @@ export function FilePdf({ tab, onOpenFile }: { tab: FileTab; /** Opens a linked 
       // A pending load, including a password prompt, owns a worker too.
       void loadingTask?.destroy().catch(() => { /* already destroyed */ })
     }
-  }, [tab.cwd, tab.path])
+  }, [tab.cwd, tab.path, resetFind, stopFind])
+
+  const dispatchFind = (value: string, options: FileSearchOptions, type: 'querychange' | 'again', direction = 1) => {
+    const bus = runtimeRef.current?.eventBus
+    if (!bus) return
+    finding.current = true
+    // An explicit change type processes immediately; the input debounce is
+    // ours so closing or replacing a query cannot leave native typing timers.
+    bus.dispatch('find', { source: null, type, query: value, caseSensitive: options.matchCase,
+      entireWord: options.wholeWord, highlightAll: true, findPrevious: direction < 0, matchDiacritics: false })
+  }
+
+  const updateFind = (value: string, options: FileSearchOptions) => {
+    const bounded = value.slice(0, FIND_QUERY_LIMIT)
+    setQuery(bounded)
+    setFindOptions(options)
+    // Hide stale native highlights immediately, not at the end of the debounce.
+    stopFind()
+    setCount(NO_MATCHES)
+    const term = bounded.trim()
+    setSearching(!!term)
+    if (!term) return
+    findTimer.current = setTimeout(() => {
+      findTimer.current = undefined
+      dispatchFind(term, options, 'querychange')
+    }, FIND_DELAY_MS)
+  }
+
+  const moveMatch = (direction: number) => {
+    if (findTimer.current !== undefined) {
+      clearTimeout(findTimer.current)
+      findTimer.current = undefined
+      dispatchFind(query.trim(), findOptions, 'querychange', direction)
+    } else if (!searching && count.total > 0) {
+      dispatchFind(query.trim(), findOptions, 'again', direction)
+    }
+  }
+
+  const openFind = () => {
+    if (!active || !findReady || status !== 'ready') return
+    if (findOpen) { focusFindInput(); return }
+    setFindOpen(true)
+    const selection = window.getSelection()
+    const selectedText = selection?.toString().trim()
+    if (selectedText && selectedText.length <= FIND_QUERY_LIMIT && !/[\r\n]/.test(selectedText) &&
+      scrollerRef.current?.contains(selection?.anchorNode ?? null) && scrollerRef.current.contains(selection?.focusNode ?? null)) {
+      updateFind(selectedText, findOptions)
+    }
+  }
+
+  const closeFind = () => {
+    resetFind()
+    findButtonRef.current?.querySelector('button')?.focus({ preventScroll: true })
+  }
+
+  const onFindKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!active || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (findReady && status === 'ready' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+      event.preventDefault()
+      event.stopPropagation()
+      openFind()
+    } else if (findOpen && event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      closeFind()
+    }
+  }
 
   const zoom = useCallback((factor: number) => {
     const viewer = runtimeRef.current
@@ -240,7 +380,7 @@ export function FilePdf({ tab, onOpenFile }: { tab: FileTab; /** Opens a linked 
     update?.(password)
   }
 
-  return <div data-file-pdf data-pdf-error={failure || undefined} className="flex min-h-0 flex-1 flex-col">
+  return <div data-file-pdf data-pdf-error={failure || undefined} className="flex min-h-0 flex-1 flex-col" onKeyDown={onFindKeyDown}>
     <div data-file-pdf-toolbar className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border/40 px-2 py-1">
       <div className="flex items-center gap-0.5">
         <ToolButton label={t('files.pdf.previousPage')} icon={ChevronLeft} disabled={status !== 'ready' || page <= 1} onClick={() => turn(-1)} />
@@ -248,6 +388,7 @@ export function FilePdf({ tab, onOpenFile }: { tab: FileTab; /** Opens a linked 
         <ToolButton label={t('files.pdf.nextPage')} icon={ChevronRight} disabled={status !== 'ready' || (pages > 0 && page >= pages)} onClick={() => turn(1)} />
       </div>
       <div className="ml-auto flex items-center gap-0.5">
+        <div ref={findButtonRef}><ToolButton label={t('files.find')} icon={Search} pressed={findOpen} disabled={!findReady || status !== 'ready'} onClick={openFind} /></div>
         <ToolButton label={t('imagePreview.zoomOut')} icon={ZoomOut} disabled={status !== 'ready' || scale <= ZOOM_MIN + 0.001} onClick={() => zoom(1 / ZOOM_STEP)} />
         <span data-pdf-scale className="select-none px-0.5 text-caption leading-ui-loose tabular-nums">{Math.round(scale * 100)}%</span>
         <ToolButton label={t('imagePreview.zoomIn')} icon={ZoomIn} disabled={status !== 'ready' || scale >= ZOOM_MAX - 0.001} onClick={() => zoom(ZOOM_STEP)} />
@@ -256,6 +397,9 @@ export function FilePdf({ tab, onOpenFile }: { tab: FileTab; /** Opens a linked 
         <ToolButton label={t('files.pdf.fitPage')} icon={Minimize2} disabled={status !== 'ready'} onClick={() => fit('page-fit')} />
       </div>
     </div>
+    {active && findOpen && <FileFindBar inputRef={findInputRef} query={query} options={findOptions}
+      matchCount={count.total} current={count.current - 1} searching={searching} supportedModes={FIND_MODES}
+      onQuery={value => updateFind(value, findOptions)} onOptions={value => updateFind(query, value)} onMove={moveMatch} onClose={closeFind} />}
     <div className="relative min-h-0 flex-1 bg-muted/30">
       {/* pdf.js owns this scroller: its container must be absolutely positioned
           and the page host must carry the `pdfViewer` class. */}

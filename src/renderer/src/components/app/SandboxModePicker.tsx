@@ -1,5 +1,5 @@
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/motion/select'
-import { AlertTriangle, Eye, FilePen, type IconComponent } from '@/lib/icons'
+import { AlertTriangle, Hand, UserEdit, type IconComponent } from '@/lib/icons'
 import { useI18n } from '@/i18n'
 import { useToast } from './ToastProvider'
 import { cn } from '@/lib/utils'
@@ -18,10 +18,11 @@ const MODE_DESCRIPTION: Record<SandboxMode, MessageKey> = {
   'danger-full-access': 'sandbox.fullAccessDesc'
 }
 
-/** One glyph per mode: look, write here, run unconfined. */
+/** One glyph per mode: hands off the filesystem, may edit the workspace, runs
+ * unconfined. */
 const MODE_ICON: Record<SandboxMode, IconComponent> = {
-  'read-only': Eye,
-  'workspace-write': FilePen,
+  'read-only': Hand,
+  'workspace-write': UserEdit,
   'danger-full-access': AlertTriangle
 }
 
@@ -43,10 +44,10 @@ function modeTone(mode: SandboxMode, unenforceable: boolean): string {
  * The session's DSH file-sandbox mode, in the composer's bottom-right cluster
  * beside the context ring — the permission the next submitted turn runs under.
  *
- * A dropdown, but every entry leads with a glyph of its own: the eye, the file
- * and pen, the warning triangle. The trigger shows the selected mode's glyph so
- * the current permission is readable without opening the list, and the one mode
- * that runs unconfined carries the warning colour everywhere.
+ * A dropdown, but every entry leads with a glyph of its own: the hand, the user
+ * with a pencil, the warning triangle. The trigger shows the selected mode's
+ * glyph so the current permission is readable without opening the list, and the
+ * one mode that runs unconfined carries the warning colour everywhere.
  *
  * Switching records the mode on the session's branch and returns the refreshed
  * snapshot. The tools read the live value, so the change applies from the next

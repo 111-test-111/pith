@@ -14,7 +14,7 @@ A subagent profile grants the debugger through its ordinary tool set: `tools: al
 
 ## Action registry and compatibility
 
-`action-registry.ts` owns TypeBox schemas, handlers, read/execute, stopped/core/capability policies. `result-schema.ts` defines structured results. The tool uses `{debugId?, stopId?, request:{action,...}, sandbox_permissions?, justification?}`; legacy flat calls normalize in public SDK `prepareArguments` and direct execution. Mixed/invalid envelopes reject. No generic DAP escape hatch exists.
+`action-registry.ts` owns TypeBox schemas, handlers, read/execute, stopped/core/capability policies. `result-schema.ts` defines structured results. The tool uses `{debugId?, stopId?, request:{action,...}}`. Sessions that can request approval also expose `sandbox_permissions` and `justification`. Legacy flat calls normalize in public SDK `prepareArguments` and direct execution. Mixed/invalid envelopes reject. No generic DAP escape hatch exists.
 
 `help` exposes input/result schemas and action-specific usage, including adapter caveats. Pass `topic` with an action name for one focused entry; omit it for the full action list. Detailed recipes live in `usage.ts` and load through help rather than every system prompt; the always-present guidelines retain target/reference, wait, condition and permission boundaries. Start/restart/stop use `data.session`, stack uses `data.frames`, registers uses `data.scopes`; positive variable references may require multiple paged expansions, bounded with a visited set. Known target/stop errors use stable codes; schema/permission/capability/adapter failures may reject instead. See [script result boundaries](native-mcp-codemode.md#script-results-and-completeness).
 

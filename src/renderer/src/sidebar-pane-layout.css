@@ -171,11 +171,19 @@
   background: var(--primary);
 }
 
-/* Keep empty pane pickers useful without stretching a row across fullscreen. */
+/* Keep the new-tab page readable across both docked and fullscreen widths. */
 .pane-picker {
   width: 100%;
-  max-width: 28rem;
+  max-width: 44rem;
   margin-inline: auto;
+}
+
+@container sidebar-pane (width < 24rem) {
+  .pane-picker-shortcut { display: none; }
+}
+
+@container sidebar-pane (min-width: 38rem) {
+  .pane-picker-recents[data-project='true'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 .trajectory-toolbar {

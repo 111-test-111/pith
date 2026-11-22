@@ -10,6 +10,12 @@ On macOS the default-open toolbar button uses the associated application's origi
 
 PDF initialization, zoom and internal destinations must scroll only the PDF viewport. When a short document fits completely, pdf.js otherwise walks through non-overflowing ancestors and can scroll the clipped workspace, moving the rail tab strip and toolbars offscreen. The app override in `components/app/pdf-viewer.css` retains a minimal local scroll range so that traversal stops at the PDF viewport. `pdf-preview` exercises this with the real rail, an overflowing workspace sibling, docked/fullscreen layouts and Markdown tab switches.
 
+## Find in files
+
+The Find button and Cmd/Ctrl+F search source, rendered Markdown or PDF text. Other text previews still open Source for search. Source and rendered Markdown share match-case, whole-word and regular-expression options. Markdown indexes rendered text (including adjacent inline formatting), not link destinations or the underlying markup. Matches use the same gold/orange palette as browser find. Enter and Shift+Enter wrap in opposite directions and reveal the active result in the file's scrollport.
+
+PDF find uses the document's native text layer, with match-case and whole-word options. It searches across pages and can bring a matching page into view before it has rendered. Image-only scans without embedded text have no matches; the preview does not run OCR. Closing find or leaving a retained preview releases its highlights.
+
 ## Archives and data
 
 ZIP, TAR, TAR.GZ/TGZ and GZ have a searchable, windowed file tree. `FileTreeView` composes the same beUI collection, row geometry, labels and keyboard controls for archives and the filesystem sidebar. Navigation rows own their gray hover fill through the ordinary CSS color transition, so virtual row transforms cannot move a shared animation over a row the pointer already left. Folders only expand/collapse and never acquire persistent selection; only files open previews. Search keeps matching ancestor branches. Returning from a file preview leaves the tree unselected while restoring the keyboard anchor, expansion, query and scroll position through `FileBrowserStore`; these reading choices survive tab revisits. The archive toolbar has a fixed height through expansion and file previews. Extremely deep paths or excessive implicit directories retain their remaining path as one label within the tree's construction budget.

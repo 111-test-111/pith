@@ -155,6 +155,8 @@ export interface AssistantMsg extends CompletedAt {
   usage?: UsageDTO
   stopReason: string
   errorMessage?: string
+  /** The SDK omitted this failed attempt from model context during recovery. */
+  omittedFromContext?: boolean
   diagnostics?: AssistantMessageDiagnosticDTO[]
   timestamp: number
 }
@@ -241,6 +243,13 @@ export type ChatMessage =
   | BashExecutionMsg
   | CustomMsg
 
+export const TURN_STOP_REASONS = ['stopped', 'user', 'criteria', 'accounting', 'storage', 'error'] as const
+export type TurnStopReason = typeof TURN_STOP_REASONS[number]
+export interface TurnStopDTO {
+  timestamp: number
+  reason: TurnStopReason
+}
+
 /** A pi AgentSessionEvent after IPC serialization, routed to its owning session. */
 export interface PiEvent {
   type: string
@@ -260,16 +269,20 @@ export interface PiEvent {
   /** On `queue_update`: the queued messages the run just consumed. The renderer
    * echoes their user rows in the same commit as the card's removal; images
    * stay off the wire (the persisted message carries them). */
-  delivered?: QueuedItemDTO[]
+  delivered?: QueuedDeliveryDTO[]
   compactionProcess?: CompactionProcessStateDTO
   /** True when this event belongs to a subagent child session. A child's turns
    * are steps of its parent's run, so notification cues (renderer-side) skip
    * them instead of chiming once per delegated round. */
   subagentChild?: boolean
+  /** On `subagents_update`: a run started, was replaced, or changed status. */
+  subagentListChanged?: boolean
   /** True on the `agent_settled` that ends a run the user stopped themselves
    * (Stop/Esc). A stopped run is not a finished one, so the completion cue
    * stays silent for it. */
   userAborted?: boolean
+  /** App-owned cause of a settled interruption at this response frontier. */
+  turnStop?: TurnStopDTO
   [key: string]: any
 }
 
@@ -409,6 +422,10 @@ export interface CatalogPresetDTO {
   contextWindow?: number
   maxTokens?: number
   cost?: ModelCostDTO
+  /** Thinking levels the catalog advertises, as a models.json `thinkingLevelMap`:
+   * pi level → the provider's own effort value, `null` for a level the listing
+   * rules out. Absent when the catalog describes no usable ladder. */
+  thinkingLevelMap?: Record<string, string | null>
 }
 
 export type CatalogRecommendationDTO = {
@@ -468,6 +485,13 @@ export interface DefaultModelDTO {
   modelId: string
 }
 
+export interface SessionSidebarSubagentDTO {
+  path: string
+  description: string
+  status: SubagentRunStatus
+  createdAt: string
+}
+
 export interface SessionSummaryDTO {
   path: string
   id: string
@@ -484,6 +508,8 @@ export interface SessionSummaryDTO {
   projectless: boolean
   /** True while the live SDK session (active or background) is streaming. */
   running: boolean
+  /** Direct children whose latest dispatch belongs to the selected branch. */
+  subagents?: SessionSidebarSubagentDTO[]
 }
 
 /** Order of the folder groups and of the sessions inside a group. */
@@ -654,10 +680,8 @@ export interface ContextRequestDTO {
 }
 
 /**
- * Everything the right rail's context tab shows about the open session:
- * the SDK's own session stats plus the message-level detail the stats do not
- * carry. `usage` is the same readout the composer ring renders, so the two can
- * never disagree about the window, the percent or the cost.
+ * Statistics shown in the right rail's context tab. `usage` is the same
+ * readout the composer ring renders. The prompt viewer has its own IPC.
  *
  * Reasoning is a reported subset of output. Composition/projection statistics
  * are explicit estimates, independent of provider usage and cumulative billing.
@@ -862,6 +886,7 @@ export interface SessionSnapshotDTO {
   projectless: boolean
   /** Full selected-branch transcript; compacted history stays visible. The live assistant is separate. */
   messages: ChatMessage[]
+  turnStop?: TurnStopDTO
   streaming?: AssistantMsg | null
   toolRuns?: Record<string, ToolRunDTO>
   queue?: { steering: QueuedItemDTO[]; followUp: QueuedItemDTO[] }
@@ -879,13 +904,14 @@ export interface SessionSnapshotDTO {
   contextUsage?: ContextUsageDTO | null
   /** Subagent runs belonging to this session (roster cards). */
   subagents?: SubagentRunDTO[]
-  /** True when THIS session is itself a subagent child: a read-only view —
-   * the composer is disabled and main refuses direct prompts. */
+  /** True when THIS session is itself a subagent child, with parent-owned input. */
   subagentChild?: boolean
   /** True when this session is owned by a scheduled run (read-only). */
   scheduledTaskSession?: boolean
   /** Parent session file for a child view (the "open parent" action). */
   subagentParentPath?: string
+  /** Latest run of the child in this snapshot, used to pin composer actions. */
+  subagentRun?: SubagentRunRefDTO
   /** Last event incorporated into this snapshot. */
   eventSequence?: number
   /** Plan Mode metadata: working mode, the plan overlay's effective sandbox,
@@ -1025,18 +1051,21 @@ export interface SubagentRunDTO {
   seq: number
 }
 
-/** Renderer-initiated action on a parent's subagent run. */
-export interface SubagentActionPayload {
-  /** Parent session file whose roster owns the run. */
-  sessionPath: string
-  /** Child session id the action targets. */
-  sessionId: string
-  /** Run visible when the user chose the action. Main rejects a newer run. */
-  expectedRunId: string
-  action: 'steer' | 'abort' | 'resume'
-  /** Steer/resume message; required for steer. */
-  message?: string
-}
+export type SubagentRunRefDTO = Pick<SubagentRunDTO, 'runId' | 'status' | 'seq' | 'model'>
+
+/** Renderer action pinned to the run visible when the user acted. */
+export type SubagentActionPayload = { expectedRunId: string } & (
+  | {
+      action: 'send'
+      childPath: string
+      message: string
+      images?: ImageContent[]
+      files?: string[]
+      /** An explicit user choice for the next run of a settled child. */
+      model?: Pick<ModelRefDTO, 'providerId' | 'id'>
+    }
+  | { action: 'abort'; sessionPath: string; sessionId: string }
+)
 
 /** Details carried by a `subagent_message` custom message: which child sent
  * the message and its text. The renderer's quiet tool row reads the same
@@ -1084,9 +1113,17 @@ export interface SideChatAskPayload {
   /** Session whose committed context answers the question; omitted = active one. */
   sessionPath?: string | null
   question: string
+  images?: ImageContent[]
+  files?: string[]
+  /** This exchange's model override. Omitting it uses the bound session's model. */
+  model?: Pick<ModelRefDTO, 'providerId' | 'id'>
   /** Earlier side exchanges, replayed as plain user/assistant turns. */
   history: SideChatHistoryEntry[]
 }
+
+export type SideChatAskResult =
+  | { accepted: true; exchangeId: string }
+  | { accepted: false; code: 'model-unavailable' | 'model-text-only' }
 
 /**
  * Incremental side-chat stream, on its own channel (`pi:side-chat`) so it never
@@ -1353,6 +1390,11 @@ export const BASH_DEFAULT_MAX_WAIT_MS = 10_000
 export const BASH_MIN_WAIT_MS = 100
 export const BASH_MAX_WAIT_MS = 60_000
 
+/** Read-only SDK/Pith default text shared across sessions. */
+export interface BuiltInSystemPromptDTO {
+  text: string
+}
+
 /** Global append system prompt (~/.pi/agent/APPEND_SYSTEM.md). */
 export interface AppendPromptDTO {
   path: string
@@ -1566,6 +1608,11 @@ export interface QueuedItemDTO {
   originalText: string
   imageCount: number
   filePaths: string[]
+}
+
+/** A consumed queue item and its delivery mode in the transcript. */
+export interface QueuedDeliveryDTO extends QueuedItemDTO {
+  queuedDelivery: NonNullable<UserMsg['queuedDelivery']>
 }
 
 /** A recalled queued message with its full payload (images included). */

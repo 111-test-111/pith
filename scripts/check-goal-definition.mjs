@@ -1,7 +1,9 @@
 /** Live edits drain actual SDK tools, fence admissions and keep branch/accounting owners. */
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
-import { readFile, writeFile, readdir } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { constants } from 'node:fs'
+import { open, readFile, writeFile, readdir, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createPlanFixture } from './lib/plan-fixture.mjs'
@@ -154,5 +156,51 @@ try {
   assert.equal(goal().id,nativeId)
   assert.equal(f.requests.length,beforeCapture)
   assert.deepEqual((await readdir(receiptRoot)).sort(),directories,'failed capture leaves no orphan input directory')
-  console.log('PASS goal-definition: live objective/criteria edits, stable revision pins, Stop/Plan/Rewind fencing, old receipts, Todo and retained allowance')
+
+  const replacement = { objective:'A new goal after cancellation', acceptance:'Keep only the durable record', limits:{ maxAutoRuns:1, tokenBudget:null } }
+  if (process.platform !== 'win32') {
+    const fifo = join(f.project, 'goal-input.fifo')
+    execFileSync('mkfifo', [fifo])
+    const preparing = call('create', { ...replacement, files: [fifo] })
+    const rejected = await Promise.race([preparing, sleep(1000).then(() => null)])
+    if (!rejected) {
+      const writer = await open(fifo, constants.O_WRONLY | constants.O_NONBLOCK)
+      await writer.close()
+      await preparing
+    }
+    assert.equal(rejected?.code, 'attachments', 'FIFO with no writer is refused promptly')
+    assert.equal(goal().id, nativeId)
+    assert.equal(f.managed.goals.preparing, false)
+  }
+
+  const host = f.managed.goals.host, append = host.storage.append.bind(host.storage)
+  host.storage.append = (type, data) => {
+    if (type === 'pith_goal_v1' && data.id !== nativeId) throw new Error('Injected definition write failure')
+    return append(type, data)
+  }
+  assert.equal((await call('create', replacement)).code, 'storage')
+  host.storage.append = append
+  assert.equal(goal().id, nativeId, 'failed definition does not publish a ghost goal')
+  assert.equal(goal().status, 'cancelled')
+  assert.deepEqual((await readdir(receiptRoot)).sort(), directories)
+
+  f.managed.goals.host.available = () => false
+  assert.equal((await call('create', replacement)).ok, true)
+  const goalId = goal().id, sessionId = f.session.sessionId
+  const ledger = createHash('sha256').update(sessionId + '\0' + goalId).digest('hex') + '.json'
+  await unlink(join(f.userData, 'goals', ledger))
+  f.managed.goals.restore('interrupted')
+  assert.equal(goal().reason, 'storage')
+  assert.equal((await call('cancel')).ok, true)
+  const path = f.managed.path
+  await f.app.disposeManaged(f.managed)
+  const { SessionManager } = await import(pathToFileURL(join(f.temporary, 'modules.mjs')).href)
+  f.managed = await f.app.buildSession(SessionManager.open(path))
+  f.session = f.managed.session
+  await f.managed.lifecyclePromise
+  assert.equal(goal().status, 'cancelled', 'accounting loss cannot resurrect a durable cancellation')
+  assert.equal(goal().accountingAvailable, false)
+  f.managed.goals.host.available = () => false
+  assert.equal((await call('create', replacement)).ok, true, 'a new goal can replace a cancelled goal with broken accounting')
+  console.log('PASS goal-definition: live edits and admission fences, durable creation/cancellation, regular-file attachments, Todo and retained allowance')
 } finally { gate.resolve(); await f.close() }

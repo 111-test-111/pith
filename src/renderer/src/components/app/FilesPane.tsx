@@ -20,7 +20,7 @@ import { DiffLayoutButton } from './DiffControls'
 import type { DiffLayout } from '@/lib/diff-layout'
 import { FileFont } from './FileFont'
 import { FileHtml } from './FileHtml'
-import { FileMarkdown } from './FileMarkdown'
+import { FileMarkdown, type FileMarkdownFind } from './FileMarkdown'
 import { requestBrowserOpenLink } from '@/lib/browser/open-link'
 import { FileNotebook } from './FileNotebook'
 import { FileJson } from './FileJson'
@@ -41,7 +41,7 @@ import { MiddleEllipsis } from './MiddleEllipsis'
 import { PanelResizeHandle } from './PanelResizeHandle'
 import { FileFindBar } from './FileFindBar'
 import { useFileSearch } from '@/lib/hooks/use-file-search'
-import type { FileSearchOptions, FileSearchResult } from '@/lib/file-search'
+import { EMPTY_FILE_SEARCH, type FileSearchOptions, type FileSearchResult } from '@/lib/file-search'
 import { useDebugTargets } from '@/lib/hooks/use-debug-targets'
 import { useWheelScroll } from '@/lib/hooks/use-wheel-scroll'
 import { useFilePreviewActive } from '@/lib/file-preview-activity'
@@ -92,7 +92,7 @@ function WorkingFileDiff({ tab, store, refresh, wrap, layout }: { tab: FileTab; 
   </div>
 }
 
-function FileContent({ tab, kind, document, store, search, view, wrap, debugBreakpoints, onToggleBreakpoint }: { tab: FileTab; kind: PreviewKind; document: FileDocumentDTO; store: FileBrowserStore; search?: { result: FileSearchResult; current: number }; view: FileView; wrap: boolean; debugBreakpoints?: DebugBreakpointDTO[]; onToggleBreakpoint?: (line: number) => void }) {
+function FileContent({ tab, kind, document, store, search, markdownFind, view, wrap, debugBreakpoints, onToggleBreakpoint }: { tab: FileTab; kind: PreviewKind; document: FileDocumentDTO; store: FileBrowserStore; search?: { result: FileSearchResult; current: number }; markdownFind?: FileMarkdownFind; view: FileView; wrap: boolean; debugBreakpoints?: DebugBreakpointDTO[]; onToggleBreakpoint?: (line: number) => void }) {
   const { t } = useI18n()
   const scroll = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -114,7 +114,7 @@ function FileContent({ tab, kind, document, store, search, view, wrap, debugBrea
     if (kind === 'subtitle') return <FileSubtitle text={document.text ?? ''} format={subtitleFormatOf(tab.path) ?? 'srt'} />
     return <div ref={scroll} data-file-markdown onScroll={onScroll} className="min-h-0 flex-1 overflow-auto p-5">
       <FileNavigationProvider cwd={tab.cwd} openFile={(target, view) => store.open(tab.cwd, target, view, { expandTree: tab.treeOpen })}>
-        <div className="pane-readable"><FileBaseDirectory.Provider value={fileDirname(tab.path)}><FileMarkdown text={document.text ?? ''} /></FileBaseDirectory.Provider></div>
+        <div className="pane-readable"><FileBaseDirectory.Provider value={fileDirname(tab.path)}><FileMarkdown text={document.text ?? ''} find={markdownFind} /></FileBaseDirectory.Provider></div>
       </FileNavigationProvider>
     </div>
   }
@@ -213,6 +213,7 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
   const [query, setQuery] = useState('')
   const [matchIndex, setMatchIndex] = useState(0)
   const [findOptions, setFindOptions] = useState<FileSearchOptions>({ matchCase: false, wholeWord: false, regex: false })
+  const [markdownSearch, setMarkdownSearch] = useState<Parameters<FileMarkdownFind['onResult']>[0] | null>(null)
   const [copied, setCopied] = useState(false)
   const toast = useToast()
   // One action error at a time: retrying replaces the previous failure instead
@@ -287,22 +288,45 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
   }, [active, tab?.path, tab?.cwd, tab?.visit, tab?.encoding, refresh, files])
   useEffect(() => { setMatchIndex(0) }, [tab?.path, tab?.visit, tab?.encoding, refresh, files])
   useEffect(() => { if (!copied) return; const timer = setTimeout(() => setCopied(false), 1600); return () => clearTimeout(timer) }, [copied])
-  useEffect(() => { setQuery(''); setFind(false); setCopied(false) }, [tab?.path])
+  const resetFind = () => { setFind(false); setQuery(''); setMatchIndex(0); setMarkdownSearch(null) }
+  useEffect(() => { resetFind(); setCopied(false) }, [tab?.path])
   const ready = document?.key === `${tab?.cwd}\0${tab?.path}\0${tab?.encoding ?? 'auto'}` ? document.value : tab ? files.cache.document(tab) ?? null : null
-  const { result: searchResult, searching } = useFileSearch(ready?.text ?? '', query, findOptions, find)
-  const matches = searchResult.matches
-  const selectedMatch = matches.length ? matchIndex % matches.length : 0
-  const moveMatch = (direction: number) => { if (matches.length) setMatchIndex((selectedMatch + direction + matches.length) % matches.length) }
+  // Deleted entries can show Diff even for a format with a dedicated reader.
+  const canDiff = !!tab?.gitDeletion || (!!ready?.gitRoot && !inlineOnly && !spreadsheet)
+  const view = tab?.view === 'diff' && canDiff ? 'diff' : spreadsheet ? 'preview' : tab?.view === 'preview' ? 'preview' : 'source'
+  const markdownPreview = kind === 'markdown' && view === 'preview'
+  const canFind = !!tab && !inlineOnly && !spreadsheet && !tab.gitDeletion && !!ready?.text
+  const sourceSearch = useFileSearch(ready?.text ?? '', query, findOptions, active && find && canFind && view === 'source')
+  const { result: searchResult, searching } = markdownPreview
+    ? markdownSearch ?? { result: EMPTY_FILE_SEARCH, searching: !!query }
+    : sourceSearch
+  const matchCount = searchResult.matches.length
+  const selectedMatch = matchCount ? matchIndex % matchCount : 0
+  const moveMatch = (direction: number) => {
+    if (matchCount) setMatchIndex(index => ((index + direction) % matchCount + matchCount) % matchCount)
+  }
+  const changeQuery = (value: string) => {
+    if (value === query) return
+    setQuery(value); setMatchIndex(0); setMarkdownSearch(null)
+  }
   const showFind = () => {
-    if (!tab) return
-    files.setView(tab.path, 'source')
+    if (!tab || !canFind || !active) return
+    // Markdown searches the words it rendered; other text previews still use
+    // their source (and PDF owns its own search).
+    if (!markdownPreview && view !== 'source') files.setView(tab.path, 'source')
     const selection = window.getSelection()
     const selectedText = selection?.toString()
-    if (selectedText && selectedText.length <= 500 && !selectedText.includes('\n') && selection?.anchorNode?.parentElement?.closest('[data-file-source]')) { setQuery(selectedText); setMatchIndex(0) }
+    const selector = markdownPreview ? '[data-file-markdown-content]' : '[data-file-source]'
+    const pane = body.current
+    if (selectedText && selectedText.length <= 500 && !selectedText.includes('\n') && pane &&
+      [selection?.anchorNode, selection?.focusNode].every(node => {
+        const root = node?.parentElement?.closest(selector)
+        return root && pane.contains(root)
+      })) changeQuery(selectedText)
     setFind(true)
     requestAnimationFrame(() => { findRef.current?.focus({ preventScroll: true }); findRef.current?.select() })
   }
-  const closeFind = () => { setFind(false); setQuery(''); findButton.current?.querySelector('button')?.focus({ preventScroll: true }) }
+  const closeFind = () => { resetFind(); findButton.current?.querySelector('button')?.focus({ preventScroll: true }) }
   const copy = async () => {
     clearActionError()
     try { await navigator.clipboard.writeText(ready?.text ?? ''); setCopied(true) } catch { reportActionError() }
@@ -334,10 +358,6 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
       else if (status === 'ok') toast.success({ title: t('files.savedCopy', { name: basename(tab.path) }) })
     } catch { reportActionError() }
   }
-  // A deleted tree entry opens its diff even for a format whose normal view
-  // is a standalone media or data reader.
-  const canDiff = !!tab?.gitDeletion || (!!ready?.gitRoot && !inlineOnly && !spreadsheet)
-  const view = tab?.view === 'diff' && canDiff ? 'diff' : spreadsheet ? 'preview' : tab?.view === 'preview' ? 'preview' : 'source'
   const diffView = view === 'diff' || (view === 'preview' && kind === 'diff')
   const wrap = diffView ? state.diffWrapLines !== false : state.wrapLines
   // The relative path normally comes from the document; a media tab has none.
@@ -345,7 +365,8 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
   const shownPath = ready?.relativePath ?? (tab ? (tab.path === base ? basename(tab.path) : tab.path.startsWith(base + '/') ? tab.path.slice(base.length + 1) : tab.path) : '')
   const pathParts = shownPath.replaceAll('\\', '/').split('/').filter(Boolean)
   return <div data-files-pane className="flex h-full min-w-0 flex-col bg-background" onKeyDown={event => {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f' && tab) { event.preventDefault(); event.stopPropagation(); showFind() }
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' && canFind) { event.preventDefault(); event.stopPropagation(); showFind() }
     if (event.key === 'Escape' && find) { event.preventDefault(); event.stopPropagation(); closeFind() }
   }}>
     <div data-file-toolbar className="flex h-11 shrink-0 items-center gap-1 border-b border-border/40 px-2">
@@ -372,7 +393,7 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-file-preview>
         {tab ? <>
           {inlineOnly || spreadsheet ? null : <div data-file-view-tabs className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border/40 px-2 py-1">
-            <Tabs value={view} variant="underline" onValueChange={value => { files.setView(tab.path, value as FileView); setFind(false); setQuery('') }} className="min-w-0">
+            <Tabs value={view} variant="underline" onValueChange={value => { files.setView(tab.path, value as FileView); resetFind() }} className="min-w-0">
               <TabsList className="h-7 gap-1 border-b-0 p-0">
                 <TabsTrigger value="source" className="min-h-0 px-2 py-1 text-caption">{t('files.source')}</TabsTrigger>
                 {hasPreviewView(kind) ? <TabsTrigger value="preview" className="min-h-0 px-2 py-1 text-caption">{t('files.preview')}</TabsTrigger> : null}
@@ -381,7 +402,7 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
             </Tabs>
             <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-0.5">
               {view === 'diff' ? <DiffLayoutButton layout={diffLayout} onChange={setDiffLayout} /> : null}
-              <div ref={findButton}><ToolButton label={t('files.find')} icon={Search} active={find} disabled={!ready?.text} onClick={showFind} /></div>
+              <div ref={findButton}><ToolButton label={t('files.find')} icon={Search} active={find} disabled={!canFind} onClick={showFind} /></div>
               <ToolButton label={t('files.wrap')} icon={WrapText} active={wrap} disabled={view === 'preview' && kind !== 'diff'} onClick={() => {
                 if (diffView) files.setDiffWrapLines(!wrap)
                 else files.setWrapLines(!wrap)
@@ -389,7 +410,7 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
               <ToolButton label={t(copied ? 'files.copied' : 'files.copy')} icon={copied ? Check : Copy} disabled={ready?.text === undefined} onClick={() => void copy()} />
             </div>
           </div>}
-          {!inlineOnly && !spreadsheet && find ? <FileFindBar inputRef={findRef} query={query} options={findOptions} result={searchResult} current={selectedMatch} searching={searching} onQuery={value => { setQuery(value); setMatchIndex(0) }} onOptions={value => { setFindOptions(value); setMatchIndex(0) }} onMove={moveMatch} onClose={closeFind} /> : null}
+          {canFind && find ? <FileFindBar inputRef={findRef} query={query} options={findOptions} result={searchResult} current={selectedMatch} searching={searching} onQuery={changeQuery} onOptions={value => { setFindOptions(value); setMatchIndex(0); setMarkdownSearch(null) }} onMove={moveMatch} onClose={closeFind} /> : null}
           {view === 'diff' ? <WorkingFileDiff key={tab.path} tab={tab} store={files} refresh={refresh} wrap={wrap} layout={diffLayout} />
             : kind === 'archive' ? <FileArchive key={tab.path} tab={tab} store={files} generation={refresh} />
             : kind === 'data' ? <FileData key={tab.path} tab={tab} store={files} generation={refresh} />
@@ -399,7 +420,7 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
             : kind === 'unplayable' ? <Notice>{t('files.media.unsupported')}</Notice>
             : kind === 'html' && view === 'preview' ? <FileHtml key={tab.path} tab={tab} refresh={refresh} onFind={showFind} />
             : table && view === 'preview' ? <FileTable key={tab.path} tab={tab} format={table} store={files} generation={refresh} />
-            : ready ? <FileContent key={tab.path} tab={tab} kind={kind} document={ready} store={files} search={find ? { result: searchResult, current: selectedMatch } : undefined} view={view} wrap={wrap} debugBreakpoints={debugBreakpoints} onToggleBreakpoint={onToggleBreakpoint} />
+            : ready ? <FileContent key={tab.path} tab={tab} kind={kind} document={ready} store={files} search={active && find && view === 'source' ? { result: sourceSearch.result, current: selectedMatch } : undefined} markdownFind={active && find && markdownPreview ? { query, options: findOptions, current: matchIndex, onResult: setMarkdownSearch } : undefined} view={view} wrap={wrap} debugBreakpoints={debugBreakpoints} onToggleBreakpoint={onToggleBreakpoint} />
             : <Notice loading>{t('files.loading')}</Notice>}
           {/* A table's preview is not the truncated source text, so the source
               notice belongs to the source view only. */}

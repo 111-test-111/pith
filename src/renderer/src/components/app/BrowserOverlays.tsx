@@ -503,10 +503,10 @@ function BrowserDevicePanel({
 
 /** One row's favicon chain: recorded favicon → the site's default
  * /favicon.ico → a Globe once an <img> load fails (or nothing parsed). */
-function HistoryFavicon({ url, favicon }: { url: string; favicon?: string }): JSX.Element {
-  const [broken, setBroken] = useState(false)
-  const src = broken ? null : (favicon ?? originFavicon(url))
-  if (!src) {
+export function HistoryFavicon({ url, favicon }: { url?: string; favicon?: string }): JSX.Element {
+  const [broken, setBroken] = useState<string>()
+  const src = favicon ?? (url ? originFavicon(url) : null)
+  if (!src || broken === src) {
     return <Globe aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/70" />
   }
   return (
@@ -515,7 +515,7 @@ function HistoryFavicon({ url, favicon }: { url: string; favicon?: string }): JS
       alt=""
       aria-hidden="true"
       className="size-4 shrink-0 rounded-detail object-contain"
-      onError={() => setBroken(true)}
+      onError={() => setBroken(src)}
     />
   )
 }

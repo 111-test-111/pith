@@ -3,6 +3,7 @@ import { validGoalCriteria, validGoalLimits, type GoalCriterion, type GoalCriter
 import { BASH_COMPLETION_TYPE } from '../task-notifications'
 import { SUBAGENT_COMPLETION_TYPE } from '../subagents/protocol'
 import { ASK_USER_ANSWER_TYPE } from '../../../shared/ask-user'
+import { PLAN_MODE_ENTRY } from '../plan-protocol'
 
 export const GOAL_ENTRY = 'pith_goal_v1'
 export const GOAL_STEP = 'pith_goal_step_v1'
@@ -78,6 +79,11 @@ export function goalFromBranch(branch: GoalBranch): GoalRecord | null {
     if (entry.type === 'custom' && entry.customType === GOAL_ENTRY) {
       const next = record(entry.data)
       if (next) current = next
+    } else if (entry.type === 'custom' && entry.customType === PLAN_MODE_ENTRY && current && goalLive(current)) {
+      const mode = object(entry.data)
+      // The same fsynced record enters Plan and closes Goal execution, even
+      // when the process exits before the effective state can be published.
+      if (mode?.version === 1 && mode.mode === 'plan') current = { ...(current as GoalRecord), status: 'paused', reason: 'plan' }
     } else if (entry.type === 'message' && entry.message.role === 'toolResult' && entry.message.toolName === GOAL_UPDATE && !entry.message.isError && current) {
       const receipt = parseGoalReceipt(entry.message.details)
       if (receipt) current = applyGoalReceipt(current, receipt, entry.id, entry.message.timestamp) ?? current

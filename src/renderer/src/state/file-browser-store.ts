@@ -50,8 +50,8 @@ export class FileBrowserStore {
   readonly cache = new FileBrowserCache()
   private state: FileBrowserState
   private listeners = new Set<() => void>()
-  private openListeners = new Set<(path: string) => void>()
-  subscribeOpen = (listener: (path: string) => void) => { this.openListeners.add(listener); return () => { this.openListeners.delete(listener) } }
+  private openListeners = new Set<(path: string, tab: FileTab) => void>()
+  subscribeOpen = (listener: (path: string, tab: FileTab) => void) => { this.openListeners.add(listener); return () => { this.openListeners.delete(listener) } }
   private openErrorListeners = new Set<() => void>()
   subscribeOpenError = (listener: () => void) => { this.openErrorListeners.add(listener); return () => { this.openErrorListeners.delete(listener) } }
   private navigationVersion = 0
@@ -101,7 +101,7 @@ export class FileBrowserStore {
       expanded = [...ancestors]
     }
     this.set({ tabs: previous ? this.state.tabs.map(item => item === previous ? tab : item) : [...this.state.tabs, tab], active: tab.path, expanded })
-    for (const listener of this.openListeners) listener(tab.path)
+    for (const listener of this.openListeners) listener(tab.path, tab)
   }
   select(path: string) { this.navigationVersion++; this.set({ active: path }) }
   close(path: string) {

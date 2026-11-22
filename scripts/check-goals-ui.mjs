@@ -40,9 +40,9 @@ window.switchSession=path=>window.store.applySnapshot({...snapshot(path),goal:nu
 window.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented)window.stopCalls++});
 function App(){const state=React.useSyncExternalStore(window.store.subscribe,window.store.getState);const [restricted,setRestricted]=React.useState(false);window.setRestricted=setRestricted;
 return h(I18nProvider,null,h(BashTasksProvider,{sessionPath:state.sessionPath},h('div',{style:{display:'flex',flexDirection:'column',height:'100vh',padding:'30px 0',margin:'0 auto',maxWidth:'760px'}},
-h(SessionTasks,{key:state.sessionPath,sessionPath:state.sessionPath,todos:{items:[{id:'t1',content:'Existing task',status:'pending'}]},subagents:[],busy:state.goal?.executing===true,goal:state.goal,goalSeq:state.goalSeq,goalAvailable:true,goalRestricted:restricted,goalUI:state.goalUI,onGoalDraft:draft=>window.store.setGoalDraft(state.sessionPath,draft),onGoalEnd:()=>window.store.endGoalMode(state.sessionPath),onGoalState:(sessionPath,goal,goalSeq)=>window.store.dispatch({type:'goal_update',sessionPath,goal,goalSeq})}),
+h(SessionTasks,{key:state.sessionPath,sessionPath:state.sessionPath,todos:{items:[{id:'t1',content:'Existing task',status:'pending'}]},subagents:[],busy:state.goal?.executing===true,goal:state.goal,goalSeq:state.goalSeq,goalAvailable:true,goalRestricted:restricted,goalUI:state.goalUI,onGoalEnd:()=>window.store.endGoalMode(state.sessionPath),onGoalState:(sessionPath,goal,goalSeq)=>window.store.dispatch({type:'goal_update',sessionPath,goal,goalSeq})}),
 h('div',{'data-transcript':true,style:{flex:1,minHeight:0,background:'var(--background)'}},'Transcript stays in place'),
-h(Composer,{models:[],model:null,thinkingLevel:'off',availableThinkingLevels:['off'],busy:state.goal?.executing===true,sessionPath:state.sessionPath,goalEnabled:state.goalUI.enabled,goalPending:state.goalUI.pending,goalError:state.goalUI.error,onGoalModeChange:enabled=>enabled?window.store.openGoalMode(state.sessionPath):window.store.endGoalMode(state.sessionPath),queued:{steering:[],followUp:[]},onSend:payload=>state.goalUI.enabled&&goalCanBeReplaced(state.goal)?window.store.startGoal(payload):window.sent.push(payload),onQueue:()=>{},onRecallQueue:async()=>[],onModelChange:()=>{},onThinkingLevelChange:()=>{}}))))}
+h(Composer,{models:[],model:null,thinkingLevel:'off',availableThinkingLevels:['off'],busy:state.goal?.executing===true,sessionPath:state.sessionPath,sessionDraft:window.store.composerDraftFor(state.sessionPath),goalEnabled:state.goalUI.enabled,goalPending:state.goalUI.pending,goalError:state.goalUI.error,onGoalModeChange:enabled=>enabled?window.store.openGoalMode(state.sessionPath):window.store.endGoalMode(state.sessionPath),queued:{steering:[],followUp:[]},onSend:payload=>state.goalUI.enabled&&goalCanBeReplaced(state.goal)?window.store.startGoal(payload):window.sent.push(payload),onQueue:()=>{},onRecallQueue:async()=>[],onModelChange:()=>{},onThinkingLevelChange:()=>{}}))))}
 createRoot(document.getElementById('root')).render(h(App));
 </script></body></html>`
 let server, app
@@ -71,7 +71,11 @@ try {
     })
     await page.screenshot({path:join(process.env.PI_GOAL_SCREENSHOT_DIR,name)})
   }
-  for (const [locale, label, controlLabel] of [['en', 'Goal mode', 'Goal'], ['zh-CN', '目标模式', '目标'], ['zh-TW', '目標模式', '目標']]) {
+  for (const [locale, label, controlLabel, objectiveLabel, runLabel, runUnit, unavailable] of [
+    ['en', 'Goal mode', 'Goal', 'Current goal', 'Auto runs', '', 'Token usage unavailable'],
+    ['zh-CN', '目标模式', '目标', '当前目标', '自动续跑', ' 次', 'Token 用量不可用'],
+    ['zh-TW', '目標模式', '目標', '目前目標', '自動續跑', ' 次', 'Token 用量無法取得']
+  ]) {
     await page.goto(url + '?locale=' + locale)
     const editor = page.locator('[data-main-composer]')
     const trigger = page.locator('[data-task-trigger="goal"]')
@@ -126,86 +130,166 @@ try {
     assert.deepEqual(await page.evaluate(() => window.calls[0]), { sessionPath: '/fixture.jsonl', expectedSeq: 1, goalId: null, action: 'create', objective: requestText, acceptance: requestText, limits: { maxAutoRuns: 20, tokenBudget: null }, images: [], files: [] })
     assert.equal(await trigger.count(), 1, 'a sent goal appears in the task strip')
     assert.equal(await trigger.getAttribute('aria-expanded'), 'false', 'sending does not auto-open the Goal panel')
+    const measureDrawer = async name => {
+      const drawer = page.locator(`[data-task-panel="${name}"]`)
+      await drawer.locator('[data-task-panel-header]').waitFor()
+      return drawer.evaluate(element => {
+        const header = element.querySelector('[data-task-panel-header]')
+        const summary = header.querySelector('[data-task-panel-summary]')
+        const close = header.querySelector('button')
+        const frame = element.getBoundingClientRect()
+        const head = header.getBoundingClientRect()
+        const divider = item => {
+          const style = getComputedStyle(item)
+          return { width: style.borderBottomWidth, style: style.borderBottomStyle, color: style.borderBottomColor }
+        }
+        return {
+          height: head.height,
+          left: head.left - frame.left,
+          top: head.top - frame.top,
+          summaryInset: summary.getBoundingClientRect().left - head.left,
+          closeInset: head.right - close.getBoundingClientRect().right,
+          headerDivider: divider(header),
+          bottomBorder: divider(element)
+        }
+      })
+    }
+    await page.locator('[data-task-trigger="todo"]').click()
+    const todoChrome = await measureDrawer('todo')
     await trigger.click()
-    assert.equal(await page.locator('[data-goal-objective]').textContent(), requestText, 'opening shows the submitted user message as the current goal')
-    assert.equal(await page.locator('[data-goal-acceptance-label]').count(),1,'only one acceptance section exists')
-    assert.equal(await page.locator('[data-goal-action="showLimits"]').getAttribute('aria-expanded'),'false','allowance fields are collapsed by default')
+    const goalChrome = await measureDrawer('goal')
+    assert.deepEqual(goalChrome, todoChrome, 'Goal and Todo share header geometry and borders')
+    assert.ok(parseFloat(goalChrome.headerDivider.width) > 0 && goalChrome.headerDivider.style === 'solid', 'a divider separates the header and body')
+    assert.ok(parseFloat(goalChrome.bottomBorder.width) > 0 && goalChrome.bottomBorder.style === 'solid', 'the Goal drawer has a bottom border')
+    const goalHeader = page.locator('[data-task-panel="goal"] [data-task-panel-header]')
+    assert.equal(await goalHeader.getByText(controlLabel, { exact: true }).count(), 1, 'the shared header names the Goal panel')
+    await goalHeader.getByRole('button').click()
+    assert.equal(await trigger.getAttribute('aria-expanded'), 'false', 'the shared header closes the panel')
+    assert.equal(await trigger.evaluate(button => document.activeElement === button), true, 'closing the panel returns focus to the Goal tab')
+    await trigger.click()
+    const waitForUsage = (runs, tokens) => page.waitForFunction(expected =>
+      document.querySelector('[data-task-panel="goal"] [data-task-panel-summary]')?.textContent === expected,
+      `${runLabel} ${runs}/20${runUnit} · ${tokens}`)
+    await waitForUsage(0, '0 tokens')
+    await page.evaluate(() => window.publish({ autoRuns: 2, tokens: 1234 }))
+    await waitForUsage(2, '1,234 tokens')
+    await page.evaluate(() => window.publish({ limits: { maxAutoRuns: 20, tokenBudget: 10000 } }))
+    await waitForUsage(2, '1,234/10,000 tokens')
+    const objective = page.locator('[data-goal-objective-input]')
+    const save = page.locator('[data-goal-action="saveObjective"]')
+    const end = page.locator('[data-goal-action="end"]')
+    const panel = page.locator('[data-goal-panel]')
+    const hiddenDetails = '[data-goal-acceptance-label], [data-goal-proof-toggle], [data-goal-billing], [data-goal-action="showLimits"]'
+    assert.equal(await objective.inputValue(), requestText, 'the submitted user message is directly editable')
+    assert.equal(await panel.getByRole('textbox', { name: objectiveLabel }).count(), 1, 'the editor retains an accessible name')
+    assert.equal(await panel.locator('label, [role="status"]').count(), 0, 'the editor title and status prose stay out of the Goal panel')
+    assert.equal(await save.isVisible() && await save.isDisabled(), true, 'Save stays visible and disabled for an unchanged objective')
+    assert.equal(await panel.locator(hiddenDetails).count(), 0, 'the Goal panel shows no acceptance or usage controls')
+    assert.equal(await panel.getByRole('button').count(), 3, 'the active goal keeps Save, Pause and End together inside the body')
+    if (locale === 'en') {
+      const measureEditor = () => objective.evaluate(editor => {
+        const frame = editor.parentElement
+        const input = editor.getBoundingClientRect()
+        const border = frame.getBoundingClientRect()
+        const controls = Array.from(frame.querySelectorAll('button'), button => button.getBoundingClientRect())
+        return {
+          count: controls.length,
+          inside: controls.every(rect => rect.left > border.left && rect.right < border.right && rect.bottom < border.bottom),
+          belowText: controls.every(rect => rect.top >= input.bottom),
+          rightInset: controls.length ? border.right - controls.at(-1).right : null,
+          scrollable: editor.scrollHeight > editor.clientHeight
+        }
+      })
+      const appearance = await end.evaluate(button => {
+        const footer = button.parentElement
+        const probe = document.createElement('span')
+        probe.style.color = 'var(--destructive)'
+        document.body.append(probe)
+        const result = {
+          color: getComputedStyle(button).color,
+          destructive: getComputedStyle(probe).color,
+          fill: getComputedStyle(button).backgroundColor,
+          divider: getComputedStyle(footer).borderTopWidth
+        }
+        probe.remove()
+        return result
+      })
+      assert.equal(appearance.color, appearance.destructive, 'End uses destructive text')
+      assert.equal(appearance.fill, 'rgba(0, 0, 0, 0)', 'End is a plain text action at rest')
+      assert.equal(appearance.divider, '0px')
+      const initialLayout = await measureEditor()
+      assert.equal(initialLayout.count, 3, 'the editor and all actions share one field frame')
+      assert.equal(initialLayout.inside, true)
+      assert.equal(initialLayout.belowText, true)
+      assert.ok(initialLayout.rightInset > 0 && initialLayout.rightInset < 20, 'the actions stay inside the right edge of the editor')
+      await end.hover()
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-goal-action="end"]')).backgroundColor !== 'rgba(0, 0, 0, 0)')
+      const longObjective = Array.from({ length: 24 }, (_, index) => `Objective line ${index + 1}`).join('\n')
+      await objective.fill(longObjective)
+      await objective.press('End')
+      await objective.press('X')
+      assert.equal(await objective.inputValue(), longObjective + 'X', 'the last line remains editable after the textarea reaches its height cap')
+      const longLayout = await measureEditor()
+      assert.equal(longLayout.scrollable, true)
+      assert.equal(longLayout.inside && longLayout.belowText, true, 'long text scrolls above the actions without overlap')
+      await objective.fill(requestText)
+      assert.equal(await save.isDisabled(), true)
+    }
     await page.locator('[data-goal-action="pause"]').click()
     await page.locator('[data-goal-status="paused"]').waitFor()
-    await page.evaluate(() => window.publish({ tokens: 60, billing: { parentTokens: 20, subagentTokens: 30, jevTokens: 10, unresolved: 0 } }))
-    await page.waitForFunction(() => { const disclosure = document.querySelector('[data-goal-billing]')?.closest('[aria-hidden]'); return disclosure?.getAttribute('aria-hidden') === 'true' && disclosure.inert && disclosure.getBoundingClientRect().height === 0 })
-    await page.locator('[data-goal-action="showLimits"]').click()
-    await page.waitForFunction(() => document.querySelector('[data-goal-billing]')?.closest('[aria-hidden]')?.getAttribute('aria-hidden') === 'false')
-    assert((await page.locator('[data-goal-billing]').textContent()).includes('30'))
-    assert((await page.locator('[data-goal-billing]').textContent()).includes('Jev'))
+    const resume = page.locator('[data-goal-action="resume"]')
     await page.evaluate(() => window.publish({ accountingAvailable: false, reason: 'accounting', billing: { parentTokens: 20, subagentTokens: 30, jevTokens: 10, unresolved: 1 } }))
-    await page.waitForFunction(() => document.querySelector('[data-goal-action="resume"]').disabled)
-    assert.equal(await page.locator('[data-goal-action="resume"]').isDisabled(), true, 'unknown independent usage cannot be resumed in any locale')
-    assert(!(await page.locator('[data-goal-billing]').textContent()).includes('goal.billingUnresolved'), 'unknown usage is localized')
-    await page.evaluate(() => window.publish({ accountingAvailable: true, reason: 'user', billing: { parentTokens: 20, subagentTokens: 30, jevTokens: 10, unresolved: 0 } }))
-    await page.locator('[data-goal-action="showLimits"]').click()
+    await waitForUsage(2, unavailable)
+    assert.equal(await resume.isDisabled(), true, 'unknown accounting blocks Resume while showing confirmed runs')
+    await page.evaluate(() => window.publish({ billing: undefined, autoRuns: 0 }))
+    await waitForUsage('—', unavailable)
+    assert.equal(await panel.locator(hiddenDetails).count(), 0)
+    await page.evaluate(() => window.publish({ accountingAvailable: true, reason: 'runs', autoRuns: 20 }))
+    assert.equal(await resume.isDisabled(), true, 'reaching the saved allowance blocks Resume')
+    await page.evaluate(() => window.publish({ reason: 'evidence', autoRuns: 0 }))
+    assert.equal(await panel.locator('[role="status"]').count(), 0, 'stale evidence adds no explanatory text')
+    await page.evaluate(() => window.publish({ reason: 'user', autoRuns: 0 }))
     await capture(`goal-${locale}.png`)
     await page.evaluate(() => window.setRestricted(true))
     await page.waitForFunction(() => document.querySelector('[data-goal-action="resume"]').disabled)
     await page.evaluate(() => window.setRestricted(false))
     await page.waitForFunction(() => !document.querySelector('[data-goal-action="resume"]').disabled)
-    await page.evaluate(() => window.publish({status:'active',executing:true,waiting:true}))
-    assert.equal(await page.locator('[data-goal-action="editCriteria"]').isEnabled(),true,'criteria and objective remain editable during execution and waiting')
-    await page.locator('[data-goal-action="editCriteria"]').click()
-    assert.equal(await page.locator('[data-goal-objective-input]').inputValue(),requestText)
-    await page.locator('[data-goal-action="addCriterion"]').click()
-    assert.equal(await page.locator('[data-goal-action="saveCriteria"]').isDisabled(), true, 'empty criteria cannot be saved')
-    const criterionInputs = page.locator('[data-goal-criterion-input]')
-    await criterionInputs.nth(1).fill('Check crash recovery')
-    await page.evaluate(() => window.reject = true)
-    await page.locator('[data-goal-action="saveCriteria"]').click()
-    await page.getByRole('alert').waitFor()
-    assert.equal(await criterionInputs.nth(1).inputValue(), 'Check crash recovery', 'a refused edit preserves the draft')
-    await page.evaluate(() => window.reject = false)
-    await page.locator('[data-goal-action="saveCriteria"]').click()
-    await page.waitForFunction(() => window.store.getState().goal.criteriaRevision === 2)
-    assert.equal(await page.locator('[data-goal-criterion]').count(), 2)
-    assert.equal(await page.evaluate(() => window.store.getState().goal.reason), 'criteria')
-    const criteriaCall = await page.evaluate(() => window.calls.find(c => c.action === 'definition'))
-    assert.equal(criteriaCall.criteriaRevision, 1)
-    assert.deepEqual(criteriaCall.criteria, [{id:'c1',text:requestText},{text:'Check crash recovery'}])
-    await page.evaluate(() => window.publish({criteria:window.goal.criteria.map((c,i)=>i===0?{...c,state:'verified',proof:{revision:c.revision,summary:'Verified with a committed read',receiptId:'r1',sources:[{id:'read1',stampId:'s1',hash:'a'.repeat(64)}]},files:{'/tmp/result.txt':'b'.repeat(64)}}:c)}))
-    assert.equal(await page.locator('[data-criterion-state="verified"]').count(), 1)
-    const proofToggle=page.locator('[data-goal-proof-toggle]').first()
-    assert.equal(await proofToggle.getAttribute('aria-expanded'),'false','long proof details are collapsed by default')
-    assert.equal(await page.locator('[data-criterion-proof]').evaluate(node=>node.closest('[aria-hidden]').clientHeight),0)
-    await proofToggle.click()
-    assert.equal(await page.locator('[data-criterion-proof]').textContent(), 'Verified with a committed read')
-    assert.equal(await page.locator('[data-criterion-file]').count(), 1)
-    await page.locator('[data-goal-action="editCriteria"]').click()
-    await page.locator('[data-goal-criterion-input]').nth(1).fill('Check crash recovery and quotas')
-    await page.locator('[data-goal-action="saveCriteria"]').click()
-    await page.waitForFunction(() => window.store.getState().goal.criteriaRevision === 3)
-    assert.equal(await page.locator('[data-criterion-state="verified"]').count(), 1, 'unchanged proof remains visible')
-    await page.evaluate(() => window.publish({status:'active',executing:true,waiting:false}))
-    await page.locator('[data-goal-action="editCriteria"]').click()
-    await page.locator('[data-goal-objective-input]').fill('Revised current goal')
-    await page.locator('[data-goal-action="saveCriteria"]').click()
-    await page.waitForFunction(() => window.store.getState().goal.criteriaRevision===4)
-    assert.equal(await page.locator('[data-goal-objective]').textContent(),'Revised current goal')
-    assert.equal(await page.locator('[data-criterion-state="verified"]').count(),0,'a changed objective clears every proof')
-    await page.evaluate(() => window.setRestricted(true))
-    assert.equal(await page.locator('[data-goal-action="editCriteria"]').isEnabled(), true, 'definition edits do not change Plan permissions')
-    await page.evaluate(() => window.setRestricted(false))
-    await capture(`criteria-${locale}.png`)
-    await page.locator('[data-goal-action="showLimits"]').click()
-    await page.locator('[data-goal-input="runs"]').fill('4')
-    await page.locator('[data-goal-input="tokens"]').fill('10000')
+    await page.evaluate(() => window.publish({ status: 'active', executing: true, waiting: true }))
+    assert.equal(await objective.getAttribute('readonly'), null, 'the objective remains editable during execution')
+    await objective.fill(' ')
+    assert.equal(await save.isDisabled(), true, 'an empty objective cannot be saved')
+    await objective.fill('Revised current goal')
     await page.locator('[data-task-trigger="todo"]').click()
     await trigger.click()
-    assert.equal(await page.locator('[data-goal-input="runs"]').inputValue(), '4', 'task switching preserves limit edits')
-    await page.locator('[data-goal-action="limits"]').click()
-    await page.waitForFunction(() => window.store.getState().goal.limits.maxAutoRuns === 4 && window.store.getState().goal.limits.tokenBudget === 10000)
-    await page.locator('[data-goal-input="runs"]').fill('0')
-    assert.equal(await page.locator('[data-goal-action="limits"]').isDisabled(), true, 'invalid limits cannot be saved')
-    await page.locator('[data-goal-input="runs"]').fill('7')
-    await page.locator('[data-goal-action="limits"]').click()
-    await page.waitForFunction(() => window.store.getState().goal.limits.maxAutoRuns === 7)
+    assert.equal(await objective.inputValue(), 'Revised current goal', 'task switching keeps the current edit')
+    assert.equal(await page.evaluate(() => window.calls.some(c => c.action === 'definition')), false, 'editing and closing the panel never saves the objective')
+    await page.evaluate(() => window.reject = true)
+    await save.click()
+    await panel.getByRole('alert').waitFor()
+    assert.equal(await objective.inputValue(), 'Revised current goal', 'a refused edit preserves the draft')
+    await page.evaluate(() => window.reject = false)
+    await save.click()
+    await page.waitForFunction(() => window.store.getState().goal.criteriaRevision === 2)
+    assert.equal(await objective.inputValue(), 'Revised current goal')
+    assert.equal(await page.evaluate(() => window.store.getState().goal.reason), 'criteria')
+    const definitionCall = await page.evaluate(() => window.calls.find(c => c.action === 'definition'))
+    assert.equal(definitionCall.criteriaRevision, 1)
+    assert.deepEqual(definitionCall.criteria, [{ id: 'c1', text: 'Revised current goal' }], 'the default criterion follows the edited objective with the same ID')
+    await page.evaluate(() => window.publish({ criteria: [...window.goal.criteria, { id: 'custom', revision: 1, text: 'External acceptance criterion', proof: null, state: 'pending' }], criteriaRevision: 3 }))
+    await objective.fill('Edit goal with custom acceptance')
+    await objective.fill('Revised current goal')
+    assert.equal(await save.isVisible() && await save.isDisabled(), true, 'returning to the saved objective disables Save again')
+    await objective.fill('Edit goal with custom acceptance')
+    await page.evaluate(() => window.setRestricted(true))
+    assert.equal(await save.isEnabled(), true, 'objective edits do not change Plan permissions')
+    await save.click()
+    await page.waitForFunction(() => window.store.getState().goal.criteriaRevision === 4)
+    assert.deepEqual(await page.evaluate(() => window.calls.filter(c => c.action === 'definition').at(-1).criteria), [
+      { id: 'c1', text: 'Revised current goal' }, { id: 'custom', text: 'External acceptance criterion' }
+    ], 'existing custom acceptance rows remain bound to their IDs')
+    await page.evaluate(() => window.setRestricted(false))
+    await page.evaluate(() => window.publish({ limits: { maxAutoRuns: 7, tokenBudget: 10000 } }))
+    await page.waitForFunction(() => window.store.getState().goal?.limits.tokenBudget === 10000)
     await page.locator('[data-goal-action="resume"]').click()
     await page.locator('[data-goal-status="active"]').waitFor()
     await page.locator('[data-task-trigger="todo"]').click()
@@ -216,7 +300,6 @@ try {
     await page.getByRole('alert').waitFor()
     assert.equal(await indicator.count(), 1, 'failed End retains goal mode')
     await page.evaluate(() => window.reject = false)
-    await page.locator('[data-goal-input="runs"]').fill('0')
     await page.locator('[data-goal-action="end"]').click()
     await page.waitForFunction(() => !window.store.getState().goalUI.enabled)
     assert.equal(await trigger.count(), 0)
@@ -224,17 +307,14 @@ try {
     assert.equal(await page.evaluate(() => window.store.getState().goal.status), 'cancelled', 'End retains the cancelled goal record')
 
     await selectMode()
-    assert.equal(await page.evaluate(() => window.store.getState().goalUI.limits.maxAutoRuns), 7, 'a new selection discards invalid unsaved limits from the ended goal')
-    await page.evaluate(() => window.store.setGoalDraft('/fixture.jsonl', { acceptance: '', limits: { maxAutoRuns: 0, tokenBudget: null } }))
-    await editor.fill('Retry this goal')
+    await editor.fill('x'.repeat(8001))
     const beforeInvalid = await page.evaluate(() => window.calls.length)
     await editor.press('Enter')
     await page.waitForFunction(() => window.store.getState().goalUI.error === 'invalid')
     await page.locator('[data-goal-error]').waitFor()
     assert.equal(await trigger.count(), 0, 'a refused start reports in the composer without opening a Goal panel')
-    assert.equal(await editor.textContent(), 'Retry this goal')
-    assert.equal(await page.evaluate(() => window.calls.length), beforeInvalid, 'invalid limits never create a goal')
-    await page.evaluate(() => window.store.setGoalDraft('/fixture.jsonl', { acceptance: '', limits: { maxAutoRuns: 7, tokenBudget: 10000 } }))
+    assert.equal((await editor.textContent()).length, 8001, 'a local validation error retains the draft')
+    assert.equal(await page.evaluate(() => window.calls.length), beforeInvalid, 'an oversized objective never creates a goal')
     await page.evaluate(() => window.reject = true)
     await editor.fill('Retry this goal')
     await editor.press('Enter')
@@ -252,14 +332,38 @@ try {
     await page.waitForFunction(() => !window.store.getState().goalUI.pending)
     assert.equal(await editor.textContent(), 'Newer draft', 'a late failure never overwrites newer input')
     assert.equal(await page.evaluate(()=>window.store.getState().messages.length),persistedCount,'refusal rolls back only its uncommitted echo')
+    await page.evaluate(() => { window.hold = true; window.release = null })
+    await editor.press('Enter')
+    await page.waitForFunction(() => !!window.release)
+    await editor.fill('Changed after submission')
+    await editor.fill('')
+    await page.evaluate(() => { window.hold = false; window.release() })
+    await page.waitForFunction(() => !window.store.getState().goalUI.pending)
+    assert.equal(await editor.textContent(), '', 'a refusal preserves a draft the user intentionally cleared')
+    await editor.fill('Rejected draft belonging to the first chat')
+    await page.evaluate(() => { window.hold = true; window.release = null })
+    await editor.press('Enter')
+    await page.waitForFunction(() => !!window.release)
+    await page.evaluate(() => window.switchSession('/other.jsonl'))
+    await editor.fill('Draft belonging to the other chat')
+    await page.evaluate(() => { window.hold = false; window.release() })
+    await page.waitForFunction(() => window.store.composerDraftFor('/fixture.jsonl').getSnapshot().value === 'Rejected draft belonging to the first chat')
+    assert.equal(await editor.textContent(), 'Draft belonging to the other chat', 'a late refusal leaves the foreground draft alone')
+    await page.evaluate(() => window.store.activateCachedSession('/fixture.jsonl'))
+    await page.locator('[data-goal-error]').waitFor()
+    assert.equal(await editor.textContent(), 'Rejected draft belonging to the first chat', 'a late refusal restores the originating session draft')
+    await page.evaluate(() => window.store.activateCachedSession('/other.jsonl'))
+    assert.equal(await editor.textContent(), 'Draft belonging to the other chat')
+    await page.evaluate(() => window.store.activateCachedSession('/fixture.jsonl'))
     await page.evaluate(() => window.reject = false)
     await editor.fill('Second goal')
     await editor.press('Enter')
-    await page.waitForFunction(() => window.store.getState().goal?.status === 'active' && !window.store.getState().goalUI.pending)
+    await page.waitForFunction(() => window.store.getState().goal?.objective === 'Second goal' && !window.store.getState().goalUI.pending)
     assert.equal(await page.evaluate(() => window.store.getState().goal.acceptance), 'Second goal', 'unspecified criteria come from this request')
+    assert.deepEqual(await page.evaluate(() => window.store.getState().goal.limits), { maxAutoRuns: 7, tokenBudget: 10000 }, 'new goals inherit only the previous committed allowance')
     assert.equal(await trigger.getAttribute('aria-expanded'), 'false')
     if (await trigger.getAttribute('aria-expanded') !== 'true') await trigger.click()
-    assert.equal(await page.locator('[data-goal-objective]').textContent(), 'Second goal', 'the next goal replaces the old message in the panel')
+    assert.equal(await page.locator('[data-goal-objective-input]').inputValue(), 'Second goal', 'the next goal replaces the old message in the panel')
     await page.evaluate(() => { window.hold = true; window.release = null })
     await page.locator('[data-goal-action="end"]').click()
     await page.waitForFunction(() => !!window.release)
@@ -279,16 +383,17 @@ try {
     assert.equal(await trigger.getAttribute('aria-expanded'), 'false', 'a restored goal stays discoverable without auto-opening')
     assert.equal(await indicator.textContent(), controlLabel)
     await trigger.click()
-    assert.equal(await page.locator('[data-goal-objective]').textContent(), 'Second goal')
+    assert.equal(await page.locator('[data-goal-objective-input]').inputValue(), 'Second goal')
     await page.evaluate(() => {
       const state = window.store.getState()
-      window.goal={ ...state.goal, status: 'completed', reason: null, criteria:state.goal.criteria.map(c=>({...c,state:'verified',proof:{revision:c.revision,summary:'Verified with current committed evidence. '.repeat(20),receiptId:'finished-receipt',sources:[{id:'finished-result',stampId:'finished-stamp',hash:'a'.repeat(64)}]},files:{'/tmp/current-result.txt':'b'.repeat(64)}})),evidence:'Repeated summary should not clutter the completed panel.'.repeat(30)}
+      window.goal={ ...state.goal, status: 'completed', reason: null, accountingAvailable: false, criteria:state.goal.criteria.map(c=>({...c,state:'verified',proof:{revision:c.revision,summary:'Verified with current committed evidence. '.repeat(20),receiptId:'finished-receipt',sources:[{id:'finished-result',stampId:'finished-stamp',hash:'a'.repeat(64)}]},files:{'/tmp/current-result.txt':'b'.repeat(64)}})),evidence:'Repeated summary should not clutter the completed panel.'.repeat(30)}
       window.store.dispatch({ type: 'goal_update', sessionPath: state.sessionPath, goal:window.goal, goalSeq: ++window.seq })
     })
     await page.locator('[data-goal-status="completed"]').waitFor()
     assert.equal(await trigger.count(), 1, 'a completed current goal remains inspectable until End')
-    assert.equal(await page.locator('[data-goal-input="acceptance"]').count(),0,'completed goals never gain a second acceptance input')
-    assert.equal(await page.locator('[data-goal-evidence]').count(),0,'completion summaries do not repeat the bound proofs')
+    assert.equal(await panel.locator(hiddenDetails).count(), 0, 'completed goals keep a single objective editor')
+    assert.equal(await page.locator('[data-goal-action="resume"]').count(), 0, 'completed goals do not offer Resume')
+    assert.equal(await page.locator('[data-goal-action="end"]').isEnabled(), true, 'missing accounting never blocks ending a completed mode')
     await page.evaluate(()=>sessionStorage.setItem('nativeGoal',JSON.stringify({goal:window.goal,seq:window.seq,path:'/restored.jsonl'})))
     await page.reload()
     await trigger.waitFor()
@@ -302,9 +407,8 @@ try {
       return delayed.getState().goalUI.submitted
     }),true,'late restored metadata cannot leave an existing goal hidden')
     await trigger.click()
-    assert.equal(await page.locator('[data-goal-objective]').textContent(),'Second goal')
-    assert.equal(await page.locator('[data-goal-acceptance-label]').count(),1)
-    assert.equal(await page.locator('[data-goal-proof-toggle]').first().getAttribute('aria-expanded'),'false')
+    assert.equal(await page.locator('[data-goal-objective-input]').inputValue(),'Second goal')
+    assert.equal(await panel.locator(hiddenDetails).count(), 0, 'restoring a Goal does not reveal acceptance, proof or usage')
     await capture(`completed-${locale}.png`)
     const beforeCompletedEnd = await page.evaluate(() => window.calls.length)
     await page.locator('[data-goal-action="end"]').click()
@@ -394,7 +498,7 @@ try {
     return { messages: state.messages.length, awaiting: state.awaitingRun, status: state.goal.status }
   }), { messages: 0, awaiting: false, status: 'paused' }, 'a recovery snapshot settles unaccepted Goal input without an extra event')
   assert.deepEqual(errors, [])
-  console.log('PASS goals-ui: bottom-only selection, Goal entry after send, immediate/reconciled input, handled/paused/cancelled recovery, single acceptance section, persistent completion/End, live edits, limits, Plan, Escape and chat ownership in all locales')
+  console.log('PASS goals-ui: bottom-only selection, immediate and reconciled input, rejected draft isolation, editable objective-only panel, completion and End, native Resume gates, Plan and Escape in all locales')
 } finally {
   await app?.close(); await server?.close(); await rm(temporary, { recursive: true, force: true })
 }

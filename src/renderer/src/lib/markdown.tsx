@@ -27,7 +27,7 @@ import { codeLanguage } from '@/lib/file-language'
 import { getOpenLinksInBrowserPref, requestBrowserOpenLink } from '@/lib/browser/open-link'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
-import { CircleAlert, Info, Lightbulb } from '@/lib/icons'
+import { CircleAlert, CircleX, Info, Lightbulb } from '@/lib/icons'
 import type { MarkdownAlertKind } from '@/lib/remark-alerts'
 
 /**
@@ -50,6 +50,20 @@ import type { MarkdownAlertKind } from '@/lib/remark-alerts'
 const StreamingMarkdownContext = createContext(false)
 const PreserveLineBreaksContext = createContext(false)
 const FootnoteLabelContext = createContext('footnote-label')
+
+export function MarkdownAlert({ kind, children }: { kind: MarkdownAlertKind | 'error'; children: ReactNode }) {
+  const { t } = useI18n()
+  const Icon = kind === 'error' ? CircleX
+    : kind === 'warning' || kind === 'caution' ? CircleAlert : kind === 'tip' ? Lightbulb : Info
+  return (
+    <blockquote data-markdown-alert={kind} className="border-l-2 pl-3 text-foreground">
+      <p data-markdown-alert-title className="mb-1 flex items-center gap-1.5 font-medium">
+        <Icon className="size-4 shrink-0" aria-hidden="true" />{t(`markdown.alert.${kind}`)}
+      </p>
+      {children}
+    </blockquote>
+  )
+}
 
 /**
  * Markdown image sources are usually WORKSPACE paths (`output/cat.png`), not
@@ -334,15 +348,8 @@ const components: MarkdownComponents = {
     return <h4 {...props} className={cn('text-content-tight font-semibold text-foreground', className)}>{children}</h4>
   },
   blockquote({ node, children }) {
-    const { t } = useI18n()
     const kind = node?.properties?.['data-markdown-alert'] as MarkdownAlertKind | undefined
-    const Icon = kind === 'tip' ? Lightbulb : kind === 'warning' || kind === 'caution' ? CircleAlert : Info
-    if (kind) return <blockquote data-markdown-alert={kind} className="border-l-2 pl-3 text-foreground">
-      <p data-markdown-alert-title className="mb-1 flex items-center gap-1.5 font-medium">
-        <Icon className="size-4 shrink-0" aria-hidden="true" />{t(`markdown.alert.${kind}`)}
-      </p>
-      {children}
-    </blockquote>
+    if (kind) return <MarkdownAlert kind={kind}>{children}</MarkdownAlert>
     return (
       <blockquote className="border-l border-border pl-3 text-foreground">
         {children}

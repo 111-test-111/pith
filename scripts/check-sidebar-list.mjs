@@ -19,15 +19,18 @@ import { spawn } from 'node:child_process'
 import { cp, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import electron from 'electron'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const temporary = await mkdtemp(join(tmpdir(), 'pith-sidebar-list-'))
+const childAttachment = join(temporary, 'child-notes.txt')
+const childImage = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=='
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 let child, ws
 try {
+  await writeFile(childAttachment, 'Child attachment fixture')
   // Reloads must keep the same production assets if another build replaces out/.
   const built = join(temporary, 'out')
   await cp(join(repo, 'out/renderer'), join(built, 'renderer'), { recursive: true })
@@ -47,29 +50,85 @@ app.whenReady().then(()=>{
  const projects=['/workspace/pi-app','/workspace/piws','/workspace/desktop'];
  const labels=['统一窗口标题栏与页面布局','梳理项目结构与入口','实现一个新的工具面板','检查最近的界面改动'];
  const long='这是一条非常非常长的会话标题用来观察文本溢出时的表现方式';
- const sessions=Array.from({length:24},(_,i)=>({id:'chat-'+i,path:'/fixture/chat-'+i,cwd:projects[i%3],projectless:false,
-   label:i===0?long:labels[i%labels.length]+' '+i,created:new Date(Date.now()-i*86400000).toISOString(),modified:new Date(Date.now()-i*1000).toISOString(),messageCount:2,running:i===3}));
- let activePath='/fixture/chat-0';const opened=[],deleted=[],renamed=[];
+ const now=Date.now();
+ const summary=(id,cwd,label,age,projectless=false)=>({id,path:'/fixture/'+id,cwd,projectless,label,
+   created:new Date(now-age*86400000).toISOString(),modified:new Date(now-age*1000).toISOString(),messageCount:2,running:id==='chat-3'});
+ const sessions=Array.from({length:24},(_,i)=>summary('chat-'+i,projects[i%3],i===0?long:labels[i%labels.length]+' '+i,i));
+ const rosterParent=sessions[12];
+ rosterParent.subagents=Array.from({length:14},(_,i)=>({path:rosterParent.path+'/child-'+i,
+   description:'协作者 '+i,status:i===0?'running':'completed',createdAt:new Date(now-i*1000).toISOString()}));
+ // Two full pages and a partial third page in Tasks and in the first project.
+ sessions.push(...Array.from({length:12},(_,i)=>summary('task-'+i,'/internal/projectless','独立任务 '+i,i+30,true)),
+   ...Array.from({length:4},(_,i)=>summary('project-extra-'+i,projects[0],'项目会话 '+i,i+50)));
+ for (const id of ['chat-6', 'task-0']) {
+   const parent=sessions.find(session=>session.id===id);
+   parent.subagents=rosterParent.subagents.slice(0,2).map((agent,i)=>({...agent,path:parent.path+'/child-'+i}));
+ }
+ let activePath='/fixture/chat-0',contextReads=0;const opened=[],deleted=[],renamed=[],newChats=[],subagentMessages=[],sideQuestions=[],sideAborts=[],modelChanges=[];
+ let childRun={...rosterParent.subagents[0],sessionId:'child-0',sessionPath:rosterParent.subagents[0].path,runId:'run-live',seq:1,
+   profile:'worker',task:'Do the delegated work',runInBackground:true,model:'deepseek/fixture'};
  const model={providerId:'deepseek',providerName:'DeepSeek',id:'fixture',name:'DeepSeek V4.1 Flash',reasoning:true,input:['text'],contextWindow:128000,maxTokens:8192,available:true,costInputPerM:0,costOutputPerM:0};
- const snapshot=()=>({sessionId:'fixture',sessionPath:activePath,cwd:sessions.find(s=>s.path===activePath)?.cwd??'/workspace/pi-app',projectless:false,messages:[],model,thinkingLevel:'high',availableThinkingLevels:['off','high'],isStreaming:false});
+ const imageModel={...model,id:'fixture-vision',name:'Fixture Vision',input:['text','image'],reasoning:false,contextWindow:64000};
+ const childUsage={tokens:58880,contextWindow:500000,percent:11.776,sessionCost:0.3,cacheHitRate:0.5};
+ const childMessages=['first','second'].flatMap((name,index)=>{
+   const timestamp=10+index*10,toolCallId='write-'+name;
+   return [{role:'user',content:'Write '+name+' fixture',timestamp},
+     {role:'assistant',content:[{type:'toolCall',id:toolCallId,name:'write',arguments:{path:name+'.ts',content:'export const '+name+' = true;'}}],timestamp:timestamp+1,stopReason:'toolUse'},
+     {role:'toolResult',toolName:'write',toolCallId,content:[],timestamp:timestamp+2,isError:false},
+     {role:'assistant',content:[{type:'text',text:'Wrote '+name}],timestamp:timestamp+3,stopReason:'stop'}];
+ });
+ const snapshot=(path=activePath)=>{
+   const session=sessions.find(s=>s.path===path);
+   const child=rosterParent.subagents.find(agent=>agent.path===path);
+   const parent=path===rosterParent.path;
+   return {sessionId:child?.path===childRun.sessionPath?childRun.sessionId:'fixture',sessionPath:path,cwd:session?.cwd??rosterParent.cwd,projectless:session?.projectless??false,
+     ...(child?{subagentChild:true,subagentParentPath:rosterParent.path,contextUsage:childUsage,
+       subagentRun:{runId:childRun.runId,status:childRun.status,seq:childRun.seq,model:childRun.model}}:{}),
+     ...(parent?{subagents:[childRun]}:{}),messages:parent?[{role:'user',content:'Delegate the work',timestamp:1}]:child?.path===childRun.sessionPath?childMessages:[],
+     model,thinkingLevel:'high',availableThinkingLevels:['off','high'],isStreaming:false};
+ };
  ipcMain.handle('app:info',()=>({cwd:'/workspace/pi-app',folders:${JSON.stringify(['/workspace/pi-app', '/workspace/piws', '/workspace/desktop'])},version:'fixture',contextFiles:true,bashMaxWaitMs:10000,startup:'resume'}));
  ipcMain.handle('pi:init',()=>snapshot());
- ipcMain.handle('pi:newSession',()=>snapshot());
+ ipcMain.handle('pi:newSession',(_,cwd)=>{newChats.push(cwd);return snapshot()});
  ipcMain.handle('pi:listSessions',()=>sessions);
  ipcMain.handle('pi:openSession',(_,path)=>{activePath=path;opened.push(path);return snapshot()});
+ ipcMain.handle('pi:peekSession',(_,path)=>snapshot(path));
+ ipcMain.handle('subagents:list',(_,path)=>path===rosterParent.path?[childRun]:[]);
+ ipcMain.handle('subagents:action',(_,request)=>{
+   subagentMessages.push(request);
+   if(request.expectedRunId!==childRun.runId || request.message==='草稿保留')throw Error('fixture send rejected');
+   return {accepted:true};
+ });
+ ipcMain.handle('files:read',(_,path)=>({path,relPath:'child-notes.txt',kind:'text',size:24,text:'Child attachment fixture',truncated:false}));
+ ipcMain.handle('files:search',(_,query)=>query==='child-notes.txt'?[{path:${JSON.stringify(childAttachment)},relPath:query,name:query,kind:'text',size:24}]:[]);
+ ipcMain.handle('files:document',(_,request)=>({path:request.path,relativePath:'child-notes.txt',gitRoot:null,text:'Child attachment fixture',size:24,truncated:false}));
+ ipcMain.handle('files:recordRecent',()=>{});
+ ipcMain.handle('pi:contextDetail',()=>{contextReads++;throw Error('unexpected context pane');});
  ipcMain.handle('pi:renameSession',(_,path,name)=>{if(name==='reject rename')throw Error('fixture rename rejected');const session=sessions.find(s=>s.path===path);if(session)session.label=name;renamed.push(path);});
  ipcMain.handle('pi:deleteSession',(_,path)=>{deleted.push(path);const index=sessions.findIndex(s=>s.path===path);if(index>=0)sessions.splice(index,1);return snapshot()});
- ipcMain.handle('pi:models',()=>[model]);ipcMain.handle('bash:list',()=>[]);ipcMain.handle('pi:providers',()=>[]);
+ ipcMain.handle('pi:models',()=>[model,imageModel]);ipcMain.handle('bash:list',()=>[]);ipcMain.handle('pi:providers',()=>[]);
+ ipcMain.handle('pi:setModel',(_,request)=>{modelChanges.push(request);return snapshot()});
+ ipcMain.handle('pi:sideChatAsk',(_,request)=>{
+   sideQuestions.push(request);
+   if(request.images?.length && request.model?.id!==imageModel.id)return {accepted:false,code:'model-text-only'};
+   if(request.question!=='停止这次回答')setTimeout(()=>{
+     win.webContents.send('pi:side-chat',{type:'delta',exchangeId:request.exchangeId,text:'旁路回答已完成'});
+     win.webContents.send('pi:side-chat',{type:'done',exchangeId:request.exchangeId});
+   },10);
+   return {accepted:true,exchangeId:request.exchangeId};
+ });
+ ipcMain.handle('pi:sideChatAbort',(_,id)=>{sideAborts.push(id);return {accepted:true}});
  ipcMain.handle('pi:reload',()=>snapshot());ipcMain.handle('pi:compact',()=>snapshot());
  ipcMain.handle('pi:searchSessions',()=>({sessions:[],groups:[],total:0,hasMore:false}));
  ipcMain.handle('fixture:resize',(_,width,height)=>win.setBounds({width,height}));
- ipcMain.handle('fixture:state',()=>({sessions,opened,deleted,renamed}));
+ ipcMain.handle('fixture:state',()=>({sessions,opened,deleted,renamed,newChats,subagentMessages,contextReads,sideQuestions,sideAborts,modelChanges}));
  ipcMain.handle('fixture:emit',(_,event)=>{
    const session=sessions.find(s=>s.path===event.sessionPath);
    if(session){
      if(event.type==='agent_start')session.running=true;
      else if(event.type==='agent_settled')session.running=Boolean(event.continuing);
    }
+   if(event.type==='subagents_update'&&event.sessionPath===rosterParent.path)childRun=event.subagents[0];
    win.webContents.send('pi:event',event);
  });
  const win=new BrowserWindow({width:1100,height:700,show:false,webPreferences:{preload:${JSON.stringify(preload)},contextIsolation:true,nodeIntegration:false,sandbox:false,backgroundThrottling:false}});
@@ -94,10 +153,10 @@ app.on('window-all-closed',()=>app.quit());`,
   })
   let page
   for (let i = 0; i < 100 && !page; i++) {
-    page = (await (await fetch(endpoint + '/json/list')).json()).find((p) => p.type === 'page')
+    page = (await (await fetch(endpoint + '/json/list')).json()).find((p) => p.type === 'page' && p.url === pathToFileURL(join(built, 'renderer/index.html')).href)
     if (!page) await pause(50)
   }
-  assert(page)
+  assert(page, 'the fixture renderer navigated to its file origin')
   ws = new WebSocket(page.webSocketDebuggerUrl)
   await new Promise((resolve) => ws.addEventListener('open', resolve, { once: true }))
   let sequence = 0
@@ -133,6 +192,7 @@ app.on('window-all-closed',()=>app.quit());`,
   await send('Runtime.enable')
   // Keep native cursor/focus changes outside the fixture; CDP owns its input.
   await send('Emulation.setFocusEmulationEnabled', { enabled: true })
+  await waitFor(`window.fixture && document.readyState !== 'loading'`)
   await evaluate(`localStorage.setItem('pi-app:locale','zh-CN');localStorage.setItem('theme','light')`)
   await send('Page.reload')
   await waitFor(`document.querySelector('[data-prompt-editor]') && document.querySelector('[role="tree"]')`)
@@ -146,9 +206,7 @@ app.on('window-all-closed',()=>app.quit());`,
     const panel=viewport.closest('[data-slot="sidebar"],aside');
     const rows=[...tree.querySelectorAll('[role="treeitem"]')];
     const last=rows[rows.length-1];
-    // The one genuinely long title in the fixture (the folders lead the tree,
-    // so the first row is not the session).
-    const longLabel=rows.map((row)=>row.querySelector('[data-resource-label]')).find((label)=>label&&label.scrollWidth>label.clientWidth);
+    const longLabel=tree.querySelector('[data-resource-id="/fixture/chat-0"] [data-resource-label]');
     const overflow=viewport.scrollHeight-viewport.clientHeight;
     return {
       viewportPadding:getComputedStyle(viewport).paddingBottom,
@@ -159,7 +217,7 @@ app.on('window-all-closed',()=>app.quit());`,
       panelBottom:panel.getBoundingClientRect().bottom,
       lastRowBottom:last.getBoundingClientRect().bottom,
       rows:rows.length,
-      labelOverflows:Boolean(longLabel),
+      labelOverflows:longLabel.scrollWidth>longLabel.clientWidth,
       mask:getComputedStyle(viewport).maskImage
     };
   })()`
@@ -185,7 +243,7 @@ app.on('window-all-closed',()=>app.quit());`,
   await shoot('top', { x: 0, y: 540, width: 260, height: 160, scale: 2 })
 
   // 3. Scrolled into the middle both edges hide content: a ramp at each end.
-  await scrollTo(120)
+  await scrollTo(Math.floor(atTop.overflow / 2))
   const middle = await evaluate(read)
   assert.equal(middle.mask, 'linear-gradient(rgba(0, 0, 0, 0), rgb(0, 0, 0) 12px, rgb(0, 0, 0) calc(100% - 12px), rgba(0, 0, 0, 0))', 'a scrolled list ramps both ends: ' + middle.mask)
   await shoot('middle', { x: 0, y: 540, width: 260, height: 160, scale: 2 })
@@ -214,6 +272,9 @@ app.on('window-all-closed',()=>app.quit());`,
   const sessionIds = `[...document.querySelectorAll('.session-sidebar [data-session-row]')].map(node=>node.closest('[data-resource-id]').dataset.resourceId)`
   const button = (label, scope = '.session-sidebar') => `[...document.querySelectorAll(${JSON.stringify(scope + ' button')})].find(node=>!node.closest('[inert]')&&(node.getAttribute('aria-label')===${JSON.stringify(label)}||node.textContent.trim()===${JSON.stringify(label)}))`
   const click = async (expression) => { await waitFor(expression); await evaluate(`(${expression}).click()`); await pause(100) }
+  const pressKey = async (key, windowsVirtualKeyCode) => {
+    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode })
+  }
   const type = async (selector, value) => {
     await evaluate(`(()=>{const input=document.querySelector(${JSON.stringify(selector)});input.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(value)});input.dispatchEvent(new Event('input',{bubbles:true}));})()`)
   }
@@ -236,16 +297,379 @@ app.on('window-all-closed',()=>app.quit());`,
   await click(row('/fixture/chat-1'))
   assert.deepEqual((await evaluate('window.fixture.state()')).opened, ['/fixture/chat-1'], 'the other project\u2019s session really opened')
   assert.deepEqual(await evaluate(projectIds), projectsBefore, 'opening another project\u2019s session does not reorder the project rows')
+
+  const tasks = 'section:chats', projects = 'section:projects', header = 'folder:/workspace/pi-app'
+  const expand = (id) => `${row(id)}.getAttribute('aria-expanded')`
+  const heading = (id) => `(()=>{
+    const node=${row(id)}, label=node.querySelector('[data-resource-label]'), chevron=node.querySelector('[data-section-chevron]');
+    const range=document.createRange();range.selectNodeContents(label);
+    return {text:label.textContent,y:node.getBoundingClientRect().top,gap:chevron.getBoundingClientRect().left-range.getBoundingClientRect().right};
+  })()`
+  const taskHeading = await evaluate(heading(tasks)), projectHeading = await evaluate(heading(projects))
+  assert.equal(taskHeading.text, '任务')
+  assert.equal(projectHeading.text, '项目')
+  assert.ok(taskHeading.y < projectHeading.y, 'Tasks precedes Projects by default')
+  assert.ok(taskHeading.gap > 0 && taskHeading.gap <= 8 && Math.abs(taskHeading.gap - projectHeading.gap) < 1,
+    'both heading chevrons follow the text with the same small gap: ' + JSON.stringify({taskHeading, projectHeading}))
+
+  const sessionHeading = `document.querySelector('.session-sidebar [data-slot="sidebar-group-label"] .truncate')`
+  const sectionGaps = await evaluate(`(()=>{
+    const toolbar=${sessionHeading}.closest('[data-slot="sidebar-group-label"]');
+    const tasks=${row(tasks)},projects=${row(projects)};
+    return [tasks.getBoundingClientRect().top-toolbar.getBoundingClientRect().bottom,
+      projects.getBoundingClientRect().top-projects.previousElementSibling.getBoundingClientRect().bottom];
+  })()`)
+  assert(sectionGaps[0] > 9 && Math.abs(sectionGaps[0]-sectionGaps[1]) < 0.5, 'both sections have the same raised spacing above them: ' + JSON.stringify(sectionGaps))
+  const titleLabel = (id) => `${row(id)}.querySelector('[data-resource-label]')`
+  const titleLeft = (id) => `${titleLabel(id)}.getBoundingClientRect().left`
+  const folderIconLeft = await evaluate(`[...${row(header)}.querySelectorAll('[data-session-gutter] > svg')].find(icon=>icon.getBoundingClientRect().width>0).getBoundingClientRect().left`)
+  const leadingTitles = await evaluate(`[${sessionHeading}.getBoundingClientRect().left,${[tasks, projects, '/fixture/task-0', `more:${tasks}`].map(titleLeft)}]`)
+  assert(leadingTitles.every(x => Math.abs(x - folderIconLeft) < 1), 'Sessions, Tasks, Projects and standalone tasks align with the folder icon, not the row edge: ' + JSON.stringify({folderIconLeft, leadingTitles}))
+  const titleColumn = await evaluate(`[${[header, '/fixture/chat-0', '/fixture/chat-3', `more:${header}`].map(titleLeft)}]`)
+  assert(titleColumn[0] > folderIconLeft && titleColumn.every(x => Math.abs(x - titleColumn[0]) < 1), 'project names, their sessions and Show more keep the same leading gutter: ' + JSON.stringify(titleColumn))
+  const titleSizes = await evaluate(`[${[sessionHeading, ...[tasks, projects, '/fixture/task-0', '/fixture/chat-0'].map(titleLabel)].map(label => `getComputedStyle(${label}).fontSize`)}]`)
+  assert.equal(new Set(titleSizes).size, 1, 'all three headings use the session title font size: ' + JSON.stringify(titleSizes))
+  const gutterMark = (id, selector) => `(()=>{
+    const node=${row(id)}, marks=[...node.querySelectorAll(${JSON.stringify(selector)})];
+    const title=node.querySelector('[data-resource-label]').getBoundingClientRect();
+    return marks.some(mark=>{
+      const rect=mark.getBoundingClientRect();
+      return mark.closest('[data-session-gutter]')&&rect.width>0&&rect.right<=title.left&&Math.abs(rect.y+rect.height/2-title.y-title.height/2)<1;
+    });
+  })()`
+  assert(await evaluate(gutterMark(header, `[data-sidebar-group="${header}"] svg`)), 'the project icon is visible in the leading gutter')
+
+  const fixtures = (await evaluate('window.fixture.state()')).sessions
+  const taskPaths = fixtures.filter(s => s.projectless).map(s => s.path)
+  const folderPaths = fixtures.filter(s => s.cwd === '/workspace/pi-app').map(s => s.path)
+  const visibleRoots = (paths) => evaluate(`${sessionIds}.filter(id=>${JSON.stringify(paths)}.includes(id))`)
+  for (const [group, paths] of [[tasks, taskPaths], [header, folderPaths]]) {
+    const more = row(`more:${group}`)
+    assert.deepEqual(await visibleRoots(paths), paths.slice(0, 5), `${group} starts at five roots`)
+    assert.equal(await evaluate(`${more}.textContent.trim()`), '显示更多')
+    await click(more)
+    assert.deepEqual(await visibleRoots(paths), paths.slice(0, 10), `${group} adds five roots at a time`)
+    if (group === header) {
+      await click(row(projects))
+      assert.deepEqual(await visibleRoots(paths), [], 'folding Projects hides its folders and roots')
+      await click(row(projects))
+      assert.deepEqual(await visibleRoots(paths), paths.slice(0, 10), 'folding Projects preserves the folder’s page')
+    }
+    await click(more)
+    assert.deepEqual(await visibleRoots(paths), paths, `${group} shows the remaining roots`)
+    assert.equal(await evaluate(`Boolean(${more})`), false, 'Show more disappears on the final page')
+    const selection = paths.at(-1)
+    await click(row(selection))
+    await waitFor(`${row(selection)}?.getAttribute('aria-selected')==='true'`)
+    await click(row(group))
+    assert.deepEqual(await visibleRoots(paths), [], `${group} hides its roots while folded`)
+    await click(row(group))
+    assert.deepEqual(await visibleRoots(paths), [...paths.slice(0, 5), selection], `${group} resets its own page but retains an out-of-page selection`)
+    assert.equal(await evaluate(`${row(selection)}.getAttribute('aria-selected')`), 'true')
+    assert(await evaluate(`Boolean(${more})`), 'the kept selection does not consume an ordinary page slot')
+    await click(row('/fixture/chat-1'))
+    await waitFor(`${row('/fixture/chat-1')}?.getAttribute('aria-selected')==='true'`)
+    assert.deepEqual(await visibleRoots(paths), paths.slice(0, 5))
+    if (group === tasks) await click(row(tasks))
+  }
+
+  const rosterGeometry = (parent, following) => `(()=>{
+    const row=${row(`subagents:${parent}`)};
+    const strip=row.querySelector('[data-session-subagents]');
+    const arrow=strip.querySelector('[data-subagents-disclosure]').getBoundingClientRect();
+    const content=strip.querySelector('[data-subagents-content]').getBoundingClientRect();
+    const layoutTop=(el)=>{let top=0;for(;el;el=el.offsetParent)top+=el.offsetTop;return top;};
+    const avatarTops=[...strip.querySelectorAll('[data-sidebar-subagent]')].map(layoutTop);
+    return {height:row.offsetHeight, nextTop:layoutTop(${row(following)}),
+      arrowLeft:arrow.left, contentLeft:content.left, avatarLines:new Set(avatarTops).size};
+  })()`
+  const sameRosterStart = (before, after) => {
+    assert(Math.abs(after.arrowLeft - before.arrowLeft) < 0.5, 'disclosure stays on the same leading column')
+    assert(Math.abs(after.contentLeft - before.contentLeft) < 0.5, 'avatars start on the count’s content column')
+  }
+  const checkSingleLineRoster = async (parent, following) => {
+    const disclosure = row(`subagents:${parent}`)
+    const geometry = rosterGeometry(parent, following)
+    const before = await evaluate(geometry)
+    await click(disclosure)
+    const after = await evaluate(geometry)
+    assert.equal(after.avatarLines, 1, `${parent} fits its two avatars on one line`)
+    sameRosterStart(before, after)
+    assert.equal(after.height, before.height, `${parent} expands without changing row height`)
+    assert.equal(after.nextTop, before.nextTop, `${parent} expands without pushing down the next conversation`)
+    await click(disclosure)
+  }
+  await click(row(tasks))
+  await checkSingleLineRoster('/fixture/task-0', '/fixture/task-1')
+  await click(row(tasks))
+  await checkSingleLineRoster('/fixture/chat-6', '/fixture/chat-9')
+
+  const rosterId = 'subagents:/fixture/chat-12'
+  const roster = row(rosterId)
+  const avatars = `${roster}.querySelectorAll('button[data-sidebar-subagent]')`
+  const moreAgents = `(${roster}).querySelector('button[aria-label="显示更多子智能体"]')`
+  const fewerAgents = `(${roster}).querySelector('button[aria-label="收起更多子智能体"]')`
+  assert(await evaluate(`(()=>{const rows=[...${roster}.closest('[role="tree"]').querySelectorAll('[role="treeitem"]')];return rows[rows.indexOf(${row('/fixture/chat-12')})+1]===${roster}})()`), 'the child roster is its own tree row directly after the parent session')
+  assert.equal(await evaluate(expand(rosterId)), 'false')
+  assert.equal(await evaluate(`${roster}.textContent.trim()`), '14 个子智能体')
+  assert.equal(await evaluate(`${avatars}.length`), 0)
+  const rosterPaint = `(()=>{
+    const node=${roster};
+    return {background:getComputedStyle(node).backgroundColor,
+      text:getComputedStyle(node.querySelector('[data-subagents-content]')).color,
+      arrow:getComputedStyle(node.querySelector('[data-subagents-disclosure] svg')).color};
+  })()`
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 100 })
+  await evaluate(`${roster}.scrollIntoView({block:'center'})`)
+  const rosterPoint = await evaluate(`(()=>{const rect=${roster}.getBoundingClientRect();return{x:rect.left+rect.width/2,y:rect.top+rect.height/2}})()`)
+  const idleRosterPaint = await evaluate(rosterPaint)
+  const titleColor = await evaluate(`getComputedStyle(${titleLabel('/fixture/chat-12')}).color`)
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...rosterPoint })
+  await waitFor(`${roster}.matches(':hover')&&(${rosterPaint}).text===${JSON.stringify(titleColor)}`)
+  const hoveredRoster = await evaluate(rosterPaint)
+  assert.notEqual(idleRosterPaint.text, hoveredRoster.text, 'hover strengthens the count text')
+  assert.equal(hoveredRoster.arrow, hoveredRoster.text, 'the left chevron follows the same hover color')
+  assert.equal(hoveredRoster.background, idleRosterPaint.background, 'hover paints no row background')
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 100 })
+  const manyAgentsGeometry = rosterGeometry('/fixture/chat-12', `more:${header}`)
+  const collapsedRoster = await evaluate(manyAgentsGeometry)
+  await click(roster)
+  await waitFor(`${avatars}.length===12`)
+  const wrappedRoster = await evaluate(manyAgentsGeometry)
+  assert(wrappedRoster.avatarLines > 1, 'the capped roster wraps when wider than the sidebar')
+  assert(wrappedRoster.height > collapsedRoster.height, 'a wrapped roster grows to fit its extra line')
+  assert(wrappedRoster.nextTop > collapsedRoster.nextTop, 'only extra lines push following rows down')
+  sameRosterStart(collapsedRoster, wrappedRoster)
+  assert(await evaluate(`(()=>{const glyphs=[...${avatars}].map(node=>node.querySelector('svg'));return new Set(glyphs.map(glyph=>getComputedStyle(glyph).color)).size>1})()`), 'the capped roster shows colored child glyphs')
+  await click(moreAgents)
+  await waitFor(`${avatars}.length===14`)
+  await click(fewerAgents)
+  await waitFor(`${avatars}.length===12`)
+  await evaluate(`${roster}.focus()`)
+  await pressKey('Enter', 13)
+  await waitFor(`${expand(rosterId)}==='false'&&${avatars}.length===0`)
+  assert.deepEqual(await evaluate(manyAgentsGeometry), collapsedRoster, 'folding the wrapped roster restores the original geometry')
+  await pressKey('Enter', 13)
+  await waitFor(`${expand(rosterId)}==='true'&&${avatars}.length===12`)
+  const parentPath = '/fixture/chat-12'
+  const childPath = '/fixture/chat-12/child-0'
+  const childButton = `${roster}.querySelector('[data-sidebar-subagent="${childPath}"]')`
+  const typePrompt = async (selector, text) => {
+    await evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`)
+    await send('Input.insertText', { text })
+  }
+  const pasteImage = async (selector, fileName) => {
+    await evaluate(`(()=>{
+      const editor=document.querySelector(${JSON.stringify(selector)});
+      editor.focus();
+      const data=new DataTransfer();
+      const bytes=Uint8Array.from(atob(${JSON.stringify(childImage)}),char=>char.charCodeAt(0));
+      data.items.add(new File([bytes],${JSON.stringify(fileName)},{type:'image/png'}));
+      editor.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+    })()`)
+    await waitFor(`document.querySelector(${JSON.stringify(`img[alt="${fileName}"]`)})`)
+  }
+  const viewportHeight = scope => evaluate(`document.querySelector(${JSON.stringify(scope + ' [data-prompt-viewport]')}).getBoundingClientRect().height`)
+  const composerHeight = scope => evaluate(`document.querySelector(${JSON.stringify(scope + ' .composer-surface')}).getBoundingClientRect().height`)
+  const checkCompactContext = async scope => {
+    const ring = `document.querySelector(${JSON.stringify(scope + ' button[aria-label="上下文用量"]')})`
+    const tooltip = `document.getElementById(${ring}.getAttribute('aria-describedby'))`
+    const checkLines = async () => {
+      await waitFor(`${tooltip}?.querySelector('p')?.textContent.includes('11.8%')`)
+      const lines = await evaluate(`Array.from(${tooltip}.querySelectorAll('p'),p=>{
+        const text=p.cloneNode(true);
+        text.querySelectorAll('[aria-hidden=true]').forEach(node=>node.remove());
+        return [text.textContent,Math.round(p.offsetHeight/parseFloat(getComputedStyle(p).lineHeight))];
+      })`)
+      assert.deepEqual(lines, [['已使用 11.8% 上下文', 1], ['~58,880 / 500.0K Token', 1]],
+        'both localized metrics fit on a single line')
+    }
+    await waitFor(ring)
+    const point = await evaluate(`(()=>{const rect=${ring}.getBoundingClientRect();return {x:rect.x+rect.width/2,y:rect.y+rect.height/2}})()`)
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+    await checkLines()
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 800, y: 100 })
+    await waitFor(`!${tooltip}`)
+    await click(ring)
+    await checkLines()
+    await click(ring)
+    await waitFor(`!${tooltip}`)
+  }
+  await click(row(parentPath))
+  const normalHeight = await viewportHeight('[data-pip-source=conversation]')
+  const normalComposerHeight = await composerHeight('[data-pip-source=conversation]')
+  await click(childButton)
+  const mainChildEditor = '[data-subagent-composer] [data-main-composer]'
+  const mainChildModel = button('选择模型', '[data-subagent-composer]')
+  await waitFor(`${childButton}.getAttribute('aria-current')==='true'&&document.querySelector('${mainChildEditor}')?.isContentEditable`)
+  assert.equal(await evaluate(`!!document.querySelector('[data-composer-readonly]')`), false)
+  assert.equal(await viewportHeight('[data-subagent-composer]'), normalHeight, 'the main child uses the ordinary editor height')
+  assert.equal(await evaluate(`${mainChildModel}.disabled`), true)
+  await checkCompactContext('[data-subagent-composer]')
+  assert.equal((await evaluate('window.fixture.state()')).opened.at(-1), childPath, 'roster selection uses the usual session-opening IPC')
+  await typePrompt(mainChildEditor, '调整当前任务')
+  await pressKey('Enter', 13)
+  await waitFor(`document.querySelector('${mainChildEditor}').innerText.trim()===''`)
+  assert.deepEqual((await evaluate('window.fixture.state()')).subagentMessages.at(-1), {
+    action: 'send', childPath, expectedRunId: 'run-live', message: '调整当前任务'
+  })
+  await pasteImage(mainChildEditor, 'main-child.png')
+  await pressKey('Enter', 13)
+  assert.deepEqual((await evaluate('window.fixture.state()')).subagentMessages.at(-1), {
+    action: 'send', childPath, expectedRunId: 'run-live', message: '',
+    images: [{ type: 'image', mimeType: 'image/png', data: childImage }]
+  }, 'the main child can send a pasted image without a text caption')
+
+  const settled = {
+    sessionId: 'child-0', sessionPath: childPath, runId: 'run-settled', seq: 2, status: 'completed',
+    profile: 'worker', description: '协作者 0', task: 'Do the delegated work', runInBackground: true,
+    createdAt: new Date().toISOString(), model: 'deepseek/fixture'
+  }
+  await evaluate(`window.fixture.emit(${JSON.stringify({ type: 'subagents_update', sessionPath: parentPath, subagents: [settled] })})`)
+  await waitFor(`${mainChildModel}?.disabled === false`)
+  await typePrompt(mainChildEditor, '主聊天区继续')
+  await pressKey('Enter', 13)
+  await waitFor(`document.querySelector('${mainChildEditor}').innerText.trim()===''`)
+  assert.equal((await evaluate('window.fixture.state()')).subagentMessages.at(-1).expectedRunId, 'run-settled', 'the open child follows the latest parent roster')
+  await click(row(parentPath))
+  await waitFor(`document.querySelector('[data-task-trigger=agents]')`)
+  await click(`document.querySelector('[data-task-trigger=agents]')`)
+  await waitFor(`document.querySelector('[data-subagent-open=child-0]')`)
+  await click(`document.querySelector('[data-subagent-open=child-0]')`)
+  const rail = `[data-subagent-pane="${childPath}"]`
+  const railComposer = `${rail} [data-subagent-composer]`
+  const railEditor = `${rail} [data-prompt-editor]`
+  const railModel = button('选择模型', railComposer)
+  const visionOption = trigger => `document.getElementById(${trigger}.getAttribute('aria-controls')).querySelector('[data-model-option="deepseek/fixture-vision"]')`
+  await waitFor(`document.querySelector('${railEditor}')?.isContentEditable`)
+  assert.equal(await evaluate(`document.querySelector('${railEditor}').hasAttribute('data-main-composer')`), false)
+  assert.equal(await viewportHeight(railComposer), normalHeight, 'the rail child uses the ordinary editor height')
+  await checkCompactContext(railComposer)
+  const firstReview = `document.querySelector('${rail} [data-written-files]:has([data-written-file$="/first.ts"]) [data-written-files-action=review]')`
+  await waitFor(firstReview)
+  await evaluate(`(${firstReview}).focus({preventScroll:true})`)
+  await click(firstReview)
+  await waitFor(`document.querySelector('${rail} [data-review-file-header]')?.textContent.includes('first.ts')`)
+  await waitFor(`document.querySelector('${rail} [data-review-diff]')`)
+  assert.match(await evaluate(`document.querySelector('${rail} [data-review-diff]').textContent`), /export const first = true;/)
+  assert.doesNotMatch(await evaluate(`document.querySelector('${rail} [data-review-file-header]').textContent`), /second\.ts/)
+  assert.equal(await evaluate(`!!document.querySelector('${rail} [data-written-files-action=undo]')`), false)
+  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), '返回子代理会话')
+  await click(`document.querySelector('${rail} button[aria-label="返回子代理会话"]')`)
+  await waitFor(`${firstReview}===document.activeElement && !document.querySelector('${rail} [data-review-diff]')`)
+  await click(railModel)
+  await click(visionOption(railModel))
+  await waitFor(`${railModel}.innerText.includes('Fixture Vision')`)
+  await click(`document.querySelector('${railComposer} [data-composer-actions-trigger]')`)
+  await waitFor(`document.querySelector('[data-composer-actions-menu] [data-composer-action=attach-file]')`)
+  await pressKey('Escape', 27)
+  const fileDom = await send('DOM.getDocument')
+  const fileInput = await send('DOM.querySelector', { nodeId: fileDom.root.nodeId, selector: `${railComposer} input[type=file]:not([accept])` })
+  assert.ok(fileInput.nodeId, 'the rail has the regular file picker')
+  await send('DOM.setFileInputFiles', { files: [childAttachment], nodeId: fileInput.nodeId })
+  const fileFrame = `document.querySelector('${railComposer} [data-attachment-card] [data-attachment-frame]')`
+  const attachedFile = `${fileFrame}?.getAttribute('aria-label').includes('child-notes.txt')`
+  await waitFor(attachedFile)
+  await pasteImage(railEditor, 'rail-child.png')
+  await typePrompt(railEditor, '草稿保留')
+  await click(fileFrame)
+  await waitFor(`!document.querySelector('${rail}')`)
+  await click(`document.querySelector('[data-sidebar-tab="agent:${childPath}"] [role=tab]')`)
+  await waitFor(`${attachedFile} && document.querySelector('img[alt="rail-child.png"]')`)
+  assert.equal(await evaluate(`document.querySelector('${railEditor}').innerText.trim()`), '草稿保留', 'previewing a file preserves the child draft')
+  assert.match(await evaluate(`${railModel}.innerText`), /Fixture Vision/)
+  await evaluate(`document.querySelector('${railEditor}').focus()`)
+  await pressKey('Enter', 13)
+  await waitFor(`document.querySelector('${rail} [role=alert]')?.textContent.includes('消息发送失败')`)
+  await waitFor(`${attachedFile} && document.querySelector('img[alt="rail-child.png"]')`)
+  assert.equal(await evaluate(`document.querySelector('${railEditor}').innerText.trim()`), '草稿保留')
+  await evaluate(`getSelection().selectAllChildren(document.querySelector('${railEditor}'))`)
+  await send('Input.insertText', { text: '侧栏继续' })
+  await click(`document.querySelector('${rail} button[aria-label="发送消息"]')`)
+  await waitFor(`document.querySelector('${railEditor}').innerText.trim()===''`)
+  const afterChildSend = await evaluate('window.fixture.state()')
+  const railSend = afterChildSend.subagentMessages.at(-1)
+  assert.equal(railSend.files.length, 1)
+  assert.equal(railSend.files[0].split('/').at(-1), 'child-notes.txt')
+  assert.deepEqual({ ...railSend, files: undefined }, {
+    action: 'send', childPath, expectedRunId: 'run-settled', message: '侧栏继续', files: undefined,
+    model: { providerId: 'deepseek', id: 'fixture-vision' },
+    images: [{ type: 'image', mimeType: 'image/png', data: childImage }]
+  })
+  assert.equal(afterChildSend.contextReads, 0, 'the child ring never opens the context sidebar')
+  assert.equal(afterChildSend.opened.at(-1), parentPath, 'sending from the rail leaves the parent active')
+
+  await click(`document.querySelector('[data-sidebar-tabs] button[aria-label="新建标签页"]')`)
+  await click(`document.querySelector('[data-sidebar-tab-picker] button[aria-label="侧边聊天"]')`)
+  const sidePane = '[data-side-chat-pane]'
+  const sideEditor = `${sidePane} [data-prompt-editor]`
+  const sideModel = button('选择模型', sidePane)
+  await waitFor(`document.querySelector('${sideEditor}')?.isContentEditable`)
+  assert.equal(await viewportHeight(sidePane), normalHeight)
+  assert.equal(await composerHeight(sidePane), normalComposerHeight, 'the empty side composer and ordinary composer have the same height')
+  assert.match(await evaluate(`${sideModel}.innerText`), /DeepSeek V4.1 Flash/)
+  const emptyPosition = await evaluate(`(()=>{
+    const log=document.querySelector('${sidePane} [role=log]');
+    const content=log.firstElementChild.getBoundingClientRect(),port=log.parentElement.getBoundingClientRect();
+    return {text:log.innerText,dx:(content.left+content.right-port.left-port.right)/2,dy:(content.top+content.bottom-port.top-port.bottom)/2};
+  })()`)
+  assert.equal(emptyPosition.text, '旁路问答')
+  assert.ok(Math.abs(emptyPosition.dx) <= 1 && Math.abs(emptyPosition.dy) <= 1, JSON.stringify(emptyPosition))
+
+  const sideInput = await send('DOM.querySelector', { nodeId: (await send('DOM.getDocument')).root.nodeId, selector: `${sidePane} input[type=file]:not([accept])` })
+  assert.ok(sideInput.nodeId)
+  await send('DOM.setFileInputFiles', { files: [childAttachment], nodeId: sideInput.nodeId })
+  const sideFile = `document.querySelector('${sidePane} [data-attachment-card]')`
+  await waitFor(sideFile)
+  await click(`document.querySelector('${sidePane} button[aria-label="移除 child-notes.txt"]')`)
+  await waitFor(`!${sideFile}`)
+  await evaluate(`(()=>{
+    const editor=document.querySelector('${sideEditor}'), data=new DataTransfer();
+    data.items.add(new File(['notes'],'child-notes.txt',{type:'text/plain'}));
+    editor.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+  })()`)
+  await waitFor(sideFile)
+  await pasteImage(sideEditor, 'side-question.png')
+  await pressKey('Enter', 13)
+  await waitFor(`document.querySelector('${sidePane} [role=alert]')?.innerText.includes('图片输入') && document.querySelector('img[alt="side-question.png"]') && ${sideFile}`)
+  await click(sideModel)
+  await click(visionOption(sideModel))
+  await waitFor(`${sideModel}.innerText.includes('Fixture Vision')`)
+  await click(`document.querySelector('${sidePane} button[aria-label="发送旁路问题"]')`)
+  await waitFor(`document.querySelector('${sidePane} [role=log]').innerText.includes('旁路回答已完成')`)
+  const sideSent = await evaluate('window.fixture.state()')
+  const { exchangeId, ...sideRequest } = sideSent.sideQuestions.at(-1)
+  assert.ok(exchangeId)
+  assert.deepEqual(sideRequest, {
+    sessionPath: parentPath, question: '', history: [], model: { providerId: 'deepseek', id: 'fixture-vision' },
+    images: [{ type: 'image', mimeType: 'image/png', data: childImage }], files: [childAttachment]
+  })
+  assert.deepEqual(sideSent.modelChanges, [], 'the pane selects its model without touching the parent model')
+  assert.equal(sideSent.opened.at(-1), parentPath)
+  await typePrompt(sideEditor, '停止这次回答')
+  await pressKey('Enter', 13)
+  await waitFor(`document.querySelector('${sidePane} button[aria-label="停止旁路回答"]')`)
+  await pressKey('Escape', 27)
+  await waitFor(`document.querySelector('${sidePane} [role=log]').innerText.includes('已停止')`)
+  const sideStopped = await evaluate('window.fixture.state()')
+  assert.deepEqual(sideStopped.sideAborts, [sideStopped.sideQuestions.at(-1).exchangeId])
+  await click(row('/fixture/chat-1'))
+  await send('Page.reload')
+  await waitFor(`${roster}?.getAttribute('aria-expanded')==='true'&&${avatars}.length===12`)
+  assert.equal(await evaluate(`${expand(tasks)}`), 'false', 'Tasks stays collapsed for the project checks below')
+  await click(roster)
+  await scrollTo(0)
+
   // Hover reveals more of a title in a bounded tooltip without moving the row
   // or its text. Sample the actual text, rather than just its clipping box.
   const titleProbe = `(()=>{
     const row=${row('/fixture/chat-0')};
     const title=row.querySelector('[data-resource-label]');
     const range=document.createRange();range.selectNodeContents(title);
-    const rect=range.getBoundingClientRect();
+    const rect=range.getBoundingClientRect(),box=title.getBoundingClientRect();
     return {text:title.textContent,x:rect.x,y:rect.y,width:rect.width,height:rect.height,
-      rowHeight:row.getBoundingClientRect().height,
-      unusedRight:row.getBoundingClientRect().right-parseFloat(getComputedStyle(row).paddingRight)-title.getBoundingClientRect().right};
+      rowHeight:row.getBoundingClientRect().height,boxWidth:box.width,boxRight:box.right,
+      overflow:title.hasAttribute('data-overflow'),clipped:title.scrollWidth>title.clientWidth,mask:getComputedStyle(title).maskImage};
   })()`
   const tooltipProbe = `(()=>{
     const content=document.querySelector('[data-session-title-tooltip]');
@@ -277,7 +701,7 @@ app.on('window-all-closed',()=>app.quit());`,
       const node=${row(id)};
       const target=${JSON.stringify(part)}==='status'?node.querySelector('[role="status"]'):
         ${JSON.stringify(part)}==='padding'?node:node.querySelector('[data-resource-label]');
-      const rect=target.getBoundingClientRect();return{x:rect.x+(${JSON.stringify(part)}==='padding'?3:12),y:rect.y+rect.height/2};
+      const rect=target.getBoundingClientRect();return{x:rect.x+(${JSON.stringify(part)}==='padding'?3:${JSON.stringify(part)}==='status'?rect.width/2:12),y:rect.y+rect.height/2};
     })()`)
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x+1, y: point.y })
@@ -289,16 +713,31 @@ app.on('window-all-closed',()=>app.quit());`,
   }
   const assertTitleStable = async (before) => {
     const after = await evaluate(titleProbe)
-    for(const key of ['x','y','width','height','rowHeight']) assert(Math.abs(after[key]-before[key])<.5, `hover keeps title ${key} stable: ${JSON.stringify({before,after})}`)
+    for (const key of ['x', 'y', 'width', 'height', 'rowHeight', 'boxWidth', 'boxRight']) {
+      assert(Math.abs(after[key]-before[key])<.5, `replacing the date with actions keeps title ${key} stable: ${JSON.stringify({before,after})}`)
+    }
   }
   const leaveTitle = async () => {
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 100 })
     await waitFor(`!document.querySelector('[data-session-title-tooltip]')`)
   }
+  const dateProbe = (id) => `(()=>{
+    const node=${row(id)}, time=node.querySelector('time');
+    const date=time.getBoundingClientRect(), title=node.querySelector('[data-resource-label]').getBoundingClientRect(), edge=node.getBoundingClientRect().right;
+    return {timestamp:time.dateTime,text:time.textContent,visible:getComputedStyle(time).visibility==='visible',trailing:title.right<=date.left&&date.right<=edge};
+  })()`
+  const date0 = dateProbe('/fixture/chat-0')
+  const date3 = dateProbe('/fixture/chat-3')
+  await waitFor(`(${titleProbe}).overflow&&(${date0}).visible`)
   const restingTitle = await evaluate(titleProbe)
-  assert(Math.abs(restingTitle.unusedRight)<1, 'at rest the title uses the row width: no reserved action column')
+  const restingDate = await evaluate(date0)
+  assert(restingTitle.clipped && restingTitle.overflow, 'the long title is clipped and marked for a fade')
+  assert.match(restingTitle.mask, /linear-gradient/, 'the clipped title is faded at rest')
+  assert(restingDate.visible && restingDate.trailing && restingDate.text, 'the resting session displays a trailing date')
+  assert.equal((await evaluate(date3)).timestamp, fixtures[3].modified, 'default activity sort displays the modified time')
   await hoverTitle()
   await assertTitleStable(restingTitle)
+  assert.equal((await evaluate(date0)).visible, false, 'hover replaces the date with the row menu')
   await waitFor(`(${tooltipProbe})?.visible`)
   const titleTooltip = await evaluate(tooltipProbe)
   assert.equal(titleTooltip.text, originalTitle, 'the tooltip shows the session title')
@@ -336,50 +775,32 @@ app.on('window-all-closed',()=>app.quit());`,
   assert.equal(hoveredMenu.bg, 'rgba(0, 0, 0, 0)', 'the menu action paints no frame on hover: ' + JSON.stringify(hoveredMenu))
   assert.ok(await luminance(hoveredMenu.color) < mutedLuminance, 'hovering the menu action only strengthens its glyph: ' + JSON.stringify(hoveredMenu))
   assert.ok(hoveredMenu.right >= 8 && hoveredMenu.right <= 20, 'the menu action stays pinned to the row edge: ' + JSON.stringify(hoveredMenu))
-  const titleEdge = await evaluate(`(()=>{const row=R0;const label=row.querySelector('[data-resource-label]'),button=row.querySelector('button[aria-haspopup="dialog"]'),cluster=row.querySelector('[data-session-row]');return{labelRight:Math.round(label.getBoundingClientRect().right),buttonLeft:Math.round(button.getBoundingClientRect().left),clusterRight:Math.round(cluster.getBoundingClientRect().right),mask:getComputedStyle(label).maskImage}})()`.replace('R0', row('/fixture/chat-0')))
-  assert.ok(titleEdge.clusterRight <= titleEdge.buttonLeft + 1, 'the hovered title ends before the floated menu instead of running under it: ' + JSON.stringify(titleEdge))
-  assert.match(titleEdge.mask, /linear-gradient/, 'the hovered title keeps its gradient fade: ' + titleEdge.mask)
-  // A running session shows a spinner after its title: the row gives that a slot
-  // too, so neither the text nor the spinner can slide under the menu.
-  const runningMenu = await hoverAction('/fixture/chat-3', 'button[aria-haspopup="dialog"]')
-  assert.ok(runningMenu, 'the running session reveals its menu action')
-  const runningEdge = await evaluate(`(()=>{const row=R3;const status=row.querySelector('[role="status"]'),button=row.querySelector('button[aria-haspopup="dialog"]'),label=row.querySelector('[data-resource-label]');return{spinnerRight:Math.round(status.getBoundingClientRect().right),spinnerLeft:Math.round(status.getBoundingClientRect().left),buttonLeft:Math.round(button.getBoundingClientRect().left),labelRight:Math.round(label.getBoundingClientRect().right)}})()`.replace('R3', row('/fixture/chat-3')))
-  assert.ok(runningEdge.spinnerRight <= runningEdge.buttonLeft, 'the running spinner keeps clear of the floated menu: ' + JSON.stringify(runningEdge))
-  assert.ok(runningEdge.labelRight <= runningEdge.spinnerLeft, 'the title ends before the spinner, not under it: ' + JSON.stringify(runningEdge))
-  await shoot('row-action-hover', null)
-  // A project row keeps its count and disclosure arrow at the trailing edge at
-  // rest; while the row is active those step aside IN PLACE (same boxes, no
-  // shift) so the floated actions take that space, and the title ends early
-  // rather than running under a button.
-  const groupTrailing = `(()=>{const node=GROUP0;
-    const count=node.querySelector('.session-group-count'),chevron=node.querySelector('.session-group-chevron'),label=node.querySelector('[data-resource-label]'),action=node.querySelector('.session-group-action');
-    const pick=el=>{const r=el.getBoundingClientRect();return{x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width)}};
-    const box=node.getBoundingClientRect();
-    return {count:pick(count),chevron:pick(chevron),countVisibility:getComputedStyle(count).visibility,chevronVisibility:getComputedStyle(chevron).visibility,
-      labelRight:Math.round(label.getBoundingClientRect().right),actionLeft:Math.round(action.getBoundingClientRect().left),mask:getComputedStyle(label).maskImage,
-      unusedRight:Math.round(box.right-parseFloat(getComputedStyle(node).paddingRight)-label.getBoundingClientRect().right)}})()`.replace('GROUP0', row('folder:/workspace/pi-app'))
-  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 100 })
-  await pause(150)
-  const groupRest = await evaluate(groupTrailing)
-  const hoveredGroup = await hoverAction('folder:/workspace/pi-app', '.session-group-action')
-  const groupActive = await evaluate(groupTrailing)
-  assert.deepEqual({ count: groupActive.count, chevron: groupActive.chevron }, { count: groupRest.count, chevron: groupRest.chevron }, 'the count and arrow keep their exact boxes instead of shifting left')
-  assert.equal(groupRest.countVisibility, 'visible', 'the count shows at rest')
-  assert.equal(groupRest.chevronVisibility, 'visible', 'the disclosure arrow shows at rest, in its original place')
-  assert.ok(groupRest.labelRight <= groupRest.count.x && groupRest.count.x - groupRest.labelRight <= 12, 'at rest the project title runs right up to its count: ' + JSON.stringify(groupRest))
-  assert.equal(groupActive.countVisibility, 'hidden', 'the count yields its slot to the row actions')
-  assert.equal(groupActive.chevronVisibility, 'hidden', 'the arrow yields its slot to the row actions')
-  assert.ok(groupActive.labelRight <= groupActive.actionLeft, 'the project title ends before the floated actions instead of running under them: ' + JSON.stringify(groupActive))
-  assert.match(groupActive.mask, /linear-gradient/, 'the project title keeps its gradient fade: ' + groupActive.mask)
-  assert.ok(hoveredGroup, 'the project row reveals its new-chat action')
-  assert.equal(hoveredGroup.covered, false, 'the revealed project action stays above the row title: ' + JSON.stringify(hoveredGroup))
-  assert.equal(hoveredGroup.bg, 'rgba(0, 0, 0, 0)', 'the project action paints no frame on hover: ' + JSON.stringify(hoveredGroup))
-  assert.ok(hoveredGroup.right >= 24 && hoveredGroup.right <= 56, 'the project action stays pinned beside the row chevron: ' + JSON.stringify(hoveredGroup))
-  // The row's own muted colour is unlayered CSS and would otherwise outrank the
-  // button variant's hover colour: hovering must still darken the glyph.
-  assert.ok(await luminance(hoveredGroup.color) < mutedLuminance, 'hovering the project action darkens its glyph: ' + JSON.stringify(hoveredGroup))
-  await shoot('group-row-hover', null)
+  const titleClearOfMenu = `(()=>{const node=${row('/fixture/chat-0')};
+    return node.querySelector('[data-resource-label]').getBoundingClientRect().right<=node.querySelector('button[aria-haspopup="dialog"]').getBoundingClientRect().left+1;
+  })()`
+  assert(await evaluate(titleClearOfMenu), 'the hovered title ends before the floated menu')
+  assert.match((await evaluate(titleProbe)).mask, /linear-gradient/, 'the hovered long title keeps its gradient fade')
   await leaveTitle()
+  assert.equal((await evaluate(date0)).visible, true, 'moving the pointer away restores the date')
+  await evaluate(`${row(header)}.focus({preventScroll:true})`)
+  await pressKey('ArrowDown', 40)
+  await waitFor(`${row('/fixture/chat-0')}.matches(':focus-visible')`)
+  await waitFor(`(${actionProbe('/fixture/chat-0', 'button[aria-haspopup="dialog"]')}).opacity===1`)
+  assert.equal((await evaluate(date0)).visible, false, 'keyboard focus replaces the date with the row menu')
+  assert(await evaluate(titleClearOfMenu), 'the keyboard-revealed menu does not overlap the title')
+  await assertTitleStable(restingTitle)
+  await evaluate(`${row('/fixture/chat-0')}.blur()`)
+  await waitFor(`(${date0}).visible`)
+  const runningMenu = await hoverAction('/fixture/chat-3', 'button[aria-haspopup="dialog"]')
+  assert.equal(runningMenu.covered, false, 'the running session still reveals its row menu')
+  assert(await evaluate(gutterMark('/fixture/chat-3', '[role="status"]')), 'the spinner is centered in the leading gutter, clear of the title and menu')
+  await shoot('row-action-hover', null)
+  await leaveTitle()
+
+  const projectCount = `(()=>{const count=${row(header)}.querySelector('.session-project-count');
+    return {visible:!!count&&count.getClientRects().length>0&&getComputedStyle(count).visibility==='visible',text:count?.textContent};
+  })()`
+  assert.equal((await evaluate(projectCount)).visible, false, 'an expanded project does not show its count at rest')
 
   assert.equal(await evaluate(`document.querySelectorAll('.session-sidebar [title]').length`), 0, 'the sidebar has no competing native tooltip triggers')
   await hoverTitle('padding')
@@ -402,7 +823,7 @@ app.on('window-all-closed',()=>app.quit());`,
   await hoverTitle('status','/fixture/chat-3')
   await waitFor(`(${tooltipProbe})?.visible&&(${tooltipProbe}).text==='检查最近的界面改动 3'`)
   assert.equal(await evaluate(`document.querySelectorAll('[data-session-title-tooltip]').length`), 1, 'moving between sessions leaves one title tooltip')
-  assert(await evaluate(`(()=>{const node=${row('/fixture/chat-3')};const status=node.querySelector('[role="status"]');const title=node.querySelector('[data-resource-label]').getBoundingClientRect();const mark=status.getBoundingClientRect();return !status.closest('[aria-hidden="true"]')&&mark.left>=title.right&&Math.abs(mark.y+mark.height/2-title.y-title.height/2)<1})()`), 'the running status remains accessible on the same line to the right of the title')
+  assert(await evaluate(`!${row('/fixture/chat-3')}.querySelector('[role="status"]').closest('[aria-hidden="true"]')`), 'the leading running status remains accessible')
   await leaveTitle()
   const projectPoint=await evaluate(`(()=>{const rect=${row('folder:/workspace/pi-app')}.querySelector('[data-session-group]').getBoundingClientRect();return{x:rect.x+12,y:rect.y+rect.height/2}})()`)
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...projectPoint })
@@ -416,17 +837,17 @@ app.on('window-all-closed',()=>app.quit());`,
   // it: gating the action on `:focus-within` left its glyph painted over the
   // resting row, because a mouse click focuses without matching
   // `:focus-visible`, which is what the menu button keys off.
-  const header = 'folder:/workspace/pi-app'
   const headerProbe = `(()=>{const node=${row(header)};const action=node.querySelector('.session-group-action');const menu=node.querySelector('button[aria-haspopup="dialog"]');
     return {focused:document.activeElement===node,hover:node.matches(':hover'),expanded:node.getAttribute('aria-expanded'),
       action:action?Number(getComputedStyle(action).opacity):null,menu:menu?Number(getComputedStyle(menu).opacity):null}})()`
-  const pressHeader = async () => {
-    const point = await evaluate(`(()=>{const rect=${row(header)}.getBoundingClientRect();return{x:rect.x+60,y:rect.y+rect.height/2}})()`)
+  const pointerClick = async (target, offset) => {
+    const point = await evaluate(`(()=>{const rect=(${target}).getBoundingClientRect();return{x:rect.x+(${offset ?? 'rect.width/2'}),y:rect.y+rect.height/2}})()`)
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point })
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point })
     await pause(200)
   }
+  const pressHeader = () => pointerClick(row(header), 60)
   const expandedBefore = await evaluate(`(${headerProbe}).expanded`)
   await pressHeader()
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x:900,y:100 })
@@ -436,15 +857,35 @@ app.on('window-all-closed',()=>app.quit());`,
   assert(collapsed.focused && !collapsed.hover, 'the click leaves the row focused once the pointer has left it')
   assert.equal(collapsed.action, 0, 'the project new-chat action hides when the pointer leaves the focused row')
   assert.equal(collapsed.menu, 0, 'the row menu hides with it')
+  assert.deepEqual(await evaluate(projectCount), { visible: true, text: String(folderPaths.length) }, 'a collapsed idle project shows its total root count, not its page size')
+  const hoveredGroup = await hoverAction(header, '.session-group-action')
+  assert.equal((await evaluate(projectCount)).visible, false, 'hovering a collapsed project replaces the count with its actions')
+  assert.equal(hoveredGroup.covered, false, 'the revealed project action stays above the row title')
+  assert.equal(hoveredGroup.bg, 'rgba(0, 0, 0, 0)', 'the project action paints no frame on hover')
+  assert.ok(hoveredGroup.right >= 24 && hoveredGroup.right <= 56, 'the project new-chat action stays near the trailing edge')
+  assert.ok(await luminance(hoveredGroup.color) < mutedLuminance, 'hovering the project action darkens its glyph')
+  await shoot('group-row-hover', null)
+  await pointerClick(`${row(header)}.querySelector('.session-group-action')`)
+  await waitFor(`(await window.fixture.state()).newChats.at(-1)==='/workspace/pi-app'`)
+  assert.equal(await evaluate(expand(header)), 'false', 'the project new-chat action does not toggle the folder')
+  await hoverAction(header, 'button[aria-haspopup="dialog"]')
+  const projectMenu = `${row(header)}.querySelector('button[aria-haspopup="dialog"]')`
+  await pointerClick(projectMenu)
+  await waitFor(`document.querySelector('[data-sidebar-resource-menu="${header}"]')`)
+  await click(projectMenu)
+  await waitFor(`!document.querySelector('[data-sidebar-resource-menu="${header}"]')`)
+  assert.equal(await evaluate(expand(header)), 'false', 'the project menu is usable without toggling the folder')
+
   // Expanded again for the checks below, and keyboard focus (the tabbed-to
   // action inside the row) still reveals it.
   await pressHeader()
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x:900,y:100 })
   await waitFor(`(${headerProbe}).expanded===${JSON.stringify(expandedBefore)}`)
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
+  assert.equal((await evaluate(projectCount)).visible, false, 'the count does not return after reopening the project')
+  await pressKey('Tab', 9)
   await waitFor(`(${headerProbe}).action===1`)
-  assert(await evaluate(`document.querySelector(${JSON.stringify(`[data-resource-id="${header}"] .session-group-action`)}).matches(':focus-visible')`), 'the tabbed-to action holds keyboard focus')
+  assert(await evaluate(`${row(header)}.querySelector('.session-group-action').matches(':focus-visible')`), 'the tabbed-to action holds keyboard focus')
+  assert.equal((await evaluate(projectCount)).visible, false, 'focusing an expanded project action does not expose the count')
   await evaluate(`(${row(header)}).focus()`)
 
   await hoverTitle('padding')
@@ -476,10 +917,15 @@ app.on('window-all-closed',()=>app.quit());`,
   await shoot('title-tooltip-truncated', null)
   await leaveTitle()
   await renameInline('短标题')
+  await evaluate(`${row('/fixture/chat-0')}.blur()`)
+  await waitFor(`!(${titleProbe}).overflow&&(${date0}).visible`)
   const shortResting = await evaluate(titleProbe)
+  assert(!shortResting.clipped && !shortResting.overflow && shortResting.mask === 'none', 'a title that fits has no overflow attribute or fade')
   await hoverTitle()
   await waitFor(`(${tooltipProbe})?.visible`)
   assert.equal((await evaluate(tooltipProbe)).text, '短标题', 'short titles also have a tooltip')
+  assert.equal((await evaluate(titleProbe)).mask, 'none', 'revealing actions does not add a fade to a short title')
+  assert(await evaluate(titleClearOfMenu), 'even short titles keep their text clear of actions')
   await assertTitleStable(shortResting)
   await leaveTitle()
   await renameInline(originalTitle)
@@ -613,6 +1059,7 @@ app.on('window-all-closed',()=>app.quit());`,
   await setOption('时间线')
   await setOption('创建时间')
   await waitFor(`document.querySelector('[data-session-group="yesterday"]')`)
+  assert.equal((await evaluate(date3)).timestamp, fixtures[3].created, 'creation sort displays the created time instead of the modified time')
   await scrollTo(0); await shoot('timeline-light', null)
   await optionAction('收起全部分区')
   assert.deepEqual(await evaluate(sessionIds), [], 'collapse all also hides pinned rows')
@@ -621,9 +1068,7 @@ app.on('window-all-closed',()=>app.quit());`,
 
   // Delete remains a separate, confirmed SDK/Trash operation from the archive.
   await setOption('项目')
-  // chat-6 sits past the first page of its project, so the list's own paging
-  // reveals it — the removed title filter used to be the shortcut here.
-  await click(`document.querySelector(${JSON.stringify('[data-resource-id="more:folder:/workspace/pi-app"]')})`)
+  await click(row(`more:${header}`))
   await waitFor(row('/fixture/chat-6'))
   await menuAction('/fixture/chat-6', '归档会话')
   await optionAction('查看归档会话')
@@ -675,6 +1120,7 @@ app.on('window-all-closed',()=>app.quit());`,
   await emit('agent_settled')
   await waitFor(unreadDot('/fixture/chat-3'))
   assert.equal(await evaluate(`Boolean((${row('/fixture/chat-3')})?.querySelector('[role="status"]'))`), false, 'settlement replaces the background running indication with an unread dot')
+  assert(await evaluate(gutterMark('/fixture/chat-3', '[data-session-unread]')), 'the settled unread mark remains in the leading gutter')
   await emit('agent_settled')
   assert.deepEqual(await evaluate(`(${preferences}).unread`), ['/fixture/chat-3'], 'repeated completion delivery retains a single unread mark')
   const dotColor = `(()=>{const dot=${unreadDot('/fixture/chat-3')};const probe=document.createElement('span');probe.style.backgroundColor='var(--primary)';document.body.append(probe);const primary=getComputedStyle(probe).backgroundColor;probe.remove();return{color:getComputedStyle(dot).backgroundColor,primary}})()`

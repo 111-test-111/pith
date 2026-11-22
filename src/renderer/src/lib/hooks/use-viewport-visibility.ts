@@ -1,48 +1,88 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 
-interface Observer { observer: IntersectionObserver; callbacks: Map<Element, (visible: boolean) => void> }
-const observers = new WeakMap<HTMLElement, Observer>()
-function nearby(root: HTMLElement, target: Element): boolean {
-  const bounds = root.getBoundingClientRect(), rect = target.getBoundingClientRect()
-  return rect.bottom >= bounds.top - 1200 && rect.top <= bounds.bottom + 1200
+const OVERSCAN_PX = 240
+type Proximity = 'outside' | 'near' | 'visible'
+type ScrollRoot = RefObject<HTMLElement | null>
+interface Viewport {
+  callbacks: Map<Element, (position: Proximity) => void>
+  observers?: IntersectionObserver[]
 }
-export function refreshViewportVisibility(root: HTMLElement | null): void {
-  if (!root) return
-  const shared = observers.get(root)
-  if (!shared) return
-  const bounds = root.getBoundingClientRect()
-  for (const [target, callback] of shared.callbacks) {
-    const rect = target.getBoundingClientRect()
-    callback(rect.bottom >= bounds.top - 1200 && rect.top <= bounds.bottom + 1200)
+
+const viewports = new WeakMap<ScrollRoot, Viewport>()
+
+function proximity(bounds: DOMRect, rect: DOMRect): Proximity {
+  if (!bounds.height || !bounds.width || !rect.height) return 'outside'
+  const distance = Math.max(bounds.top - rect.bottom, rect.top - bounds.bottom)
+  // IntersectionObserver counts a touching edge at threshold zero.
+  if (distance <= 0) return 'visible'
+  return distance <= OVERSCAN_PX ? 'near' : 'outside'
+}
+
+function observe(root: HTMLElement, viewport: Viewport) {
+  // A shared observer at each boundary distinguishes a body on screen from
+  // nearby work while scrolling, without a per-file scroll listener.
+  viewport.observers = [0, OVERSCAN_PX].map(margin => new IntersectionObserver(entries => {
+    const bounds = root.getBoundingClientRect()
+    for (const { target } of entries) viewport.callbacks.get(target)?.(proximity(bounds, target.getBoundingClientRect()))
+  }, { root, rootMargin: `${margin}px 0px` }))
+  for (const target of viewport.callbacks.keys()) {
+    for (const observer of viewport.observers) observer.observe(target)
   }
 }
-/** Unlike the one-shot preparation hook, long remote previews release their
- * parsed bodies when leaving the nearby viewport. One observer per scrollport. */
-export function useViewportVisibility<T extends HTMLElement>(rootRef: RefObject<HTMLElement | null>) {
+
+/** Disclosures change layout synchronously, even when the scroll position stays
+ * put. Read the committed geometry before expanding any diff bodies. */
+export function refreshViewportVisibility(rootRef: ScrollRoot): void {
+  const root = rootRef.current, viewport = viewports.get(rootRef)
+  if (!root || !viewport) return
+  if (!viewport.observers) observe(root, viewport)
+  const bounds = root.getBoundingClientRect()
+  for (const [target, callback] of viewport.callbacks) callback(proximity(bounds, target.getBoundingClientRect()))
+}
+
+export function useViewportVisibility<T extends HTMLElement>(rootRef: ScrollRoot, expanded: boolean) {
   const ref = useRef<T>(null)
-  const [visible, setVisible] = useState(false)
+  const open = useRef(expanded)
+  open.current = expanded
+  const [measured, setMeasured] = useState<{ position: Proximity; showBody: boolean }>({ position: 'outside', showBody: false })
+  const update = useCallback((position: Proximity) => {
+    const showBody = position !== 'outside' && open.current
+    setMeasured(previous => previous.position === position && previous.showBody === showBody ? previous : { position, showBody })
+  }, [])
   const checkVisibility = useCallback(() => {
     const root = rootRef.current, target = ref.current
-    const next = !!root && !!target && nearby(root, target)
-    setVisible(next)
+    const next = root && target ? proximity(root.getBoundingClientRect(), target.getBoundingClientRect()) : 'outside'
+    update(next)
     return next
-  }, [rootRef])
+  }, [rootRef, update])
+  const canReadBody = useCallback(() => open.current && checkVisibility() === 'visible', [checkVisibility])
+
   useLayoutEffect(() => {
-    const root = rootRef.current, target = ref.current
-    if (!root || !target || typeof IntersectionObserver === 'undefined') { setVisible(true); return }
-    const bounds = root.getBoundingClientRect(), rect = target.getBoundingClientRect()
-    setVisible(rect.bottom >= bounds.top - 1200 && rect.top <= bounds.bottom + 1200)
-    let shared = observers.get(root)
-    if (!shared) {
-      const callbacks: Observer['callbacks'] = new Map()
-      const observer = new IntersectionObserver(entries => { for (const entry of entries) callbacks.get(entry.target)?.(entry.isIntersecting) }, { root, rootMargin: '1200px 0px' })
-      shared = { observer, callbacks }; observers.set(root, shared)
+    const target = ref.current
+    if (!target) return
+    let viewport = viewports.get(rootRef)
+    if (!viewport) {
+      viewport = { callbacks: new Map() }
+      viewports.set(rootRef, viewport)
     }
-    shared.callbacks.set(target, setVisible); shared.observer.observe(target)
+    viewport.callbacks.set(target, update)
+    if (viewport.observers) {
+      for (const observer of viewport.observers) observer.observe(target)
+    } else if (rootRef.current) observe(rootRef.current, viewport)
+    // On a cold mount the scroll root's ref can attach after the rows.
+    // The parent's layout effect will then connect and measure these targets.
+    if (rootRef.current) checkVisibility()
     return () => {
-      shared.callbacks.delete(target); shared.observer.unobserve(target)
-      if (!shared.callbacks.size) { shared.observer.disconnect(); observers.delete(root) }
+      viewport.callbacks.delete(target)
+      for (const observer of viewport.observers ?? []) observer.unobserve(target)
+      if (!viewport.callbacks.size) {
+        for (const observer of viewport.observers ?? []) observer.disconnect()
+        viewports.delete(rootRef)
+      }
     }
-  }, [rootRef])
-  return { ref, visible, checkVisibility }
+  }, [rootRef, update, checkVisibility])
+
+  // An opening row first takes its estimated height. A measurement from the
+  // collapsed list must never nominate the newly opened body for rendering.
+  return { ref, position: measured.position, showBody: expanded && measured.showBody, canReadBody }
 }

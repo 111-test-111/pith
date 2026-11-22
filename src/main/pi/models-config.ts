@@ -2,6 +2,7 @@ import { ModelRuntime, getAgentDir } from '@earendil-works/pi-coding-agent'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
+import { catalogThinkingLevelMap } from '../../shared/catalog-thinking'
 import type {
   CatalogPresetDTO,
   CatalogRecommendationDTO,
@@ -571,6 +572,8 @@ interface CatalogEntry {
   input?: string[]
   contextWindow?: number
   maxTokens?: number
+  /** models.json-shaped thinking ladder derived from `reasoning_options`. */
+  thinkingLevelMap?: Record<string, string | null>
   cost: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number }
 }
 
@@ -643,6 +646,8 @@ function flattenModelsDevCatalog(value: unknown): CatalogEntry[] {
       }
       if (providerBaseUrl) entry.providerBaseUrl = providerBaseUrl
       if (typeof rawModel.reasoning === 'boolean') entry.reasoning = rawModel.reasoning
+      const thinkingLevelMap = catalogThinkingLevelMap(rawModel)
+      if (thinkingLevelMap) entry.thinkingLevelMap = thinkingLevelMap
       const input = readCatalogInput(rawModel.modalities)
       if (input) entry.input = input
       if (isRecord(rawModel.limit)) {
@@ -788,7 +793,8 @@ export async function recommendCatalogPreset(
         reasoning: metadataEntry.reasoning,
         input: metadataEntry.input,
         contextWindow: metadataEntry.contextWindow,
-        maxTokens: metadataEntry.maxTokens
+        maxTokens: metadataEntry.maxTokens,
+        thinkingLevelMap: metadataEntry.thinkingLevelMap
       }
     : {
         name: modeValue(exactEntries.map((e) => e.name), exactEntries.length, (v) => v.toLocaleLowerCase()),
@@ -811,6 +817,11 @@ export async function recommendCatalogPreset(
           exactEntries.flatMap((e) => (e.maxTokens === undefined ? [] : [e.maxTokens])),
           exactEntries.length,
           String
+        ),
+        thinkingLevelMap: modeValue(
+          exactEntries.flatMap((e) => (e.thinkingLevelMap ? [e.thinkingLevelMap] : [])),
+          exactEntries.length,
+          (v) => JSON.stringify(v)
         )
       }
 

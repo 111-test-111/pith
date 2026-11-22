@@ -226,24 +226,54 @@ try {
       response.end('<!doctype html><html><head><title>Window popup fixture</title></head><body><h1>Popup window</h1></body></html>')
       return
     }
-    // A deliberately large document: the small fixture cannot show whether the
-    // find STEP cost scales with the page (the lag felt on a real page), so the
-    // check measures the same step on ~3000 matches as well.
-    if (url.pathname === '/big') {
-      const rows = []
-      for (let i = 0; i < 3000; i += 1) rows.push(`<p>Findable row ${i} filler filler filler filler filler</p>`)
+    if (url.pathname === '/find') {
       response.writeHead(200, { 'Content-Type': 'text/html' })
-      response.end(`<!doctype html><html><head><title>Big fixture</title></head><body><main>${rows.join('')}</main></body></html>`)
+      response.end(`<!doctype html><meta charset="utf-8"><title>Find fixture</title>
+        <style>html, #find-scroll { scroll-behavior: smooth }</style>
+        <main>
+          <p id="find-1">Findable first row</p>
+          <p id="find-2">FINDABLE second row</p>
+          <p id="find-3">Findable third row</p>
+          <p hidden>Findable but hidden</p>
+          <div style="height: 1800px"></div>
+          <div id="find-scroll" style="height: 140px; overflow: auto; border: 1px solid">
+            <div style="height: 1000px"></div>
+            <p id="find-4">Findable inside the scroller</p>
+            <div style="height: 420px"></div>
+            <p id="find-5">Findable deeper inside the scroller</p>
+            <div style="height: 240px"></div>
+          </div>
+          <p id="fixture-decoration">The page owns this highlight.</p>
+          <div style="height: 1400px"></div>
+        </main>
+        <script>
+          const decoration = document.createRange();
+          decoration.selectNodeContents(document.getElementById('fixture-decoration'));
+          CSS.highlights.set('fixture-decoration', new Highlight(decoration));
+        </script>`)
       return
     }
-    // Matches INSIDE a subframe: Chromium focuses the frame that holds the
-    // matched text, so this is the shape that can steal focus from the find
-    // field after the first step (the field then gets no further keydowns).
-    if (url.pathname === '/frame') {
+    if (url.pathname === '/big') {
+      const rows = Array.from({ length: 3000 }, (_, i) => `<p id="find-${i + 1}">Findable row ${i + 1} filler filler filler</p>`)
       response.writeHead(200, { 'Content-Type': 'text/html' })
-      response.end(`<!doctype html><html><head><title>Frame fixture</title></head><body><main>
-        <iframe srcdoc="<p>Findable in a subframe one</p><p>Findable in a subframe two</p><p>Findable in a subframe three</p>"></iframe>
-      </main></body></html>`)
+      response.end(`<!doctype html><title>Big fixture</title><main>${rows.join('')}</main>`)
+      return
+    }
+    if (url.pathname === '/frame' || url.pathname === '/cross-origin-frame') {
+      const src = url.pathname === '/frame' ? '/frame-content' : `http://localhost:${fixture.address().port}/frame-content`
+      response.writeHead(200, { 'Content-Type': 'text/html' })
+      response.end(`<!doctype html><title>Frame fixture</title><style>html { scroll-behavior: smooth }</style>
+        <p id="find-1">Findable in the parent</p>
+        <div style="height: 1700px"></div>
+        <iframe id="find-frame" src="${src}"></iframe>`)
+      return
+    }
+    if (url.pathname === '/frame-content') {
+      response.writeHead(200, { 'Content-Type': 'text/html' })
+      response.end(`<!doctype html><title>Child fixture</title><style>html { scroll-behavior: smooth }</style>
+        <p id="find-2">Findable near the top of the child</p>
+        <div style="height: 420px"></div>
+        <p id="find-3">Findable deep in the child</p>`)
       return
     }
     // The shape the `ax` target exists for: a control inside a CLOSED shadow root.
@@ -472,6 +502,7 @@ try {
   )
   await eventually(() => evaluate('Boolean(document.querySelector("[data-browser-start-page]"))'), 'start page overlay')
   const stripRows = () => evaluate('document.querySelectorAll("[data-browser-tab]").length')
+  const rowIds = () => evaluate(`[...document.querySelectorAll('[data-browser-tab]')].map(row => row.dataset.browserTab)`)
   // The pending row and the registered row can overlap for one state round
   // trip; wait for the strip to settle on the single real page.
   await eventually(async () => await stripRows() === 1, 'strip settles to one row', 10_000)
@@ -648,6 +679,38 @@ try {
   await eventually(() => evaluate(`(localStorage.getItem('pi-app:browser-recents')??'').includes(${JSON.stringify(fixtureUrl)})`), 'recents', 10_000)
   await eventually(() => evaluate(`(localStorage.getItem('pi-app:browser-history')??'').includes(${JSON.stringify(fixtureUrl)})`), 'history', 10_000)
   pass('flow', 'human URL-bar navigation drives the real guest; did-navigate records recents + history')
+
+  const railNewTab = '[data-sidebar-tabs] button[aria-label="New tab"]'
+  const recentPage = `[data-sidebar-tab-picker] [data-sidebar-recent=${JSON.stringify(fixtureUrl)}]`
+  const originalPages = await rowIds()
+  await click(railNewTab)
+  await eventually(() => evaluate(`document.querySelector(${JSON.stringify(recentPage)})?.textContent.includes('Browser fixture')`), 'recent website has its saved title in the rail picker')
+  const recentRow = `document.querySelector(${JSON.stringify(recentPage)})`
+  assert.equal(await evaluate(`${recentRow}.innerText.trim().split('\\n').at(-1)`), fixtureUrl, 'the second line contains the full recent URL')
+  const recentPoint = await evaluate(`(() => {
+    const row = ${recentRow};
+    row.scrollIntoView({block:'nearest'});
+    const {x,y,width,height} = row.getBoundingClientRect();
+    return {x:x+width/2,y:y+height/2};
+  })()`)
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...recentPoint })
+  await eventually(() => evaluate(`${recentRow}.matches(':hover')`), 'pointer hovers the recent website')
+  await pause(300)
+  assert.equal(await evaluate(`Array.from(document.querySelectorAll('[role=tooltip]')).some(tooltip => tooltip.textContent === ${JSON.stringify(fixtureUrl)})`), false, 'the recent website has no hover tooltip')
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 96 })
+  await click(recentPage)
+  const recentId = await eventually(async () => (await rowIds()).find(id => !originalPages.includes(id)), 'recent website opens in a new browser page')
+  await eventually(() => evaluate(`window.pi.browserStatus().then(status => status.pages.some(page => page.id === ${JSON.stringify(recentId)} && page.url === ${JSON.stringify(fixtureUrl)}))`), 'recent website finished navigation')
+  const pagesBeforeClear = await rowIds()
+  await click(railNewTab)
+  await click('[aria-label="Clear recent pages"]')
+  await eventually(() => evaluate(`document.querySelector('[data-sidebar-tab-picker]')?.textContent.includes('No recent pages')`), 'recent pages cleared from the picker')
+  assert.deepEqual(await rowIds(), pagesBeforeClear, 'clearing recent pages keeps the open browser pages')
+  assert.ok(await evaluate(`JSON.parse(localStorage.getItem('pi-app:browser-history')).some(entry => entry.url === ${JSON.stringify(fixtureUrl)})`), 'clearing the recent list keeps full browsing history')
+  await click('[data-sidebar-tab="browser"] [role="tab"]')
+  await click(`[data-browser-tab=${JSON.stringify(recentId)}] button[aria-label="Close page"]`)
+  await eventually(async () => (await stripRows()) === originalPages.length, 'original browser pages ready for the next navigation')
+  pass('ui', 'new-tab picker reopens a recent website and clears the recent list independently')
 
   // Hold a real subresource across DOM readiness to prove progress cannot
   // finish early, and compare layout before/during the absolute overlay.
@@ -919,238 +982,176 @@ try {
   assert.equal(raced, 'hung', 'page.close() on a webview guest did not settle inside the 3.5s bounded window (it settled — the iron rule no longer holds)')
   iron(2, 'live', 'page.close() on a webview guest never returns (3.5s bounded race timed out; the promise is abandoned) — closing is renderer-driven via the strip X')
 
-  // ================= Find bar (ui): window-level ⌘F open, Esc close ==========
-  // The popup may have taken the selection; the fixture page is the find target.
+  // ================= Find bar (ui): trusted keys and real guest highlights ===
+  // The popup may have taken the selection. Navigate the original guest via
+  // the real toolbar; all find input goes to the shell's currently focused
+  // element so focus loss can't be masked by dispatching events on the input.
   await click('[data-browser-tab] [role="tab"]')
-  await eventually(() => evaluate('Boolean(document.querySelector("[data-browser-toolbar]"))'), 'fixture page selected')
-  await evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'f',code:'KeyF',metaKey:true,cancelable:true,bubbles:true}))`)
-  await eventually(() => evaluate('Boolean(document.querySelector("[data-browser-find]"))'), 'find bar opens on ⌘F')
-  // Probe the guest's raw found-in-page payloads (the app's own listener still
-  // runs): the ordinal sequence is the evidence for the findNext semantics, so
-  // it is printed with the settled state instead of being guessed at.
-  await evaluate(`(() => {
-    const wv = document.querySelector('[data-browser-page]:not(.hidden) webview');
-    window.__findLog = [];
-    wv.addEventListener('found-in-page', (event) => {
-      const r = event.result || {};
-      window.__findLog.push({ o: r.activeMatchOrdinal, m: r.matches, f: r.finalUpdate === true });
-    });
-  })()`)
-  await evaluate(`(()=>{
-    const input=document.querySelector('[data-browser-find] input');
-    const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
-    set.call(input,'Findable');
-    input.dispatchEvent(new Event('input',{bubbles:true}));
-  })()`)
-  const findState = () => evaluate(`(() => {
-    const el = document.querySelector('[data-browser-find] [role="status"]');
-    return el ? { text: String(el.textContent || ''), final: el.dataset.findFinal === 'true' } : null;
-  })()`)
-  // Capture what the counter actually reports before asserting: the find target
-  // depends on where the earlier legs left the guest, so a mismatch here must
-  // name the page and the observed states instead of just timing out.
-  const seenStates = []
-  const settleDeadline = Date.now() + 8_000
-  let firstFind = null
-  while (Date.now() < settleDeadline) {
-    const state = await findState()
-    if (state && !seenStates.includes(`${state.text}|${state.final}`)) seenStates.push(`${state.text}|${state.final}`)
-    if (state && state.final && state.text) { firstFind = state; break }
-    await pause(150)
+  const gotoFindFixture = async (path) => {
+    const url = fixtureUrl + path
+    await setUrl(url)
+    await eventually(() => guest.url() === url, `${path} fixture load`)
+    await guest.waitForLoadState('load', { timeout: 10_000 })
   }
-  const findTargetUrl = String(await evaluate('document.querySelector("[data-browser-toolbar] input").value'))
-  const rawFindLog = await evaluate('JSON.stringify(window.__findLog || [])')
-  assert.ok(firstFind, `find count never settled (states seen: ${JSON.stringify(seenStates)}, target ${findTargetUrl})`)
-  // The counter renders "x / y". The STARTING ordinal belongs to Chromium's
-  // continuation rule (it can be >1 when the document carries a selection), so
-  // it is recorded, not assumed — what must hold is that a step MOVES it.
-  const ordinalOf = (state) => Number(String(state.text).split('/')[0].trim())
-  const totalOf = (state) => Number(String(state.text).split('/')[1] ?? '')
-  const startOrdinal = ordinalOf(firstFind)
-  const matchTotal = totalOf(firstFind)
-  assert.match(firstFind.text, /^\d+ \/ \d+$/, `the counter renders "x / y" (got "${firstFind.text}")`)
-  assert.ok(startOrdinal >= 1 && matchTotal >= 2, `a search settles on an active match out of ≥2 (got "${firstFind.text}" on ${findTargetUrl})`)
-  // Enter must move the active match. The suite never exercised stepping before
-  // — this is the assertion that pins it (and, with it, that a follow-up
-  // CONTINUES the running finding session instead of restarting it).
-  const pressInFind = (key, shift = false) => evaluate(
-    `document.querySelector('[data-browser-find] input').dispatchEvent(new KeyboardEvent('keydown',{key:${JSON.stringify(key)},shiftKey:${shift},bubbles:true,cancelable:true}))`
-  )
-  /** ⌘F inside the field = "search again" (findStep), which is how the new
-   *  document gets a session after a navigation. */
-  const restartFind = () => evaluate(
-    `document.querySelector('[data-browser-find] input').dispatchEvent(new KeyboardEvent('keydown',{key:'f',code:'KeyF',metaKey:true,bubbles:true,cancelable:true}))`
-  )
-  const stepStartedAt = Date.now()
-  await pressInFind('Enter')
-  await eventually(async () => {
-    const state = await findState()
-    return state !== null && state.final && ordinalOf(state) !== startOrdinal
-  }, `Enter moves the active match off ${startOrdinal}`, 15_000)
-  const stepMs = Date.now() - stepStartedAt
-  const afterEnter = await findState()
-  await pressInFind('Enter', true)
-  await eventually(async () => {
-    const state = await findState()
-    return state !== null && state.final && ordinalOf(state) === startOrdinal
-  }, `Shift+Enter returns the active match to ${startOrdinal}`, 15_000)
-  // Diagnostics that make the next regression self-explaining: the raw payload
-  // sequence, where focus ended up (findInPage can hand it to the guest, which
-  // the code takes back), and what one step cost.
-  const focusAfterFind = String(await evaluate('(() => { const el = document.activeElement; return el ? el.tagName.toLowerCase() : "none" })()'))
-  console.log(`DEBUG find: target=${findTargetUrl} states=${JSON.stringify(seenStates)} raw=${rawFindLog} start=${firstFind.text} afterEnter=${afterEnter.text} step=${stepMs}ms focus=${focusAfterFind}`)
-  assert.ok(Number.isFinite(stepMs), 'a find step is a bounded wait, never a hang')
-
-  // ---- Rapid presses must not be swallowed ---------------------------------
-  // Chromium drops find-next requests that arrive while a search is in flight:
-  // measured before the step queue, a tight burst of 5 presses produced 3
-  // payloads and advanced 2 matches, while the same presses paced 60ms apart
-  // produced 5 and advanced 5. The pane therefore serialises presses — every
-  // press must issue exactly one request and move the active match by one.
-  const burstFrom = await findState()
-  const BURST = 5
-  await evaluate(`(() => { document.querySelector('[data-browser-find] input').focus(); window.__findLog = [] })()`)
-  await evaluate(`(() => {
-    const input = document.querySelector('[data-browser-find] input');
-    for (let i = 0; i < ${BURST}; i += 1) input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-  })()`)
-  // What must hold: every press ISSUES a request (the queue's job — before it,
-  // 5 presses produced 3 payloads) and the burst moves the active match. The
-  // per-press advance is reported by the payload ordinals, which can lag a
-  // request, so the exact end ordinal is not asserted here — the guest-selection
-  // probe below measures the highlight itself.
-  await eventually(async () => {
-    const ordinals = JSON.parse(String(await evaluate('JSON.stringify((window.__findLog || []).map((entry) => entry.o))')))
-    const state = await findState()
-    return ordinals.length >= BURST && state !== null && state.final && ordinalOf(state) !== ordinalOf(burstFrom)
-  }, `a tight burst of ${BURST} presses issues ${BURST} requests and moves the active match`, 20_000)
-  const burstOrdinals = String(await evaluate('JSON.stringify((window.__findLog || []).map((entry) => entry.o))'))
-  const burstState = await findState()
-  const burstRequests = JSON.parse(burstOrdinals)
-  const ordinalChanges = burstRequests.filter((ordinal, index) => index > 0 && ordinal !== burstRequests[index - 1]).length
-  console.log(`DEBUG find: tight burst of ${BURST} → ${burstState && burstState.text} ordinals=${burstOrdinals} (requests=${burstRequests.length}, ordinal changes=${ordinalChanges})`)
-
-  // Measured, and recorded as a limitation: Chromium paints find matches WITHOUT
-  // leaving a DOM selection — `window.getSelection()` inside the guest stays
-  // empty (sampled after 4 paced presses on the flat and subframe fixtures). The
-  // highlight itself is therefore not observable through the guest, and the
-  // counter's ordinal payloads are the only signal (they may repeat one ordinal
-  // on a page with few matches, see the burst line above). That is why the burst
-  // assertion above checks requests-issued + movement, not one-advance-per-press.
-  trims.push('find highlight liveness: not observable (Chromium leaves no guest DOM selection, so the ordinal payload is the only signal and can repeat an ordinal on a small page) — asserted instead: every press issues a request and the burst moves the match')
-  const focusAfterBurst = String(await evaluate('(() => { const el = document.activeElement; return el ? el.tagName.toLowerCase() : "none" })()'))
-  assert.equal(focusAfterBurst, 'input', 'the burst leaves focus in the find field (the next keystroke belongs to the bar)')
-
-  // ---- Platform fact, measured live: `findNext: false` emits NO
-  // `found-in-page` payload on a webview guest — with or without a preceding
-  // stopFindInPage. That is why the app must keep `findNext: true` (a session
-  // opened with `false` leaves the counter blank forever), and why this pair is
-  // asserted rather than described: if a future Electron makes `false` report,
-  // the assertion flips the decision back into view instead of letting the
-  // "obvious" fix (start at match 1) silently blank the readout again.
-  const probeFind = (stopFirst) => evaluate(`(async () => {
-    const wv = document.querySelector('[data-browser-page]:not(.hidden) webview');
-    const seen = [];
-    const onFound = (event) => { const r = event.result || {}; seen.push([r.activeMatchOrdinal, r.matches, r.finalUpdate === true]) };
-    wv.addEventListener('found-in-page', onFound);
-    ${stopFirst ? "wv.stopFindInPage('clearSelection'); await new Promise((r) => setTimeout(r, 120));" : ''}
-    wv.findInPage('Findable', { findNext: false });
-    await new Promise((r) => setTimeout(r, 900));
-    wv.removeEventListener('found-in-page', onFound);
-    wv.stopFindInPage('clearSelection');
-    return JSON.stringify(seen);
-  })()`)
-  const falseAfterStop = await probeFind(true)
-  const falseWithoutStop = await probeFind(false)
-  console.log(`DEBUG find: findNext:false after stop=${falseAfterStop} without stop=${falseWithoutStop}`)
-  assert.equal(falseAfterStop, '[]', 'findNext:false after a stop emits no found-in-page payload (measured platform fact — re-decide the findNext shape if this changes)')
-  assert.equal(falseWithoutStop, '[]', 'findNext:false without a stop also emits nothing (so the stop call is not what swallows it)')
-
-  // ---- Does the step cost scale with the document? ---------------------------------
-  // The three-match fixture cannot reproduce the lag felt on a real page, so the
-  // same step is measured again on a ~3000-match document: the delta is the
-  // guest's find/scroll/paint cost, not the host's (the host side of a step is
-  // one findInPage call plus one small state update).
-  await setUrl(`${fixtureUrl}big`)
-  await eventually(() => guest.url().startsWith(`${fixtureUrl}big`), 'big fixture page loaded', 20_000)
-  await guest.waitForLoadState('domcontentloaded', { timeout: 10_000 })
-  await evaluate('window.__findLog = []')
-  await restartFind()
-  await eventually(async () => {
-    const state = await findState()
-    return state !== null && state.final && totalOf(state) >= 1000
-  }, 'big-page match count settles', 25_000)
-  const bigStart = await findState()
-  const bigStepStartedAt = Date.now()
-  await pressInFind('Enter')
-  await eventually(async () => {
-    const state = await findState()
-    return state !== null && state.final && ordinalOf(state) !== ordinalOf(bigStart)
-  }, 'big-page Enter moves the active match', 25_000)
-  const bigStepMs = Date.now() - bigStepStartedAt
-  const bigAfterEnter = await findState()
-  const rawBigLog = await evaluate('JSON.stringify(window.__findLog || [])')
-  console.log(`DEBUG find: big page (${bigStart.text}) → Enter ${bigAfterEnter.text} in ${bigStepMs}ms raw=${rawBigLog}`)
-  assert.ok(bigStepMs < 5_000, `a step on a 3000-match page stays bounded (was ${bigStepMs}ms)`)
-
-  // ---- Burst ON THE BIG PAGE (the user-visible case) ------------------------
-  // The 3-match fixture measured ~4 of 5 presses advancing, so a burst there
-  // does not reproduce "rapid presses only move once". Measure the same burst on
-  // a 3000-match page, and again with a 150ms human-ish gap, to see whether the
-  // step queue's own gap is what the guest needs (or whether Chromium collapses
-  // requests regardless).
-  await evaluate('window.__findLog = []')
-  await evaluate(`(() => {
-    const input = document.querySelector('[data-browser-find] input');
-    for (let i = 0; i < 5; i += 1) input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-  })()`)
-  await pause(3_000)
-  const bigBurstLog = String(await evaluate('JSON.stringify((window.__findLog || []).map((entry) => entry.o))'))
-  const bigBurstState = await findState()
-  console.log(`DEBUG find: big-page tight burst of 5 → ${bigBurstState && bigBurstState.text} ordinals=${bigBurstLog}`)
-  await evaluate('window.__findLog = []')
-  await evaluate(`(async () => {
-    const input = document.querySelector('[data-browser-find] input');
-    for (let i = 0; i < 5; i += 1) {
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-      await new Promise((r) => setTimeout(r, 150));
+  const findField = '[data-browser-find] input'
+  const shortcutModifier = process.platform === 'darwin' ? 4 : 2 // CDP Meta / Control
+  const dispatchFindKeys = async (key, code, windowsVirtualKeyCode, { modifiers = 0, commands } = {}) => {
+    const params = { key, code, modifiers, windowsVirtualKeyCode }
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...params, commands })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...params })
+  }
+  const stepFind = (times, backwards = false) => evaluate(`(() => {
+    const field = document.querySelector('${findField}');
+    // Deliberately put this whole burst in one renderer turn. CDP native
+    // key delivery itself can coalesce a burst before it reaches the field.
+    for (let i = 0; i < ${times}; i++) {
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', shiftKey: ${backwards}, bubbles: true, cancelable: true }));
     }
   })()`)
-  await pause(3_000)
-  const bigPacedLog = String(await evaluate('JSON.stringify((window.__findLog || []).map((entry) => entry.o))'))
-  const bigPacedState = await findState()
-  console.log(`DEBUG find: big-page paced burst of 5 (150ms apart) → ${bigPacedState && bigPacedState.text} ordinals=${bigPacedLog}`)
-
-  // ---- Subframe matches: does the guest steal focus after a step? ----------
-  // "Rapid presses only advance once" did NOT reproduce on flat fixtures (5
-  // presses advanced 5 matches on the 3000-match page), so measure the shape
-  // where Chromium focuses the matched FRAME: matches inside an iframe. If focus
-  // leaves the field, later Enters never reach the bar at all.
-  await setUrl(`${fixtureUrl}frame`)
-  await eventually(() => guest.url().startsWith(`${fixtureUrl}frame`), 'frame fixture page loaded', 20_000)
-  await guest.waitForLoadState('domcontentloaded', { timeout: 10_000 })
-  await evaluate('window.__findLog = []')
-  await restartFind()
-  await eventually(async () => {
-    const state = await findState()
-    return state !== null && state.final && totalOf(state) >= 2
-  }, 'subframe match count settles', 25_000)
-  const frameFocusAfterFirst = String(await evaluate('(() => { const el = document.activeElement; return el ? el.tagName.toLowerCase() : "none" })()'))
-  await evaluate('window.__findLog = []')
-  await evaluate(`(() => {
-    const input = document.querySelector('[data-browser-find] input');
-    input.focus();
-    for (let i = 0; i < 5; i += 1) input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  const selectFindText = () => dispatchFindKeys('a', 'KeyA', 65, { modifiers: shortcutModifier, commands: ['SelectAll'] })
+  const closeFind = async () => {
+    await dispatchFindKeys('Escape', 'Escape', 27)
+    await eventually(() => evaluate('!document.querySelector("[data-browser-find]")'), 'find bar closes on Esc')
+  }
+  const findBarState = () => evaluate(`(() => {
+    const field = document.querySelector('${findField}');
+    return {
+      count: field?.closest('[data-browser-find]').querySelector('[role="status"]')?.textContent?.trim(),
+      focused: !!field && document.activeElement === field
+    };
   })()`)
-  await pause(3_000)
-  const frameLog = String(await evaluate('JSON.stringify((window.__findLog || []).map((entry) => entry.o))'))
-  const frameState = await findState()
-  const frameFocusAfterBurst = String(await evaluate('(() => { const el = document.activeElement; return el ? el.tagName.toLowerCase() : "none" })()'))
-  console.log(`DEBUG find: subframe burst of 5 → ${frameState && frameState.text} ordinals=${frameLog} focusAfterFirstStep=${frameFocusAfterFirst} focusAfterBurst=${frameFocusAfterBurst}`)
+  const openFind = async () => {
+    await evaluate(`document.querySelector('[data-browser-toolbar] button[aria-label="Reload"]').focus()`)
+    await dispatchFindKeys('f', 'KeyF', 70, { modifiers: shortcutModifier })
+    await eventually(async () => (await findBarState()).focused, 'Cmd/Ctrl+F opens and focuses the find field')
+    await selectFindText()
+    await send('Input.insertText', { text: 'findable' })
+  }
 
-  await evaluate(`document.querySelector('[data-browser-find] input').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))`)
-  await eventually(() => evaluate('!document.querySelector("[data-browser-find]")'), 'find bar closes on Esc')
-  pass('ui', `find bar: window-level ⌘F opens, the counter renders (${firstFind.text}), Enter/Shift+Enter move and return the active match (${stepMs}ms on 3 matches, ${bigStepMs}ms on 3000), findNext:false emits nothing, Esc closes`)
+  // Inspect the real ranges that Chromium paints, never the app's private
+  // find state. This also works across the guest's isolated script worlds.
+  const guestHighlights = (page = guest) => page.evaluate(() => {
+    const current = CSS.highlights.get('pith-find-current')
+    const matches = CSS.highlights.get('pith-find-match')
+    const [range] = current ?? []
+    const scroller = document.getElementById('find-scroll')
+    const clip = range && scroller?.contains(range.startContainer) ? scroller.getBoundingClientRect() : null
+    const rect = range?.getBoundingClientRect()
+    const element = range?.startContainer.parentElement
+    const fill = (name) => element && getComputedStyle(element, `::highlight(${name})`).backgroundColor
+    return {
+      active: [...(current ?? [])].map((entry) => ({
+        id: entry.startContainer.parentElement?.id,
+        text: entry.toString().toLowerCase()
+      })),
+      matchRanges: matches?.size ?? 0,
+      activePriority: current?.priority,
+      passivePriority: matches?.priority ?? 0,
+      activeFill: fill('pith-find-current'),
+      passiveFill: fill('pith-find-match'),
+      inView: !!rect && rect.top >= 0 && rect.bottom <= innerHeight && (
+        !clip || (rect.top >= clip.top && rect.bottom <= clip.bottom)
+      ),
+      rootScroll: scrollY,
+      nestedScroll: scroller?.scrollTop ?? 0,
+      decoration: CSS.highlights.get('fixture-decoration')?.size ?? 0
+    }
+  })
+  const readMatch = async (ordinal, total, page = guest) => {
+    const [bar, highlights] = await Promise.all([findBarState(), guestHighlights(page)])
+    assert.deepEqual(bar, { count: `${ordinal} / ${total}`, focused: true })
+    assert.deepEqual(highlights.active, [{ id: `find-${ordinal}`, text: 'findable' }])
+    assert.ok(highlights.activePriority > highlights.passivePriority, 'current highlight paints above other matches')
+    assert.ok(highlights.activeFill && highlights.activeFill !== 'rgba(0, 0, 0, 0)', 'the active range has a visible fill')
+    assert.notEqual(highlights.activeFill, highlights.passiveFill, 'the active result looks different from the other matches')
+    return highlights
+  }
+  const waitForMatch = async (ordinal, total, page = guest) => {
+    const highlights = await eventually(() => readMatch(ordinal, total, page), `counter and active highlight settle at ${ordinal} / ${total}`, 8_000)
+    assert.equal(highlights.inView, true, `match ${ordinal} is already in view when the step settles`)
+    return highlights
+  }
+  const assertCleared = (page = guest) => eventually(async () => {
+    const { active, matchRanges } = await guestHighlights(page)
+    assert.deepEqual({ active, matchRanges }, { active: [], matchRanges: 0 })
+    return true
+  }, 'current and passive highlights are cleared', 5_000)
+
+  await gotoFindFixture('find')
+  await openFind()
+  const initialFind = await waitForMatch(1, 5)
+  assert.equal(initialFind.nestedScroll, 0)
+  await dispatchFindKeys('Enter', 'Enter', 13)
+  await waitForMatch(2, 5)
+  await dispatchFindKeys('Enter', 'Enter', 13, { modifiers: 8 })
+  await waitForMatch(1, 5)
+  await stepFind(3)
+  const nestedFind = await waitForMatch(4, 5)
+  assert.ok(nestedFind.rootScroll > 0 && nestedFind.nestedScroll > 0, 'revealing a match scrolls the document and the nested scrollport')
+  // Smooth-scroll styling is intentional; neither scrollport should keep
+  // moving after the counter and range have committed.
+  await pause(350)
+  assert.deepEqual(await readMatch(4, 5), nestedFind, 'the active range and scroll positions persist after the burst')
+
+  await stepFind(4)
+  await waitForMatch(3, 5) // 4 + 4 wraps forwards.
+  await stepFind(4, true)
+  const reverseFind = await waitForMatch(4, 5) // 3 - 4 wraps backwards.
+  await pause(350)
+  assert.deepEqual(await readMatch(4, 5), reverseFind, 'the backward burst leaves the correct range active')
+  await stepFind(3, true)
+  await waitForMatch(1, 5)
+
+  await selectFindText()
+  await dispatchFindKeys('Backspace', 'Backspace', 8)
+  await eventually(async () => {
+    const bar = await findBarState()
+    return bar.focused && bar.count === ''
+  }, 'clearing the query clears the counter without closing the bar')
+  await assertCleared()
+  assert.equal((await guestHighlights()).decoration, 1, 'clearing find preserves page-authored highlights')
+  await send('Input.insertText', { text: 'findable' })
+  await waitForMatch(1, 5)
+  await closeFind()
+  await assertCleared()
+  assert.equal((await guestHighlights()).decoration, 1, 'closing find preserves page-authored highlights')
+
+  await gotoFindFixture('big')
+  await openFind()
+  await waitForMatch(1, 3000)
+  await stepFind(17, true)
+  await waitForMatch(2984, 3000)
+  await stepFind(19)
+  await waitForMatch(3, 3000)
+  await guest.evaluate(() => {
+    const row = document.createElement('p')
+    row.textContent = 'Findable new row'
+    document.querySelector('main').append(row)
+  })
+  await waitForMatch(3, 3001)
+  await closeFind()
+  await assertCleared()
+
+  // Both child documents use the same loopback fixture server; the hostname
+  // change makes the second iframe cross-origin without leaving the machine.
+  for (const [path, childHost] of [['frame', '127.0.0.1'], ['cross-origin-frame', 'localhost']]) {
+    await gotoFindFixture(path)
+    const child = await eventually(() => guest.frames().find((frame) =>
+      frame.url() === `http://${childHost}:${fixture.address().port}/frame-content`
+    ), `${path} child is visible to the test client`)
+    await openFind()
+    await waitForMatch(1, 3)
+    await stepFind(2)
+    await waitForMatch(3, 3, child)
+    assert.deepEqual((await guestHighlights()).active, [], 'the previous frame no longer owns the active match')
+    assert.equal(await guest.locator('#find-frame').evaluate((frame) => {
+      const rect = frame.getBoundingClientRect()
+      return rect.bottom > 0 && rect.top < innerHeight
+    }), true, 'revealing a child match also reveals its iframe in the parent')
+    await closeFind()
+    await Promise.all([assertCleared(), assertCleared(child)])
+  }
+  pass('ui', 'find bar: Cmd/Ctrl+F, exact counts, rapid forward/backward wrap, persistent active ranges, nested and iframe reveal, clear and Esc cleanup')
 
   // ================= Device emulation (trim: source-asserted) ================
   // The preset Select lives inside the portaled ⋮ MorphPopover. Three drive
@@ -1734,7 +1735,6 @@ try {
   // OWN webview element, marked, and the marker is read back out of the popup's
   // `window.opener`. A throwaway also keeps the strip count intact for the later
   // legs: opening one and closing it is net zero.
-  const rowIds = async () => JSON.parse(await evaluate(`JSON.stringify([...document.querySelectorAll('[data-browser-tab]')].map((r) => r.dataset.browserTab))`))
   const idsBefore = await rowIds()
   await openNewTab()
   const openerId = await eventually(async () => (await rowIds()).find((id) => !idsBefore.includes(id)) ?? null, 'throwaway tab row', 10_000)

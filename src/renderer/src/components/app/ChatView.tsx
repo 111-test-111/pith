@@ -1,27 +1,29 @@
 import { PlanCard, PlanPresentationContext } from './PlanCard'
-import { visibleSubmissionIds } from '@/lib/plan-submissions'
+import { submittedPlanRef, visibleSubmissionIds } from '@/lib/plan-submissions'
 import { BashTasksProvider } from '@/lib/bash-tasks'
 import { ImageReplaysProvider } from '@/lib/image-replays'
 import { SessionTasks } from './SessionTasks'
 import { AskUserRecordsContext } from './AskUserRecordList'
 import { memo, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useSyncExternalStore } from 'react'
-import { AlertTriangle, RefreshCw, X } from '@/lib/icons'
+import { RefreshCw, X } from '@/lib/icons'
 import { MessageGroup } from '@/components/agents/message'
 import { MessageScroller } from '@/components/agents/message-scroller'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/motion/context-menu'
 import type { PreviewRailItem } from '@/components/motion/preview-rail'
-import { Button } from '@/components/motion/button'
-import type {
-  AssistantMsg,
-  ToolResultMsg,
-  UserMsg
+import {
+  JEV_ERROR_CODES,
+  type AssistantMsg,
+  type ToolResultMsg,
+  type TurnStopReason,
+  type UserMsg
 } from '../../../../shared/types'
-import type { Notice, PiStore, PiState } from '@/state/pi-store'
+import type { PiStore, PiState } from '@/state/pi-store'
 import { useI18n } from '@/i18n'
 import { buildTurns, collectChangeScopes, isTurnSteer, type ChatTurn } from '@/lib/chat-turns'
 import { extractReviewTurns } from '@/lib/turn-written-files'
 import { extractUserDisplay } from '@/lib/user-message'
-import { AssistantGroup, BashItem, CustomItem, SummaryItem, UserItem } from './MessageItems'
+import { AssistantGroup, BashItem, CustomItem, SummaryItem, TurnInterruptionBlock, UserItem, type TurnInterruption } from './MessageItems'
+import { MessageAction, MessageActions } from './MessageActions'
 import { RowReveal } from './RowReveal'
 import { SummaryDisclosureContext, SummaryRow } from './SummaryRow'
 import { TurnStatus, TurnStatusLabelContext } from './TurnStatus'
@@ -139,17 +141,39 @@ function resolveTranscriptMenu(
 const RAIL_TITLE_LIMIT = 56
 const RAIL_DESCRIPTION_LIMIT = 88
 
-/**
- * Localized text for a retry FAILURE. A run that is only reconnecting never
- * renders a notice: the ordinary waiting row already says the turn is alive, and
- * an attempt counter above the composer reads as a status line the user cannot
- * act on. The main process still ships the key (never prose), and raw SDK error
- * text rides along as a detail suffix. Compaction is not here: it renders as a
- * tool row (`SummaryRow`) in the same slot, because that is what it is.
- */
-function noticeText(notice: Notice, t: ReturnType<typeof useI18n>['t']): string {
-  const base = t('chat.noticeRetryFailed')
-  return notice.detail ? `${base} · ${notice.detail}` : base
+type Translate = ReturnType<typeof useI18n>['t']
+
+function describeStop(reason: TurnStopReason, t: Translate): TurnInterruption {
+  if (reason === 'stopped' || reason === 'user') return { kind: 'note', reason: t('chat.turnStopped') }
+  return { kind: reason === 'error' || reason === 'storage' ? 'error' : 'warning', reason: t(`goal.reason.${reason}`) }
+}
+
+function describeInterruption(message: AssistantMsg, state: Pick<PiState, 'turnStop' | 'jevWorkflow' | 'goal'>, t: Translate): TurnInterruption {
+  const { stopReason, errorMessage, omittedFromContext } = message
+  if (state.turnStop?.timestamp === message.timestamp) return describeStop(state.turnStop.reason, t)
+  if (omittedFromContext) return { kind: 'warning', reason: t('chat.turnInterrupted') }
+  if (errorMessage === 'JEV_WORKFLOW_PAUSED') {
+    const reason = state.jevWorkflow?.phase === 'paused' ? state.jevWorkflow.reason : undefined
+    const code = JEV_ERROR_CODES.find(code => code === reason)
+    if (code) {
+      const warning = code === 'cancelled' || code === 'disabled' || code === 'capability_disabled'
+      return { kind: warning ? 'warning' : 'error', reason: t(`jev.error.${code}`) }
+    }
+    const detail = reason === 'uncertain' || reason === 'interrupted' || reason === 'limit' ||
+      reason === 'no_progress' || reason === 'blocked' ? t(`jev.reason.${reason}`) : t('jev.workflowResume')
+    return { kind: 'warning', reason: `${t('jev.phase.paused')}\n${detail}` }
+  }
+  if (errorMessage === 'GOAL_TOKEN_BUDGET') {
+    const reason = state.goal?.reason
+    if (reason === 'accounting' || reason === 'storage' || reason === 'error') return describeStop(reason, t)
+    return { kind: 'warning', reason: t('goal.reason.tokens') }
+  }
+  if (stopReason === 'aborted' || errorMessage === 'GOAL_CANCELLED') {
+    return { kind: 'warning', reason: t('chat.turnCancelled') }
+  }
+  if (stopReason === 'length') return { kind: 'warning', reason: errorMessage || t('chat.turnOutputLimit') }
+  if (stopReason === 'toolUse' && !errorMessage) return { kind: 'warning', reason: t('chat.turnInterrupted') }
+  return { kind: 'error', reason: errorMessage || t('chat.turnFailed') }
 }
 
 /**
@@ -160,6 +184,7 @@ function noticeText(notice: Notice, t: ReturnType<typeof useI18n>['t']): string 
 export const ChatView = memo(function ChatView({
   store,
   scrollResetKey = 0,
+  continuing = false,
   onDismissError,
   onResend,
   onContinue,
@@ -176,13 +201,15 @@ export const ChatView = memo(function ChatView({
   /** Changes when a resend/retry lands, forcing the transcript back to the
    * live edge so the retried user message is visible. */
   scrollResetKey?: number
+  /** Continue was clicked and the request is still pending. */
+  continuing?: boolean
   /** Session-level actions are OPTIONAL so a read-only view (an opened subagent
    * child, or the rail's peeked transcript) can omit them instead of passing
    * no-ops that look live but do nothing. */
   onDismissError?: () => void
   /** Retry a turn's response — rewinds the session to the user message that
    * opened it and re-prompts. The assistant turn's retry cell and the error
-   * banner funnel here. */
+   * note funnel here. */
   onResend?: (message: UserMsg) => void
   onContinue?: (message: AssistantMsg) => void
   /** Open the edit-and-resend dialog for a user message (does not resend by
@@ -231,9 +258,23 @@ export const ChatView = memo(function ChatView({
   // The echoed prompt already owns the waiting row. Hide message actions in
   // that same commit: removing their layout slot only at agent_start pulled
   // the spinner upward after it had appeared below the pending prompt.
-  const busy = running || awaitingRun
-  const continueFrom = !busy && !state.initializing && !state.subagentChild && !state.scheduledTaskSession &&
-    !state.plan?.blockers.submit.includes('already-submitted') ? continuationTarget(state.messages) : null
+  const busy = running || awaitingRun || continuing
+  // An echoed prompt has no scope yet. The stored ID still belongs to the
+  // preceding settled turn; only an active run or explicit Continue can
+  // reopen that scope and hide its files.
+  const unsettledChangeScopeId = running || continuing ? state.activeChangeScopeId : null
+  // Automatic retries, compaction and queued continuations keep the run busy.
+  // Only the settled frontier can still require intervention.
+  const interruptedResponse = !running && !awaitingRun && !state.initializing ? continuationTarget(state.messages) : null
+  // The committed Plan card can arrive before its independent blocker update.
+  const planSealed = state.plan?.blockers.submit.includes('already-submitted') ||
+    (interruptedResponse?.stopReason === 'toolUse' && interruptedResponse.content.some(
+      part => part.type === 'toolCall' && submittedPlanRef(toolResults.get(part.id))
+    ))
+  const continueFrom = !busy && onContinue && !state.subagentChild && !state.scheduledTaskSession &&
+    !planSealed ? interruptedResponse : null
+  const interruption = !busy && interruptedResponse && !state.error && !(planSealed && interruptedResponse.stopReason === 'toolUse')
+    ? describeInterruption(interruptedResponse, state, t) : undefined
   /** Seed for the waiting row's spinner verb: the session, not the turn, so the
    * sentence a user is mid-read never flips when the row moves from the
    * transcript's pending slot into the live turn. */
@@ -306,7 +347,7 @@ export const ChatView = memo(function ChatView({
   }, [turns, hiddenUserKey, t])
   const streaming = state.streaming
   const lastTurn = turns[turns.length - 1]
-  /** Retry target for the error banner: the newest user turn. */
+  /** Retry target when the run could not produce a response. */
   const lastUserTurn = (() => {
     for (let index = turns.length - 1; index >= 0; index--) {
       const turn = turns[index]
@@ -314,16 +355,19 @@ export const ChatView = memo(function ChatView({
     }
     return undefined
   })()
-  /**
-   * A run that ENDED on a retry failure is not status chrome: the turn's own
-   * group renders it as unframed error prose inside the folded process, and a
-   * failure that has no settled assistant turn to host it keeps the framed
-   * status row below. An in-flight retry renders nothing at all. A compaction
-   * is neither: it is a tool row of its own (below).
-   */
-  const failureNotice =
-    state.notice && state.notice.key === 'retryFailed' ? noticeText(state.notice, t) : null
-  const failureHosted = Boolean(failureNotice && lastTurn?.role === 'assistant')
+  // Stop can settle before the provider has produced an assistant message.
+  const stoppedPrompt = !busy && !state.initializing && !interruptedResponse && state.turnStop
+    ? state.messages.findLast(message => message.role === 'user' || message.role === 'assistant') : undefined
+  const errorDetail = typeof state.error === 'string' ? state.error
+    : state.error ? ('kind' in state.error
+      ? t(`vision.error.${state.error.code}`, { model: state.error.model ?? '', detail: state.error.detail ?? '' })
+      : t(`rewind.error.${state.error.code}`)) : undefined
+  const standaloneInterruption: TurnInterruption | undefined = errorDetail ? { kind: 'error', reason: errorDetail }
+    : stoppedPrompt?.role === 'user' && state.turnStop?.timestamp === stoppedPrompt.timestamp
+      ? describeStop(state.turnStop.reason, t) : undefined
+  const retryInterruptedPrompt = standaloneInterruption && lastUserTurn && onResend && !busy && !state.subagentChild
+    ? () => onResend(lastUserTurn) : undefined
+  const dismissInterruption = state.error ? onDismissError : undefined
   // A fresh streaming round either joins the trailing assistant turn or
   // (first round of a new turn) opens one.
   const lastScopeId = lastTurn?.role === 'assistant' ? lastTurn.assistants[0]?.changeScopeId : undefined
@@ -359,8 +403,12 @@ export const ChatView = memo(function ChatView({
     ? <PlanCard key={`plan:${missingPlan.submissionEntryId}`} sessionPath={state.sessionPath} reference={missingPlan} state={state.plan} onRefine={onRefinePlan} /> : null
   const lastDisplayTurn = displayTurns[displayTurns.length - 1]
   const compactionProcess = state.compactionProcess.process
-  const compactionRow = state.notice?.key === 'compacting' || state.notice?.key === 'compactFailed' ||
-    compactionProcess?.status === 'running' || compactionProcess?.status === 'error' || compactionProcess?.status === 'cancelled' ? (
+  const compactionInterrupted = compactionProcess?.status === 'error' || compactionProcess?.status === 'cancelled'
+  const autoCompactionInterrupted = compactionInterrupted && compactionProcess.reason !== 'manual'
+  const compactionRow = !autoCompactionInterrupted && (
+    state.notice?.key === 'compacting' || state.notice?.key === 'compactFailed' ||
+    compactionProcess?.status === 'running' || compactionInterrupted
+  ) ? (
     <RowReveal key={`${compactionProcess?.id ?? 'compaction'}:${state.notice?.key ?? compactionProcess?.status}`} animate rowKind="process" className={TRANSCRIPT_ROW_WIDTH}>
       <SummaryRow
         kind="compaction"
@@ -402,8 +450,8 @@ export const ChatView = memo(function ChatView({
   const copyMenuText = (text: string) => {
     if (text) void navigator.clipboard?.writeText(text).catch(() => {})
   }
-  // An opened subagent child is read-only: the same suppression `renderTurn`
-  // applies to the hover rows applies to the menu.
+  // A child can receive new messages through its parent. Transcript edits
+  // and replay actions remain tied to ordinary sessions.
   const menuEdit = state.subagentChild ? undefined : onEditMessage
   const menuRewind = state.subagentChild ? undefined : onRewindMessage
   const undoFiles = state.subagentChild ? undefined : onUndoFiles
@@ -448,6 +496,7 @@ export const ChatView = memo(function ChatView({
 
     const isLast = turn === lastDisplayTurn
     const live = Boolean(turn.live)
+    const ownsInterruption = turn.assistants.at(-1) === interruptedResponse
     const messages = live
       ? turn.assistants
       : isLast && streamingJoinsLastTurn
@@ -471,15 +520,15 @@ export const ChatView = memo(function ChatView({
         writtenMessages={changes?.assistants}
         writtenCompletions={changes?.completions}
         writtenReviewId={changes?.reviewId}
-        showWrittenFiles={changes?.ownerKey === turn.key && !(busy && scopeId === state.activeChangeScopeId)}
+        showWrittenFiles={changes?.ownerKey === turn.key && scopeId !== unsettledChangeScopeId}
         streamingIndex={live ? 0 : isLast && streamingJoinsLastTurn ? turn.assistants.length : -1}
-        pending={!live && isLast && waitingInLastTurn}
+        pending={!live && ((isLast && waitingInLastTurn) || (continuing && ownsInterruption))}
         liveProcess={isLast && compactionHosted ? compactionRow : null}
         retryFrom={retryFrom}
-        continueFrom={continueFrom && turn.assistants.includes(continueFrom) ? continueFrom : undefined}
+        continueFrom={ownsInterruption ? continueFrom ?? undefined : undefined}
         onContinue={onContinue}
         forkAt={turn.assistants[turn.assistants.length - 1]}
-        failure={turn === lastTurn ? failureNotice ?? undefined : undefined}
+        interruption={ownsInterruption ? interruption : undefined}
         onResend={state.subagentChild ? undefined : onResend}
         onFork={state.subagentChild ? undefined : onFork}
         onEdit={menuEdit}
@@ -502,7 +551,7 @@ export const ChatView = memo(function ChatView({
       <ImageReplaysProvider sessionPath={state.sessionPath} disabled={busy || state.initializing || state.subagentChild || state.scheduledTaskSession || state.plan?.mode === 'plan' || state.sandboxMode === 'read-only'}>
       <SessionTasks jevState={state.jevWorkflow} key={state.sessionPath} todos={state.todos} subagents={state.subagents} askUserRecords={state.askUserRecords} busy={busy} sessionPath={state.sessionPath} onOpenSession={onOpenSession}
         goal={state.goal} goalSeq={state.goalSeq} goalAvailable={!!state.sessionPath && !state.subagentChild && !state.scheduledTaskSession} goalRestricted={state.plan?.mode === 'plan'} goalInitializing={state.initializing}
-        goalUI={state.goalUI} onGoalDraft={draft => { if (state.sessionPath) store.setGoalDraft(state.sessionPath, draft) }}
+        goalUI={state.goalUI}
         onGoalEnd={() => { if (state.sessionPath) void store.endGoalMode(state.sessionPath) }}
         onGoalState={(sessionPath, goal, goalSeq) => store.dispatch({ type: 'goal_update', sessionPath, goal, goalSeq })} />
       <ContextMenu open={menuOpen} onOpenChange={setMenuOpen}>
@@ -546,43 +595,23 @@ export const ChatView = memo(function ChatView({
           <TurnStatus seedKey={spinnerSeed} />
         ) : null}
 
-        {state.notice && state.notice.key !== 'compacting' && state.notice.key !== 'compactFailed' && state.notice.key !== 'retrying' && !failureHosted ? (
-          <RowReveal animate>
-            <div
-              data-turn-notice
-              className="rounded-xl bg-muted/60 px-3 py-2 text-xs text-muted-foreground"
-            >
-              {noticeText(state.notice, t)}
-            </div>
-          </RowReveal>
-        ) : null}
-
-        {state.error ? (
-          <RowReveal animate>
-            <div className="flex items-start justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
-              <span className="flex items-start gap-2">
-                <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-                {typeof state.error === 'string' ? state.error : 'kind' in state.error
-                  ? t(`vision.error.${state.error.code}`, { model: state.error.model ?? '', detail: state.error.detail ?? '' })
-                  : t(`rewind.error.${state.error.code}`)}
-              </span>
-              <span className="flex items-center gap-0.5">
-                {lastUserTurn && !busy && !state.subagentChild ? (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="size-6 text-destructive hover:text-destructive"
-                    aria-label={t('chat.errorRetry')}
-                    onClick={() => onResend?.(lastUserTurn)}
-                  >
+        {standaloneInterruption && !continuing ? (
+          <RowReveal className={TRANSCRIPT_ROW_WIDTH}>
+            <TurnInterruptionBlock {...standaloneInterruption} />
+            {retryInterruptedPrompt || dismissInterruption ? (
+              <MessageActions alwaysVisible>
+                {retryInterruptedPrompt ? (
+                  <MessageAction label={t('chat.errorRetry')} onClick={retryInterruptedPrompt}>
                     <RefreshCw className="size-3.5" />
-                  </Button>
+                  </MessageAction>
                 ) : null}
-                <Button variant="ghost" size="icon" className="size-6" aria-label={t('chat.dismissError')} onClick={() => onDismissError?.()}>
-                  <X className="size-3.5" />
-                </Button>
-              </span>
-            </div>
+                {dismissInterruption ? (
+                  <MessageAction label={t('chat.dismissError')} onClick={dismissInterruption}>
+                    <X className="size-3.5" />
+                  </MessageAction>
+                ) : null}
+              </MessageActions>
+            ) : null}
           </RowReveal>
         ) : null}
       </MessageGroup>

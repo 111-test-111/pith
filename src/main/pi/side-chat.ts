@@ -1,5 +1,5 @@
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent'
-import type { ChatMessage, SideChatEvent, SideChatHistoryEntry } from '../../shared/types'
+import type { ChatMessage, ImageContent, SideChatEvent, SideChatHistoryEntry } from '../../shared/types'
 
 /**
  * Side chat (`/btw`): a single no-tools completion over a snapshot of the
@@ -64,9 +64,9 @@ export function sideChatSystemPrompt(cwd?: string | null): string {
     'The session history follows as a plain transcript: user messages, assistant replies, and notes holding what tool calls produced.',
     '',
     'Rules:',
-    '- Answer only from that transcript. You cannot read files, run commands, or search.',
+    '- Answer from that transcript and the user’s attached materials. You cannot access other files, run commands, or search.',
     '- Be concise and direct. Reply in the language the question is asked in.',
-    '- If the transcript does not contain the answer (for example the agent is still working on it), say so plainly instead of guessing.',
+    '- If the context does not contain the answer (for example the agent is still working on it), say so plainly instead of guessing.',
     '- This exchange is a side channel: it never enters the main conversation and the main task is unaffected.'
   ]
   if (cwd) lines.push('', `The session's working directory: ${cwd}`)
@@ -194,7 +194,7 @@ function appendUser(messages: WireMessage[], text: string, timestamp: number): v
 /** The side chat's own earlier exchanges, replayed as plain chat turns. */
 function appendHistory(messages: WireMessage[], history: readonly SideChatHistoryEntry[]): void {
   for (const exchange of history.slice(-SIDE_CHAT_HISTORY_LIMIT)) {
-    appendUser(messages, exchange.question, 0)
+    appendUser(messages, exchange.question || '[Attachments were provided.]', 0)
     messages.push({
       role: 'assistant',
       content: [{ type: 'text', text: exchange.answer || '(no answer)' }],
@@ -209,11 +209,16 @@ export function buildSideChatContext(input: {
   sessionMessages: readonly ChatMessage[]
   history: readonly SideChatHistoryEntry[]
   question: string
+  images?: ImageContent[]
+  fileBlocks?: string
   cwd?: string | null
 }): SideChatContext {
   const messages = mapSessionMessages(input.sessionMessages)
   appendHistory(messages, input.history)
-  appendUser(messages, input.question, Date.now())
+  const text = [input.question, input.fileBlocks].filter(Boolean).join('\n\n')
+  const images = input.images ?? []
+  const content = images.length ? [...(text ? [{ type: 'text' as const, text }] : []), ...images] : text
+  messages.push({ role: 'user', content, timestamp: Date.now() })
   return { systemPrompt: sideChatSystemPrompt(input.cwd), messages }
 }
 
@@ -267,7 +272,6 @@ async function streamAnswer(
       }
       if (event.type === 'done') {
         flush()
-        emit({ type: 'done', exchangeId })
         return { status: 'done' }
       }
       if (event.type === 'error') {
@@ -280,7 +284,7 @@ async function streamAnswer(
       }
     }
     flush()
-    return { status: 'done' }
+    return signal.aborted ? { status: 'aborted' } : { status: 'done' }
   } catch (error) {
     flush()
     if (signal.aborted) return { status: 'aborted' }
@@ -297,6 +301,6 @@ async function streamAnswer(
 export async function runSideChatAnswer(options: SideChatRunOptions): Promise<void> {
   const { emit, exchangeId } = options
   const outcome = await streamAnswer(options, options.context)
-  if (outcome.status === 'aborted') emit({ type: 'aborted', exchangeId })
-  else if (outcome.status === 'error') emit({ type: 'error', exchangeId, message: outcome.message })
+  if (outcome.status === 'error') emit({ type: 'error', exchangeId, message: outcome.message })
+  else emit({ type: outcome.status, exchangeId })
 }

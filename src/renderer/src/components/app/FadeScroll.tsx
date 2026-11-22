@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils'
 
 interface FadeScrollProps extends HTMLAttributes<HTMLDivElement> {
   children: ReactNode
+  contentClassName?: string
   fadeSize?: number
 }
 
@@ -12,7 +13,7 @@ interface FadeScrollProps extends HTMLAttributes<HTMLDivElement> {
  * The measuring lives in `useScrollFade`, shared with the tool-output and diff
  * viewports in beUI's `ToolResult`/`FileDiff`.
  */
-export function FadeScroll({ children, className, fadeSize = SCROLL_FADE, style, ...props }: FadeScrollProps) {
+export function FadeScroll({ children, className, contentClassName, fadeSize = SCROLL_FADE, style, ...props }: FadeScrollProps) {
   const viewportRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const { edges, maskImage } = useScrollFade(viewportRef, { fadeSize, contentRef })
@@ -26,7 +27,7 @@ export function FadeScroll({ children, className, fadeSize = SCROLL_FADE, style,
       className={cn('overflow-y-auto', className)}
       style={{ ...style, maskImage, WebkitMaskImage: maskImage }}
     >
-      <div ref={contentRef} className="pr-1">
+      <div ref={contentRef} className={cn('pr-1', contentClassName)}>
         {children}
       </div>
     </div>

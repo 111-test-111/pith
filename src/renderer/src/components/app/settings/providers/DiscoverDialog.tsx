@@ -145,7 +145,11 @@ export function DiscoverDialog({
               const added = existing.has(model.id)
               return (
                 <div key={model.id} data-discovered-model={model.id} className="flex min-w-0 items-center gap-3 px-3 py-3">
-                  <div className="min-w-0 flex-1">
+                  {/* A flex column blockifies the checkbox label: as an inline-level
+                      box it sat on the text baseline, so the empty checkbox frame
+                      and the frame holding the mark produced different leading and
+                      the row height changed the moment a row was selected. */}
+                  <div className="flex min-w-0 flex-1 flex-col items-stretch">
                     <Checkbox checked={added || selectedSet.has(model.id)} disabled={added || importing}
                       label={model.name ?? model.id}
                       className="w-full min-w-0 [&>span]:truncate [&>span]:text-xs"

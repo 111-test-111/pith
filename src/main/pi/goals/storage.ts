@@ -85,6 +85,10 @@ export class GoalStorage {
     const { scopes: _scopes, ...ledger } = data
     return { ...ledger, run: scope.run, fingerprint: scope.fingerprint, noProgress: scope.noProgress }
   }
+  /** Creation's fresh ID has no branch definition or fork reference yet. */
+  discardUnpublished(id: string): void {
+    try { unlinkSync(this.path(id)) } catch { /* initialization may not have reached disk */ }
+  }
   update(id: string, change: (ledger: GoalLedger) => void, initialize = false): GoalLedger {
     mkdirSync(this.root, { recursive: true, mode: 0o700 })
     const owner = this.owner(id)

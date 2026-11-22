@@ -4,7 +4,7 @@ Keep one current goal per ordinary conversation and the existing Todo/continuati
 
 ## 1. Acceptance criteria and evidence — implemented
 
-Stable criterion IDs/revisions, panel editing, per-row committed provenance and file-version bindings now ship in the native Goal implementation. Todo remains the work list and a structural completion gate; the existing Jev workflow reviews the explicit criteria and exact evidence revision. Stop, Plan, compaction, Rewind and reopening retain their ownership/accounting guarantees. See [implementation and validation](goals-implementation.md).
+Stable criterion IDs and revisions, direct objective editing, per-row committed provenance and file-version bindings ship in the native Goal implementation. Todo remains the work list and a structural completion gate; the existing Jev workflow reviews the explicit criteria and exact evidence revision. Stop, Plan, compaction, Rewind and reopening retain their ownership/accounting guarantees. See [implementation and validation](goals-implementation.md).
 
 Deterministic real-SDK fixtures include a deliberately failing check and a plausible false completion claim. They verify application refusal, not real-model task quality. Real-provider evaluation with these adversarial cases remains part of section 4; external Jev/provider calls are opt-in and are not asserted as covered by offline regressions.
 
@@ -16,17 +16,17 @@ The process-kill recovery matrices, immutable pending input, shared Fork spendin
 
 Bounded immutable file/image receipts preserve captured cwd, byte hashes, original paths and binary/long-text inspection copies. Resume validates them before charging; independent consumption tombstones and persisted branch ancestry prevent accepted attachment replay after Rewind. Forks share spent allowance through a durable original-owner alias, with independent dispatch/progress scopes and atomic last-slot admission. A fresh allowance requires explicit new-goal creation.
 
-Live objective/criterion editing drains work under Plan's transition lock, invalidates the affected proofs and Jev review, retains Todo/usage and stays paused for explicit Resume. The panel has one acceptance view and collapsed proof/allowance details. POSIX process checks do not establish Windows behavior; live-provider quality remains unverified by these fixtures.
+Live objective/criterion editing drains work under Plan's transition lock, invalidates the affected proofs and Jev review, retains Todo/usage and stays paused for explicit Resume. The Goal panel shows the current objective and execution controls. POSIX process checks do not establish Windows behavior; live-provider quality remains unverified by these fixtures.
 
 ## 3. Budget across owned work — implemented
 
-Main-owned immutable source/charge/request records bind independent child SDK and Jev-service billing to the original shared owner pool. The allowance disclosure reports parent, child and Jev usage separately. Child primary response receipts and SDK assistant entries share one request identity; standalone, summary, cache and tool usage retain their independent SDK entry identities. Jev records reported usage before cancellation/answer validation and excludes connection probes. New attributed requests check the shared cap; in-flight work retains possible overshoot.
+Main-owned immutable source, charge and request records bind parent primary, Vision, child SDK and Jev billing to the original shared owner pool. Native accounting records parent, child and Jev usage separately. Provider response receipts reconcile with their corresponding SDK entries. Independent standalone, summary and tool usage retain their SDK entry identities. Jev records reported usage before cancellation and answer validation and excludes connection probes. New attributed requests check the shared cap, and in-flight work can exceed it.
 
-`goal-accounting` and `goal-accounting-recovery` verify Pause/Stop, explicit Resume, Plan, Rewind, child deletion, shared Fork limits and actual SIGKILL at ten claim/receipt/debit boundaries. Both repeated recovery and limit edits retain consumed usage. Dispatched requests with unreported usage remain explicit unresolved accounting and refuse further attributed dispatch. Offline fixtures cannot establish remote unreported charges; Windows locking and real-provider comparison remain part of section 4.
+`goal-accounting` and `goal-accounting-recovery` verify Pause, Stop, explicit Resume, Plan, Rewind, child deletion, shared Fork limits and actual SIGKILL at 17 claim, receipt, SDK commit and debit boundaries. Repeated recovery and limit edits retain consumed usage. Dispatched requests with unreported usage remain unresolved and prevent further attributed dispatch. Windows locking and real-provider comparison remain part of section 4.
 
 ## 4. Inspectable progress and evaluation
 
-Expose a bounded read-only history of dispatches, pause reasons, verification revisions and quota deltas in the existing panel. Keep it independent of transcript event sequence and redact credentials/payloads. Evaluate completed, blocked, stalled, interrupted and user-corrected tasks against concrete expected files/check results, including real-model runs.
+Expose a bounded read-only history of dispatches, pause reasons, verification revisions and quota deltas in a dedicated diagnostics view. Keep it independent of transcript event sequence and redact credentials/payloads. Evaluate completed, blocked, stalled, interrupted and user-corrected tasks against concrete expected files/check results, including real-model runs.
 
 Use the existing immutable accounting records as the read-only provenance source rather than copying charges into transcript events. Include child run/request and Jev tool/trace/provider IDs, explain unresolved requests and distinguish known usage from provider-unreported amounts. Retain receipts when child conversations are deleted; avoid exposing raw filesystem journals as product UI. Compare reported usage with actual provider records in opt-in evaluation before claiming external invoice accuracy.
 

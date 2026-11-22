@@ -10,20 +10,20 @@ import { MorphPopover, MorphPopoverContent, MorphPopoverTrigger } from '@/compon
 import { RadioGroup, RadioGroupItem } from '@/components/motion/radio'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/motion/select'
 import { Tooltip } from '@/components/motion/tooltip'
-import { Archive, ArchiveRestore, ArrowDown, ArrowLeftFromLine, ArrowUp, CalendarCheck, Chat01, Chats, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Clock3, Copy, Folder, FolderInput, FolderOpen, Hash, Layers, ListFilter, LoaderCircle, MessageSquareDashed, MessageSquarePlus, Pencil, Pin, PinOff, Plus, Trash2, type IconComponent } from '@/lib/icons'
+import { Archive, ArchiveRestore, ArrowDown, ArrowLeftFromLine, ArrowUp, CalendarCheck, Chat01, ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy, FolderInput, Layers, ListFilter, MessageSquareDashed, MessageSquarePlus, Pencil, Pin, PinOff, Plus, Trash2, type IconComponent } from '@/lib/icons'
 import { basename } from '@/lib/format'
 import { FORM_INPUT_LABEL, FORM_PANEL_TITLE, FORM_FIELD_TITLE } from '@/lib/form-standard'
 import { useScrollFade } from '@/lib/hooks/use-scroll-fade'
-import { assignSessionGroup, buildSidebarGroups, canMoveSidebarResource, reorderSidebarResource, sessionTimestamp, setSessionArchived, setSessionUnread, toggleSessionPin, type SessionSidebarPreferences, type SidebarFolder, type SidebarListGroup, type SidebarSort, type SidebarFilter, type SidebarView } from '@/lib/session-sidebar'
+import { assignSessionGroup, buildSidebarGroups, canMoveSidebarResource, reorderSidebarResource, sessionTimestamp, setSessionArchived, setSessionUnread, sidebarGroupPage, toggleSessionPin, type SessionSidebarPreferences, type SidebarFolder, type SidebarListGroup, type SidebarSort, type SidebarFilter, type SidebarView } from '@/lib/session-sidebar'
 import { cn } from '@/lib/utils'
 import { useI18n } from '@/i18n'
 import type { MessageKey } from '@/i18n/locales/en'
 import type { SessionSummaryDTO } from '../../../../shared/types'
 import { ConfirmDialog } from './ConfirmDialog'
-import { LabelTooltip } from './LabelTooltip'
 import { SessionSearchTrigger } from './SessionSearch'
+import { SessionSidebarGroupLabel, SessionSidebarSessionLabel, SessionSidebarSessionTooltip, SessionSidebarSubagentsLabel, useSidebarTimeFormat } from './SessionSidebarRows'
 
-const PAGE_SIZE = 5
+const subagentGroupId = (path: string) => `subagents:${path}`
 type PreferenceUpdate = (current: SessionSidebarPreferences) => SessionSidebarPreferences
 interface Props {
   sessions: SessionSummaryDTO[]
@@ -47,7 +47,7 @@ interface Props {
 interface Action { key: string; label: string; icon: IconComponent; run: () => void; destructive?: boolean; separator?: boolean }
 interface Editor { kind: 'new-group' | 'group' | 'session' | 'assign'; id?: string; name: string; groupId?: string; assignPath?: string }
 const GROUP_LABELS = {
-  pinned: 'workspace.pinnedSessions', projects: 'sessionSidebar.projects', chats: 'workspace.projectlessSessions',
+  pinned: 'workspace.pinnedSessions', projects: 'sessionSidebar.projects', chats: 'sessionSidebar.tasks',
   ungrouped: 'sessionSidebar.ungrouped', today: 'sessionSidebar.today', yesterday: 'sessionSidebar.yesterday',
   week: 'sessionSidebar.week', month: 'sessionSidebar.month', older: 'sessionSidebar.older'
 } as const
@@ -55,9 +55,10 @@ const GROUP_LABELS = {
 /** All list organization is presentation state; SDK operations stay in Workspace. */
 export function SessionsSidebar(props: Props) {
   const { sessions, folders, activePath, runningPaths, preferences, onPreferencesChange: update } = props
-  const { t, locale } = useI18n()
+  const { t } = useI18n()
+  const timeFormat = useSidebarTimeFormat()
   const [archived, setArchived] = useState(false)
-  const [limits, setLimits] = useState<Record<string, number>>({})
+  const [pages, setPages] = useState<Record<string, number>>({})
   const [optionsOpen, setOptionsOpen] = useState(false)
   const [contextId, setContextId] = useState<string | null>(null)
   const contextTargetRef = useRef<string | null>(null)
@@ -85,28 +86,47 @@ export function SessionsSidebar(props: Props) {
     groups.forEach(visit)
     return map
   }, [groups])
-  const expandedIds = useMemo(() => [...groupMap.keys()].filter((id) => !preferences.collapsed.includes(id)), [groupMap, preferences.collapsed])
-  const allExpanded = expandedIds.length === groupMap.size
+  const subagentParents = useMemo(() => new Map(sessions.flatMap((session) =>
+    session.subagents?.length ? [[subagentGroupId(session.path), session] as const] : [])), [sessions])
+  const expandedGroups = useMemo(() => [...groupMap.keys()].filter((id) => !preferences.collapsed.includes(id)), [groupMap, preferences.collapsed])
+  const expandedSubagentIds = useMemo(() => preferences.expandedSubagents.map(subagentGroupId), [preferences.expandedSubagents])
+  const expandedSubagents = useMemo(() => new Set(expandedSubagentIds), [expandedSubagentIds])
+  const expandedIds = useMemo(() => [...expandedGroups, ...expandedSubagentIds], [expandedGroups, expandedSubagentIds])
+  const allExpanded = expandedGroups.length === groupMap.size
+  const activeRoot = activePath && !sessionsByPath.has(activePath)
+    ? sessions.find((session) => session.subagents?.some((agent) => agent.path === activePath))?.path ?? null
+    : activePath
   const count = groups.reduce((sum, group) => sum + group.sessions.length, 0)
   const labelFor = (group: SidebarListGroup) => group.kind === 'project' ? basename(group.cwd!) : group.kind === 'custom' ? group.label! : t(GROUP_LABELS[group.kind])
+  const subagentCountLabel = (count: number) => t(count === 1 ? 'sessionSidebar.oneSubagent' : 'sessionSidebar.subagentCount', { count })
   const items = useMemo(() => {
+    const sessionResource = (session: SessionSummaryDTO, rowClassName?: string): SidebarResource => {
+      const label = session.label ?? t('workspace.newChat')
+      const item: SidebarResource = { id: session.path, label, kind: 'file', rowClassName }
+      if (session.subagents?.length) {
+        const countLabel = subagentCountLabel(session.subagents.length)
+        item.alwaysShowChildren = true
+        item.children = [{ id: subagentGroupId(session.path), label: countLabel, kind: 'folder', rowClassName,
+          ariaLabel: t('sessionSidebar.subagentsFor', { title: label, agents: countLabel }) }]
+      }
+      return item
+    }
     const resource = (group: SidebarListGroup): SidebarResource => {
-      const visible = group.sessions.slice(0, limits[group.id] ?? PAGE_SIZE)
-      // Keep the current conversation reachable when it sits beyond the first page.
-      const active = group.sessions.find((session) => session.path === activePath)
-      if (active && !visible.includes(active)) visible.push(active)
+      const { sessions: visible, hasMore } = sidebarGroupPage(group, pages[group.id] ?? 1, activeRoot)
+      const rowClassName = group.kind === 'chats' ? 'session-sidebar-leading' : undefined
       return {
         id: group.id, label: labelFor(group), kind: 'folder',
+        rowClassName: group.kind === 'projects' ? 'session-sidebar-leading' : rowClassName,
         children: group.children ? group.children.map(resource) : [
-          ...visible.map((session) => ({ id: session.path, label: session.label ?? t('workspace.newChat'), kind: 'file' as const })),
-          ...(visible.length < group.sessions.length ? [{ id: `more:${group.id}`, label: t('workspace.showMore'), kind: 'file' as const }] : [])
+          ...visible.map((session) => sessionResource(session, rowClassName)),
+          ...(hasMore ? [{ id: `more:${group.id}`, label: t('workspace.showMore'), kind: 'file' as const, rowClassName }] : [])
         ]
       }
     }
     return groups.map(resource)
-  }, [groups, limits, activePath, t])
+  }, [groups, pages, activeRoot, t])
 
-  useEffect(() => { setLimits({}); listRef.current?.scrollTo({ top: 0 }) }, [preferences.view, preferences.sort, preferences.filter, archived])
+  useEffect(() => { setPages({}); listRef.current?.scrollTo({ top: 0 }) }, [preferences.view, preferences.sort, preferences.filter, archived])
   useEffect(() => {
     if (!editor) return
     setEditorFailed(false)
@@ -126,19 +146,25 @@ export function SessionsSidebar(props: Props) {
   }
   const setExpanded = (ids: string[]) => {
     const next = new Set(ids)
-    // local patch (pi-app): collapsing a group drops its "show more" page, so
-    // reopening it starts from the first page instead of the expanded count.
-    setLimits((current) => {
-      const kept = Object.entries(current).filter(([id]) => next.has(id))
+    const saved = update((current) => ({
+      ...current,
+      collapsed: [...current.collapsed.filter((id) => !groupMap.has(id)), ...[...groupMap.keys()].filter((id) => !next.has(id))],
+      expandedSubagents: [...current.expandedSubagents.filter((path) => !subagentParents.has(subagentGroupId(path))),
+        ...ids.flatMap((id) => subagentParents.get(id)?.path ?? [])]
+    }))
+    if (!saved) return
+    // Only a group that was itself collapsed loses its pages. Folding Projects
+    // leaves the pages of its individual folders intact.
+    setPages((current) => {
+      const kept = Object.entries(current).filter(([id]) => !groupMap.has(id) || next.has(id))
       return kept.length === Object.keys(current).length ? current : Object.fromEntries(kept)
     })
-    update((current) => ({ ...current, collapsed: [...current.collapsed.filter((id) => !groupMap.has(id)), ...[...groupMap.keys()].filter((id) => !next.has(id))] }))
   }
   const move = (request: SidebarResourceMove) => update((current) => reorderSidebarResource(current, sessionsByPath, request, folders))
-  const openSession = async (session: SessionSummaryDTO) => {
+  const openSession = async (path: string, cwd: string) => {
     setOperationError(null)
     try {
-      await props.onOpenSession(session.path, session.cwd)
+      await props.onOpenSession(path, cwd)
     } catch { setOperationError({ key: 'sessionSidebar.openFailed' }) }
   }
   const rename = async (id: string, name: string) => {
@@ -170,9 +196,13 @@ export function SessionsSidebar(props: Props) {
       target?.focus({ preventScroll: true })
     })
   }
+  const hasActions = (id: string) => {
+    const kind = groupMap.get(id)?.kind
+    return sessionsByPath.has(id) || kind === 'project' || kind === 'chats' || kind === 'projects' || kind === 'custom'
+  }
   const resolveContextTarget = (target: EventTarget | null): string | null => {
     const id = target instanceof Element ? target.closest('[data-resource-id]')?.getAttribute('data-resource-id') : null
-    return id && actionsFor(id).length ? id : null
+    return id && hasActions(id) ? id : null
   }
   const actionsFor = (id: string): Action[] => {
     const session = sessionsByPath.get(id), group = groupMap.get(id)
@@ -224,7 +254,6 @@ export function SessionsSidebar(props: Props) {
     movePending: t('sessionSidebar.movePending'), moved: (name, target, position) => t(position === 'before' ? 'sessionSidebar.movedBefore' : 'sessionSidebar.movedAfter', { name, target }),
     moveFailed: (name) => t('sessionSidebar.moveFailed', { name }), renameFailed: (name) => t('sessionSidebar.renameFailed', { name })
   }), [t])
-  const fullDate = useMemo(() => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }), [locale])
   const saveEditor = async () => {
     if (!editor || editorBusyRef.current || (editor.kind !== 'assign' && !editor.name.trim())) return
     editorBusyRef.current = true; setEditorBusy(true); setEditorFailed(false)
@@ -249,11 +278,7 @@ export function SessionsSidebar(props: Props) {
     <div className="flex h-8 shrink-0 items-center justify-between gap-1 pr-1">
       <div className="flex min-w-0 items-center">
         {archived ? <Tooltip content={t('sessionSidebar.closeArchive')}><Button variant="ghost" size="icon" className="shrink-0" aria-label={t('sessionSidebar.closeArchive')} onClick={() => setArchived(false)}><ChevronRight aria-hidden="true" className="size-4 rotate-180" /></Button></Tooltip> : null}
-        {/* pl-3.5 lands the label text on the tree rows' icon edge below:
-            12px row padding + the size-5 icon box's 2px centering. mb-0 drops
-            the vendored bottom margin, which lifted the text 2px off the
-            row's (and the action icons') vertical center. */}
-        <AnimatedSidebarGroupLabel className="mb-0 flex h-8 min-w-0 items-center gap-2 pl-3.5 pr-2 text-xs font-medium normal-case tracking-normal">
+        <AnimatedSidebarGroupLabel className="session-sidebar-heading mb-0 flex h-8 min-w-0 items-center gap-2 pr-2 text-sm font-medium normal-case tracking-normal">
           <span className="truncate">{t(archived ? 'sessionSidebar.archived' : 'workspace.sessions')}</span>
           <span className="text-micro font-normal tabular-nums text-muted-foreground" aria-label={t('sessionSidebar.count', { count })}>{count}</span>
         </AnimatedSidebarGroupLabel>
@@ -291,7 +316,7 @@ export function SessionsSidebar(props: Props) {
                   <Archive aria-hidden="true" className="size-4" />{t(archived ? 'sessionSidebar.closeArchive' : 'sessionSidebar.openArchive')}
                   {archivedCount > 0 ? <span className="ml-auto text-micro tabular-nums text-muted-foreground">{archivedCount}</span> : null}
                 </Button>
-                <Button variant="ghost" size="sm" className="w-full justify-start gap-2 text-xs" disabled={!groupMap.size} onClick={() => selectOptionAction(() => setExpanded(allExpanded ? [] : [...groupMap.keys()]))}>
+                <Button variant="ghost" size="sm" className="w-full justify-start gap-2 text-xs" disabled={!groupMap.size} onClick={() => selectOptionAction(() => setExpanded([...(allExpanded ? [] : groupMap.keys()), ...expandedSubagentIds]))}>
                   {allExpanded ? <ChevronsDownUp aria-hidden="true" className="size-4" /> : <ChevronsUpDown aria-hidden="true" className="size-4" />}{t(allExpanded ? 'sessionSidebar.collapseAll' : 'sessionSidebar.expandAll')}
                 </Button>
               </div>
@@ -327,52 +352,38 @@ export function SessionsSidebar(props: Props) {
               canMove={(request) => canMoveSidebarResource(preferences, sessionsByPath, request, archived)}
               onMove={(request) => { if (!move(request)) throw new Error('sidebar persistence failed') }}
               canRename={(item) => sessionsByPath.has(item.id) || item.id.startsWith('group:')}
-              hasMenu={(item) => actionsFor(item.id).length > 0}
+              hasMenu={(item) => hasActions(item.id)}
               menuHeight={420} menuClassName="w-52 max-h-[calc(100dvh-24px)] overflow-y-auto"
               onActiveChange={(id) => {
-                if (id.startsWith('more:')) { const groupId = id.slice(5); setLimits((current) => ({ ...current, [groupId]: (current[groupId] ?? PAGE_SIZE) + PAGE_SIZE })); return }
-                const session = sessionsByPath.get(id); if (session) void openSession(session)
+                if (id.startsWith('more:')) { const groupId = id.slice(5); setPages((current) => ({ ...current, [groupId]: (current[groupId] ?? 1) + 1 })); return }
+                const session = sessionsByPath.get(id); if (session) void openSession(session.path, session.cwd)
               }}
               onRename={(item, name) => rename(item.id, name)}
               renderMenu={(item, controls) => renderActionsMenu(item.id, controls.close)}
-              renderIcon={(item) => {
-                if (item.id.startsWith('more:')) return <span data-more-row><ChevronDown aria-hidden="true" className="size-3.5" /></span>
-                const group = groupMap.get(item.id)
-                if (group) {
-                  const Icon = group.kind === 'pinned' ? Pin : group.kind === 'custom' ? Hash : group.kind === 'chats' ? Chats : group.kind === 'ungrouped' ? Layers : group.kind === 'project' || group.kind === 'projects' ? Folder : Clock3
-                  return <span data-sidebar-group={item.id} className="grid place-items-center"><Icon aria-hidden="true" className={cn('size-4', group.kind === 'project' && 'group-aria-expanded/resource:hidden')} />{group.kind === 'project' ? <FolderOpen aria-hidden="true" className="hidden size-4 group-aria-expanded/resource:block" /> : null}</span>
-                }
-                return null
-              }}
+              renderIcon={() => null}
               renderLabel={(item, label) => {
+                if (item.id.startsWith('more:')) return <span data-more-row>{label}</span>
                 const group = groupMap.get(item.id), session = sessionsByPath.get(item.id)
-                if (group) return <LabelTooltip content={<span data-session-group-tooltip className="line-clamp-6">{group.cwd ?? item.label}</span>} wrap side="right" align="start" delay={100} wrapperClassName="min-w-0 flex-1" className="max-w-[min(20rem,calc(100vw-16px))] font-normal leading-ui shadow-overlay [overflow-wrap:anywhere]">
-                  <span data-session-group={group.kind} className="flex min-w-0 flex-1 items-center gap-2">{label}<span className="session-group-count text-micro tabular-nums">{group.sessions.length}</span><ChevronRight aria-hidden="true" className="session-group-chevron size-3 shrink-0 transition-transform group-aria-expanded/resource:rotate-90 motion-reduce:transition-none" /></span>
-                </LabelTooltip>
+                if (group) return <SessionSidebarGroupLabel id={item.id} kind={group.kind} displayName={item.label} path={group.cwd} count={group.sessions.length}>{label}</SessionSidebarGroupLabel>
+                const parent = subagentParents.get(item.id)
+                if (parent?.subagents) return <SessionSidebarSubagentsLabel agents={parent.subagents} countLabel={item.label} expanded={expandedSubagents.has(item.id)}
+                  activePath={activePath} onOpen={(childPath) => { void openSession(childPath, parent.cwd) }} />
                 if (!session) return label
-                return <span data-session-row className={cn('flex min-w-0 flex-1 items-center gap-1.5', unreadPaths.has(item.id) && 'font-medium text-foreground')}>
-                  {unreadPaths.has(item.id) ? <span data-session-unread className="size-1.5 shrink-0 rounded-full bg-primary" aria-label={t('sessionSidebar.unread')} /> : null}{label}
-                  {runningPaths.has(item.id) ? <span role="status" aria-label={t('sessionSidebar.runningStatus')} className="shrink-0 text-primary"><LoaderCircle aria-hidden="true" className="size-4 animate-spin" /></span> : null}
-                </span>
+                return <SessionSidebarSessionLabel title={item.label} time={new Date(sessionTimestamp(session, preferences.sort))} formatter={timeFormat}
+                  running={runningPaths.has(item.id)} unread={unreadPaths.has(item.id)} />
               }}
               renderRow={(item, row, state) => {
                 const session = sessionsByPath.get(item.id)
                 if (!session) return row
                 const time = new Date(sessionTimestamp(session, preferences.sort))
-                const validDate = Number.isFinite(time.getTime())
-                return <LabelTooltip content={<span className="block">
-                  <span data-session-title-tooltip className="line-clamp-6">{item.label}</span>
-                  <span data-session-details-tooltip className="mt-1 block text-caption text-muted-foreground">
-                    <span className="block">{t('sessionSidebar.messages', { count: session.messageCount })}{validDate ? ` · ${fullDate.format(time)}` : ''}</span>
-                    {!session.projectless ? <span className="line-clamp-2">{session.cwd}</span> : null}
-                  </span>
-                </span>} wrap side="right" align="start" delay={100} disabled={state.renaming || state.menuOpen || state.dragging} wrapperClassName="block w-full min-w-0" className="max-w-[min(20rem,calc(100vw-16px))] font-normal leading-ui shadow-overlay [overflow-wrap:anywhere]">{row}</LabelTooltip>
+                return <SessionSidebarSessionTooltip session={session} title={item.label} time={Number.isFinite(time.getTime()) ? timeFormat.full(time) : undefined}
+                  disabled={state.renaming || state.menuOpen || state.dragging}>{row}</SessionSidebarSessionTooltip>
               }}
               renderActions={(item) => {
                 const group = groupMap.get(item.id)
                 if (!group || !['projects', 'project', 'chats'].includes(group.kind)) return null
-                const label = group.kind === 'projects' ? t('workspace.openFolder') : t('workspace.newChatInFolder', { label: labelFor(group) })
-                const Icon = group.kind === 'projects' ? FolderInput : MessageSquarePlus
+                const label = group.kind === 'projects' ? t('workspace.openFolder') : group.kind === 'chats' ? t('workspace.newChat') : t('workspace.newChatInFolder', { label: labelFor(group) })
+                const Icon = group.kind === 'project' ? MessageSquarePlus : Plus
                 return <Tooltip content={label} wrapperClassName="absolute right-11 top-1/2 z-10 -translate-y-1/2"><Button variant="ghost" size="icon" aria-label={label} onClick={(event) => { event.stopPropagation(); if (group.kind === 'projects') props.onOpenFolder(); else props.onNewSession(group.cwd) }} className="session-group-action size-7 rounded-control hover:bg-transparent"><Icon aria-hidden="true" className="size-4" /></Button></Tooltip>
               }}
             />

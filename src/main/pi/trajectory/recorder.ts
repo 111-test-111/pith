@@ -53,7 +53,10 @@ export class TrajectoryRecorder {
       ? snapshot.text : null
   }
 
-  resetSystemPrompt(): void { this.promptSnapshot = null }
+  resetSystemPrompt(): void {
+    this.promptSnapshot = null
+    this.contextVersion++
+  }
 
   contextStats(): ContextRequestDTO | null {
     const record = this.contextRecord

@@ -4,6 +4,14 @@ import { readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { getAgentDir } from '@earendil-works/pi-coding-agent'
 import type { SessionManager } from '@earendil-works/pi-coding-agent'
+import type { SessionSidebarSubagentDTO, SubagentRunStatus } from '../../shared/types'
+import {
+  parseSubagentResultIdentity,
+  parseSubagentRunStart,
+  SUBAGENT_DISPATCH_TYPE,
+  SUBAGENT_RESULT_TYPE,
+  SUBAGENT_RUN_TYPE
+} from './subagents/protocol'
 
 /**
  * Session sidebar listing index.
@@ -20,8 +28,8 @@ import type { SessionManager } from '@earendil-works/pi-coding-agent'
  * This module keeps the same rows keyed by file path and re-reads a file only
  * when its (mtime, size) changed, or when it is new. The row derivation
  * mirrors the SDK's `buildSessionInfo` exactly (see RowBuilder), so membership
- * and labels stay byte-compatible with the previous SDK-driven list. Two
- * app-side derivations are folded into the same single pass instead of the
+ * and labels stay byte-compatible with the previous SDK-driven list. The
+ * app-side facts are folded into the same single pass instead of the
  * extra per-file head/tail reads the old path performed:
  * - `subagentChild`: the persisted `pith_subagent_run` marker (the same test
  *   `isSubagentSessionFile` makes on a bounded head — the marker is always
@@ -29,6 +37,8 @@ import type { SessionManager } from '@earendil-works/pi-coding-agent'
  * - `branchHasMessages`: the newest-message-vs-rewind-selection decision of
  *   `selectedBranchHasMessages` (session-branch.ts), answered exactly by
  *   tracking the LAST relevant entry during the forward pass.
+ * - Child run identity/status and selected-branch dispatch ownership, joined
+ *   across indexed rows without opening or re-scanning child files.
  *
  * Rows survive restarts through a small JSON cache in userData, so a launch
  * serves the sidebar after one stat pass and re-parses only the files that
@@ -55,7 +65,19 @@ export interface SessionRow {
    * run and is reachable only from the scheduled tasks view. */
   scheduledTask: boolean
   branchHasMessages: boolean
+  latestSubagentRun?: IndexedSubagentRun
+  selectedDispatches?: DispatchEvidence[]
 }
+
+type IndexedSubagentRun = Omit<SessionSidebarSubagentDTO, 'path'> & {
+  runId: string
+  parentSessionId: string
+  parentToolCallId: string
+  parentDispatch?: true
+}
+
+type DispatchEvidence = { runId: string; sessionPath: string } | { toolCallId: string }
+type DispatchLink = { evidence: DispatchEvidence; previous?: DispatchLink }
 
 interface FileStamp {
   mtimeMs: number
@@ -64,6 +86,8 @@ interface FileStamp {
 
 interface CachedRow extends SessionRow {
   stamp: FileStamp
+  /** A live leaf can differ from the last persisted leaf at the same stamp. */
+  live?: true
 }
 
 /** The SDK's own fallback string for sessions with no qualifying first user message. */
@@ -103,14 +127,23 @@ class RowBuilder {
   private subagentStart = false
   private scheduledStart = false
   private branchDecision: boolean | undefined
+  private readonly runIds = new Set<string>()
+  private latestRun: IndexedSubagentRun | undefined
+  // Each node inherits the most recent dispatch link from its parent. Most
+  // nodes share a link (or none); keep only the evidence on the selected leaf
+  // when finishing the row. No messages or full ancestry enter the cache.
+  private readonly dispatchByEntry = new Map<string, DispatchLink>()
+  private lastEntryId: string | null = null
 
   /** One parsed entry; malformed lines are skipped before reaching here. */
   entry(raw: unknown): void {
     const entry = raw as {
       type?: unknown
+      id?: unknown
+      parentId?: unknown
       name?: unknown
       customType?: unknown
-      data?: { empty?: unknown; target?: unknown } | null
+      data?: { empty?: unknown; target?: unknown; runId?: unknown; sessionPath?: unknown } | null
       message?: unknown
       timestamp?: unknown
     }
@@ -128,13 +161,51 @@ class RowBuilder {
       }
       return
     }
+    if (typeof entry?.id === 'string') {
+      this.lastEntryId = entry.id
+      const inherited = typeof entry.parentId === 'string' ? this.dispatchByEntry.get(entry.parentId) : undefined
+      const data = entry.data
+      const message = entry.type === 'message' ? entry.message as { role?: unknown; toolCallId?: unknown } | undefined : undefined
+      let evidence: DispatchEvidence | undefined
+      if (entry.type === 'custom' && entry.customType === SUBAGENT_DISPATCH_TYPE &&
+        typeof data?.runId === 'string' && typeof data.sessionPath === 'string') {
+        evidence = { runId: data.runId, sessionPath: data.sessionPath }
+      } else if (message?.role === 'toolResult' && typeof message.toolCallId === 'string') {
+        // Older runs prove dispatch through the parent branch's tool result,
+        // with the same toolCallId test as SubagentRuntime.resume.
+        evidence = { toolCallId: message.toolCallId }
+      }
+      const link = evidence ? { evidence, previous: inherited } : inherited
+      if (link) this.dispatchByEntry.set(entry.id, link)
+    }
     if (entry?.type === 'session_info') {
       // Latest wins, explicit clears included (SDK: name?.trim() || undefined).
       this.name = ((entry as { name?: string }).name?.trim() || undefined) as string | undefined
       return
     }
-    if (entry?.type === 'custom' && entry.customType === 'pith_subagent_run') this.subagentStart = true
-    if (entry?.type === 'custom' && entry.customType === 'pith_scheduled_task') this.scheduledStart = true
+    if (entry?.type === 'custom') {
+      if (entry.customType === SUBAGENT_RUN_TYPE) {
+        this.subagentStart = true
+        const start = parseSubagentRunStart(entry.data)
+        if (start && !this.runIds.has(start.runId)) {
+          this.runIds.add(start.runId)
+          // A fork may inherit a marker, but its header points at the source
+          // session, not at the original run's parent.
+          this.latestRun = start.parentSessionPath === this.header.parentSession ? {
+            runId: start.runId,
+            parentSessionId: start.parentSessionId,
+            parentToolCallId: start.parentToolCallId,
+            parentDispatch: start.parentDispatch,
+            status: 'interrupted',
+            description: start.description,
+            createdAt: start.createdAt
+          } : undefined
+        }
+      } else if (entry.customType === SUBAGENT_RESULT_TYPE && this.latestRun?.status === 'interrupted') {
+        const result = parseSubagentResultIdentity(entry.data)
+        if (result?.runId === this.latestRun.runId) this.latestRun.status = result.status
+      } else if (entry.customType === 'pith_scheduled_task') this.scheduledStart = true
+    }
     if (entry?.type === 'message') {
       this.messageCount++
       // selectedBranchHasMessages: any message entry decides the branch.
@@ -165,7 +236,7 @@ class RowBuilder {
   }
 
   /** Finish; `mtimeMs` backs `modified` when the file holds no timestamps. */
-  finish(path: string, mtimeMs: number): SessionRow | null {
+  finish(path: string, mtimeMs: number, leafId = this.lastEntryId): SessionRow | null {
     const header = this.header
     if (this.invalid || !header) return null
     const headerTime = typeof header.timestamp === 'string' ? new Date(header.timestamp).getTime() : Number.NaN
@@ -175,6 +246,12 @@ class RowBuilder {
         : !Number.isNaN(headerTime)
           ? headerTime
           : mtimeMs
+    const selectedDispatches: DispatchEvidence[] = []
+    let link = leafId === null ? undefined : this.dispatchByEntry.get(leafId)
+    while (link) {
+      selectedDispatches.push(link.evidence)
+      link = link.previous
+    }
     return {
       path,
       id: header.id,
@@ -187,6 +264,8 @@ class RowBuilder {
       firstMessage: this.firstUserText || NO_MESSAGES,
       subagentChild: this.subagentStart,
       scheduledTask: this.scheduledStart,
+      ...(this.latestRun && !this.scheduledStart ? { latestSubagentRun: this.latestRun } : {}),
+      ...(selectedDispatches.length ? { selectedDispatches } : {}),
       // "The whole file holds no message entry and no selection: nothing to show."
       branchHasMessages: this.branchDecision ?? false
     }
@@ -197,9 +276,8 @@ class RowBuilder {
  * Derive a row from a LIVE session's already-parsed entries. Open sessions
  * (the active chat plus background runs) are the hottest files in the store —
  * they change on every turn — so their rows come from memory instead of a
- * full disk re-parse. `getEntries()` starts with the session header, exactly
- * like the file, and the SDK's entry migrations never touch the fields read
- * here (they adjust ids, versions and the hookMessage role only).
+ * full disk re-parse. Use the live leaf for dispatch ownership, since SDK
+ * navigation can change it without appending to disk.
  */
 export function rowFromSessionManager(manager: SessionManager): SessionRow | null {
   const path = manager.getSessionFile()
@@ -211,7 +289,7 @@ export function rowFromSessionManager(manager: SessionManager): SessionRow | nul
   if (header) builder.entry(header)
   for (const entry of manager.getEntries() as unknown[]) builder.entry(entry)
   // Live entries are the freshest truth; mtime only seeds the fallback.
-  return builder.finish(path, Date.now())
+  return builder.finish(path, Date.now(), manager.getLeafId())
 }
 
 /**
@@ -242,7 +320,53 @@ export async function readSessionRow(path: string, stamp: FileStamp): Promise<Se
   }
 }
 
-const CACHE_VERSION = 2
+/** Join each child to a direct parent by header and start identity, then
+ * require selected-branch dispatch evidence for that child's latest run. */
+export function sidebarSubagents(
+  rows: readonly SessionRow[],
+  liveStatus: (parentPath: string, childPath: string, childId: string, runId: string) => SubagentRunStatus | undefined
+): Map<string, SessionSidebarSubagentDTO[]> {
+  const byPath = new Map(rows.map((row) => [row.path, row]))
+  const ownership = new Map<string, { modern: Map<string, Set<string>>; legacy: Set<string> }>()
+  const summaries = new Map<string, SessionSidebarSubagentDTO[]>()
+  for (const child of rows) {
+    const run = child.latestSubagentRun
+    if (!run || !child.id || typeof child.parentSessionPath !== 'string') continue
+    const parent = byPath.get(child.parentSessionPath)
+    if (parent?.id !== run.parentSessionId || !parent.selectedDispatches) continue
+    let selected = ownership.get(parent.path)
+    if (!selected) {
+      selected = { modern: new Map(), legacy: new Set() }
+      for (const evidence of parent.selectedDispatches) {
+        if ('toolCallId' in evidence) selected.legacy.add(evidence.toolCallId)
+        else {
+          const runs = selected.modern.get(evidence.sessionPath) ?? new Set<string>()
+          runs.add(evidence.runId)
+          selected.modern.set(evidence.sessionPath, runs)
+        }
+      }
+      ownership.set(parent.path, selected)
+    }
+    const owned = run.parentDispatch
+      ? selected.modern.get(child.path)?.has(run.runId)
+      : selected.legacy.has(run.parentToolCallId)
+    if (!owned) continue
+    const list = summaries.get(parent.path) ?? []
+    list.push({
+      path: child.path,
+      description: run.description,
+      status: run.status === 'interrupted' ? liveStatus(parent.path, child.path, child.id, run.runId) ?? run.status : run.status,
+      createdAt: run.createdAt
+    })
+    summaries.set(parent.path, list)
+  }
+  for (const list of summaries.values()) {
+    list.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.path.localeCompare(b.path))
+  }
+  return summaries
+}
+
+const CACHE_VERSION = 3
 /** Session-file reads run concurrently, bounded like the SDK's own list scan. */
 const MAX_CONCURRENT_READS = 10
 
@@ -320,7 +444,7 @@ export class SessionListIndex {
     const stale: Array<{ path: string; stamp: FileStamp }> = []
     for (const [path, stamp] of present) {
       const cached = this.rows.get(path)
-      if (!cached || cached.stamp.mtimeMs !== stamp.mtimeMs || cached.stamp.size !== stamp.size) {
+      if (!cached || cached.live || cached.stamp.mtimeMs !== stamp.mtimeMs || cached.stamp.size !== stamp.size) {
         stale.push({ path, stamp })
       }
     }
@@ -331,7 +455,7 @@ export class SessionListIndex {
         const { path, stamp } = stale[index++]
         const live = liveDerive?.(path)
         const row = live ?? (await readSessionRow(path, stamp))
-        if (row) this.rows.set(path, { ...row, stamp })
+        if (row) this.rows.set(path, { ...row, stamp, ...(live ? { live: true as const } : {}) })
         else this.rows.delete(path)
       }
     }
@@ -343,18 +467,19 @@ export class SessionListIndex {
     for (const [path, stamp] of present) {
       if (stalePaths.has(path)) continue
       const live = liveDerive?.(path)
-      if (live) this.rows.set(path, { ...live, stamp })
+      if (live) this.rows.set(path, { ...live, stamp, live: true })
     }
     void this.persist()
   }
 
-  /** Best-effort persistence so the next launch paints from stat checks. */
+  /** Best-effort persistence of disk rows only: navigation without a disk
+   * write must not replace a restart's view of the last persisted branch. */
   private async persist(): Promise<void> {
     if (!this.cacheFile) return
     try {
       const payload = JSON.stringify({
         version: CACHE_VERSION,
-        rows: [...this.rows.values()].map((row) => ({ ...row, stamp: { mtimeMs: row.stamp.mtimeMs, size: row.stamp.size } }))
+        rows: [...this.rows.values()].filter((row) => !row.live)
       })
       if (payload === this.lastPersisted) return
       this.lastPersisted = payload

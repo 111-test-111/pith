@@ -27,6 +27,7 @@ export interface SessionSidebarPreferences {
   sort: SidebarSort
   filter: SidebarFilter
   collapsed: string[]
+  expandedSubagents: string[]
   projectOrder: string[]
   sectionOrder: string[]
 }
@@ -61,8 +62,8 @@ export function parseSidebarPreferences(raw: string | null): SessionSidebarPrefe
     // Old manual positions survive an upgrade; new profiles use activity sorting.
     sort: ['manual', 'updated', 'created'].includes(value.sort ?? '') ? value.sort! : order.length ? 'manual' : 'updated',
     filter: ['all', 'running', 'unread'].includes(value.filter ?? '') ? value.filter! : 'all',
-    collapsed: strings(value.collapsed), projectOrder: strings(value.projectOrder),
-    sectionOrder: [...strings(value.sectionOrder).filter((id) => id === PROJECTS_GROUP || id === CHATS_GROUP), PROJECTS_GROUP, CHATS_GROUP].filter((id, index, all) => all.indexOf(id) === index)
+    collapsed: strings(value.collapsed), expandedSubagents: strings(value.expandedSubagents), projectOrder: strings(value.projectOrder),
+    sectionOrder: [...new Set([...strings(value.sectionOrder).filter((id) => id === PROJECTS_GROUP || id === CHATS_GROUP), CHATS_GROUP, PROJECTS_GROUP])]
   }
 }
 
@@ -139,6 +140,7 @@ export function forgetSidebarSessions(preferences: SessionSidebarPreferences, pa
     ...preferences,
     pinned: preferences.pinned.filter((path) => !paths.has(path)), order: preferences.order.filter((path) => !paths.has(path)),
     archived: preferences.archived.filter((path) => !paths.has(path)), unread: preferences.unread.filter((path) => !paths.has(path)),
+    expandedSubagents: preferences.expandedSubagents.filter((path) => !paths.has(path)),
     groups: preferences.groups.map((group) => ({ ...group, sessions: group.sessions.filter((path) => !paths.has(path)) }))
   }
 }
@@ -165,6 +167,17 @@ export interface SidebarListGroup {
   cwd?: string
   sessions: SessionSummaryDTO[]
   children?: SidebarListGroup[]
+}
+
+const SIDEBAR_PAGE_SIZE = 5
+
+export function sidebarGroupPage(group: SidebarListGroup, pages: number, activeRoot: string | null) {
+  // The current conversation (or the parent of a selected child) stays
+  // reachable without spending one of the group's page slots.
+  const sessions = group.sessions.slice(0, pages * SIDEBAR_PAGE_SIZE)
+  const active = activeRoot && group.sessions.find((session) => session.path === activeRoot)
+  if (active && !sessions.includes(active)) sessions.push(active)
+  return { sessions, hasMore: sessions.length < group.sessions.length }
 }
 
 function dateBucket(timestamp: string, now: Date): SidebarGroupKind {

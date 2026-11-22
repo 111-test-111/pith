@@ -1,11 +1,9 @@
 /**
  * The right rail's context pane in isolated Electron; no model calls, no user
  * data. Mounts the real `SidebarPanel` (its registry has to know the pane) with
- * a stubbed `window.pi.contextDetail`, and pins what the pane is for: the stat
- * grid shows every field at full precision, composition has an independent
- * estimate total and source, explanatory notes are there, no message body
- * is rendered anywhere, the readout follows the ring live, a failed refresh
- * keeps the numbers it already has, and the labels follow the locale.
+ * isolated statistics and prompt reads. Statistics follow the live ring,
+ * retain the last good readout on failure, and never load message bodies.
+ * The system text is fetched on demand and scoped to the selected session.
  */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -47,8 +45,13 @@ const DETAIL={sessionId:'fixture',sessionPath:'/ui/session',title:'Context pane 
  breakdown:{user:108,assistant:2000,toolResults:20000,other:31646,total:53754}};
 DETAIL.request={id:'request-fixture',startedAt:1781622245000,provider:'anthropic',model:'fixture-physical-model',payloadCaptured:true,inputTokens:53000,breakdown:DETAIL.breakdown,categories:DETAIL.categories};
 window.DETAIL=DETAIL;
-window.calls=[];window.failMode=false;
-window.pi={contextDetail:()=>new Promise((res,rej)=>{window.calls.push({res,rej})})};
+window.calls=[];window.promptCalls=[];window.failMode=false;
+window.pi={
+ contextDetail:()=>new Promise((res,rej)=>{window.calls.push({res,rej})}),
+ systemPrompt:path=>new Promise((res,rej)=>{window.promptCalls.push({path,res,rej})})
+};
+window.fixturePrompt=['You are a coding assistant running inside pi.', '', '<rules>', '- Follow project guidance.', '</rules>', '', '<project_context>', '/fixture/'+('long-directory-name'.repeat(24)), '</project_context>'].join(String.fromCharCode(10));
+Object.defineProperty(navigator,'clipboard',{value:{writeText:text=>{window.copiedPrompt=text;return Promise.resolve()}}});
 window.answer=()=>{const calls=window.calls.splice(0);for(const call of calls){if(window.failMode)call.rej(new Error('fixture failure'));else call.res(JSON.parse(JSON.stringify(DETAIL)))}};
 const listeners=new Set();
 let shell={sessionPath:'/ui/session',isStreaming:false,contextUsage:DETAIL.usage};
@@ -117,20 +120,51 @@ try {
   const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++sequence; pending.set(id, (msg) => msg.error ? reject(msg.error) : resolve(msg.result)); ws.send(JSON.stringify({ id, method, params })) })
   const evaluate = async (expression) => { const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails)); return result.result.value }
   await send('Runtime.enable')
-  for (let i = 0; i < 200; i++) { if (await evaluate(`!!document.querySelector('#rail-wrap [data-context-stat]') || !!document.querySelector('#rail-wrap [role=alert]')`)) break; await pause(50) }
+  // Hover chrome is CSS pseudo-class state, so it is forced through the DOM
+  // agent instead of guessing at class strings. Colours settle after the
+  // button's `transition-colors`.
+  const hoverStyles = async (selector) => {
+    const { root } = await send('DOM.getDocument', { depth: 1 })
+    const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector })
+    assert.ok(nodeId, 'hover target exists: ' + selector)
+    const read = () => evaluate(`(()=>{const el=document.querySelector(${JSON.stringify(selector)});const s=getComputedStyle(el);const icon=el.querySelector('svg,span[aria-hidden=true]');return {background:s.backgroundColor,color:s.color,radius:s.borderRadius,iconColor:icon?getComputedStyle(icon).color:null}})()`)
+    await send('CSS.enable')
+    const rest = await read()
+    await send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['hover'] })
+    await pause(350)
+    const hover = await read()
+    await send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] })
+    return { rest, hover }
+  }
+  const promptSection = "document.querySelector('#rail-wrap [data-context-system-prompt]')"
+  const promptToggle = `${promptSection}?.querySelector('button[aria-expanded]')`
+  const promptBody = `${promptSection}?.querySelector('[data-system-prompt-text]')`
+  for (let i = 0; i < 200; i++) { if (await evaluate(`!!(${promptToggle}) && window.calls.length === 1`)) break; await pause(50) }
   await evaluate(`document.fonts.ready`)
   await pause(200)
 
-  // 1. The pane asks for the readout and paints NOTHING until it lands —
-  //    the transitional "reading…" row is gone, so the fixture never answering
-  //    leaves a silent pane. (The rail's own text is the tab strip's "Context"
-  //    label; the pane content area itself must hold no row.)
+  // 1. The prompt is available while statistics are pending and reads only on expansion.
   assert.equal(await evaluate(`window.calls.length`), 1, 'opening the tab reads the context once')
   assert.equal(
     await evaluate(`document.querySelectorAll('#rail-wrap [data-context-stat], #rail-wrap p, #rail-wrap button[aria-label="Retry"]').length`),
     0,
-    'the pane paints no row before the readout arrives'
+    'statistics paint no rows before the readout arrives'
   )
+  assert.equal(await evaluate(`(${promptToggle}).getAttribute('aria-expanded')`), 'false')
+  assert.equal(await evaluate('window.promptCalls.length'), 0, 'the collapsed section makes no prompt read')
+  await evaluate(`window.press(${promptToggle})`)
+  await pause(100)
+  assert.equal(await evaluate('window.promptCalls[0]?.path'), '/ui/session')
+  await evaluate(`window.promptCalls.shift().rej(new Error('fixture prompt failure'))`)
+  await pause(100)
+  assert(await evaluate(`!!${promptSection}?.querySelector('[role=alert]')`), 'a failed prompt read is reported inline')
+  await evaluate(`window.press([...(${promptSection}).querySelectorAll('button')].find(b=>b.textContent.trim()==='Retry'))`)
+  await pause(100)
+  await evaluate(`window.promptCalls.shift().res(window.fixturePrompt)`)
+  await pause(250)
+  assert.equal(await evaluate(`${promptBody}?.textContent`), await evaluate('window.fixturePrompt'))
+  await evaluate(`window.press(${promptSection}?.querySelector('button[aria-label="Copy"]'))`)
+  assert.equal(await evaluate('window.copiedPrompt'), await evaluate('window.fixturePrompt'), 'Copy copies the complete prompt')
 
   await evaluate('window.answer()')
   await pause(250)
@@ -185,6 +219,28 @@ try {
   assert.equal(await evaluate(`[...document.querySelectorAll('[data-context-category-items]')].every(node=>node.getAttribute('aria-hidden')==='true')`), true, 'category summaries start compact')
   assert.equal(await evaluate(`document.querySelector('[data-context-estimate-notes]').getAttribute('aria-hidden')`), 'true', 'long explanations start folded')
 
+  // Hover chrome in the corner-scale exception set: an expandable category row
+  // is a table line, so its fill stays square even in the rounded/Squircle
+  // styles; the two plain disclosure toggles paint no fill at all and darken
+  // their label plus chevron instead.
+  const cornerStyle = await evaluate(`document.documentElement.dataset.corners ?? ''`)
+  await evaluate(`document.documentElement.dataset.corners='squircle'`)
+  await pause(120)
+  const rowHover = await hoverStyles('#rail-wrap [data-context-category="toolSchemas"] button')
+  assert.equal(rowHover.hover.radius, '0px', 'the category row hover fill keeps square corners even in the Squircle style: ' + JSON.stringify(rowHover))
+  assert.notEqual(rowHover.hover.background, rowHover.rest.background, 'the category row still paints a hover fill: ' + JSON.stringify(rowHover))
+  for (const [label, selector] of [
+    ['system prompt', '#rail-wrap [data-context-system-prompt] button[aria-expanded]'],
+    ['estimate notes', '#rail-wrap [data-context-estimate-toggle]']
+  ]) {
+    const toggle = await hoverStyles(selector)
+    assert.equal(toggle.hover.background, 'rgba(0, 0, 0, 0)', `the ${label} toggle paints no hover fill: ` + JSON.stringify(toggle))
+    assert.notEqual(toggle.hover.color, toggle.rest.color, `the ${label} toggle darkens its label on hover: ` + JSON.stringify(toggle))
+    assert.equal(toggle.hover.iconColor, toggle.hover.color, `and its chevron follows the label colour: ` + JSON.stringify(toggle))
+  }
+  await evaluate(`document.documentElement.dataset.corners=${JSON.stringify(cornerStyle)}`)
+  await pause(120)
+
   // Native keyboard expansion stays in its own column and survives refreshes
   // and CSS resizing; a long tool list must not add gaps in the conversation.
   await evaluate(`window.resizeRail(1200)`)
@@ -203,6 +259,7 @@ try {
 
   // The rail's own width controls column count, even inside a wide window.
   // CSS-only resizing must preserve the readout and never re-fetch it.
+  await evaluate(`window.promptResizeNode=${promptBody};void 0`)
   await evaluate(`window.contextResizeNode=document.querySelector('[data-context-current]');window.contextCategoryNode=document.querySelector('[data-context-categories]');window.contextRequestNode=document.querySelector('[data-context-request]');window.contextExpandedNode=document.querySelector('[data-context-category="toolSchemas"] button');void 0`)
   for (const locale of ['en', 'zh-CN', 'zh-TW']) {
     await evaluate(`window.setLocale(${JSON.stringify(locale)})`)
@@ -228,6 +285,7 @@ try {
             categoryColumns:columns(categoryBoxes),categoryCount:categoryBoxes.length,
             categoryFits:categoryBoxes.every(box=>box.left>=categories.getBoundingClientRect().left-1&&box.right<=categories.getBoundingClientRect().right+1),
             expanded:document.querySelector('[data-context-category="toolSchemas"] button')===window.contextExpandedNode&&window.contextExpandedNode.getAttribute('aria-expanded')==='true',
+            promptFits:document.querySelector('[data-system-prompt-text]')===window.promptResizeNode&&window.promptResizeNode.scrollWidth<=window.promptResizeNode.clientWidth+1,
             cells:pane.querySelectorAll('[data-context-stat]').length}})()`)
           const expected = geometry.width < 320 ? 1 : geometry.width < 768 ? 2 : 4
           assert.equal(geometry.columns, expected, `context columns at ${width}px`)
@@ -242,12 +300,14 @@ try {
           assert.equal(geometry.categoryColumns, geometry.width < 768 ? 1 : 2, `category details share the wide pane at ${width}px`)
           assert.equal(geometry.categoryCount, 11, 'all category summaries remain visible')
           assert(geometry.expanded, 'expanded details survive resize, locale and theme changes')
+          assert(geometry.promptFits, `open prompt wraps and stays mounted at ${width}px`)
           assert.equal(geometry.cells, 29, 'every current, composition, request and session statistic survives all widths')
         }
       }
     }
   }
   assert.equal(await evaluate('window.calls.length'), 0, 'resize/style/locale changes do not fetch context')
+  assert.equal(await evaluate('window.promptCalls.length'), 0, 'resize/style/locale changes do not fetch the prompt again')
   if (screenshots) {
     for (const [locale, width, dark] of [['en', 1200, false], ['en', 400, false], ['zh-CN', 1200, true], ['zh-TW', 1200, false]]) {
       await evaluate(`window.setLocale(${JSON.stringify(locale)});document.documentElement.classList.toggle('dark',${dark});document.documentElement.dataset.corners='square';window.resizeRail(${width});document.querySelector('#rail-wrap').style.height='900px';window.contextExpandedNode.click();window.contextExpandedNode.blur()`)
@@ -265,6 +325,7 @@ try {
     await evaluate(`document.querySelector('#rail-wrap').style.height='900px'`)
   }
   await evaluate(`window.setLocale('en');document.documentElement.classList.remove('dark');window.resizeRail(420)`)
+  await evaluate(`window.press(${promptToggle})`)
 
   await evaluate(`window.press(document.querySelector('[data-context-estimate-toggle]'))`)
   await pause(250)
@@ -281,8 +342,9 @@ try {
     'the breakdown note explains the estimate: ' + JSON.stringify(notes)
   )
 
-  // 4. No message body is rendered: the pane is statistics only.
-  assert.equal(await evaluate(`!!document.querySelector('#rail-wrap pre')`), false, 'no raw message JSON in the rail')
+  // 4. Collapsing releases the prompt body. Statistics never render message text.
+  assert.equal(await evaluate(`Boolean(${promptBody})`), false, 'the collapsed prompt does not retain the text in the DOM')
+  assert.equal(await evaluate(`!!document.querySelector('#rail-wrap [data-context-section] pre')`), false, 'no raw message JSON in the statistics')
 
   // 5. The breakdown bar is proportional to its own estimate total: the
   //    four buckets are drawn, ordered, and fill the whole track.
@@ -350,12 +412,23 @@ try {
   )
 
   // Metadata-only refreshes and switching session must invalidate older loads.
+  await evaluate(`window.press(${promptToggle})`)
+  await pause(100)
+  await evaluate(`window.promptCalls.shift().res(window.fixturePrompt)`)
   await evaluate(`window.moveRing({...window.DETAIL.usage,revision:'older-load'})`)
   await pause(100)
-  await evaluate(`window.staleCall=window.calls.shift();window.pushShell({sessionPath:'/ui/another'});void 0`)
+  assert.equal(await evaluate('window.promptCalls[0]?.path'), '/ui/session', 'a changed context revision refreshes the open prompt')
+  await evaluate(`window.staleCall=window.calls.shift();window.stalePrompt=window.promptCalls.shift();window.pushShell({sessionPath:'/ui/another'});void 0`)
   await pause(100)
   const transition = await evaluate(`({shell:window.fixtureShell().sessionPath,pane:document.querySelector('[data-context-pane]').dataset.contextSession,same:document.querySelector('[data-context-category="toolSchemas"] button')===window.contextExpandedNode,oldConnected:window.contextExpandedNode.isConnected,expanded:document.querySelector('[data-context-category="toolSchemas"] button').getAttribute('aria-expanded')})`)
   assert.equal(transition.expanded, 'false', 'selecting a different session resets its expansions before the next readout arrives: '+JSON.stringify(transition))
+  assert.equal(await evaluate(`(${promptToggle}).getAttribute('aria-expanded')`), 'false', 'the next session starts with the prompt collapsed')
+  assert.equal(await evaluate(`Boolean(${promptBody})`), false, 'the previous prompt is removed as soon as the session changes')
+  assert.equal(await evaluate('window.promptCalls.length'), 0, 'the newly selected session keeps its prompt lazy')
+  await evaluate(`window.press(${promptToggle})`)
+  await pause(100)
+  assert.equal(await evaluate('window.promptCalls[0]?.path'), '/ui/another')
+  await evaluate(`window.promptCalls.shift().res('Current session prompt');window.stalePrompt.res('Stale session prompt')`)
   await evaluate(`window.DETAIL.request=null;window.DETAIL.sessionPath='/ui/another';window.DETAIL.provider='new-provider';window.answer()`)
   await pause(150)
   await evaluate(`window.staleCall.res({...window.DETAIL,provider:'stale-provider'});void 0`)
@@ -364,6 +437,7 @@ try {
   assert.equal(await evaluate(`window.stat('Composition source')`), 'Session projection')
   assert.equal(await evaluate(`!!document.querySelector('[data-context-request]')`), false, 'older logs show no fabricated request metadata')
   assert.equal(await evaluate(`document.querySelector('[data-context-category="toolSchemas"] button').getAttribute('aria-expanded')`), 'false', 'a different session starts with its own collapsed categories')
+  assert.equal(await evaluate(`${promptBody}?.textContent`), 'Current session prompt', 'an older prompt response cannot reach the new session')
 
   assert.deepEqual(exceptions, [], 'no renderer exceptions: ' + JSON.stringify(exceptions.map((entry) => entry.exceptionDetails?.exception?.description)))
   assert.deepEqual(consoleErrors, [], 'no renderer errors or invalid React keys: ' + JSON.stringify(consoleErrors))

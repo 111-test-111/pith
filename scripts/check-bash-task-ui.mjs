@@ -141,8 +141,15 @@ window.startTurnFixture=(locale='en')=>{
  window.turnSnapshot=(messages,isStreaming=true)=>({sessionId:'ui-session',sessionPath:'/ui/session',cwd:'/ui',projectless:false,messages,isStreaming,activeChangeScopeId:'scope-a',model:null,thinkingLevel:'off',eventSequence:++window.turnSequence});
  window.resetTurn=()=>{window.expectedCards=0;flushSync(()=>window.turnStore.applySnapshot(window.turnSnapshot(window.initialTurnMessages.map(m=>({...m})))))};
  window.resetTurn();
+ const TurnChat = () => {
+   const [continuing, setContinuing] = React.useState(false);
+   window.endContinueRequest = () => flushSync(() => setContinuing(false));
+   return React.createElement(ChatView,{store:window.turnStore,continuing,onDismissError:()=>{},onResend:m=>window.menuResends.push(m),
+     onContinue:m=>{window.menuContinues.push(m);window.expectedCards=0;setContinuing(true)},
+     onEditMessage:m=>window.menuEdits.push(m),onRewindMessage:m=>window.menuRewinds.push(m),onFork:m=>window.menuForks.push(m),onReview:()=>{}});
+ };
  flushSync(()=>window.checkRoot.render(React.createElement(I18nProvider,{key:'turn-fixture:'+locale},React.createElement(ImagePreviewProvider,null,
-  React.createElement('div',{id:'turn-fixture',style:{height:900,display:'flex',flexDirection:'column'}},React.createElement(ChatView,{store:window.turnStore,onDismissError:()=>{},onResend:m=>window.menuResends.push(m),onContinue:m=>window.menuContinues.push(m),onEditMessage:m=>window.menuEdits.push(m),onRewindMessage:m=>window.menuRewinds.push(m),onFork:m=>window.menuForks.push(m),onReview:()=>{}}))))));
+  React.createElement('div',{id:'turn-fixture',style:{height:900,display:'flex',flexDirection:'column'}},React.createElement(TurnChat))))));
  window.menuResends=[];window.menuEdits=[];window.menuRewinds=[];window.menuForks=[];window.menuContinues=[];
  window.turnStep=(event,count=0)=>{window.expectedCards=count;flushSync(()=>window.turnStore.dispatch({...event,sessionPath:'/ui/session',eventSequence:++window.turnSequence}));};
  window.turnRead=()=>({cards:document.querySelectorAll('#turn-fixture ul[data-plain-list]').length,
@@ -400,112 +407,18 @@ try {
   assert.equal(openedRow.top, openedRow.rowTop, 'the link never drifts to the row foot: ' + JSON.stringify(openedRow))
   assert.ok(openedRow.rowBottom > openedRow.top + 40, 'the open row really grew below the link: ' + JSON.stringify(openedRow))
 
-  // Running cards expose Guide + Stop. Guide owns a multiline, focus-trapped
-  // editor; plain Enter is a newline and Ctrl+Enter submits exactly once.
-  const runningActions = await evaluate(`Array.from(document.querySelectorAll('[data-subagent-id=child-b] [data-subagent-actions] button'),button=>({action:button.dataset.subagentAction??null,text:button.innerText.trim()}))`)
-  assert.deepEqual(runningActions, [{ action: 'steer', text: 'Guide' }, { action: null, text: 'Stop' }])
-  await evaluate(`document.querySelector('[data-subagent-id=child-b] [data-subagent-action=steer]').click()`)
-  await pause(300)
-  const actionFocus = await evaluate(`(()=>{const input=document.querySelector('[data-subagent-action-dialog=steer] textarea'),active=document.activeElement;return {same:input===active,active:active?.tagName,aria:active?.getAttribute?.('aria-label')}})()`)
-  assert.equal(actionFocus.same, true, 'the action editor receives initial focus: ' + JSON.stringify(actionFocus))
-  assert.equal(await evaluate(`document.querySelector('[data-subagent-action-dialog=steer] [data-subagent-action=steer]').disabled`), true, 'blank instructions cannot submit')
-  // The portalled modal owns Escape ahead of the task panel underneath.
-  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27})
-  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27})
-  await pause(300)
-  assert.equal(await evaluate(`document.querySelector('[data-subagent-action-dialog]')`), null)
-  assert.equal(await evaluate(`document.querySelector('[data-task-trigger=agents]').getAttribute('aria-expanded')`), 'true', 'modal Escape keeps the task panel open')
-  assert.equal(await evaluate(`document.activeElement.dataset.subagentAction`), 'steer', 'modal Escape restores the action trigger')
-  await evaluate(`document.querySelector('[data-subagent-id=child-b] [data-subagent-action=steer]').click()`)
-  await pause(250)
-  await evaluate(`document.querySelector('[data-subagent-action-dialog=steer] textarea').focus()`)
-  await send('Input.insertText', { text:'first line' })
-  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'})
-  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
-  await send('Input.insertText', { text:'second line' })
-  assert.equal(await evaluate(`document.querySelector('[data-subagent-action-dialog=steer] textarea').value`), 'first line\nsecond line')
-  assert.equal(await evaluate('window.subagentActions.length'), 0, 'plain Enter never submits a multiline instruction')
-  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,modifiers:2})
-  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,modifiers:2})
-  await pause(350)
-  assert.deepEqual(await evaluate('window.subagentActions[0]'), { sessionPath: '/ui/session', sessionId: 'child-b', expectedRunId: 'run-b', action: 'steer', message: 'first line\nsecond line' })
-  assert.equal(await evaluate(`document.querySelector('[data-subagent-action-dialog]')`), null, 'a successful action closes the dialog')
-  assert.equal(await evaluate(`document.querySelector('[data-subagent-id=child-b]').dataset.subagentStatus`), 'running', 'the renderer never invents a roster transition')
-  assert.equal(await evaluate(`document.activeElement.dataset.subagentAction`), 'steer', 'closing returns focus to the invoking action')
-
-  // Main-process failures stay localized and keep the draft available for retry.
-  await evaluate(`window.subagentActionMode='reject';document.querySelector('[data-subagent-id=child-b] [data-subagent-action=steer]').click()`)
-  await pause(250)
-  await evaluate(`document.querySelector('[data-subagent-action-dialog=steer] textarea').focus()`)
-  await send('Input.insertText', { text:'keep this draft' })
-  await clickSelector('[data-subagent-action-dialog=steer] [data-subagent-action=steer]')
-  await pause(150)
-  const failedAction = await evaluate(`(()=>{const dialog=document.querySelector('[data-subagent-action-dialog=steer]');return {text:dialog.innerText,value:dialog.querySelector('textarea').value}})()`)
-  assert.match(failedAction.text, /The subagent action failed\./)
-  assert.doesNotMatch(failedAction.text, /RAW_MAIN_ERROR/, 'raw main-process errors never reach the UI')
-  assert.equal(failedAction.value, 'keep this draft')
-  assert.equal(await evaluate(`document.querySelector('[data-task-trigger=agents]').getAttribute('aria-expanded')`), 'true', 'real pointer Submit never dismisses the task panel')
-  await clickSelector('[data-subagent-action-dialog] [data-subagent-action-cancel]')
-  await evaluate(`window.subagentActionMode='resolve'`)
-  await pause(300)
-  assert.equal(await evaluate(`document.querySelector('[data-task-trigger=agents]').getAttribute('aria-expanded')`), 'true', 'real pointer Cancel never dismisses the task panel')
-
-  // A roster update can invalidate an open action. The draft remains, but the
-  // old operation cannot submit and never changes its semantics automatically.
-  await evaluate(`document.querySelector('[data-subagent-id=child-b] [data-subagent-action=steer]').click()`)
-  await pause(250)
-  await evaluate(`document.querySelector('[data-subagent-action-dialog=steer] textarea').focus()`)
-  await send('Input.insertText', { text:'stale draft' })
-  const actionsBeforeStale = await evaluate('window.subagentActions.length')
-  await evaluate(`window.setSubagents(current=>current.map(run=>run.sessionId==='child-b'?{...run,status:'completed',completedAt:new Date().toISOString()}:run))`)
-  await pause(150)
-  assert.match(await evaluate(`document.querySelector('[data-subagent-action-dialog=steer]').innerText`), /run changed/)
-  assert.equal(await evaluate(`document.querySelector('[data-subagent-action-dialog=steer] textarea').value`), 'stale draft')
-  assert.equal(await evaluate(`document.querySelector('[data-subagent-action-dialog=steer] [data-subagent-action=steer]').disabled`), true)
-  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,modifiers:2})
-  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,modifiers:2})
-  assert.equal(await evaluate('window.subagentActions.length'), actionsBeforeStale, 'a stale Steer never turns into Resume')
-  await clickSelector('[data-subagent-action-dialog] [data-subagent-action-cancel]')
-  await pause(300)
-  await evaluate(`window.setSubagents(current=>current.map(run=>run.sessionId==='child-b'?{...run,status:'running',completedAt:undefined}:run))`)
-  await pause(150)
-
-  // Terminal cards resume the same session. Pending state blocks duplicate
-  // keyboard submission, and success still waits for the roster to change.
+  // Only the running row can stop work. Both rows send from their child view.
+  assert.equal(await evaluate(`document.querySelector('[data-subagent-id=child-b] [data-subagent-stop]').innerText.trim()`), 'Stop')
+  assert.doesNotMatch(await evaluate(`document.querySelector('[data-subagent-id=child-b]').innerText`), /Guide/)
+  await clickSelector('[data-subagent-id=child-b] [data-subagent-stop]')
+  assert.deepEqual(await evaluate('window.subagentActions.at(-1)'), {
+    sessionPath: '/ui/session', sessionId: 'child-b', expectedRunId: 'run-b', action: 'abort'
+  })
   await evaluate(`document.querySelector('[data-subagent-id=child-a] button[aria-expanded]').click()`)
   await pause(250)
-  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-subagent-id=child-a] [data-subagent-actions] button'),button=>({action:button.dataset.subagentAction??null,text:button.innerText.trim()}))`), [{ action: 'resume', text: 'Continue' }])
-  await evaluate(`window.subagentActionMode='pending';document.querySelector('[data-subagent-id=child-a] [data-subagent-action=resume]').click()`)
-  await pause(250)
-  await evaluate(`document.querySelector('[data-subagent-action-dialog=resume] textarea').focus()`)
-  await send('Input.insertText', { text:'continue with tests' })
-  const actionsBeforeResume = await evaluate('window.subagentActions.length')
-  await clickSelector('[data-subagent-action-dialog=resume] [data-subagent-action=resume]')
-  await pause(100)
-  assert.equal(await evaluate('window.subagentActions.length'), actionsBeforeResume + 1)
-  assert.equal(await evaluate(`document.querySelector('[data-subagent-action-dialog=resume] [data-subagent-action=resume]').disabled`), true, 'pending submit disables the primary action')
-  await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,modifiers:2})
-  await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,modifiers:2})
-  assert.equal(await evaluate('window.subagentActions.length'), actionsBeforeResume + 1, 'pending keyboard activation cannot submit twice')
-  assert.deepEqual(await evaluate('window.subagentActions.at(-1)'), { sessionPath: '/ui/session', sessionId: 'child-a', expectedRunId: 'run-a', action: 'resume', message: 'continue with tests' })
-  await evaluate(`window.resolveSubagentAction();window.subagentActionMode='resolve'`)
-  await pause(350)
-  assert.equal(await evaluate(`document.querySelector('[data-subagent-id=child-a]').dataset.subagentStatus`), 'completed', 'Resume success is not rendered optimistically')
-  assert.equal(await evaluate(`document.activeElement.dataset.subagentAction`), 'resume')
-
-  // Both locale dictionaries own the complete action surface.
-  await evaluate(`window.setLocale('zh-CN');document.querySelector('[data-subagent-id=child-a] [data-subagent-action=resume]').click()`)
-  await pause(250)
-  const localizedAction = await evaluate(`(()=>{const dialog=document.querySelector('[data-subagent-action-dialog=resume]');return {text:dialog.innerText,aria:dialog.querySelector('textarea').getAttribute('aria-label'),button:dialog.querySelector('[data-subagent-action=resume]').innerText.trim()}})()`)
-  assert.match(localizedAction.text, /继续子代理/)
-  assert.deepEqual({ aria: localizedAction.aria, button: localizedAction.button }, { aria: '给子代理的指令', button: '继续' })
-  await clickSelector('[data-subagent-action-dialog] [data-subagent-action-cancel]')
-  await evaluate(`window.setLocale('en')`)
-  await pause(300)
-  await evaluate(`document.querySelector('[data-subagent-id=child-a] button[aria-expanded]').click()`)
-  await pause(200)
-
-  await evaluate(`document.querySelector('[data-subagent-id=child-b] button[aria-expanded]').click()`)
+  assert.doesNotMatch(await evaluate(`document.querySelector('[data-subagent-id=child-a]').innerText`), /Continue/)
+  await evaluate(`document.querySelector('[data-subagent-id=child-a] button[aria-expanded]').click();
+    document.querySelector('[data-subagent-id=child-b] button[aria-expanded]').click()`)
   await pause(200)
   // The panel's inset is the panel's alone: a background bash row in the
   // transcript keeps the shared `ToolResult` inset beside every other tool row.
@@ -887,11 +800,43 @@ try {
   assert.equal(turnState.notices, 2)
   assert.deepEqual(turnState.reviews, [{ id: 20, files: ['a.ts'] }])
   await evaluate('window.resetTurn()')
-  await step(`{type:'message_end',message:{role:'user',timestamp:30,queuedDelivery:'steer',content:'user steer'}}`)
-  assert.equal((await evaluate('window.turnRead()')).groups, 1, 'steer joins the live group before the next answer')
+  await step(`{type:'message_end',message:window.round(23,[...window.prose('Text before steering.'),
+    {type:'toolCall',id:'before-steer',name:'bash',arguments:{command:'printf previous-output'}}])}`)
+  await step(`{type:'message_end',message:{role:'toolResult',toolCallId:'before-steer',toolName:'bash',
+    timestamp:24,isError:false,content:window.prose('Earlier tool output.')}}`)
+  await evaluate(`(() => {
+    const group = document.querySelector('#turn-fixture [data-assistant-group]');
+    const prose = group.querySelector('[data-row="text"]');
+    const tool = [...group.querySelectorAll('button[aria-expanded]')].find(button => button.textContent.includes('printf previous-output'));
+    tool.click();
+    window.readSteerFrame = () => ({
+      folded: !!group.querySelector('[data-turn-process]'),
+      sameRows: group.isConnected && prose.isConnected && tool.isConnected,
+      openTool: tool.getAttribute('aria-expanded') === 'true',
+      bubbles: [...document.querySelectorAll('#turn-fixture [data-turn-steer]')].map(bubble => bubble.textContent),
+      text: group.innerText,
+    });
+  })()`)
+  await pause(260)
+  const assertLiveSteer = async (label, order) => {
+    const frame = await evaluate('window.readSteerFrame()')
+    assert.equal(frame.folded, false, label + ': the live process never folds')
+    assert.equal(frame.sameRows, true, label + ': previous prose and tool rows stay mounted')
+    assert.equal(frame.openTool, true, label + ': the expanded tool stays open')
+    assert.deepEqual(frame.bubbles, ['user steer'], label + ': exactly one steering bubble')
+    assert.match(frame.text, order, label + ': visible transcript order')
+  }
+  const steer = JSON.stringify({ text: 'user steer', originalText: 'user steer', filePaths: [], imageCount: 0 })
+  await step(`{type:'queue_update',steering:[${steer}],followUp:[]}`)
+  await step(`{type:'queue_update',steering:[],followUp:[],delivered:[{...${steer},queuedDelivery:'steer'}]}`)
+  await assertLiveSteer('optimistic delivery', /Text before steering\..*Earlier tool output\..*user steer/s)
+  await step(`{type:'message_end',message:{role:'user',timestamp:22,completedAt:30,sessionEntryId:'steer-entry',queuedDelivery:'steer',content:'user steer'}}`)
+  await assertLiveSteer('committed delivery', /Text before steering\..*Earlier tool output\..*user steer/s)
   await step(`{type:'message_start',message:window.round(40,[])}`)
-  await step(`{type:'message_end',message:window.round(40,[window.writeCall('write-b','b.ts')])}`)
-  await step(`{type:'message_end',message:window.result('write-b')}`)
+  await step(`{type:'message_update',message:window.round(40,window.prose('Continuing after the steer.'))}`)
+  await assertLiveSteer('next partial', /Text before steering\..*Earlier tool output\..*user steer.*Continuing after the steer\./s)
+  await step(`{type:'message_end',message:window.round(40,[...window.prose('Continuing after the steer.'),window.writeCall('write-b','b.ts')])}`)
+  await step(`{type:'message_end',message:{...window.result('write-b'),timestamp:41}}`)
   await step(`{type:'agent_end'}`)
   await step(`{type:'agent_settled',continuing:true}`)
   await step(`{type:'agent_start',changeScopeId:'scope-a'}`)
@@ -926,67 +871,46 @@ try {
   assert.deepEqual((await evaluate('window.turnRead()')).reviews, [{id:20,files:['a.ts']},{id:50,files:['follow.ts']}])
   assert.equal(await evaluate(`document.querySelectorAll('#turn-fixture [data-transcript-gap-after="divider"]').length`), 2, 'the follow-up gets its own elapsed disclosure')
 
-  // A run that ENDED on a failure is prose about the turn, not a status banner:
-  // the text renders inside the turn, unframed, at body size in the error
-  // colour, directly ABOVE the retry/fork row it explains. In-flight notices
-  // keep the framed status row below the transcript.
+  // Retry attempts and retry-end events are still part of the running turn.
+  const turnNotes = () => evaluate(`[...document.querySelectorAll('#turn-fixture [data-turn-interruption]')].map(note => ({
+    kind: note.querySelector('[data-markdown-alert]').dataset.markdownAlert,
+    reason: note.querySelector('p:last-child').textContent,
+    insideFold: !!note.closest('[data-turn-process]'),
+    canContinue: !!note.parentElement.querySelector('button[aria-label="Continue response"]')
+  }))`)
   await evaluate('window.resetTurn()')
   await step(`{type:'agent_start',changeScopeId:'scope-a'}`)
   await step(`{type:'message_end',message:{role:'user',timestamp:100,content:'rate limited request'}}`)
-  await step(`{type:'message_start',message:window.round(110,[],'scope-a')}`)
-  await step(`{type:'message_end',message:{...window.round(110,[],'scope-a'),stopReason:'error',errorMessage:'429 rate limited'}}`)
+  await step(`{type:'message_end',message:{...window.round(110,window.prose('Work before retry.')),stopReason:'error',errorMessage:'first gateway failure'}}`)
   await step(`{type:'agent_end'}`)
+  await step(`{type:'auto_retry_start',attempt:1,maxAttempts:1}`)
+  assert.deepEqual(await turnNotes(), [], 'retrying never renders an interruption note')
+  assert.doesNotMatch(await evaluate(`document.querySelector('#turn-fixture').textContent`), /first gateway failure/)
+  await step(`{type:'message_end',message:{...window.round(120,[]),stopReason:'error',errorMessage:'429 rate limited'}}`)
+  await step(`{type:'auto_retry_end',success:false,finalError:'429 rate limited'}`)
+  assert.deepEqual(await turnNotes(), [], 'even a failed retry can be followed by more work before settlement')
+  await step(`{type:'agent_settled',continuing:true}`)
+  assert.deepEqual(await turnNotes(), [], 'a queued continuation owns the turn instead of showing a note')
   await step(`{type:'agent_settled'}`, 1)
-  await step(`{type:'auto_retry_end',success:false,finalError:'429 rate limited'}`, 1)
-  assert.equal(await evaluate(`document.querySelector('#turn-fixture [data-turn-failure]').closest('[data-turn-process]').parentElement.getAttribute('aria-hidden')`), 'true', 'terminal retry failures belong inside the collapsed process')
-  await evaluate(`document.querySelector('#turn-fixture [data-turn-failure]').closest('[data-turn-process]').parentElement.previousElementSibling.querySelector('button').click()`)
-  await pause(260)
-  const failure = await evaluate(`(() => {
-    const node = document.querySelector('#turn-fixture [data-turn-failure]');
-    if (!node) return null;
-    const retry = node.closest('[data-assistant-group]').querySelector('button[aria-label="Retry response"]');
-    const style = getComputedStyle(node);
-    const boxes = [];
-    for (let el = node; el && !el.hasAttribute('data-assistant-group'); el = el.parentElement) {
-      const s = getComputedStyle(el);
-      boxes.push({ tag: el.tagName, bg: s.backgroundColor, border: s.borderTopWidth, pad: s.paddingTop });
-    }
-    return { tag: node.tagName, text: node.innerText, color: style.color, size: style.fontSize, leading: style.lineHeight,
-      shadow: style.boxShadow, top: Math.round(node.getBoundingClientRect().top),
-      retryTop: retry ? Math.round(retry.getBoundingClientRect().top) : null,
-      count: document.querySelectorAll('#turn-fixture [data-turn-failure]').length, boxes };
-  })()`)
-  const failureTone = await evaluate(`(() => {
-    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
-    const ctx = canvas.getContext('2d'); ctx.fillStyle = ${JSON.stringify(failure.color)}; ctx.fillRect(0, 0, 1, 1);
-    const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
-    return { r, g, b };
-  })()`)
-  assert.ok(failure, 'the failed turn renders its failure text')
-  assert.equal(failure.tag, 'P', 'the failure is plain prose, not a banner element')
-  assert.equal(failure.count, 1, 'the failure text is rendered once, by the turn itself')
-  assert.match(failure.text, /Request failed after retries · 429 rate limited/)
-  assert.ok(failureTone.r > failureTone.g + 24 && failureTone.r > failureTone.b + 24, 'the failure text wears the error colour: ' + JSON.stringify({ color: failure.color, tone: failureTone }))
-  assert.equal(failure.size, '14px', 'the failure uses body size')
-  assert.equal(failure.leading, '24px', 'the failure uses the body line height')
-  assert.equal(failure.shadow, 'none')
-  assert.notEqual(failure.retryTop, null, 'the failed turn keeps its retry row')
-  assert.ok(failure.top < failure.retryTop, `the failure sits above the retry row (${failure.top} < ${failure.retryTop})`)
-  for (const box of failure.boxes) {
-    assert.equal(box.border, '0px', 'no frame around the failure text: ' + JSON.stringify(box))
-    assert.equal(box.bg, 'rgba(0, 0, 0, 0)', 'no surface behind the failure text: ' + JSON.stringify(box))
-  }
+  assert.deepEqual(await turnNotes(), [{ kind: 'error', reason: '429 rate limited', insideFold: false, canContinue: true }])
+  assert.equal(await evaluate(`document.querySelector('#turn-fixture [data-turn-interruption]').closest('[data-assistant-group]').querySelector('[data-turn-process]').parentElement.getAttribute('aria-hidden')`), 'true', 'the terminal reason is visible with the process collapsed')
   if (process.env.PI_BASH_SCREENSHOT_DIR) {
     await mkdir(process.env.PI_BASH_SCREENSHOT_DIR, { recursive: true })
-    await writeFile(join(process.env.PI_BASH_SCREENSHOT_DIR, 'turn-failure.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'))
+    await writeFile(join(process.env.PI_BASH_SCREENSHOT_DIR, 'turn-interruption.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'))
   }
-  await step(`{type:'auto_retry_start',attempt:1,maxAttempts:3}`, 1)
-  assert.equal(await evaluate(`document.querySelectorAll('#turn-fixture [data-turn-failure]').length`), 0, 'an in-flight retry is not turn prose')
-  // Reconnecting is not status chrome: the waiting row already says the turn is
-  // alive, so no attempt counter (and no framed row) appears above the composer.
-  assert.equal(await evaluate(`document.querySelectorAll('#turn-fixture [data-turn-notice]').length`), 0, 'an in-flight retry renders no status row')
-  assert.equal(await evaluate(`document.querySelector('#turn-fixture').innerText.includes('retrying')`), false, 'the retry attempt count is never announced')
-  await step(`{type:'auto_retry_end',success:true}`, 1)
+
+  // Stop during the retry delay may never produce an aborted assistant message.
+  await step(`{type:'agent_start',changeScopeId:'scope-a'}`)
+  await step(`{type:'message_end',message:{...window.round(130,[]),stopReason:'error',errorMessage:'another gateway failure'}}`)
+  await step(`{type:'auto_retry_start',attempt:1,maxAttempts:3}`)
+  await step(`{type:'auto_retry_end',success:false,finalError:'Retry cancelled'}`)
+  assert.deepEqual(await turnNotes(), [])
+  await step(`{type:'agent_settled',aborted:true,userAborted:true,turnStop:{timestamp:130,reason:'stopped'}}`, 1)
+  assert.deepEqual(await turnNotes(), [{ kind: 'note', reason: 'Response stopped.', insideFold: false, canContinue: true }])
+  await step(`{type:'agent_start',changeScopeId:'scope-a'}`)
+  await finish(140)
+  assert.deepEqual(await turnNotes(), [], 'a completed continuation has no interruption note')
+  console.log('PASS: retries stay invisible and settlement shows one final Error for failure or Note for manual Stop.')
 
   // A compaction reads as a tool row, because that is what it is: one job runs
   // over the conversation, the row waits on it, and the summary is its result.
@@ -1015,10 +939,19 @@ try {
   assert.equal(failedCompaction.busy, 'false')
   assert.match(failedCompaction.text, /Summarize context/, 'the row names the job')
   assert.match(failedCompaction.text, /context window exhausted/, 'the reason is readable without a click: ' + failedCompaction.text)
-  assert.equal(await rowCount('#turn-fixture [data-turn-failure]'), 0, 'a compaction failure is not turn prose')
-  assert.equal(await rowCount('#turn-fixture [data-turn-notice]'), 0, 'and not the framed retry status row either')
+  assert.deepEqual(await turnNotes(), [], 'a manual compaction failure belongs to the compaction row')
   await step(`{type:'compaction_end'}`, 1)
   assert.equal(await rowCount('#turn-fixture [data-summary-row="compaction"]'), 0, 'a compaction that produced no summary leaves no row')
+  await step(`{type:'compaction_start',reason:'threshold'}`, 1)
+  await step(`{type:'compaction_process_update',compactionProcess:{revision:1,process:{
+    id:'auto-compact',reason:'threshold',status:'error',phase:'summarizing',
+    startedAt:1,endedAt:2,requests:[],requestCount:0,errorMessage:'background summary unavailable'
+  }}}`, 1)
+  assert.equal(await rowCount(summaryRows('compaction', 'error')), 0, 'process metadata cannot flash an automatic compaction error')
+  await step(`{type:'compaction_end',reason:'threshold',errorMessage:'background summary unavailable'}`, 1)
+  assert.equal(await rowCount(summaryRows('compaction', 'error')), 0, 'a background compaction failure is hidden when the reply completed')
+  assert.deepEqual(await turnNotes(), [])
+  await step(`{type:'compaction_process_update',compactionProcess:{revision:2,process:null}}`, 1)
 
   // A settled compaction is known through the session entry the SDK writes, and
   // it must read at the BOTTOM. The context array opens with the summary — every

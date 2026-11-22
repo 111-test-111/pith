@@ -3,7 +3,7 @@
 import type { RewindPatchDTO, RewindStatsDTO } from '../../../shared/types'
 export type RewindPatch = RewindPatchDTO
 export interface RewindTotals { added: number; removed: number; binary: number }
-type Job = { key?: string; priority: number; run: () => void; cancel: () => void }
+type Job = { key?: string; priority: number; needed?: () => boolean; run: () => void; cancel: () => void }
 export class RewindPatchCache {
   totals?: RewindTotals
   private stats = new Map<string, RewindStatsDTO>()
@@ -14,7 +14,8 @@ export class RewindPatchCache {
   private listeners = new Map<string, Set<() => void>>()
   private pinned = new Set<string>()
   private queue: Job[] = []
-  private active = 0
+  private active = false
+  private drainScheduled = false
   private chars = 0
   private disposed = false
   private disposal?: ReturnType<typeof setTimeout>
@@ -37,12 +38,14 @@ export class RewindPatchCache {
       this.chars -= this.values.get(key)!.patch.length; this.values.delete(key); this.notify(key)
     }
   }
-  private schedule<T>(priority: number, fetch: () => Promise<T>, key?: string): Promise<T> {
+  private schedule<T>(priority: number, fetch: () => Promise<T>, key?: string, needed?: () => boolean): Promise<T> {
     if (this.disposed) return Promise.reject({ code: 'cancelled' })
     const result = new Promise<T>((resolve, reject) => {
-      this.queue.push({ key, priority, cancel: () => reject({ code: 'cancelled' }), run: () => {
-        this.active++
-        void Promise.resolve().then(fetch).then(resolve, reject).finally(() => { this.active--; this.drain() })
+      this.queue.push({ key, priority, needed, cancel: () => reject({ code: 'cancelled' }), run: () => {
+        void Promise.resolve().then(fetch).then(resolve, reject).finally(() => {
+          // Let the patch's new height land before admitting another reader.
+          setTimeout(() => { this.active = false; this.drain() }, 0)
+        })
       } })
     })
     this.drain(); return result
@@ -85,13 +88,10 @@ export class RewindPatchCache {
       if (queued && !prefetch) queued.priority = 0
       return pending
     }
-    const result = this.schedule(prefetch ? 2 : 0, () => {
-      // Expand-all moves formerly visible headers below newly loaded bodies.
-      // Check geometry at admission. A new visible reader can keep a queued
-      // neighbor prefetch alive even after its original reader moves away.
-      if (![...readers].some(reader => reader())) throw { code: 'cancelled' }
-      return fetch()
-    }, key).then(value => {
+    // Expand-all moves formerly visible headers below newly loaded bodies.
+    // A visible reader can also keep a queued neighbor prefetch alive after
+    // its original reader moves away.
+    const result = this.schedule(prefetch ? 2 : 0, fetch, key, () => [...readers].some(reader => reader())).then(value => {
       if (!this.disposed) {
         this.values.set(key, value); this.chars += value.patch.length
         this.trim(); this.notify(key)
@@ -102,7 +102,22 @@ export class RewindPatchCache {
   }
   dispose(): void { this.disposed = true; this.queue.splice(0).forEach(job => job.cancel()) }
   private drain(): void {
-    this.queue.sort((a, b) => a.priority - b.priority)
-    while (this.active < 3 && this.queue.length && !this.disposed) this.queue.shift()!.run()
+    if (this.active || this.drainScheduled || this.disposed || !this.queue.length) return
+    this.drainScheduled = true
+    // Collect this commit's requests before handing one to the serial Rewind
+    // worker. Once sent, a background job cannot be overtaken by a visible diff.
+    queueMicrotask(() => {
+      this.drainScheduled = false
+      if (this.disposed || !this.queue.length) return
+      const index = this.queue.reduce((best, job, index) => job.priority < this.queue[best].priority ? index : best, 0)
+      const [job] = this.queue.splice(index, 1)
+      if (job.needed && !job.needed()) {
+        job.cancel()
+        this.drain()
+        return
+      }
+      this.active = true
+      job.run()
+    })
   }
 }

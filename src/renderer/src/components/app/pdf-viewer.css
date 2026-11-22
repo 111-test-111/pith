@@ -80,7 +80,8 @@
 }
 
 
-.textLayer  > :not(.markedContent),.textLayer .markedContent span:not(.markedContent){
+/* Highlight fragments in tagged content inherit the text run's font size. */
+.textLayer > :not(.markedContent),.textLayer .markedContent span:not(.markedContent,.appended){
     z-index:1;
 
     --font-height:0;
@@ -105,21 +106,14 @@
   }
 
 
-.textLayer .highlight{
-    --highlight-bg-color:rgb(180 0 170 / 0.25);
-    --highlight-selected-bg-color:rgb(0 100 0 / 0.25);
-    --highlight-backdrop-filter:none;
-    --highlight-selected-backdrop-filter:none;
-  }
-
-
-.textLayer .highlight{
-
+/* PDF.js positions these spans over the canvas text. Paint only the matched
+ * spans, using the same palette as other find surfaces; the rest of the layer
+ * remains transparent so that the original PDF glyphs show. */
+.pdfViewer .textLayer .highlight{
     margin:-1px;
     padding:1px;
-    background-color:var(--highlight-bg-color);
-    -webkit-backdrop-filter:var(--highlight-backdrop-filter);
-            backdrop-filter:var(--highlight-backdrop-filter);
+    background-color:var(--find-match);
+    color:var(--find-ink);
     border-radius:var(--app-radius-detail);
   }
 
@@ -144,10 +138,8 @@
     }
 
 
-.selected:is(.textLayer .highlight){
-      background-color:var(--highlight-selected-bg-color);
-      -webkit-backdrop-filter:var(--highlight-selected-backdrop-filter);
-              backdrop-filter:var(--highlight-selected-backdrop-filter);
+.pdfViewer .textLayer .highlight.selected{
+      background-color:var(--find-current);
       scroll-margin-top:50px;
     }
 

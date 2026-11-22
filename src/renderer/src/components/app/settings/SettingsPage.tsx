@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion, PresenceContext, useReducedMotion } from 'motion/react'
-import { ArrowLeft, Bell, Chart, Gavel, Globe, Keyboard, KeyRound, Monitor, Palette, PictureInPicture2, Plug, Puzzle, Settings2, Skills, Subagent, TextAlignCenter, Wrench } from '@/lib/icons'
+import { ArrowLeft, Bell, ChartAnalysis, Gavel, Globe, Keyboard, KeyRound, Monitor, Palette, PictureInPicture2, Plug, Puzzle, Settings2, Skills, Subagent, TextAlignCenter, Wrench } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/motion/tabs'
 import { EASE_OUT } from '@/lib/ease'
@@ -155,7 +155,7 @@ const SECTIONS: {
     id: 'usage',
     labelKey: 'settings.usage',
     descriptionKey: 'settings.usageDesc',
-    icon: <Chart className="size-[18px]" />,
+    icon: <ChartAnalysis className="size-[18px]" />,
     render: () => <UsageSection />
   },
   {
@@ -262,7 +262,13 @@ export function SettingsPage({ open, onBack, requestedSection, ...sectionProps }
               ))}
             </TabsList>
             {SECTIONS.map((entry) => (
-              <TabsContent key={entry.id} value={entry.id} className="mt-0 min-h-0 flex-1">
+              // `min-w-0`: the panel is a flex item, so its automatic minimum is
+              // the content's min-content width — the `max-w-5xl` column plus its
+              // gutters (~1072px). Below that the panel used to keep its width and
+              // spill past the window instead of reflowing, which cut the usage
+              // cards and the heat calendar off at the right edge. Zeroing the
+              // minimum lets every section follow the window down to its floor.
+              <TabsContent key={entry.id} value={entry.id} className="mt-0 min-h-0 min-w-0 flex-1">
                 <div data-settings-scrollport className="h-full overflow-y-auto overscroll-contain px-6 py-7 md:px-10">
                   <div className="mx-auto w-full max-w-5xl">
                     {!entry.ownsHeading ? <><h2 className="text-base font-semibold tracking-tight text-foreground">

@@ -2,16 +2,16 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { AgentSession, AgentSessionEvent } from '@earendil-works/pi-coding-agent'
 import type { GoalCriterionInput, GoalInput, GoalLimits, GoalRecord, GoalReason, GoalSnapshotDTO, GoalPendingInputDTO, GoalBillingOwner } from '../../../shared/goal'
 import { statsFromEntries } from '../context-detail'
-import { collectJevEvidence, jevExcerpt } from '../jev/evidence'
+import { jevExcerpt } from '../jev/evidence'
 import { BASH_COMPLETION_TYPE } from '../task-notifications'
 import { SUBAGENT_COMPLETION_TYPE } from '../subagents/protocol'
 import { ASK_USER_ANSWER_TYPE } from '../../../shared/ask-user'
 import type { PlanStorage } from '../plan-storage'
 import { GOAL_ENTRY, GOAL_EVIDENCE, GOAL_GET, GOAL_UPDATE, applyGoalReceipt, parseGoalReceipt, goalFromBranch, goalLive, type GoalReceipt, type GoalUpdateInput } from './protocol'
-import { collectGoalEvidence, currentGoalSource, goalEvidenceView, makeGoalStamps, readGoalVersions, type GoalEvidenceState } from './evidence'
+import { GoalEvidenceIndex, currentGoalSource, goalChecksBoundToFiles, goalEvidenceView, makeGoalStamps, type GoalEvidenceState } from './evidence'
 import { GoalStorage, type GoalLedger } from './storage'
 import { GoalInputStorage } from './input'
-import { GoalAccounting } from './accounting'
+import { GoalAccounting, GoalAccountingError } from './accounting'
 
 interface Host {
   session: AgentSession
@@ -26,11 +26,16 @@ interface Host {
   available(ownStartingPrompt?: boolean): boolean
   pending(): boolean
   unfinishedTodos(): boolean
+  completedTodos(): string[]
   review(): 'ready' | 'waiting' | 'paused'
   reserve(): () => void
   stop(reason: GoalReason): void
   run(content: string, initial: boolean, dispatchId: string, signal: AbortSignal, accepted: (ownStartingPrompt?: boolean) => boolean, input?: GoalInput & { fileBlocks?: string }): Promise<void>
 }
+
+const FILE_INSPECTIONS = new Set(['read', 'grep', 'find', 'ls'])
+const GOAL_BOOKKEEPING = new Set([GOAL_GET, GOAL_UPDATE, 'todo_write'])
+const EVIDENCE_NOTICES = new Set([BASH_COMPLETION_TYPE, SUBAGENT_COMPLETION_TYPE, ASK_USER_ANSWER_TYPE])
 
 /** Session-owned wake owner. Neither model tools nor restored entries can resume it. */
 export class GoalRuntime {
@@ -39,11 +44,13 @@ export class GoalRuntime {
   private store: GoalStorage
   private inputs: GoalInputStorage
   private accounting: GoalAccounting
+  private evidenceIndex: GoalEvidenceIndex
   private inputController: AbortController | null = null
   private inputPromise: Promise<boolean> | null = null
   private pendingInput: GoalPendingInputDTO | null = null
   private job: AbortController | null = null
   private jobPromise: Promise<void> | null = null
+  private checkoutHolds = 0
   private manualWakes = false
   private generation = 0
   private disposed = false
@@ -57,13 +64,17 @@ export class GoalRuntime {
   private disposeStream: (() => void) | null = null
   private proofState: GoalEvidenceState | null = null
   private proofEpoch = 0
+  private observedProofEpoch = 0
+  private workflowObservation: ReturnType<GoalRuntime['reviewContext']> = null
   private beforeVersions = new Map<string, Record<string, string>>()
   private disposeProofGuard: (() => void) | null = null
+  private disposeFinishGuard: (() => void) | null = null
   seq = 0
   constructor(private host: Host) {
     this.store = new GoalStorage(host.userData, host.session.sessionId)
     this.inputs = new GoalInputStorage(host.userData, host.session.sessionId)
     this.accounting = host.accounting ?? new GoalAccounting(host.userData)
+    this.evidenceIndex = new GoalEvidenceIndex(host.session.sessionManager, host.cwd)
     this.restore('interrupted')
   }
   get preparing(): boolean { return !!this.job || !!this.inputController }
@@ -75,11 +86,18 @@ export class GoalRuntime {
   get live(): boolean { return !this.failed && goalLive(this.goal) }
   get stopsWakes(): boolean { return !this.manualWakes && !!this.goal && !this.live && this.goal.status !== 'completed' }
   async idle(): Promise<void> { await Promise.allSettled([this.inputPromise, this.jobPromise]) }
-  get snapshot(): GoalSnapshotDTO | null {
+  quiesce(): Promise<void> { this.invalidate(); return this.idle() }
+  /** A reviewed checkout owns the exact SDK leaf until it commits or releases. */
+  holdCheckout(): () => void {
+    this.checkoutHolds++
+    return () => { this.checkoutHolds-- }
+  }
+  get snapshot(): GoalSnapshotDTO | null { return this.snapshotWithProof(this.proofState) }
+  private snapshotWithProof(proofState: GoalEvidenceState | null): GoalSnapshotDTO | null {
     const record = this.goal && structuredClone(this.goal)
-    const view = record && this.proofState && goalEvidenceView(this.proofState, record)
+    const view = record && proofState && goalEvidenceView(proofState, record)
     return record ? { ...record, criteria: view?.criteria ?? record.criteria.map(c => ({ ...c, state: c.proof ? 'stale' as const : 'pending' as const })),
-      evidenceResults: view?.results ?? [], evidenceOmitted: this.proofState?.evidence.omitted ?? 0, evidenceBlocked: view?.blocked ?? false,
+      evidenceResults: view?.results ?? [], evidenceOmitted: proofState?.evidence.omitted ?? 0, evidenceBlocked: view?.blocked ?? false,
       seq: this.seq, autoRuns: this.ledger?.autoRuns ?? 0,
       tokens: this.ledger?.tokens ?? 0, accountingAvailable: !this.failed && !!this.ledger && !this.ledger.independent?.unresolved.length,
       ...(this.ledger ? { billing: { parentTokens: this.ledger.tokens - (this.ledger.independent?.subagentTokens ?? 0) - (this.ledger.independent?.jevTokens ?? 0),
@@ -93,12 +111,12 @@ export class GoalRuntime {
     if (!force && key === this.previous) return
     this.previous = key
     this.seq = this.host.nextSeq()
-    this.host.changed(this.snapshot, this.seq)
+    this.host.changed(snapshot && { ...snapshot, seq: this.seq }, this.seq)
   }
   private fault(): void {
     this.failed = true
     this.invalidate()
-    if (this.goal) this.goal = { ...this.goal, status: 'paused', reason: 'storage' }
+    if (this.goal && !['completed', 'cancelled'].includes(this.goal.status)) this.goal = { ...this.goal, status: 'paused', reason: 'storage' }
     this.publish()
     this.host.stop('storage')
   }
@@ -111,12 +129,19 @@ export class GoalRuntime {
     this.goal = next
     this.publish()
   }
-  private updateLedger(change: (ledger: GoalLedger) => void, initialize = false): boolean {
+  private updateLedger(change: (ledger: GoalLedger) => void): boolean {
     if (!this.goal || this.failed) return false
-    try { this.ledger = this.store.update(this.goal.id, change, initialize); this.host.accountingChanged?.(this.goal.id); return true }
+    try { this.ledger = this.store.update(this.goal.id, change); this.host.accountingChanged?.(this.goal.id); return true }
     catch { this.fault(); return false }
   }
-  private invalidate(): void { this.generation++; this.job?.abort(); this.inputController?.abort(); this.scheduled = false; this.beforeVersions.clear() }
+  private invalidate(): void {
+    this.generation++
+    this.job?.abort()
+    this.inputController?.abort()
+    this.scheduled = false
+    this.beforeVersions.clear()
+    this.workflowObservation = null
+  }
   private inputAcceptedAnywhere(id: string): boolean {
     const owners = new Map<string, string | null>()
     for (const entry of this.host.session.sessionManager.getEntries()) {
@@ -179,7 +204,7 @@ export class GoalRuntime {
       // Restoring must preserve the reviewed SDK leaf and Rewind's journal
       // endpoints. Recovery grants no execution; explicit Resume persists the
       // next transition. Reopening this active branch will pause it again.
-      if (goalLive(this.goal) || reason === 'rewound' && this.goal.status === 'completed') this.goal = { ...this.goal, status: 'paused', reason, evidence: null }
+      if (goalLive(this.goal) || reason === 'rewound' && this.goal.status === 'completed' && !this.goal.dismissed) this.goal = { ...this.goal, status: 'paused', reason, evidence: null }
       if (this.ledger.independent?.unresolved.length && !['completed', 'cancelled'].includes(this.goal.status)) this.goal = { ...this.goal, status: 'paused', reason: 'accounting' }
     }
     this.evaluate = false
@@ -195,25 +220,38 @@ export class GoalRuntime {
       try {
         const prepared = await this.inputs.capture(id, this.host.cwd, input, controller.signal)
         if (controller.signal.aborted || generation !== this.generation || this.disposed) return false
-        this.proofState = null
-        this.proofEpoch++
-        retained = true
-        this.goal = { version: 2, id, objective, acceptance, criteriaRevision: 1,
+        const next: GoalRecord = { version: 2, id, objective, acceptance, criteriaRevision: 1,
           criteria: [{ id: randomUUID(), text: acceptance, revision: 1, proof: null }], limits: structuredClone(limits),
           status: 'active', reason: null, evidence: null, createdAt: Date.now(), updatedAt: Date.now(), inputReceipt: true }
+        const ledger = this.store.update(id, () => {}, true)
+        try { this.host.storage.append(GOAL_ENTRY, next) }
+        catch (error) {
+          // An append may have reached the SDK file before its durability check
+          // failed. Retain its dependencies so recovery can read that fact.
+          retained = this.host.session.sessionManager.getEntries().some(entry => entry.type === 'custom' &&
+            entry.customType === GOAL_ENTRY && (entry.data as { id?: string } | undefined)?.id === id)
+          throw error
+        }
+        retained = true
+        this.proofState = null
+        this.proofEpoch++
+        this.goal = next
+        this.ledger = ledger
         this.failed = false
         this.initialInput = prepared
         this.pendingInput = this.inputs.inspect(id)
         this.countInitial = false
         this.resumeAfterCheckout = false
-        if (!this.updateLedger(() => {}, true)) return false
-        this.save({})
+        this.publish()
         return this.live
       } catch (error) {
         if (controller.signal.aborted || generation !== this.generation) return false
         throw error
       } finally {
-        if (!retained) await this.inputs.discard(id).catch(() => {})
+        if (!retained) {
+          this.store.discardUnpublished(id)
+          await this.inputs.discard(id).catch(() => {})
+        }
         if (this.inputController === controller) this.inputController = null
         this.inputPromise = null
         this.flush()
@@ -233,44 +271,57 @@ export class GoalRuntime {
     this.save({ objective, criteria, acceptance: criteria.map(c => c.text).join('\n'), criteriaRevision: this.goal.criteriaRevision + 1,
       status: 'paused', reason: 'criteria', evidence: null })
   }
-  /** Refresh only observations; inspecting/reopening cannot authorize execution. */
-  async inspect(): Promise<GoalSnapshotDTO | null> {
-    const goal = this.goal, generation = this.generation, epoch = ++this.proofEpoch
-    if (!goal) return null
-    try {
-      const state = await collectGoalEvidence(this.host.session.sessionManager.getBranch(), this.host.cwd, goal)
-      if (generation !== this.generation || epoch !== this.proofEpoch || goal.id !== this.goal?.id || goal.criteriaRevision !== this.goal.criteriaRevision) return this.snapshot
-      this.proofState = state
-      const view = goalEvidenceView(state, this.goal)
-      if (this.goal.status === 'completed' && (view.blocked || view.criteria.some(c => c.state !== 'verified'))) {
+  private observesCurrentGoal(goal: GoalRecord, generation: number, leafId: string | null): boolean {
+    return generation === this.generation && goal.id === this.goal?.id && goal.criteriaRevision === this.goal.criteriaRevision &&
+      leafId === this.host.session.sessionManager.getLeafId()
+  }
+  private publishObservation(state: GoalEvidenceState | null, epoch: number): void {
+    if (epoch <= this.observedProofEpoch) return
+    this.observedProofEpoch = epoch
+    this.proofState = state
+    const goal = this.goal
+    if (goal?.status === 'completed' && !goal.dismissed) {
+      const view = state && goalEvidenceView(state, goal)
+      if (!view || view.blocked || view.criteria.some(criterion => criterion.state !== 'verified')) {
         // Preserve exact checkout/recovery endpoints; no private entry on read.
-        this.goal = { ...this.goal, status: 'paused', reason: 'evidence', evidence: null }
-      }
-      this.publish()
-    } catch {
-      if (generation === this.generation && epoch === this.proofEpoch) {
-        this.proofState = null
-        if (this.goal?.status === 'completed') this.goal = { ...this.goal, status: 'paused', reason: 'evidence', evidence: null }
-        this.publish()
+        this.goal = { ...goal, status: 'paused', reason: 'evidence', evidence: null }
       }
     }
-    return this.snapshot
+    this.publish()
   }
-  reviewContext() {
-    const goal = this.snapshot
+  private async refreshEvidence(): Promise<GoalEvidenceState | null> {
+    const goal = this.goal, generation = this.generation, epoch = ++this.proofEpoch
+    if (!goal) return null
+    const leafId = this.host.session.sessionManager.getLeafId()
+    let state: GoalEvidenceState | null = null
+    try { state = await this.evidenceIndex.collect(goal) } catch { /* Unavailable observations cannot verify a proof. */ }
+    if (!this.observesCurrentGoal(goal, generation, state?.leafId ?? leafId)) return null
+    this.publishObservation(state, epoch)
+    return state
+  }
+  /** Inspectors receive their own observation even when a newer read owns publication. */
+  async inspect(): Promise<GoalSnapshotDTO | null> {
+    return this.snapshotWithProof(await this.refreshEvidence())
+  }
+  private reviewContext(state = this.proofState) {
+    const goal = this.snapshotWithProof(state)
     if (!goal || !goalLive(goal)) return null
     const context = { id: goal.id, criteriaRevision: goal.criteriaRevision, objective: goal.objective, evidenceBlocked: goal.evidenceBlocked,
       criteria: goal.criteria.map(c => ({ id: c.id, revision: c.revision, text: c.text, state: c.state,
         ...(c.proof ? { summary: c.proof.summary, evidenceIds: c.proof.sources.map(s => s.id) } : {}) })) }
-    return { ...context, key: createHash('sha256').update(JSON.stringify({ context, revision: this.proofState?.evidence.revision,
-      results: this.proofState?.evidence.items.map(i => [i.id, i.status]) })).digest('hex') }
+    return { ...context, key: createHash('sha256').update(JSON.stringify({ context, revision: state?.evidence.revision,
+      results: state?.evidence.items.map(i => [i.id, i.status]) })).digest('hex') }
   }
   reviewKey(): string | null { return this.reviewContext()?.key ?? null }
+  workflowReviewContext() { return this.live ? this.workflowObservation : null }
   async workflowEvidence() {
+    this.workflowObservation = null
     if (!this.live) return undefined
-    await this.inspect()
-    const state = this.proofState
-    if (!state) return undefined
+    const state = await this.refreshEvidence()
+    if (!state || !this.live) return undefined
+    // Jev's request and review key use the same observation. A concurrent
+    // panel inspection can publish newer UI metadata without changing either.
+    this.workflowObservation = this.reviewContext(state)
     const items = new Map([...(state.evidence.references ?? []), ...state.evidence.items].map(item => {
       const stamp = state.stamps.get(item.id)
       return [item.id, { ...item, current: !!stamp && currentGoalSource(state, { id: item.id, stampId: stamp.stampId, hash: stamp.hash }, false) }] as const
@@ -278,10 +329,10 @@ export class GoalRuntime {
     return { ...state.evidence, items: [...items.values()] }
   }
   async receipt(input: GoalUpdateInput, signal?: AbortSignal): Promise<GoalReceipt> {
-    const goal = this.goal, generation = this.generation
+    const goal = this.goal, generation = this.generation, epoch = ++this.proofEpoch
     if (!goal || !this.live || goal.id !== input.goalId || goal.criteriaRevision !== input.criteriaRevision) throw new Error('Goal or acceptance criteria changed. Read get_goal again.')
-    const state = await collectGoalEvidence(this.host.session.sessionManager.getBranch(), this.host.cwd, goal, input.claims?.flatMap(c => c.evidenceIds))
-    if (signal?.aborted || generation !== this.generation || !this.live || goal.criteriaRevision !== this.goal?.criteriaRevision) throw new Error('Goal verification cancelled')
+    const state = await this.evidenceIndex.collect(goal, { preferredIds: input.claims?.flatMap(c => c.evidenceIds) })
+    if (signal?.aborted || !this.live || !this.observesCurrentGoal(goal, generation, state.leafId)) throw new Error('Goal verification cancelled')
     const claims = (input.claims ?? []).map(claim => {
       const criterion = goal.criteria.find(c => c.id === claim.criterionId)
       if (!criterion || !claim.evidence.trim() || claim.evidence.length > 1000 || !claim.evidenceIds.length || claim.evidenceIds.length > 8 || new Set(claim.evidenceIds).size !== claim.evidenceIds.length) throw new Error('Invalid criterion proof')
@@ -291,13 +342,13 @@ export class GoalRuntime {
         if (!currentGoalSource(state, ref)) throw new Error(`Evidence ${id} is missing, failed, pending or stale. Obtain a fresh committed result.`)
         return ref
       })
+      if (!goalChecksBoundToFiles(state, sources)) throw new Error('Command checks need a current file inspection or change from the same observed version. Inspect the deliverable and rerun the check.')
       return { criterionId: criterion.id, revision: criterion.revision, summary: jevExcerpt(claim.evidence.trim(), 1000), sources }
     })
     if (new Set(claims.map(c => c.criterionId)).size !== claims.length) throw new Error('Duplicate criterion proof')
     const view = goalEvidenceView(state, goal)
     if (input.status === 'complete' && (view.blocked || view.criteria.some(c => !claims.some(claim => claim.criterionId === c.id) && c.state !== 'verified'))) throw new Error('Every criterion needs current committed evidence and all checks must succeed.')
-    this.proofState = state
-    this.publish()
+    this.publishObservation(state, epoch)
     return { kind: 'pith-goal-result-v2', goalId: goal.id, criteriaRevision: goal.criteriaRevision, status: input.status, evidence: jevExcerpt(input.evidence.trim(), 8000), claims }
   }
   quota(): GoalReason | null {
@@ -345,8 +396,8 @@ export class GoalRuntime {
   pause(reason: GoalReason, persist = true): void {
     this.manualWakes = false
     this.invalidate()
-    if (goalLive(this.goal) || reason === 'rewound' && this.goal?.status === 'completed') {
-      if (persist) this.save({ status: 'paused', reason })
+    if (goalLive(this.goal) || reason === 'rewound' && this.goal?.status === 'completed' && !this.goal.dismissed) {
+      if (persist && !this.checkoutHolds) this.save({ status: 'paused', reason })
       else { this.goal = { ...this.goal!, status: 'paused', reason }; this.publish() }
     }
   }
@@ -370,16 +421,18 @@ export class GoalRuntime {
     try { this.host.storage.append(GOAL_ENTRY, next); this.goal = next; this.publish() }
     catch { this.fault() }
   }
-  /** A new user turn supersedes a preparing wake without resuming paused state. */
-  userPrompt(): void {
-    this.invalidate(); this.evaluate = false; this.manualWakes = true
-    if (this.goal?.status === 'verifying') this.save({ status: 'active', reason: null, evidence: null })
+  /** An explicit turn owns its ordinary wakes. Supersession only applies before SDK admission. */
+  userPrompt(supersedePreparation = false): void {
+    if (supersedePreparation) this.invalidate()
+    this.manualWakes = true
   }
   private bill(): void {
     if (!this.goal || !this.ledger || this.failed || !this.syncAccounting() || !this.ledger.run) return
     const before = new Set(this.ledger.run.before)
     const billed = new Set(this.ledger.billed)
-    const entries = this.host.session.sessionManager.getEntries().filter(e => !before.has(e.id) && !billed.has(e.id))
+    const owner = this.billingOwner(true)!
+    const entries = this.host.session.sessionManager.getEntries().filter(e => !before.has(e.id) && !billed.has(e.id) &&
+      !this.accounting.coversEntry(owner, this.host.session.sessionId, owner.parentRunId, e))
     const charges = entries.map(e => ({ id: e.id, tokens: statsFromEntries([e]).tokens.total })).filter(e => e.tokens > 0)
     if (!charges.length) return
     if (!charges.every(e => Number.isSafeInteger(e.tokens))) { this.fault(); return }
@@ -390,7 +443,7 @@ export class GoalRuntime {
     this.publish()
   }
   /** Called after the SDK's awaited persistence subscriber, never its early public event. */
-  async committed(event: AgentSessionEvent): Promise<void> {
+  async committed(event: AgentSessionEvent, persistedEntryId?: string): Promise<void> {
     if (event.type !== 'message_end') return
     if (this.ledger?.run) {
       try { this.host.storage.sync() } catch { this.fault(); return }
@@ -402,54 +455,84 @@ export class GoalRuntime {
       this.initialInput = null
       this.pendingInput = null
       if (pending && this.goal?.inputReceipt) try { this.host.storage.sync(); this.inputs.consume(this.goal.id, 'accepted') } catch { this.fault(); return }
+      if (pending) this.publish()
     }
-    // Verification cannot certify mutations/failures or late outcomes that
-    // arrived after its receipt. Let the model review the new evidence first.
+    // A queued prompt can be recalled before it commits. Only the persisted
+    // user instruction, mutation, failure or late outcome invalidates a candidate.
+    const notice = message.role === 'custom' && EVIDENCE_NOTICES.has(message.customType)
     if (this.goal?.status === 'verifying' && (
-      message.role === 'toolResult' && message.toolName !== GOAL_UPDATE &&
-        (message.isError || !['read', 'grep', 'find', 'ls', GOAL_GET, 'todo_write'].includes(message.toolName)) ||
-      message.role === 'custom' && [BASH_COMPLETION_TYPE, SUBAGENT_COMPLETION_TYPE, ASK_USER_ANSWER_TYPE].includes(message.customType))) {
+      message.role === 'user' || notice || message.role === 'toolResult' && message.toolName !== GOAL_UPDATE &&
+        (message.isError || !FILE_INSPECTIONS.has(message.toolName) && !GOAL_BOOKKEEPING.has(message.toolName)))) {
       this.save({ status: 'active', reason: null, evidence: null })
     }
-    if (!this.goal) return
-    const branch = this.host.session.sessionManager.getBranch()
-    const source = branch.findLast(e => e.type === 'message' ? e.message === message : e.type === 'custom_message' && message.role === 'custom' &&
-      e.customType === message.customType && JSON.stringify(e.content) === JSON.stringify(message.content))
-    if (message.role === 'toolResult' && message.toolName === GOAL_UPDATE && !message.isError && this.live && source) {
+    const goal = this.goal
+    if (!goal) return
+    if (message.role === 'toolResult' && message.toolName === GOAL_UPDATE && !message.isError && this.live && persistedEntryId) {
       const receipt = parseGoalReceipt(message.details)
-      const next = receipt && applyGoalReceipt(this.goal, receipt, source.id, message.timestamp)
-      if (next) this.save(next)
-    } else if (source && this.live && (message.role === 'toolResult' || message.role === 'custom')) {
-      const generation = this.generation, goalId = this.goal.id
-      const state = await collectGoalEvidence(branch, this.host.cwd, this.goal)
-      if (generation !== this.generation || !this.live || this.goal?.id !== goalId) return
-      const items = makeGoalStamps(state, source.id)
-      if (message.role === 'custom' && message.customType === BASH_COMPLETION_TYPE) {
-        const taskId = (message.details as { taskId?: string; bashTask?: { id?: string } } | undefined)?.bashTask?.id ??
-          (message.details as { taskId?: string } | undefined)?.taskId
-        const origin = taskId && branch.findLast(e => e.type === 'message' && e.message.role === 'toolResult' &&
-          (e.message.details as { bashTask?: { id?: string } } | undefined)?.bashTask?.id === taskId)
-        const original = origin ? state.stamps.get(origin.id) : undefined
-        // Delivery may happen long after the command ran. Bind its result to
-        // the original observed version, never silently to newer source files.
-        for (const item of items) if (!original || original.unstable || original.generation !== item.generation ||
-          Object.entries(original.versions).some(([path, version]) => item.versions[path] !== version)) item.unstable = true
+      const next = receipt && applyGoalReceipt(goal, receipt, persistedEntryId, message.timestamp)
+      if (next) {
+        this.save(next)
+        await this.inspect()
       }
-      const before = message.role === 'toolResult' ? this.beforeVersions.get(message.toolCallId) : undefined
-      if (message.role === 'toolResult') this.beforeVersions.delete(message.toolCallId)
-      for (const item of items) {
-        const observed = state.evidence.items.find(e => e.id === item.id)
-        // Reads/checks must observe a stable version across execution and commit.
-        // Write/edit results deliberately change their file and bind afterward.
-        if (observed?.kind !== 'change' && before && Object.entries(before).some(([path, version]) =>
-          (item.scope === 'workspace' || observed?.path === path) && item.versions[path] !== version)) item.unstable = true
-      }
-      if (items.length) {
-        try { this.host.storage.append(GOAL_EVIDENCE, { version: 1, goalId, items }) }
-        catch { this.fault(); return }
+      return
+    }
+    if (!notice && (message.role !== 'toolResult' || GOAL_BOOKKEEPING.has(message.toolName))) return
+    if (!this.live) { await this.inspect(); return }
+    const manager = this.host.session.sessionManager
+    let sourceId = persistedEntryId
+    if (notice) {
+      const content = JSON.stringify(message.content)
+      for (let entry = manager.getLeafEntry(); entry; entry = entry.parentId ? manager.getEntry(entry.parentId) : undefined) {
+        if (entry.type === 'custom_message' && entry.customType === message.customType && JSON.stringify(entry.content) === content) {
+          sourceId = entry.id
+          break
+        }
       }
     }
-    if (message.role !== 'assistant') await this.inspect()
+    if (!sourceId) return
+    const before = message.role === 'toolResult' ? this.beforeVersions.get(message.toolCallId) : undefined
+    if (message.role === 'toolResult') this.beforeVersions.delete(message.toolCallId)
+    const generation = this.generation, epoch = ++this.proofEpoch
+    // Captured-source dependencies are always freshly read by the index.
+    // Unrelated display observations can reuse an unchanged file's bytes.
+    const capture = { captureSourceId: sourceId, freshFiles: false }
+    let state = await this.evidenceIndex.collect(goal, capture)
+    // SDK persistence is awaited. An unrelated private entry may be added by
+    // the host during file I/O, so a changed leaf warrants one new observation.
+    if (generation === this.generation && state.leafId !== manager.getLeafId()) state = await this.evidenceIndex.collect(goal, capture)
+    if (!this.live || !this.observesCurrentGoal(goal, generation, state.leafId)) return
+    const items = makeGoalStamps(state, sourceId)
+    if (message.role === 'custom' && message.customType === BASH_COMPLETION_TYPE || message.role === 'toolResult' && message.toolName === 'bash_task') {
+      const details = message.details as { taskId?: string; bashTask?: { id?: string } } | undefined
+      const taskId = details?.bashTask?.id ?? details?.taskId
+      const origin = taskId && state.bashOrigin(taskId)
+      const original = origin ? state.stamps.get(origin) : undefined
+      // Delivery may happen long after the command ran. Bind its result to
+      // the original observed version, never silently to newer source files.
+      for (const item of items) {
+        if (item.key !== original?.key || original.unstable || original.generation !== item.generation ||
+          Object.entries(original.versions).some(([path, version]) => item.versions[path] !== version)) item.unstable = true
+        if (original) item.versions = original.versions
+      }
+    }
+    for (const item of items) {
+      const observed = state.item(item.id)
+      // A successful write binds its new content. Reads/checks must observe a
+      // stable version between execution and durable result publication.
+      if (observed?.kind !== 'change' && (item.scope === 'file' && observed?.path
+        ? before?.[observed.path] !== item.versions[observed.path]
+        : before && Object.entries(before).some(([path, version]) => item.versions[path] !== version))) item.unstable = true
+    }
+    if (!items.length) {
+      this.publishObservation(state, epoch)
+      return
+    }
+    let stampId: string
+    try { stampId = this.host.storage.append(GOAL_EVIDENCE, { version: 1, goalId: goal.id, items }) }
+    catch { this.fault(); return }
+    const stamped = this.evidenceIndex.withStamps(state, stampId)
+    if (!stamped) { await this.inspect(); return }
+    this.publishObservation(stamped, ++this.proofEpoch)
   }
   observe(event: AgentSessionEvent | { type: 'pi_error' }): void {
     if (this.disposed) return
@@ -460,7 +543,9 @@ export class GoalRuntime {
     this.bill()
     if (this.ledger?.run) this.updateLedger(l => { l.run = null })
     if (event.type === 'pi_error') this.pause('error')
-    const last = this.host.session.sessionManager.getBranch().findLast(e => e.type === 'message' && e.message.role === 'assistant')
+    const manager = this.host.session.sessionManager
+    let last = manager.getLeafEntry()
+    while (last && (last.type !== 'message' || last.message.role !== 'assistant')) last = last.parentId ? manager.getEntry(last.parentId) : undefined
     if (last?.type === 'message' && last.message.role === 'assistant' && ['error', 'aborted', 'length'].includes(last.message.stopReason)) this.pause('error')
     this.evaluate = true
     this.flush()
@@ -502,21 +587,24 @@ export class GoalRuntime {
           try { input = await this.inputs.load(this.goal.id, this.host.cwd, controller.signal) }
           catch { if (!controller.signal.aborted) { this.pendingInput = { ...this.inputs.inspect(this.goal.id), available: false }; this.pause('input') }; return }
         }
-        await this.inspect()
+        const inspected = await this.inspect()
         if (!accepted()) return
         if (this.goal?.status === 'verifying') {
-          const snapshot = this.snapshot!
-          if (!snapshot.evidenceBlocked && snapshot.criteria.every(c => c.state === 'verified')) {
+          if (inspected?.id === this.goal.id && inspected.criteriaRevision === this.goal.criteriaRevision &&
+            !inspected.evidenceBlocked && inspected.criteria.every(c => c.state === 'verified')) {
             if (!this.host.unfinishedTodos() && this.host.review() === 'ready') { this.save({ status: 'completed', reason: null }); return }
           } else this.save({ status: 'active', reason: null, evidence: null })
         }
         const quota = this.quota()
         if (quota) { this.pause(quota); return }
         if (!initial && this.evaluate) {
-          const evidence = await collectJevEvidence(this.host.session.sessionManager.getBranch(), this.host.cwd)
-          if (!accepted()) return
-          const fingerprint = createHash('sha256').update(JSON.stringify({ versions: evidence.versions,
-            items: evidence.items.filter(e => ![GOAL_GET, GOAL_UPDATE, 'todo_write'].includes(e.tool)).map(e => [e.key, e.status, e.exitCode, e.excerpt, e.currentSource]).sort() })).digest('hex')
+          const evidence = this.proofState?.evidence
+          const verified = this.snapshot?.criteria.filter(criterion => criterion.state === 'verified').map(({ id, revision }) => [id, revision]).sort()
+          const fingerprint = createHash('sha256').update(JSON.stringify({
+            versions: Object.entries(evidence?.versions ?? {}).filter(([, hash]) => /^[a-f0-9]{64}$/.test(hash)).sort(),
+            todos: this.host.completedTodos().sort(), verified,
+            checks: evidence?.items.filter(item => item.goalCheck).map(item => [item.goalCheck, item.status, item.exitCode]).sort()
+          })).digest('hex')
           if (!this.updateLedger(l => { l.noProgress = l.fingerprint === fingerprint ? l.noProgress + 1 : 0; l.fingerprint = fingerprint })) return
           this.evaluate = false
           if (this.ledger!.noProgress >= 2) { this.pause('no_progress'); return }
@@ -565,17 +653,91 @@ export class GoalRuntime {
     }
     return true
   }
+  openProviderRequest(kind: 'primary' | 'vision', signal?: AbortSignal) {
+    signal?.throwIfAborted()
+    if (!this.admitModelRequest(signal)) throw new GoalAccountingError(this.goal?.reason === 'tokens' ? 'quota' : 'unavailable')
+    const goalId = this.goal?.id
+    const write = <T>(change: () => T): T => {
+      try { return change() }
+      catch (error) {
+        if (goalId && this.goal?.id === goalId) {
+          if (error instanceof GoalAccountingError && error.code === 'quota') this.pause('tokens')
+          else this.fault()
+        }
+        throw error
+      }
+    }
+    const ticket = write(() => {
+      const owner = this.billingOwner(true)
+      return owner && this.accounting.providerRequest(owner, this.host.session.sessionId, kind)
+    })
+    if (ticket) return { ...ticket, record: (message: Parameters<typeof ticket.record>[0]) => write(() => ticket.record(message)),
+      uncertain: () => write(ticket.uncertain) }
+  }
+  get tokenCapReached(): boolean {
+    return this.live && !!this.ledger?.run && this.goal?.limits.tokenBudget !== null && this.quota() === 'tokens'
+  }
+  /** Install below policy and Vision wrappers so their local exits do not claim a provider request. */
+  installPrimaryBilling(): () => void {
+    const { agent } = this.host.session
+    const previous = agent.streamFunction
+    const stream: typeof previous = async (model, context, options) => {
+      // SDK compaction may aggregate multiple outputs into one summary entry.
+      // Its usage stays on that separately billed, committed summary.
+      const ticket = !this.host.session.isCompacting ? this.openProviderRequest('primary', options?.signal) : undefined
+      let result: Awaited<ReturnType<typeof previous>>
+      try { result = await previous(model, context, options) }
+      catch (error) { ticket?.uncertain(); throw error }
+      if (!ticket) return result
+      return new Proxy(result, {
+        get(target, key) {
+          if (key === Symbol.asyncIterator) return async function* () {
+            try {
+              for await (const event of target) {
+                if (event.type === 'done') ticket.record(event.message)
+                else if (event.type === 'error') ticket.record(event.error)
+                yield event
+              }
+            } finally { ticket.uncertain() }
+          }
+          if (key === 'result') return async () => {
+            try { const message = await target.result(); ticket.record(message); return message }
+            finally { ticket.uncertain() }
+          }
+          const value = Reflect.get(target, key, target)
+          return typeof value === 'function' ? value.bind(target) : value
+        }
+      })
+    }
+    agent.streamFunction = stream
+    return () => { if (agent.streamFunction === stream) agent.streamFunction = previous }
+  }
   /** Bound every primary model request, including SDK/Jev continuations within a run. */
   installStreamGuard(): void {
     const agent = this.host.session.agent
+    const previousFinish = agent.finishTurn
+    const finish: typeof previousFinish = async (turn, signal) => {
+      const prior = (await previousFinish?.(turn, signal)) || undefined
+      if (prior?.action === 'end' || signal?.aborted || !turn.toolResults.length || turn.message.stopReason === 'length' || this.goal?.status !== 'verifying') return prior
+      const snapshot = this.snapshot!
+      // The completion receipt and its tool results are already committed.
+      // Settle normally and let the idle Goal owner recheck files from disk.
+      if (!snapshot.evidenceBlocked && snapshot.criteria.every(criterion => criterion.state === 'verified') &&
+        !this.host.pending() && !this.host.unfinishedTodos() && this.host.review() === 'ready' && this.tokenCapReached) return { action: 'end' }
+      return prior
+    }
+    agent.finishTurn = finish
+    this.disposeFinishGuard = () => { if (agent.finishTurn === finish) agent.finishTurn = previousFinish }
     const previousBefore = agent.beforeToolCall
     const before: typeof previousBefore = async (context, signal) => {
       const prior = await previousBefore?.(context, signal)
-      if (prior?.block || !this.live || [GOAL_GET, GOAL_UPDATE, 'todo_write'].includes(context.toolCall.name)) return prior
+      const { name } = context.toolCall
+      if (prior?.block || !this.live || GOAL_BOOKKEEPING.has(name) || name === 'write' || name === 'edit') return prior
       const generation = this.generation
       const args = context.args as { path?: unknown }
-      const paths = [...Object.keys(this.proofState?.evidence.versions ?? {}), ...(typeof args?.path === 'string' ? [args.path] : [])]
-      const versions = await readGoalVersions(paths, this.host.cwd)
+      const path = typeof args?.path === 'string' ? [args.path] : []
+      const paths = path.length && FILE_INSPECTIONS.has(name) ? path : [...path, ...Object.keys(this.proofState?.evidence.versions ?? {})]
+      const versions = await this.evidenceIndex.versions(paths)
       if (signal?.aborted || generation !== this.generation || !this.live) return { block: true, terminate: true, reason: 'Goal execution cancelled.' }
       if (this.beforeVersions.size >= 256) this.beforeVersions.clear()
       this.beforeVersions.set(context.toolCall.id, versions)
@@ -603,6 +765,7 @@ export class GoalRuntime {
     this.disposed = true
     this.disposeStream?.()
     this.disposeProofGuard?.()
+    this.disposeFinishGuard?.()
     // The manager still observes committed abort results before removing subscribers.
   }
 }

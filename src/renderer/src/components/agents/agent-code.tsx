@@ -63,9 +63,8 @@ function getAgentCodeHighlighter() {
 /**
  * Tokenizes `code` into the cache, deduped across concurrent callers.
  *
- * local patch (pi-app): shared by the hook below and `prefetchAgentCodeTokens`,
- * so a panel mounting while its prefetch is still running waits on the same
- * promise instead of starting a second (tens of ms) tokenization.
+ * local patch (pi-app): dedupes concurrent callers, so panels mounting the same
+ * code wait on one promise instead of starting a second (tens of ms) tokenization.
  */
 function ensureAgentCodeTokens(
   code: string,
@@ -117,23 +116,8 @@ function ensureAgentCodeTokens(
   return promise;
 }
 
-/**
- * local patch (pi-app): warm the token cache from outside React.
- *
- * The turn's file rows prefetch their diffs while the pointer is on the list, so
- * hovering one mounts the panel already highlighted — otherwise the tokens land
- * tens of ms later and repaint the whole diff a second time, which shows up as a
- * hitch on every hover hand-over.
- */
-export function prefetchAgentCodeTokens(
-  code: string,
-  language: AgentCodeLanguage,
-): Promise<void> {
-  return ensureAgentCodeTokens(code, language, getCodeThemes()).then(() => undefined);
-}
-
-// local patch (pi-app): previews snapshot already-warm tokens on entry. A cold
-// preview stays plain for that visit instead of repainting after Shiki lands.
+// local patch (pi-app): let file views render already-warm tokens synchronously
+// instead of repainting once Shiki lands.
 export function getCachedAgentCodeTokens(code: string, language: AgentCodeLanguage, themes = getCodeThemes()) {
   return tokenCache.get(codeTokenCacheKey(code, language, themes));
 }

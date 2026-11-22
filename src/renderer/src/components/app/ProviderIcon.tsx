@@ -80,11 +80,14 @@ const PROVIDER_ICONS: Record<string, string> = {
 export function ProviderIcon({
   providerId,
   name,
-  size = 16
+  size = 16,
+  inheritFontSize = false
 }: {
   providerId: string
   name?: string
   size?: number
+  /** Match the surrounding type when the icon uses an initial. */
+  inheritFontSize?: boolean
 }) {
   const source = PROVIDER_ICONS[providerId]
   if (source) return (
@@ -109,7 +112,7 @@ export function ProviderIcon({
     <span
       aria-hidden="true"
       className="grid shrink-0 place-items-center rounded-md bg-primary/10 font-semibold leading-none text-primary"
-      style={{ width: size, height: size, fontSize: size <= 14 ? 10 : size <= 20 ? 14 : 16 }}
+      style={{ width: size, height: size, fontSize: inheritFontSize ? undefined : size <= 14 ? 10 : size <= 20 ? 14 : 16 }}
     >
       {letter}
     </span>

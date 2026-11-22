@@ -1,4 +1,4 @@
-/** Real Chromium source wrapping: text fidelity, bounded long-line DOM and find. */
+/** Real Chromium source windows: highlighting, text fidelity, wrapping and find. */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, writeFile, symlink, rm } from 'node:fs/promises'
@@ -14,10 +14,17 @@ const temporary = await mkdtemp(join(tmpdir(), 'pith-file-source-'))
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 let server, child, ws
 try {
+  const longSource = Array.from({ length: 14000 }, (_, index) => {
+    if (index === 11999) return '/*'
+    if (index === 13039) return '*/'
+    return `export const line${index + 1} = "${index}";`
+  }).join('\n')
   const samples = {
     'AGENTS.md': await readFile(join(repo, 'AGENTS.md'), 'utf8'),
     'unicode.md': '# Unicode\r\n\r\n' + '**中文 😀 café**\tSDK '.repeat(80) + '\r\nlast line',
     'long.json': '{\n"body": "' + 'token '.repeat(60000) + 'NEEDLE ' + 'end '.repeat(1000) + '"\n}\n"last line"',
+    'window.ts': longSource,
+    'anchor.ts': longSource.replace('line1 ', 'firstLine '),
   }
   const fixture = `<!doctype html><html><body><div id="root"></div><script type="module">
 import React from 'react';import {createRoot} from 'react-dom/client';
@@ -61,6 +68,23 @@ show();</script></body></html>`
     assert.deepEqual(result, [], 'every mounted source segment preserves its exact original text')
   }
   const highlight = `document.querySelector('[data-file-source] [style*=agent-code-light]')!==null`
+  const paintLine = (patch, line) => evaluate(`new Promise(resolve=>{
+    const start=performance.now();
+    let source;
+    show(${JSON.stringify(patch)});
+    const tick=()=>{
+      const elapsed=performance.now()-start;
+      const row=document.querySelector('[data-source-line="${line}"]');
+      if(row && row.textContent.includes('line${line}')) {
+        source ??= elapsed;
+        const colors=[...row.querySelectorAll('[data-agent-code-token]')].map(token=>token.style.getPropertyValue('--agent-code-light'));
+        if(colors.length) return resolve({source,highlight:elapsed,colors});
+      }
+      if(elapsed<15000) requestAnimationFrame(tick);
+      else resolve(null);
+    };
+    requestAnimationFrame(tick);
+  })`)
   await send('Runtime.enable')
   await waitFor(highlight, 'real Markdown worker tokens')
   await fidelity()
@@ -98,6 +122,16 @@ show();</script></body></html>`
   assert.ok(await evaluate(`document.querySelector('[data-file-source]').textContent.includes('last line')`), 'unwrapping at the end keeps readable content')
   await evaluate(`show({name:'AGENTS.md',wrap:true,line:100,visit:3,mount:1})`); await pause(250)
   assert.ok(await evaluate(`(()=>{const row=document.querySelector('[data-source-line="100"]'),s=document.querySelector('[data-file-source]').getBoundingClientRect();if(!row)return false;const r=row.getBoundingClientRect();return r.top>=s.top&&r.top<s.bottom})()`), 'a cold wrapped mount reveals the requested line after measuring columns')
+  const top = await paintLine({ name: 'window.ts', wrap: false, line: null, visit: 4, mount: 2 }, 1)
+  assert.ok(top && new Set(top.colors).size > 1, 'the first line paints syntax colors in a long source preview')
+  const distant = await paintLine({ name: 'anchor.ts', line: 13000, visit: 5, mount: 3 }, 13000)
+  assert.ok(distant && new Set(distant.colors).size === 1, 'a cold line target inside a multiline comment retains its grammar context')
+  const afterComment = await paintLine({ line: 13060, visit: 6 }, 13060)
+  assert.ok(afterComment && new Set(afterComment.colors).size > 1, 'rows after the comment return to ordinary syntax colors')
+  const revisit = await paintLine({ name: 'window.ts', line: null, visit: 7, mount: 4 }, 1)
+  assert.ok(revisit && revisit.source === revisit.highlight, 'a cached window is highlighted on its first visible frame')
+  console.log('PERF: long source first paint ' + JSON.stringify({ top: { source: top.source, highlight: top.highlight }, distant: { source: distant.source, highlight: distant.highlight } }))
+  console.log('PASS: a cold long source paints both the top and a distant anchor with the correct grammar context')
   assert.deepEqual(exceptions, [])
   console.log('PASS: Unicode/CRLF, bounded long-line wrapping, far-match navigation, resize highlights and end-of-file toggle')
 } finally {

@@ -52,6 +52,8 @@ export interface TooltipProps {
   delay?: number;
   /** local patch (pi-app): keep the anchor mounted while a row edits or opens its menu. */
   disabled?: boolean;
+  /** local patch (pi-app): allow an informational control to pin this readout. */
+  openOnClick?: boolean;
   className?: string;
   /** Classes for the outer wrapper span. Use to fix baseline / fill parent. */
   wrapperClassName?: string;
@@ -172,6 +174,7 @@ export function Tooltip({
   align = "center",
   delay = 120,
   disabled: disabledProp = false,
+  openOnClick = false,
   className,
   wrapperClassName,
 }: TooltipProps) {
@@ -179,6 +182,7 @@ export function Tooltip({
   const active = useFilePreviewActive();
   const disabled = disabledProp || !active;
   const [open, setOpen] = useState(false);
+  const pinned = useRef(false);
   const id = useId();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const anchorRef = useRef<HTMLSpanElement>(null);
@@ -259,6 +263,7 @@ export function Tooltip({
   }, [delay, disabled]);
 
   const hide = useCallback(() => {
+    pinned.current = false;
     if (timer.current) {
       clearTimeout(timer.current);
       timer.current = null;
@@ -281,16 +286,17 @@ export function Tooltip({
   // carries no pointerType, so the pointerdown that preceded it is what says
   // whether this was a tap; keyboard activation arrives with no pointerdown at
   // all, and focus has already shown the label there.
-  const toggleOnTap = useCallback(() => {
+  const activate = useCallback(() => {
     const gesture = tap.take();
-    if (disabled || !gesture || gesture.pointerType === "mouse") return;
-    if (gesture.state) {
+    if (disabled || (!openOnClick && (!gesture || gesture.pointerType === "mouse"))) return;
+    if (openOnClick ? pinned.current : gesture?.state) {
       hide();
       return;
     }
     if (timer.current) clearTimeout(timer.current);
+    pinned.current = openOnClick;
     setOpen(true);
-  }, [disabled, hide, tap]);
+  }, [disabled, hide, openOnClick, tap]);
 
   // ...and closed again by the next tap that lands somewhere else. The label
   // covers nothing interactive, so that tap passes through to what it hit.
@@ -328,7 +334,7 @@ export function Tooltip({
           if (hover.enter(event)) show();
         }}
         onPointerLeave={(event: PointerEvent) => {
-          if (hover.leave(event)) hide();
+          if (hover.leave(event) && !pinned.current) hide();
         }}
         onFocus={() => {
           // A programmatic focus move is not a request for the label; see
@@ -341,10 +347,10 @@ export function Tooltip({
           // the overlay the press may open would otherwise carry the old bubble
           // above it: hide on press, as a native tooltip does. A trigger that
           // cannot act (see `pressCanAct`) keeps its label. The tap record still
-          // holds the state the press began on, so `toggleOnTap` keeps acting on
+          // holds the state the press began on, so a tap keeps acting on
           // what the finger pressed, not on what this hid.
           tap.start(event, open);
-          if (pressCanAct(event.target)) hide();
+          if (!openOnClick && pressCanAct(event.target)) hide();
         }}
         // A gesture the platform took away sends no click, and a key press
         // starts an activation that never had a pointer behind it. Either way
@@ -352,7 +358,7 @@ export function Tooltip({
         // since lifted.
         onPointerCancel={tap.drop}
         onKeyDown={tap.drop}
-        onClick={toggleOnTap}
+        onClick={activate}
       >
         {trigger}
       </span>

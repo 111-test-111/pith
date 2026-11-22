@@ -1,5 +1,5 @@
 /** PDF preview: the range IPC contract, real pdf.js rendering in the file pane,
- * both view modes, zoom and the failure paths. Isolated data, no network.
+ * find in selectable PDF text, zoom and the failure paths. Isolated data, no network.
  * Run after building: node scripts/check-pdf-preview.mjs
  * `PI_PDF_SCREENSHOT_DIR` retains the rendered views. */
 import assert from 'node:assert/strict'
@@ -20,12 +20,16 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** A deterministic multi-page PDF with text and vector ink (uncompressed, so
  * byte ranges actually matter). Written by hand: no tooling, no network. */
-function buildPdf(pages) {
+function buildPdf(pages, searchFixture = false) {
   const lines = 40
   const escape = (text) => text.replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)')
   const content = (page) => {
     const parts = [`BT /F1 20 Tf 56 740 Td (Check page ${page + 1}) Tj ET`]
     for (let line = 0; line < lines; line++) parts.push(`BT /F1 10 Tf 56 ${712 - line * 15} Td (${escape(`Line ${line + 1} of page ${page + 1}: the quick brown fox jumps over the lazy dog 0123456789`)} ) Tj ET`)
+    if (searchFixture && page === 0) {
+      parts.push('/Span BMC', 'BT /F1 12 Tf 350 690 Td (PithNeedle first) Tj ET', 'EMC', 'BT /F1 12 Tf 350 640 Td (pithneedle second) Tj ET')
+    }
+    if (searchFixture && page === 2) parts.push('BT /F1 12 Tf 350 22 Td (PithNeedle third) Tj ET')
     for (let row = 0; row < 6; row++) for (let col = 0; col < 12; col++) parts.push(`0.2 0.3 0.8 rg ${56 + col * 42} ${56 + row * 14} 36 8 re f`)
     return parts.join('\n')
   }
@@ -70,6 +74,7 @@ try {
   await mkdir(project)
   await writeFile(docPath, buildPdf(PAGES))
   await writeFile(join(project, 'single-page.pdf'), buildPdf(1))
+  await writeFile(join(project, 'search.pdf'), buildPdf(3, true))
   await copyFile(docPath, homePdfPath)
   await writeFile(join(project, 'broken.pdf'), Buffer.from('this is not a pdf at all, not even close', 'latin1'))
   await writeFile(join(project, 'notes.txt'), 'plain text source\n')
@@ -124,7 +129,7 @@ window.__pagesHost=()=>document.querySelector('[data-pdf-scroller]');
 window.__pagePainted=number=>{const page=document.querySelector('[data-pdf-scroller] .page[data-page-number="'+number+'"]');const canvas=page&&page.querySelector('canvas');return Boolean(canvas&&canvas.width>0)};
 window.__ready=true;</script></body></html>`
 
-  server = await createServer({ configFile: false, root: join(repo, 'src/renderer'), logLevel: 'error', cacheDir: join(temporary, 'vite'), resolve: { alias: { '@': join(repo, 'src/renderer/src') } }, plugins: [tailwindcss(), { name: 'pdf-fixture', configureServer(server) { server.middlewares.use(async (req, res, next) => { if (req.url !== fixturePath) return next(); res.setHeader('Content-Type', 'text/html'); res.end(await server.transformIndexHtml(fixturePath, fixture)) }) } }], server: { host: '127.0.0.1', port: 0, fs: { allow: [repo] } } })
+  server = await createServer({ configFile: false, root: join(repo, 'src/renderer'), logLevel: 'error', cacheDir: join(temporary, 'vite'), resolve: { alias: { '@': join(repo, 'src/renderer/src') } }, plugins: [tailwindcss(), { name: 'pdf-fixture', configureServer(server) { server.middlewares.use(async (req, res, next) => { if (req.url !== fixturePath) return next(); res.setHeader('Content-Type', 'text/html'); res.end(await server.transformIndexHtml(fixturePath, fixture)) }) } }], server: { host: '127.0.0.1', port: 0, watch: null, fs: { allow: [repo] } } })
   await server.listen()
   await symlink(join(repo, 'node_modules'), join(temporary, 'node_modules'))
 
@@ -383,6 +388,74 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   await click('[data-sidebar-tab='+JSON.stringify('file:'+docPath)+'] button[aria-label^="Close "]')
   await waitFor('!keptPdf.scroller.isConnected', 'closing the inactive PDF detaches its viewer')
   console.log('PASS: PDF retains the same viewer, page and zoom on tab switches and unmounts on close')
+
+  // Find uses the real text layer. The last match is on a previously unpainted
+  // page, below the initial viewport even after navigation to that page.
+  await evaluate(`files.open(window.cwd, {path: window.cwd + '/search.pdf'}, undefined, {expandTree: false})`)
+  const findSelector = '[data-file-pdf-toolbar] button[aria-label="Find in file"]'
+  const findInput = 'shown(\'[data-file-pdf] [data-file-find] input\')'
+  const matchCount = 'shown(\'[data-file-pdf] [data-file-find-count]\')'
+  const findCount = (current, total) => `${matchCount}?.textContent === window.en['files.matches'].replace('{current}',${current}).replace('{total}',${total})`
+  const selectedMatch = "shown('[data-pdf-scroller] .textLayer .highlight.selected')"
+  const isRevealed = `(()=>{
+    const match=${selectedMatch}, viewport=shown('[data-pdf-scroller]'); if(!match)return false;
+    const m=match.getBoundingClientRect(), v=viewport.getBoundingClientRect();
+    return m.width>0 && m.height>0 && m.top>=v.top-1 && m.bottom<=v.bottom+1 && m.left<v.right && m.right>v.left;
+  })()`
+  const pressFindKey = (key, modifiers = 0) => send('Input.dispatchKeyEvent', { type: 'keyDown', key, modifiers })
+  const setFindTerm = value => evaluate(`(()=>{
+    const input=${findInput};Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(value)});
+    input.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:${JSON.stringify(value)}}));
+  })()`)
+  await waitFor(`shown(${JSON.stringify(findSelector)})?.disabled === false`, 'native PDF find attached')
+  for (let step = 0; step < 4; step++) await click('[data-file-pdf-toolbar] [aria-label="Zoom in"]')
+  await waitFor(`shown('[data-pdf-scroller] .page').clientHeight > shown('[data-pdf-scroller]').clientHeight && shown('[data-pdf-scroller] .page .textLayer span')`, 'zoomed fixture has an active text layer and is taller than its viewport')
+  await evaluate(`shown('[data-pdf-scroller]').focus();window.searchCanvas=shown('[data-pdf-scroller] .page canvas')`)
+  await pressFindKey('f', 2) // Ctrl+F (Cmd+F uses the same preview shortcut).
+  await waitFor(`${findInput} && document.activeElement === ${findInput}`, 'PDF shortcut focuses Find')
+  await send('Input.imeSetComposition', { text: 'PithNeedle', selectionStart: 10, selectionEnd: 10 })
+  await pause(350)
+  assert.ok(await evaluate(findCount(0, 0)), 'an IME draft does not start a PDF search')
+  await send('Input.insertText', { text: 'PithNeedle' })
+  await waitFor(`${findCount(1, 3)} && ${isRevealed}`, 'first of three PDF matches is highlighted and visible')
+  assert.ok(await evaluate(`shown('[data-pdf-scroller] .page canvas') === searchCanvas`), 'changing the find query does not recreate the PDF canvas')
+  const colors = await evaluate(`(()=>{
+    const selected=${selectedMatch}, all=selected.closest('.textLayer').querySelector('.highlight:not(.selected)');
+    const swatch=document.createElement('span');selected.append(swatch);
+    const expected=(name)=>{swatch.style.color='var(--find-'+name+')';return getComputedStyle(swatch).color};
+    const result=[getComputedStyle(selected).backgroundColor===expected('current'),getComputedStyle(all).backgroundColor===expected('match'),getComputedStyle(all).color===expected('ink')];
+    swatch.remove();return result;
+  })()`)
+  assert.deepEqual(colors, [true, true, true], 'selected and other matches use the shared PDF find palette')
+  await pressFindKey('Enter')
+  await waitFor(`${findCount(2, 3)} && ${selectedMatch}?.textContent==='pithneedle'`, 'Enter selects the next match on the same page')
+  await pressFindKey('Enter')
+  await waitFor(`${findCount(3, 3)} && ${selectedMatch}?.closest('.page')?.dataset.pageNumber==='3' && ${isRevealed}`, 'Enter reveals the last match on the offscreen PDF page')
+  await assertRailChrome('paged PDF find reveal')
+  await pressFindKey('Enter')
+  await waitFor(`${findCount(1, 3)} && ${selectedMatch}?.closest('.page')?.dataset.pageNumber==='1' && ${isRevealed}`, 'Enter wraps across pages')
+  await pressFindKey('Enter', 8)
+  await waitFor(`${findCount(3, 3)} && ${selectedMatch}?.closest('.page')?.dataset.pageNumber==='3' && ${isRevealed}`, 'Shift+Enter wraps in reverse')
+  await click('[data-file-pdf] button[aria-label="Next match"]')
+  await waitFor(`${findCount(1, 3)} && ${isRevealed}`, 'the Next button wraps too')
+  await setFindTerm('superseded text')
+  await setFindTerm('no match anywhere')
+  await waitFor(`${findCount(0, 0)} && !${selectedMatch}`, 'editing clears the stale PDF count and highlights')
+  await pause(350)
+  assert.ok(await evaluate(`${findCount(0, 0)} && !${selectedMatch}`), 'a no-results query stays clear after debounce and native search')
+  await setFindTerm('PithNeedle')
+  await waitFor(`${findCount(1, 3)} && ${isRevealed}`, 'the PDF can be searched again after no results')
+  await evaluate(`(${findInput}).focus()`)
+  await pressFindKey('Escape')
+  await waitFor(`!${findInput} && !shown('[data-pdf-scroller] .highlight')`, 'Escape clears the PDF bar and all highlights')
+  assert.ok(await evaluate(`document.activeElement===shown(${JSON.stringify(findSelector)})`), 'Escape returns focus to the PDF Find button')
+  await click(findSelector)
+  await setFindTerm('PithNeedle')
+  await waitFor(findCount(1, 3), 'Find button reopens the bar')
+  await click('[data-sidebar-tab='+JSON.stringify('file:'+join(project,'notes.md'))+'] [role=tab]')
+  await click('[data-sidebar-tab='+JSON.stringify('file:'+join(project,'search.pdf'))+'] [role=tab]')
+  assert.ok(await evaluate(`!${findInput} && !shown('[data-pdf-scroller] .highlight')`), 'an inactive PDF cannot retain a stale find session')
+  console.log('PASS: PDF find uses its text layer, keeps the canvas, reveals offscreen matches, wraps in both directions and clears on Escape or tab switches')
 
   const locale = await evaluate(`(()=>{const keys=Object.keys(window.en).filter(k=>k.startsWith('files.pdf.'));return {keys,missing:keys.filter(k=>typeof window.zh[k]!=='string'),translated:keys.filter(k=>window.zh[k]!==window.en[k]).length}})()`)
   assert.deepEqual(locale.missing, [], 'every PDF string exists in zh-CN')

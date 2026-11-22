@@ -14,11 +14,9 @@ import {
   Bug,
   Waypoints,
   GitFork,
-  X,
-  type IconComponent
+  X
 } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
-import { SharedLayoutBg } from '@/components/motion/shared-layout-bg'
 import { Tabs, TabsList, TabsTrigger } from '@/components/motion/tabs'
 import {
   ContextMenu,
@@ -30,9 +28,6 @@ import {
 import { Tooltip } from '@/components/motion/tooltip'
 import { DURATION, EASE_OUT } from '@/lib/ease'
 import { useI18n } from '@/i18n'
-import type { MessageKey } from '@/i18n/locales/en'
-import type { ShortcutId } from '@/lib/shortcuts/keyboard-shortcuts'
-import { ShortcutBindingChip } from './ShortcutKeys'
 import { cn } from '@/lib/utils'
 import { basename } from '@/lib/format'
 import { LabelTooltip } from './LabelTooltip'
@@ -47,6 +42,7 @@ import { FilesPane } from './FilesPane'
 import { BrowserPane } from './BrowserPane'
 import { SubagentSessionPane } from './SubagentSessionPane'
 import { ScheduledSessionPane } from './ScheduledSessionPane'
+import { SidebarTabPicker, type SidebarPaneChoice } from './SidebarTabPicker'
 import { GitPane } from './git/GitPane'
 import type { GitStore } from '@/state/git-store'
 import type { FileBrowserStore } from '@/state/file-browser-store'
@@ -56,10 +52,11 @@ import type { TerminalStore } from '@/state/terminal-store'
 import type { DebugStore } from '@/state/debug-store'
 import type { SideChatStore } from '@/state/side-chat-store'
 import type { PiStore } from '@/state/pi-store'
+import type { ChildComposerDraft } from '@/state/composer-draft'
 import type { BrowserStore } from '@/lib/browser/store'
 import { agentPathForTab, filePathForTab, scheduledPathForTab, type SidebarTabKind, type SidebarTabId } from '@/lib/sidebar-tabs'
 import { getOpenBrowserPagesRevision } from '@/lib/browser/session'
-import type { SubagentRunDTO } from '../../../../shared/types'
+import type { ModelDTO, SubagentRunDTO } from '../../../../shared/types'
 
 export { agentTabId, agentPathForTab, fileTabId, filePathForTab, scheduledTabId, scheduledPathForTab } from '@/lib/sidebar-tabs'
 export type { SidebarTabKind, SidebarTabId } from '@/lib/sidebar-tabs'
@@ -67,12 +64,7 @@ export type { SidebarTabKind, SidebarTabId } from '@/lib/sidebar-tabs'
 /** Fallback width before the workspace has applied the user's panel layout. */
 export const SIDEBAR_PANEL_WIDTH = 400
 
-interface SidebarTabSpec {
-  id: SidebarTabKind
-  labelKey: MessageKey
-  /** The shortcut command that opens this pane; the chip follows rebinding. */
-  shortcutId: ShortcutId
-  icon: IconComponent
+interface SidebarTabSpec extends SidebarPaneChoice {
   /** Content of an opened tab — each pane lands here as it is implemented. */
   render: (props: SidebarPaneProps) => ReactNode
 }
@@ -104,12 +96,14 @@ export interface SidebarPaneProps {
   /** This session's subagent runs, keyed by the CHILD session file: it names
    * the rail's agent tabs and feeds the pane's status header. */
   agentRuns: ReadonlyMap<string, SubagentRunDTO>
-  /** Send a rail-opened child to the main chat (its read-only session view). */
+  models: readonly ModelDTO[]
+  draftForChild: (path: string) => ChildComposerDraft
+  /** Open the rail child in the main chat. */
   onOpenSessionInChat: (path: string) => void
 }
 
 /**
- * One registry for the picker rows, the tab strip and the pane header: adding a
+ * One registry for the picker, the tab strip and the pane header: adding a
  * pane is one entry here plus its content component, never a shell change.
  */
 export const SIDEBAR_TABS: SidebarTabSpec[] = [
@@ -165,50 +159,18 @@ export const SIDEBAR_TABS: SidebarTabSpec[] = [
     labelKey: 'sidebar.chat',
     shortcutId: 'openSideChat',
     icon: ChatAdd,
-    render: (props) => props.sideChat ? <SideChatPane store={props.sideChat} /> : null
+    render: (props) => props.sideChat ? <SideChatPane store={props.sideChat} owner={props.store} models={props.models} /> : null
   }
 ]
 
 const SIDEBAR_TAB_BY_ID = new Map(SIDEBAR_TABS.map((spec) => [spec.id, spec]))
+// Temporarily hide the trajectory card from the new-tab picker.
+const PICKER_CHOICES = SIDEBAR_TABS.filter(({ id }) => id !== 'trajectory')
 
 function specFor(kind: SidebarTabKind): SidebarTabSpec {
   const spec = SIDEBAR_TAB_BY_ID.get(kind)
   if (!spec) throw new Error(`Unknown sidebar tab: ${kind}`)
   return spec
-}
-
-/**
- * Shown while the rail has no open tab: the picker centred in the panel, one
- * row per pane (icon, label, its current shortcut). A row click opens it.
- */
-function SidebarPicker({ onOpen }: { onOpen: (kind: SidebarTabKind) => void }) {
-  const { t } = useI18n()
-  return (
-    <div className="flex h-full items-center px-2">
-      {/* Extend the hover fill through the wrapper's 8px side padding. */}
-      <SharedLayoutBg inset={8} className="pane-picker">
-        {SIDEBAR_TABS.map((spec) => (
-          <button
-            key={spec.id}
-            type="button"
-            onClick={() => onOpen(spec.id)}
-            // SharedLayoutBg paints the row's only hover background.
-            className="block w-full rounded-lg px-3 py-2.5 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            <span className="flex w-full items-center gap-3">
-              <span className="grid size-5 shrink-0 place-items-center text-muted-foreground">
-                <spec.icon aria-hidden="true" className="size-[18px]" />
-              </span>
-              <span className="min-w-0 flex-1 truncate text-sm text-foreground">
-                {t(spec.labelKey)}
-              </span>
-              <ShortcutBindingChip id={spec.shortcutId} />
-            </span>
-          </button>
-        ))}
-      </SharedLayoutBg>
-    </div>
-  )
 }
 
 /** Horizontal tab strip: beUI Tabs' underline indicator, one close button per
@@ -369,6 +331,7 @@ interface SidebarPanelProps {
   tabs: SidebarTabId[]
   activeTab: SidebarTabId | null
   scopeKey: string
+  projectCwd: string | null
   pickerOpen: boolean
   onTogglePicker: () => void
   browserHosts: readonly BrowserStore[]
@@ -465,6 +428,7 @@ export function SidebarPanel({
   tabs,
   activeTab,
   scopeKey,
+  projectCwd = null,
   pickerOpen,
   onTogglePicker,
   browserHosts = [],
@@ -574,14 +538,19 @@ export function SidebarPanel({
               ))}
               <PresentedContent key={scopeKey}>
                 {open && (!hasTabs || pickerOpen ? (
-                  <SidebarPicker onOpen={onOpenTab} />
+                  <SidebarTabPicker choices={PICKER_CHOICES} projectCwd={projectCwd} files={pane.files} onOpen={onOpenTab} />
                 ) : activeTab && activeTab !== 'browser' && !filePath && (() => {
                   const agentPath = agentPathForTab(activeTab)
                   if (agentPath) {
                     return (
                       <SubagentSessionPane
+                        key={agentPath}
                         sessionPath={agentPath}
                         run={pane.agentRuns.get(agentPath) ?? null}
+                        models={pane.models}
+                        draft={pane.draftForChild(agentPath)}
+                        reviewWrapLines={pane.reviewWrapLines}
+                        onReviewWrapLinesChange={pane.onReviewWrapLinesChange}
                         onOpenInChat={pane.onOpenSessionInChat}
                       />
                     )

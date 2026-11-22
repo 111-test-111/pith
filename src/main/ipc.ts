@@ -24,6 +24,7 @@ import { isDefaultWorkspace } from './pi/default-workspace'
 import { loadSettings, saveSettings, updatePictureInPicturePreferences } from './settings'
 import { getBrowserService, initBrowserService } from './browser/service'
 import { setAppShortcutIdentities } from './browser/wiring.ts'
+import { registerBrowserFindIpc } from './browser/page-find'
 import { getCdpPort } from './browser/cdp-port'
 import {
   browserImportRecordPath,
@@ -38,6 +39,7 @@ import type { BrowserFocusGuestPayload, BrowserSeenPayload } from '../shared/bro
 import { sandboxStatus } from './sandbox/broker'
 import { setWindowTheme } from './window-chrome'
 import { listFileDirectory, readFileDocument, readFileGitDiff } from './file-browser'
+import { registerRecentFilesIpc } from './recent-files'
 import { readPdfRange, readPdfStat } from './pdf'
 import { readFontData } from './font'
 import { htmlPreviews } from './html-preview'
@@ -191,7 +193,8 @@ export function registerIpc(
       requestId, title: input.title, cwd: input.cwd, sessionPath: input.sessionPath
     } satisfies DebugTerminalRequest)
   })
-  const isQuitting = registerQuitHandler(app, [async () => { pi.stopScheduledTasks() }, () => resources.dispose(), () => git.dispose(), () => terminals.dispose(), () => pi.dispose(), async () => getBrowserService()?.dispose(), () => htmlPreviews.dispose(), () => filePreviews.dispose()])
+  const closeRecentFiles = registerRecentFilesIpc(() => broadcast('files:recentChanged', undefined))
+  const isQuitting = registerQuitHandler(app, [async () => { pi.stopScheduledTasks() }, () => resources.dispose(), () => git.dispose(), () => terminals.dispose(), () => pi.dispose(), async () => getBrowserService()?.dispose(), () => htmlPreviews.dispose(), () => filePreviews.dispose(), closeRecentFiles])
 
   // Embedded browser singleton: one per app, owned here and by the quit
   // cleanup above (runs before the window exists — registerIpc is called from
@@ -262,6 +265,7 @@ export function registerIpc(
     pendingGuestFocus.delete(requestId)
   })
   // ---- Embedded browser: the renderer's only control surface for the service ----
+  registerBrowserFindIpc()
   ipcMain.handle('browser:status', (): BrowserStatusDTO => browser.getStatus())
   // The renderer's shortcut catalogue (lib/shortcuts) pushes its current
   // binding identities here; a focused guest's matching keydown is relayed
@@ -463,8 +467,7 @@ export function registerIpc(
   ipcMain.handle('pi:compact', (_event, sessionPath: string) => pi.compactSession(sessionPath))
   // Manual resource reload, the app's equivalent of `/reload`.
   ipcMain.handle('pi:reload', (_event, sessionPath: string) => pi.reloadSession(sessionPath))
-  // The session's current effective system prompt, read live off the SDK; the
-  // active session answers when no path is given.
+  // Latest ordinary request on the session branch, with the SDK base as fallback.
   ipcMain.handle('pi:systemPrompt', (_event, sessionPath?: string) => pi.systemPrompt(sessionPath))
   // Answer one pending sandbox escalation. The session path travels with the id
   // so an answer cannot settle another session's question.
@@ -530,7 +533,7 @@ export function registerIpc(
   ipcMain.handle('pi:openSession', (_event, path: string, cwd?: string) => pi.openSession(path, cwd))
   ipcMain.handle('pi:listSessions', () => pi.listSessions())
   ipcMain.handle('pi:searchSessions', (_event, request: SessionSearchRequest) => pi.searchSessions(request))
-  ipcMain.handle('pi:usageStats', (): Promise<UsageStatsDTO> => pi.usageStats())
+  ipcMain.handle('pi:usageStats', (): UsageStatsDTO | null => pi.usageStats())
   ipcMain.handle('pi:contextDetail', (_event, sessionPath?: string) => pi.contextDetail(sessionPath))
   ipcMain.handle('pi:deleteSession', (_event, path: string) => pi.deleteSession(path))
   ipcMain.handle('pi:renameSession', (_event, path: string, name: string) =>
@@ -599,6 +602,7 @@ export function registerIpc(
   )
   ipcMain.handle('pi:configuredModels', () => pi.configuredModelSources())
 
+  ipcMain.handle('pi:builtInSystemPrompt', () => pi.builtInSystemPrompt())
   ipcMain.handle('pi:appendPrompt', () => pi.appendPrompt())
   ipcMain.handle('pi:setAppendPrompt', (_event, text: string) => pi.setAppendPrompt(text))
 

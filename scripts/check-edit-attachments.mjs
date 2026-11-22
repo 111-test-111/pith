@@ -151,6 +151,16 @@ app.whenReady().then(()=>{
   await waitFor(`document.querySelector('[role="dialog"] textarea')`)
   assert.equal(await count('textarea, [data-prompt-editor]'), 2, 'the editor is its own field beside the composer')
   assert.equal(await evaluate(`document.querySelector('[role="dialog"] textarea').value`), 'Please review the layout.', 'edit-and-resend starts from the user prose without SDK image metadata')
+  const modelTrigger = `document.querySelector('button[aria-controls="edit-message-model-picker-panel"]')`
+  const modelPanel = `document.getElementById('edit-message-model-picker-panel')`
+  await evaluate(`${modelTrigger}.focus(); ${modelTrigger}.click()`)
+  await waitFor(`${modelPanel}.getAttribute('aria-hidden')==='false'`)
+  assert.equal(await evaluate(`getComputedStyle(${modelPanel}).position`), 'fixed', 'the model picker opens outside the edit dialog’s clip')
+  assert.equal(await evaluate(`${modelPanel}.querySelector('[data-model-provider][aria-pressed=true]').getAttribute('aria-label')`), 'DeepSeek')
+  await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))`)
+  await waitFor(`${modelPanel}.getAttribute('aria-hidden')==='true'`)
+  assert.equal(await count('[role="dialog"] textarea'), 1, 'Escape closes the picker and keeps the edit draft open')
+  assert.equal(await evaluate(`document.activeElement===${modelTrigger}`), true)
   await evaluate(`document.querySelector('[role="dialog"] button[aria-label="Remove Attachment 1"]').click()`)
   const drafted = await paste('[role="dialog"] textarea', PNG_FILE + TEXT_FILE)
   assert.equal(drafted, 'Please review the layout.', 'a file clipboard does not also paste as text')

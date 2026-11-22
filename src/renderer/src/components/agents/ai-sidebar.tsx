@@ -53,6 +53,11 @@ export interface SidebarResource {
   kind: SidebarResourceKind;
   children?: SidebarResource[];
   disabled?: boolean;
+  // local patch (pi-app): a selectable row can own a separate disclosure row.
+  alwaysShowChildren?: boolean;
+  ariaLabel?: string;
+  // local patch (pi-app): app-specific presentation without changing tree depth.
+  rowClassName?: string;
 }
 
 export type SidebarResourceDropPosition = "before" | "inside" | "after";
@@ -97,7 +102,7 @@ export interface AISidebarProps {
   // local patch (pi-app): the app owns persistent collapse and row presentation.
   expandedIds?: string[];
   onExpandedIdsChange?: (ids: string[]) => void;
-  renderLabel?: (item: SidebarResource, label: ReactNode) => ReactNode;
+  renderLabel?: (item: SidebarResource, label: ReactElement) => ReactNode;
   // local patch (pi-app): app tooltips can observe the entire row, including its icon.
   renderRow?: (item: SidebarResource, row: ReactElement, state: {
     renaming: boolean;
@@ -164,7 +169,7 @@ function flattenResources(
 ): FlatResource[] {
   return items.flatMap((item) => {
     const row = { item, depth, parentId };
-    if (!item.children?.length || !expanded.has(item.id)) return [row];
+    if (!item.children?.length || (!item.alwaysShowChildren && !expanded.has(item.id))) return [row];
     return [
       row,
       ...flattenResources(item.children, expanded, depth + 1, item.id),
@@ -459,7 +464,8 @@ function ResourceRow({
     action();
   };
 
-  const menu = renderMenu?.(row.item, {
+  // local patch (pi-app): closed menus need not build the list's row actions.
+  const menu = menuOpen ? (renderMenu?.(row.item, {
     close: () => onMenuOpenChange(false),
     rename: () => {
       onMenuOpenChange(false);
@@ -498,7 +504,7 @@ function ResourceRow({
         </ResourceMenuAction>
       ) : null}
     </>
-  );
+  )) : null;
 
   // local patch (pi-app): a custom null icon omits its column and spacing.
   const icon = renderIcon ? renderIcon(row.item) : defaultIcon(row.item, expanded);
@@ -519,12 +525,14 @@ function ResourceRow({
       }
       role="treeitem"
       aria-level={row.depth + 1}
+      aria-label={row.item.ariaLabel}
       aria-selected={acceptsChildren ? undefined : active}
-      aria-expanded={acceptsChildren ? expanded : undefined}
+      aria-expanded={row.item.alwaysShowChildren ? true : acceptsChildren ? expanded : undefined}
       aria-disabled={row.item.disabled || undefined}
       tabIndex={focused ? 0 : -1}
       draggable={draggable && !row.item.disabled && !renaming}
       data-menu-open={menuOpen || undefined}
+      data-touch-actions={canTouch || undefined}
       // local patch (pi-app): stable app identity for the shared context-menu resolver.
       data-resource-id={row.item.id}
       data-drop={dropPosition ?? undefined}
@@ -628,8 +636,10 @@ function ResourceRow({
         "data-[drop=after]:after:absolute data-[drop=after]:after:-bottom-0.5 data-[drop=after]:after:right-2 data-[drop=after]:after:left-2 data-[drop=after]:after:h-0.5 data-[drop=after]:after:rounded-detail data-[drop=after]:after:bg-primary",
         !acceptsChildren && active && "bg-muted text-foreground",
         row.item.disabled && "cursor-not-allowed opacity-45",
+        row.item.rowClassName,
       )}
-      style={{ paddingLeft: `${12 + row.depth * 16}px` }}
+      // local patch (pi-app): presentation can share title columns without flattening keyboard depth.
+      style={{ paddingInlineStart: `var(--ai-sidebar-row-inset, ${12 + row.depth * 16}px)` }}
     >
       {icon != null ? (
         <span aria-hidden="true" className="grid size-5 shrink-0 place-items-center">
@@ -1016,13 +1026,13 @@ export function AISidebar({
         return;
       }
 
-      if (event.key === "ArrowRight" && canContain(row.item)) {
+      if (event.key === "ArrowRight" && (canContain(row.item) || row.item.alwaysShowChildren)) {
         event.preventDefault();
-        if (!expandedIds.has(row.item.id)) toggle(row.item.id);
+        if (!row.item.alwaysShowChildren && !expandedIds.has(row.item.id)) toggle(row.item.id);
         else if (next?.parentId === row.item.id) focusRow(next.item.id);
       } else if (event.key === "ArrowLeft") {
         event.preventDefault();
-        if (expandedIds.has(row.item.id)) toggle(row.item.id);
+        if (!row.item.alwaysShowChildren && expandedIds.has(row.item.id)) toggle(row.item.id);
         else if (row.parentId) focusRow(row.parentId);
       } else if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();

@@ -431,6 +431,10 @@ export { CheckoutCoordinator } from './src/main/rewind/coordinator';`, resolveDi
   const deliveryEvents = delivered.routed.filter(event => event.type === 'message_end' && event.message.role === 'user')
   assert.deepEqual(deliveryEvents.map(event => event.message.queuedDelivery), [undefined, 'steer', 'steer', 'followUp'],
     'identical texts in the two SDK queues keep their actual delivery modes')
+  const echoed = delivered.routed.filter(event => event.type === 'queue_update').flatMap(event => event.delivered ?? [])
+  assert.deepEqual(echoed.map(({ text, queuedDelivery }) => [text, queuedDelivery]), [
+    ['same queued text', 'steer'], ['second steering message', 'steer'], ['same queued text', 'followUp']
+  ], 'queue updates carry the correct delivery mode even when both queues contain the same text')
   const deliveredSnapshot = delivered.app.snapshotOf(delivered.app.activeSession)
   const [opening, steered, steeredAgain, followedUp] = deliveredSnapshot.messages.filter(message => message.role === 'assistant')
   assert.equal(steered.changeScopeId, opening.changeScopeId)
@@ -438,7 +442,7 @@ export { CheckoutCoordinator } from './src/main/rewind/coordinator';`, resolveDi
   assert.notEqual(followedUp.changeScopeId, opening.changeScopeId)
   assert.equal(deliveryEvents.at(-1).changeScopeId, followedUp.changeScopeId, 'follow-up switches scopes before its assistant starts')
   const reader = Object.assign(Object.create(PiManager.prototype), { sessions: new Map() })
-  const readOnly = reader.peekSession(delivered.path)
+  const readOnly = await reader.peekSession(delivered.path)
   assert.deepEqual(readOnly.messages, deliveredSnapshot.messages, 'a disk-only peek restores the same delivery, scope and time stamps')
   assert.ok(delivered.session.messages.every(message => !('queuedDelivery' in message)), 'queue presentation stays out of model messages')
   console.log('PASS: identical queued prompts retain their delivery modes, steers share a scope, and a follow-up starts a durable new scope inside one SDK run.')

@@ -67,9 +67,15 @@ await fs.promises.writeFile(join(f.project, 'large.txt'), 'A'.repeat(512 * 1024)
 await fs.promises.writeFile(join(f.project, 'verified.txt'), 'Independently inspected result.\n')
 await fs.promises.writeFile(join(f.project, 'baseline.txt'), 'Baseline before the goal.\n')
 const append = modules.PlanStorage.prototype.append
+if (input.phase === 'definition') {
+  const host = f.managed.goals.host, changed = host.changed
+  host.changed = (goal, seq) => {
+    changed(goal, seq)
+    if (goal?.status === 'active') boundary('definition')
+  }
+}
 modules.PlanStorage.prototype.append = function (type, data) {
   const value = append.call(this, type, data)
-  if (input.phase === 'definition' && type === 'pith_goal_v1' && data.criteriaRevision === 1) boundary('definition')
   if (input.phase === 'final' && type === 'pith_goal_v1' && data.status === 'completed') boundary('final')
   if (input.phase === 'dismiss' && type === 'pith_goal_v1' && data.dismissed) boundary('dismiss')
   if (input.phase === 'plan' && type === 'pith_plan_mode' && data.mode === 'plan') boundary('plan')

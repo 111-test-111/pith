@@ -1,7 +1,7 @@
 import type { AgentSessionServices, ToolDefinition } from '@earendil-works/pi-coding-agent'
 import type { DebugManager, DebugStartOptions } from './manager'
 import { detectDebugAdapters, readLaunchConfigurations, type DebugLaunchConfiguration } from './adapters'
-import { escalationHintMarker, planFileDenialMarker, sandboxDenialMarker } from '../sandbox/escalation'
+import { escalationHintMarker, offersEscalation, sandboxDenialMarker, withSandboxEscalation, withoutEscalationFields } from '../sandbox/escalation'
 import type { SandboxMode } from '../sandbox/types'
 import type { DebugSessionDTO, SandboxEscalationOperationDTO } from '../../shared/types'
 import { debugActions, debugParameters, dispatchDebugAction, prepareDebugArguments } from './action-registry'
@@ -15,7 +15,7 @@ const DEBUG_GUIDELINES = [
   'debug: use {debugId?, stopId?, request:{action,...}}. Call help (optional topic=action) for schemas and detailed workflows before unfamiliar operations.',
   'Pin the target and current stopId; refresh frame/variable references after control. Use sourceReference/sourceVersion for adapter sources, never file reads. Keep addresses as opaque strings.',
   'If control returns settled=false, use wait with afterRevision; never repeat a step to wait. Inspect stop diagnostics: verified breakpoints prove binding, not valid/matching conditions. Evaluation may have side effects.',
-  'Debug targets are not file-sandboxed. Respect session permissions and capabilities; ended targets require a fresh start, core inspection is read-only, and restart clears instruction addresses.'
+  'Debug targets run on the host. Ended targets require a fresh start. Core inspection is read-only, and restart clears instruction addresses.'
 ]
 
 export interface DebugToolOptions {
@@ -63,19 +63,22 @@ export function createDebugTools(options: DebugToolOptions): ToolDefinition[] {
   const { manager, services, sessionId, sessionPath } = options
   const details = (session: DebugSessionDTO) => ({ debugSession: session })
   const text = (value: unknown) => [{ type: 'text' as const, text: json(value) }]
+  const sandboxAccess = { mode: options.sandboxMode, isPlanRestricted: options.isPlanRestricted, hasApproval: !!options.escalate }
 
   /** Process-control actions go through the same mode resolution as bash. */
   const requireExecMode = async (toolCallId: string, args: ReturnType<typeof prepareDebugArguments>, cwd: string, signal?: AbortSignal): Promise<void> => {
+    const currentMode = options.sandboxMode()
+    if (currentMode === 'danger-full-access') return
     const mode = options.escalate
       ? await options.escalate({ toolCallId, toolName: DEBUG_TOOL_NAME, operation: { cwd, parameters: { ...args } }, sandboxPermissions: args.sandbox_permissions, justification: args.justification, ...(signal ? { signal } : {}) })
-      : options.sandboxMode()
+      : currentMode
     if (mode === 'read-only') {
-      const restricted = options.isPlanRestricted?.() === true
-      throw new Error(`${sandboxDenialMarker(mode)}\n${restricted ? planFileDenialMarker('operation') : escalationHintMarker('operation')}`)
+      const hint = offersEscalation(sandboxAccess) ? `\n${escalationHintMarker('operation')}` : ''
+      throw new Error(`${sandboxDenialMarker(mode)}${hint}`)
     }
   }
 
-  return [{
+  return [withSandboxEscalation({
     name: DEBUG_TOOL_NAME,
     label: 'debug',
     parameters: debugParameters,
@@ -88,7 +91,8 @@ export function createDebugTools(options: DebugToolOptions): ToolDefinition[] {
     async execute(toolCallId, args, signal, _onUpdate, ctx) {
       if (!options.enabled()) throw new Error('The debugger is disabled (Settings → General). Enable it to use the debug tool.')
       if (options.isPlanRestricted?.()) throw new Error('Debugging is unavailable while Plan mode is on; approve and execute the plan first.')
-      const prepared = prepareDebugArguments(args)
+      const input = options.sandboxMode() === 'danger-full-access' ? withoutEscalationFields(args) : args
+      const prepared = prepareDebugArguments(input)
       const { request, debugId, stopId } = prepared
       if (debugActions[request.action].policy.access === 'execute') await requireExecMode(toolCallId, prepared, ctx.cwd || services.cwd, signal)
       if (signal?.aborted || !options.enabled() || options.isPlanRestricted?.()) throw new Error('Debug action cancelled; debugger disabled or Plan mode changed')
@@ -134,5 +138,5 @@ export function createDebugTools(options: DebugToolOptions): ToolDefinition[] {
         throw error
       }
     }
-  }]
+  }, sandboxAccess)]
 }

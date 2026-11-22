@@ -16,6 +16,8 @@ Inside scripts, `ALL_TOOLS` lists callable nested definitions. Await `searchTool
 
 The app's codemode wrapper uses the SDK's `inlineBudget:0`: resident guidance keeps helpers and the model API reference, while nested tool declarations are queried on demand. Direct tools retain their original descriptions and full JSON parameter schemas, without the SDK-generated duplicate TypeScript input/output declaration. Full output schemas remain in the callable registry; `describeTool(name)` resolves to their complete declaration as a string. Query a few candidates, inspect unfamiliar contracts before calling or reading result fields, and avoid printing the whole catalog. The SDK's `codemode.mode` and MCP exposure settings still apply.
 
+Plan excludes codemode and skips its loadout changes. Admitted tools keep their direct declarations and prompt guidance even with `codemode.mode` set to `only`. Reopening a Plan branch restores the last recorded Normal selection of codemode, with the configured default as fallback when the branch started in Plan. Returning to Normal reapplies that selection.
+
 The wrapper preserves Pi's compact runtime introduction and reference-document paths verbatim, adding app discovery/result guidance. Deferred contracts and opaque server instructions enter context only through discovery. `models.generateImages()` uses the registry-owned image model and request-time credentials; forwarded `image(block)` output persists unchanged in the delivered result, and its SDK usage contributes to billing once. Nested model rows carry model identity/status/cost, without image pixels or prompts.
 
 Subagent roles grant individual MCP/resource permissions under the frozen parent ceiling and `codemode` for script access. Plain read-only children avoid loading extension hosts. Historical explicit MCP names containing hyphens must be reselected using current catalog names for new dispatches. Frozen child/scheduled ceilings are never widened by automatic name migration.
@@ -68,4 +70,4 @@ node scripts/check-mcp-main.mjs
 node scripts/check-mcp-settings.mjs
 ```
 
-The contract suites use real SDK/QuickJS and isolated stdio MCP fixtures. Also run image/Continue, tool-duration, Plan, Rewind and subagent checks when execution boundaries change.
+The contract suites use real SDK/QuickJS and isolated stdio MCP fixtures. The codemode suite checks direct Plan declarations and read execution across a mode switch, reload and reopen with `codemode.mode` set to `only`. Also run image/Continue, tool-duration, Plan, Rewind and subagent checks when execution boundaries change.

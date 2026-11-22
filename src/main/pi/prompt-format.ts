@@ -1,17 +1,31 @@
-import { getDocsPath, getExamplesPath, getReadmePath, type InlineExtension, type NormalizedBuildSystemPromptOptions } from '@earendil-works/pi-coding-agent'
+import { buildSystemPromptSections, getDocsPath, getExamplesPath, getReadmePath, type InlineExtension, type NormalizedBuildSystemPromptOptions } from '@earendil-works/pi-coding-agent'
+
+function compactDocs(): string {
+  return [
+    'Pi docs (only when asked about Pi, SDK, extensions, themes, skills, prompt templates, TUI, keybindings, models/providers, MCP, packages, environment or configuration):',
+    `README: ${getReadmePath()}`,
+    `Docs: ${getDocsPath()}`,
+    `Examples: ${getExamplesPath()}`,
+    'Read relevant Markdown and examples before implementing; read files completely and follow cross-references. Resolve docs/... and examples/... under these directories, not cwd.'
+  ].join('\n')
+}
+
+/** The built-in text shared by default sessions, independent of loaded resources and tools. */
+export function buildBuiltInSystemPrompt(): string {
+  const { preamble, rules, docs } = buildSystemPromptSections({
+    cwd: '',
+    selectedTools: [],
+    sections: { docs: compactDocs() }
+  })
+  return [preamble, rules, docs].join('\n\n')
+}
 
 /** Change only default presentation through the SDK's structured prompt API.
  * User/extension replacements remain authoritative; resource metadata stays intact. */
 export function compactPromptOptions(options: NormalizedBuildSystemPromptOptions, activeTools: readonly string[] = options.selectedTools): void {
   if (options.customPrompt || options.forceSystemPrompt !== undefined) return
   if (!Object.hasOwn(options.sections, 'docs')) {
-    options.sections.docs = [
-      'Pi docs (only when asked about Pi, SDK, extensions, themes, skills, prompt templates, TUI, keybindings, models/providers, MCP, packages, environment or configuration):',
-      `README: ${getReadmePath()}`,
-      `Docs: ${getDocsPath()}`,
-      `Examples: ${getExamplesPath()}`,
-      'Read relevant Markdown and examples before implementing; read files completely and follow cross-references. Resolve docs/... and examples/... under these directories, not cwd.'
-    ].join('\n')
+    options.sections.docs = compactDocs()
   }
   // Earlier extensions may change the live loadout without editing options.
   // Let the SDK's default skill gate handle mismatched reader selections.

@@ -35,6 +35,7 @@ export interface EvidenceItem {
   command?: string
   status: 'success' | 'failure' | 'pending'
   exitCode?: number | null
+  goalCheck?: string
   excerpt: string
   /** Current text, when readable, outranks a historical patch after shell or external edits. */
   currentSource?: string
@@ -77,12 +78,16 @@ export interface EvidenceOptions {
   /** Keep existing criterion references ahead of inspection noise, within the same bounds. */
   preferredIds?: readonly string[]
   retainReferences?: boolean
+  goal?: { captureSourceId?: string }
 }
-export async function collectJevEvidence(branch: Entry[], cwd: string, options: EvidenceOptions = {}): Promise<WorkflowEvidence> {
-  const start = options.start ?? branch.findLastIndex(e => e.type === 'message' && e.message.role === 'user')
-  const fileHash = options.fileHash ?? digest
-  const filePath = (path: string) => options.canonicalPaths ? resolve(cwd, path) : path
-  const preferred = new Set(options.preferredIds)
+type FileObservation = { hash: string; currentSource?: string }
+interface EvidenceObservation {
+  preferredIds?: readonly string[]
+  captureSourceId?: string
+  readFile?: (absolutePath: string, includeSource: boolean, stampDependency: boolean) => Promise<FileObservation>
+}
+
+export function evidenceContext(branch: Entry[], start: number) {
   const user = start >= 0 && branch[start]?.type === 'message' ? (branch[start] as Extract<Entry, { type: 'message' }>).message : undefined
   const priorContext: WorkflowEvidence['priorContext'] = []
   for (let i = start - 1; i >= 0 && priorContext.length < 2; i--) {
@@ -92,45 +97,81 @@ export async function collectJevEvidence(branch: Entry[], cwd: string, options: 
       if (text) priorContext.unshift({ role: e.message.role, text })
     }
   }
-  const calls = new Map<string, { name: string; args: Record<string, any> }>()
+  return { request: jevExcerpt(user ? textOf(user) : 'Continue the current task.', 3500), priorContext,
+    attachmentsOmitted: !!user && 'content' in user && typeof user.content !== 'string' && user.content.some(p => p.type === 'image') }
+}
+
+export async function collectJevEvidence(branch: Entry[], cwd: string, options: EvidenceOptions = {}): Promise<WorkflowEvidence> {
+  const start = options.start ?? branch.findLastIndex(e => e.type === 'message' && e.message.role === 'user')
+  const index = createEvidenceIndex(cwd, evidenceContext(branch, start), options)
+  for (let i = Math.max(0, start); i < branch.length; i++) index.append(branch[i], i)
+  return index.observe({ preferredIds: options.preferredIds, captureSourceId: options.goal?.captureSourceId })
+}
+
+/** Fold immutable SDK entries once, then observe current files as needed. */
+export function createEvidenceIndex(cwd: string, context: ReturnType<typeof evidenceContext>, options: EvidenceOptions = {}) {
+  const fileHash = options.fileHash ?? digest
+  const filePath = (path: string) => options.canonicalPaths ? resolve(cwd, path) : path
+  const calls = new Map<string, Record<string, any>>()
   const items = new Map<string, EvidenceItem>()
-  const references = new Map<string, EvidenceItem>()
+  const bySource = new Map<string, EvidenceItem[]>()
+  const requiredChecks = new Map<string, { item: EvidenceItem; order: number }>()
+  const commandLabels = new Map<string, string>()
+  const taskOrders = new Map<string, { order: number; label?: string }>()
+  const checkOrders = new Map<string, number>()
   const files = new Map<string, { expected?: string; generation: number }>()
-  const mutations: string[] = []
+  let generation = 0
+  const mutations = createHash('sha256').update('{"mutations":[')
+  let hasMutation = false
+  const mutate = (id: string) => {
+    generation++
+    if (hasMutation) mutations.update(',')
+    mutations.update(JSON.stringify(id))
+    hasMutation = true
+  }
   const childChanges = new Set<string>()
   const stamped = new Map<string, Record<string, string>>()
-  for (const e of branch.slice(Math.max(0, start))) {
-    if (e.type !== 'custom' || e.customType !== 'pith_jev_evidence_v2') continue
-    const data = record(e.data)
-    if (!data || !Array.isArray(data.ids) || !record(data.versions)) continue
-    for (const id of data.ids) if (typeof id === 'string') stamped.set(id, data.versions)
-  }
-  let generation = 0
-  const add = (item: EvidenceItem) => {
+  const add = (item: EvidenceItem, source: string, order?: number) => {
+    if (options.retainReferences) {
+      const items = bySource.get(source) ?? []
+      if (!bySource.has(source)) bySource.set(source, items)
+      items.push(item)
+    }
+    if (order !== undefined) {
+      if (order < (checkOrders.get(item.key) ?? -1)) return
+      checkOrders.set(item.key, order)
+      if (item.goalCheck && order >= (requiredChecks.get(item.goalCheck)?.order ?? -1)) requiredChecks.set(item.goalCheck, { item, order })
+    }
     items.delete(item.key); items.set(item.key, item)
-    if (options.retainReferences && preferred.has(item.id)) references.set(item.id, item)
   }
-  for (const e of branch.slice(Math.max(0, start))) {
+  const append = (e: Entry, index: number) => {
+    if (e.type === 'custom' && e.customType === 'pith_jev_evidence_v2') {
+      const data = record(e.data)
+      if (data && Array.isArray(data.ids) && record(data.versions)) for (const id of data.ids) if (typeof id === 'string') stamped.set(id, data.versions)
+      return
+    }
     if (e.type === 'message' && e.message.role === 'assistant') {
-      for (const c of e.message.content) if (c.type === 'toolCall') calls.set(c.id, { name: c.name, args: record(c.arguments) ?? {} })
-      continue
+      for (const c of e.message.content) if (c.type === 'toolCall') calls.set(c.id, record(c.arguments) ?? {})
+      return
     }
     let tool: string, output: string, details: Record<string, any> | undefined, args: Record<string, any>, isError = false
     if (e.type === 'message' && e.message.role === 'toolResult') {
-      tool = e.message.toolName; output = textOf(e.message); details = record(e.message.details)
-      args = calls.get(e.message.toolCallId)?.args ?? {}; isError = e.message.isError
+      tool = e.message.toolName
+      if (tool === 'todo_write' || options.excludedTools?.includes(tool)) return
+      output = textOf(e.message); details = record(e.message.details)
+      args = calls.get(e.message.toolCallId) ?? {}; isError = e.message.isError
     } else if (e.type === 'custom_message' && COMPLETIONS.has(e.customType)) {
       tool = e.customType; output = typeof e.content === 'string' ? e.content : e.content.filter(c => c.type === 'text').map(c => c.text).join('\n')
       details = record(e.details); args = {}
-    } else continue
-    if (tool === 'todo_write' || options.excludedTools?.includes(tool)) continue
+    } else return
+    if (tool === 'todo_write' || options.excludedTools?.includes(tool)) return
     const parsed = json(output) ?? (tool === BASH_COMPLETION_TYPE ? json(output.slice(output.indexOf('\n') + 1)) : undefined)
     const task = record(details?.bashTask) ?? record(parsed?.task) ?? (typeof parsed?.command === 'string' ? parsed : undefined)
     const path = typeof args.path === 'string' ? filePath(args.path) : undefined
     const command = typeof task?.command === 'string' ? task.command : typeof args.command === 'string' ? args.command : undefined
     const changed = !isError && ['edit', 'write'].includes(tool)
     if (changed) {
-      generation++; mutations.push(e.id)
+      mutate(e.id)
       if (path) files.set(path, { generation, ...(tool === 'write' && typeof args.content === 'string' ? { expected: fileHash(args.content) } : {}) })
     }
     // Child change evidence is preserved even if a delegation itself failed.
@@ -142,9 +183,9 @@ export async function collectJevEvidence(branch: Entry[], cwd: string, options: 
       if (childChanges.has(identity)) continue
       childChanges.add(identity)
       const childPath = filePath(child.filePath)
-      generation++; mutations.push(identity); files.set(childPath, { generation })
+      mutate(identity); files.set(childPath, { generation })
       add({ id: `${e.id}:${digest(child.filePath)}`, key: `change:${childPath}`, kind: 'change', tool, path: childPath,
-        status: 'success', generation, excerpt: jevExcerpt(typeof child.patch === 'string' ? child.patch : 'Child recorded a file change.', 2400) })
+        status: 'success', generation, excerpt: jevExcerpt(typeof child.patch === 'string' ? child.patch : 'Child recorded a file change.', 2400) }, e.id)
     }
     const ask = tool === ASK_USER_TOOL_NAME && isAskUserToolDetails(details) ? details :
       tool === ASK_USER_ANSWER_TYPE && isAskUserToolDetails(details?.askUser) ? details.askUser : undefined
@@ -155,53 +196,99 @@ export async function collectJevEvidence(branch: Entry[], cwd: string, options: 
     const inspection = ['read', 'grep', 'find', 'ls'].includes(tool)
     const key = changed ? `change:${path ?? e.id}` : command ? `command:${digest(command)}`
       : inspection ? `${tool}:${digest(JSON.stringify(args))}` : `${tool}:${digest(output)}`
+    let goalCheck: string | undefined
+    let order: number | undefined
+    if (options.goal && command && !changed) {
+      const taskId = typeof task?.id === 'string' ? task.id : typeof details?.taskId === 'string' ? details.taskId : undefined
+      if (tool === 'bash_task' || tool === BASH_COMPLETION_TYPE) {
+        const origin = taskId ? taskOrders.get(taskId) : undefined
+        order = origin?.order ?? index
+        goalCheck = origin?.label
+      } else {
+        order = index
+        const explicit = typeof args.goalCheck === 'string' ? args.goalCheck.trim() : ''
+        const existing = commandLabels.get(key)
+        goalCheck = explicit && explicit.length <= 80 ? explicit : existing && requiredChecks.get(existing)?.item.key === key ? existing : undefined
+        if (goalCheck) commandLabels.set(key, goalCheck)
+        if (taskId) taskOrders.set(taskId, { order, label: goalCheck })
+      }
+    }
     if (path && !files.has(path)) files.set(path, { generation })
     add({ id: e.id, key, kind: changed ? 'change' : command ? 'check' : inspection ? 'inspection' : 'result', tool,
       ...(path ? { path } : {}), ...(command ? { command: jevExcerpt(command, 1400) } : {}), status, generation,
       ...(typeof task?.exitCode === 'number' || task?.exitCode === null ? { exitCode: task.exitCode } : {}),
+      ...(goalCheck ? { goalCheck } : {}),
       ...(e.type === 'message' && e.message.role === 'toolResult' && e.message.content.some(c => c.type === 'image') ? { imageOmitted: true } : {}),
-      excerpt: jevExcerpt(changed ? patch ?? (tool === 'write' && typeof args.content === 'string' ? args.content : output) : body, changed ? 3200 : 1600) })
+      excerpt: jevExcerpt(changed ? patch ?? (tool === 'write' && typeof args.content === 'string' ? args.content : output) : body, changed ? 3200 : 1600) }, e.id, order)
   }
-  // Current contents, not timestamps, identify the revision: repeated reads,
-  // builds and screenshots must not buy another verification of unchanged code.
-  // Reads are bounded and cancellation is rechecked by the controller afterward.
-  const changedFiles = [...items.values()].filter(i => i.kind === 'change' && i.path).map(i => i.path!)
-  const changedPaths = new Set(changedFiles)
-  const currentSources = new Map<string, string>()
-  const candidates = [...files].sort(([a], [b]) => Number(changedPaths.has(b)) - Number(changedPaths.has(a))).slice(0, 64)
-  const versions = await Promise.all(candidates.map(async ([path, expected]) => {
-    try {
-      const file = resolve(cwd, path), info = await stat(file)
-      if (!info.isFile() || info.size > 2 * 1024 * 1024) return [path, `unread:${info.size}:${info.mtimeMs}`, false] as const
-      const content = await readFile(file), hash = fileHash(content)
-      if (changedPaths.has(path) && !content.includes(0) && isUtf8(content)) currentSources.set(path, jevExcerpt(content.toString('utf8'), 1600))
-      return [path, hash, !!expected.expected && expected.expected !== hash] as const
-    } catch { return [path, 'unavailable', !!expected.expected] as const }
-  }))
-  const revision = digest(JSON.stringify({ mutations, versions: versions.map(([path, hash]) => [path, hash]) }))
-  // Changes + check outcomes survive inspection noise. Every omitted item is
-  // explicit; inability to fit evidence must never imply a passing assertion.
-  const all = [...items.values()].map(item => ({ ...item,
-    ...(stamped.has(item.id) ? { versions: stamped.get(item.id) } : {}),
-    ...(item.kind === 'change' && item.path && currentSources.has(item.path) ? { currentSource: currentSources.get(item.path) } : {}) }))
-  const ranked = [...all.filter(i => i.kind === 'change').reverse(), ...all.filter(i => i.kind === 'check').reverse(),
-    ...all.filter(i => i.kind === 'result').reverse(), ...all.filter(i => i.kind === 'inspection').reverse()]
-  ranked.sort((a, b) => Number(preferred.has(b.id)) - Number(preferred.has(a.id)))
-  const selected: EvidenceItem[] = []
-  let bytes = 0
-  for (const item of ranked) {
-    const size = Buffer.byteLength(JSON.stringify(item), 'utf8')
-    if (selected.length >= 48 || bytes + size > 33_000) continue
-    selected.push(item); bytes += size
-  }
-  return { request: jevExcerpt(user ? textOf(user) : 'Continue the current task.', 3500), priorContext,
-    attachmentsOmitted: !!user && 'content' in user && typeof user.content !== 'string' && user.content.some(p => p.type === 'image'),
-    revision, versions: Object.fromEntries(versions.map(([path, hash]) => [path, hash])), generation, items: selected, changedFiles: [...new Set(changedFiles)], externalChanges: versions.filter(v => v[2]).map(v => v[0]),
-    omitted: all.length - selected.length, unresolvedChecks: all.filter(i => i.kind === 'check' && i.status !== 'success').length,
-    ...(options.retainReferences ? { references: [...references.values()], supersededIds: [...references.values()].filter(item => {
+  const observe = async ({ preferredIds, captureSourceId, readFile: observeFile }: EvidenceObservation = {}): Promise<WorkflowEvidence> => {
+    const preferred = new Set(preferredIds)
+    const captured = captureSourceId ? bySource.get(captureSourceId) ?? [] : []
+    const references = new Map(captured.map(item => [item.id, item]))
+    for (const id of preferred) {
+      const item = bySource.get(id.split(':', 1)[0])?.find(item => item.id === id)
+      if (item) references.set(id, item)
+    }
+    // Current contents, not timestamps, identify the revision: repeated reads,
+    // builds and screenshots must not buy another verification of unchanged code.
+    // Reads are bounded and cancellation is rechecked by the controller afterward.
+    const allItems = [...items.values()]
+    const observedGeneration = generation
+    const changedFiles = allItems.filter(i => i.kind === 'change' && i.path).map(i => i.path!)
+    const changedPaths = new Set(changedFiles)
+    const currentSources = new Map<string, string>()
+    const prioritized = new Set([...captured, ...references.values(), ...allItems.slice().reverse()].flatMap(item => item.path ? [item.path] : []))
+    const rank = new Map([...prioritized].map((path, index) => [path, index]))
+    const candidates = [...files].sort(([a], [b]) => options.goal ? (rank.get(a) ?? Infinity) - (rank.get(b) ?? Infinity)
+      : Number(changedPaths.has(b)) - Number(changedPaths.has(a))).slice(0, 64)
+    const revisionSeed = mutations.copy()
+    const unresolved = new Set([...requiredChecks.values()].filter(({ item }) => item.status !== 'success').map(({ item }) => item.id))
+    const supersededIds = [...references.values()].filter(item => {
       const latest = items.get(item.key)!
+      if (item.goalCheck && requiredChecks.get(item.goalCheck)?.item.id !== item.id) return true
       return latest.id !== item.id && !(item.path && ['change', 'inspection'].includes(item.kind) && latest.status === 'success')
-    }).map(item => item.id) } : {}) }
+    }).map(item => item.id)
+    const stamps = new Map(allItems.flatMap(item => stamped.has(item.id) ? [[item.id, stamped.get(item.id)!] as const] : []))
+    const stampFiles = new Set(captured.filter(item => item.path && (item.kind === 'change' || item.kind === 'inspection')).map(item => item.path!))
+    const workspaceStamp = captured.some(item => !item.path || item.kind !== 'change' && item.kind !== 'inspection')
+    const versions = await Promise.all(candidates.map(async ([path, expected]) => {
+      try {
+        const file = resolve(cwd, path)
+        if (observeFile) {
+          const observation = await observeFile(file, changedPaths.has(path), workspaceStamp || stampFiles.has(path))
+          if (observation.currentSource !== undefined) currentSources.set(path, observation.currentSource)
+          return [path, observation.hash, !!expected.expected && expected.expected !== observation.hash] as const
+        }
+        const info = await stat(file)
+        if (!info.isFile() || info.size > 2 * 1024 * 1024) return [path, `unread:${info.size}:${info.mtimeMs}`, false] as const
+        const content = await readFile(file), hash = fileHash(content)
+        if (changedPaths.has(path) && !content.includes(0) && isUtf8(content)) currentSources.set(path, jevExcerpt(content.toString('utf8'), 1600))
+        return [path, hash, !!expected.expected && expected.expected !== hash] as const
+      } catch { return [path, 'unavailable', !!expected.expected] as const }
+    }))
+    const revision = revisionSeed.update('],"versions":').update(JSON.stringify(versions.map(([path, hash]) => [path, hash]))).update('}').digest('hex').slice(0, 20)
+    // Changes + check outcomes survive inspection noise. Every omitted item is
+    // explicit; inability to fit evidence must never imply a passing assertion.
+    const all = allItems.map(item => ({ ...item,
+      ...(stamps.has(item.id) ? { versions: stamps.get(item.id) } : {}),
+      ...(item.kind === 'change' && item.path && currentSources.has(item.path) ? { currentSource: currentSources.get(item.path) } : {}) }))
+    const ranked = options.goal ? all.reverse() : [...all.filter(i => i.kind === 'change').reverse(), ...all.filter(i => i.kind === 'check').reverse(),
+      ...all.filter(i => i.kind === 'result').reverse(), ...all.filter(i => i.kind === 'inspection').reverse()]
+    ranked.sort((a, b) => Number(unresolved.has(b.id)) - Number(unresolved.has(a.id)) || Number(preferred.has(b.id)) - Number(preferred.has(a.id)))
+    const selected: EvidenceItem[] = []
+    let bytes = 0
+    for (const item of ranked) {
+      if (selected.length >= 48) break
+      const size = Buffer.byteLength(JSON.stringify(item), 'utf8')
+      if (bytes + size > 33_000) continue
+      selected.push(item); bytes += size
+    }
+    return { ...context,
+      revision, versions: Object.fromEntries(versions.map(([path, hash]) => [path, hash])), generation: observedGeneration, items: selected, changedFiles: [...new Set(changedFiles)], externalChanges: versions.filter(v => v[2]).map(v => v[0]),
+      omitted: all.length - selected.length, unresolvedChecks: options.goal ? unresolved.size : all.filter(i => i.kind === 'check' && i.status !== 'success').length,
+      ...(options.retainReferences ? { references: [...references.values()], supersededIds } : {}) }
+  }
+  return { append, observe }
 }
 
 export function evidenceIsCurrent(item: EvidenceItem, evidence: WorkflowEvidence, paths: string[]): boolean {

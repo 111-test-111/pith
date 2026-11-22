@@ -39,6 +39,7 @@ import { VISION_TOOL_NAME } from '../../shared/vision'
 import { SCHEDULED_TASK_TOOL_NAME } from './scheduled-tasks/tool'
 import { hasPlanOpening, cancelledPlanOpening } from './plan-approval-access'
 import type { PlanController } from './plan-mode'
+import { PLAN_MODE_ENTRY } from './plan-protocol'
 import { PLAN_ESCALATION_REFUSED, PLAN_SHELL_UNAVAILABLE } from '../sandbox/escalation'
 
 /** The SDK's own read-only tool objects; the only trusted read implementations. */
@@ -251,6 +252,12 @@ function createGate(options: PlanGateOptions): PlanGate {
   const previousBefore = session.agent.beforeToolCall
   /** The app's authoritative active set (settings / role ceiling). */
   let appNames: string[] = dedupe(session.getActiveToolNames())
+  // A restored SDK loadout reflects the last Plan request. Keep native codemode
+  // in the Normal selection when it was selected before that restriction.
+  if (controller.branch.mode === 'plan' && !controller.branch.unsupported && !options.roleCeiling() &&
+      !appNames.includes('codemode') &&
+      session.getAllTools().some(tool => tool.name === 'codemode' && tool.sourceInfo.path === '<inline:native-codemode>') &&
+      normalCodemodeSelected(session)) appNames.push('codemode')
   /**
    * Tools the SDK activated that the app did not list (lazy registrations).
    * They are NOT app-owned names. Preserve them across app re-application so
@@ -531,6 +538,24 @@ function createGate(options: PlanGateOptions): PlanGate {
       installed.delete(session)
     }
   }
+}
+
+function normalCodemodeSelected(session: AgentSession): boolean {
+  let mode: 'normal' | 'plan' = 'normal'
+  let active = false
+  let lastNormalSelection: boolean | undefined
+  for (const entry of session.sessionManager.getBranch()) {
+    if (entry.type === 'custom' && entry.customType === PLAN_MODE_ENTRY) {
+      const data = entry.data as { version?: unknown; mode?: unknown } | null | undefined
+      if (data?.version === 1 && (data.mode === 'normal' || data.mode === 'plan')) mode = data.mode
+    }
+    if (entry.type !== 'message' || entry.message.role !== 'system') continue
+    const { toolsAdded, toolsRemoved } = entry.message
+    if (toolsRemoved?.some(tool => tool.name === 'codemode')) active = false
+    if (toolsAdded?.some(tool => tool.name === 'codemode')) active = true
+    if (mode === 'normal' && (toolsAdded?.length || toolsRemoved?.length)) lastNormalSelection = active
+  }
+  return lastNormalSelection ?? session.settingsManager.getDefaultTools()?.includes('codemode') ?? false
 }
 
 function dedupe(names: readonly string[]): string[] {

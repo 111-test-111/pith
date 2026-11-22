@@ -49,38 +49,38 @@ const DEFAULT_DIRECTORY = 'images'
 const MAX_INPUT_IMAGES = 8
 const MAX_INPUT_IMAGE_BYTES = MAX_IMAGE_BYTES
 
-function stringEnum<T extends readonly string[]>(values: T, description?: string) {
-  return Type.Union(values.map((value) => Type.Literal(value)), { description })
+function stringEnum<T extends string[]>(values: readonly [...T], description?: string) {
+  return Type.Enum<T>(values, { type: 'string', description })
 }
 
 const parameters = Type.Object({
   action: stringEnum(['generate', 'edit'] as const,
-    'generate paints from the prompt alone; edit also takes input_images to modify or use as references.'),
-  prompt: Type.String({ minLength: 1, maxLength: 32000, description: 'What to draw, or how to change the input images. Be specific about subject, style, lighting and composition.' }),
-  model: Type.Optional(Type.String({ minLength: 1, maxLength: 256, description: `OpenRouter image model slug selected using the openrouter-image skill. Defaults to ${DEFAULT_MODEL}.` })),
+    'Use generate for text-only requests and edit for any reference image.'),
+  prompt: Type.String({ minLength: 1, maxLength: 32000, description: 'Describe the image or changes, including subject, style, lighting and composition.' }),
+  model: Type.Optional(Type.String({ minLength: 1, maxLength: 256, description: `OpenRouter image model slug. Defaults to ${DEFAULT_MODEL}.` })),
   protocol: Type.Optional(stringEnum(['auto', 'native', 'chat'] as const,
-    'auto (default) picks the protocol the model serves and remembers it. native is OpenRouter /api/v1/images; chat is chat/completions. Use native for required generation controls; use chat for documented data_collection routing.')),
+    'auto (default) switches endpoints only on mismatch. Use native for required generation controls or chat for data_collection routing.')),
   input_images: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 4096 }), {
     minItems: 1, maxItems: MAX_INPUT_IMAGES,
-    description: 'Paths of images to edit or use as references. Required for edit. Relative paths use the session working directory.'
+    description: 'Local PNG, JPEG, GIF or WebP paths. Required for edit.'
   })),
-  n: Type.Optional(Type.Integer({ minimum: 1, maximum: IMAGE_MAX_COUNT, description: 'Upper bound on images to return. Providers may return fewer, and single-image models reject more than one.' })),
-  resolution: Type.Optional(stringEnum(IMAGE_RESOLUTIONS, 'Model-specific resolution tier; see the skill for support and combinations.')),
-  aspect_ratio: Type.Optional(stringEnum(IMAGE_ASPECT_RATIOS, 'Model-specific output ratio; see the skill for support and combinations.')),
-  size: Type.Optional(Type.String({ minLength: 2, maxLength: 32, description: 'Model-specific dimensions or tier shorthand; see the skill for values and conflicts.' })),
-  quality: Type.Optional(stringEnum(IMAGE_QUALITIES, 'Rendering quality where supported; see the skill.')),
-  output_format: Type.Optional(stringEnum(IMAGE_OUTPUT_FORMATS, 'Returned encoding where supported; see the skill.')),
-  background: Type.Optional(stringEnum(IMAGE_BACKGROUNDS, 'Background mode where supported; see the skill for alpha requirements.')),
-  output_compression: Type.Optional(Type.Integer({ minimum: 0, maximum: 100, description: 'Encoding compression where supported; see the skill for compatible formats.' })),
-  seed: Type.Optional(Type.Integer({ minimum: 0, description: 'Seed for reproducible output, where the provider supports one.' })),
-  allow_fallbacks: Type.Optional(Type.Boolean({ description: 'Let OpenRouter fall back to another provider when the chosen one fails.' })),
-  require_parameters: Type.Optional(Type.Boolean({ description: 'Reject a chat downgrade that cannot apply requested generation controls. Forwarded to OpenRouter; native capability filtering is unverified. See the skill.' })),
-  data_collection: Type.Optional(stringEnum(IMAGE_DATA_COLLECTIONS, 'Chat provider data-collection routing. Native image enforcement is unverified; do not rely on this field for a native privacy requirement. See the skill.')),
-  only: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 16, description: 'Allow-list of upstream provider slugs.' })),
+  n: Type.Optional(Type.Integer({ minimum: 1, maximum: IMAGE_MAX_COUNT, description: 'Maximum output count, default 1. Single-image models require 1.' })),
+  resolution: Type.Optional(stringEnum(IMAGE_RESOLUTIONS, 'Resolution tier.')),
+  aspect_ratio: Type.Optional(stringEnum(IMAGE_ASPECT_RATIOS)),
+  size: Type.Optional(Type.String({ minLength: 2, maxLength: 32, description: 'Model-specific dimensions or tier shorthand.' })),
+  quality: Type.Optional(stringEnum(IMAGE_QUALITIES)),
+  output_format: Type.Optional(stringEnum(IMAGE_OUTPUT_FORMATS)),
+  background: Type.Optional(stringEnum(IMAGE_BACKGROUNDS)),
+  output_compression: Type.Optional(Type.Integer({ minimum: 0, maximum: 100, description: 'Compression for supported output formats.' })),
+  seed: Type.Optional(Type.Integer({ minimum: 0, description: 'Seed for reproducibility where supported.' })),
+  allow_fallbacks: Type.Optional(Type.Boolean({ description: 'Allow OpenRouter to try another provider.' })),
+  require_parameters: Type.Optional(Type.Boolean({ description: 'Reject chat if it would drop requested generation controls. Native provider filtering is unverified.' })),
+  data_collection: Type.Optional(stringEnum(IMAGE_DATA_COLLECTIONS, 'Chat provider data policy. Native enforcement is unverified.')),
+  only: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 16, description: 'Allowed upstream provider slugs.' })),
   order: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 16, description: 'Preferred upstream provider order.' })),
-  ignore: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 16, description: 'Deny-list of upstream provider slugs.' })),
-  output_path: Type.Optional(Type.String({ minLength: 1, maxLength: 4096, description: `File or directory to write to. Defaults to a short prompt-based name under ${DEFAULT_DIRECTORY}/ in the session working directory. Prefer an explicit, content-related filename.` })),
-  overwrite: Type.Optional(Type.Boolean({ description: 'Allow replacing an existing file at an explicit output_path. Defaults to false.' }))
+  ignore: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 16, description: 'Excluded upstream provider slugs.' })),
+  output_path: Type.Optional(Type.String({ minLength: 1, maxLength: 4096, description: `File or directory. Use a directory for multiple images. Defaults to a prompt-based name under ${DEFAULT_DIRECTORY}/. Prefer a short subject-based filename.` })),
+  overwrite: Type.Optional(Type.Boolean({ description: 'Replace an existing explicit file. Defaults to false.' }))
 })
 
 export interface ImageToolOptions {
@@ -269,8 +269,12 @@ export function createImageTool(options: ImageToolOptions) {
   return defineTool<typeof parameters, ImageToolResult>({
     name: IMAGE_TOOL_NAME,
     label: 'Generate or edit image',
-    promptSnippet: 'Generate or edit images with OpenRouter; read the openrouter-image skill first',
-    description: `Before calling this tool, you MUST read and follow the global Pi skill openrouter-image's SKILL.md at ${JSON.stringify(skillPath)} and its relevant model/parameter references; resolve reference paths relative to that skill directory. Reuse them if already loaded in context. Generate or edit an image through OpenRouter and save it to disk. Model choices, compatible parameter values, combinations and editing details live in that skill. Respect a model explicitly selected by the user. Choose a short content-related output filename without timestamps or model names. You MUST use present for every successfully saved image, including partial successes. Results include previews, committed file paths, billing and parameter warnings.`,
+    promptSnippet: 'Generate or edit images with OpenRouter',
+    description: [
+      'Generate or edit images with OpenRouter and save them locally. Resolve relative paths from the session directory.',
+      `Before calling, read and follow the openrouter-image skill at ${JSON.stringify(skillPath)} and its relevant model and parameter references. Resolve references from the skill directory and reuse guidance already in context.`,
+      'Honor the requested model and use its supported controls. Call present for every saved path, including partial successes.'
+    ].join(' '),
     parameters,
     executionMode: 'sequential',
     async execute(_toolCallId, args, signal) {

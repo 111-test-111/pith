@@ -6,11 +6,13 @@ import {
   type VisionAnalysisRecord, type VisionErrorCode, type VisionErrorDTO, type VisionModelSelection, type VisionProgressDTO, type VisionToolDetails
 } from '../../shared/vision'
 import { imageBytes } from './image-safety'
+import type { GoalAccounting } from './goals/accounting'
 
 type Stream = AgentSession['agent']['streamFunction']
 type Context = Parameters<Stream>[1]
 type Image = { type: 'image'; data: string; mimeType: string }
 type Model = NonNullable<ReturnType<ModelRuntime['getModel']>>
+type VisionBilling = ReturnType<GoalAccounting['providerRequest']>
 type Branch = ReturnType<AgentSession['sessionManager']['getBranch']>
 type StoredMessage = Extract<Branch[number], { type: 'message' }>['message']
 const isImageSource = (message: StoredMessage): message is Extract<StoredMessage, { role: 'user' | 'toolResult' }> => message.role === 'user' || message.role === 'toolResult'
@@ -51,7 +53,7 @@ export interface VisionBridgeOptions {
   selection: () => VisionModelSelection | null
   /** Closing/recovery and frozen child ceilings apply to automatic and explicit analysis alike. */
   available: () => boolean
-  beforeRequest?: (signal: AbortSignal) => void
+  beforeRequest?: (signal: AbortSignal, claim?: 'vision') => VisionBilling | void
   changed?: (progress: VisionProgressDTO | null, error?: VisionErrorDTO) => void
   timeoutMs?: () => number
 }
@@ -159,6 +161,7 @@ export class VisionBridge {
     if (signal?.aborted) abort()
     const timer = setTimeout(() => { timedOut = true; controller.abort() }, Math.min(TIMEOUT_MS, Math.max(1, this.options.timeoutMs?.() ?? TIMEOUT_MS)))
     timer.unref?.()
+    let ticket: VisionBilling | void = undefined
     try {
       const content: Array<{ type: 'text'; text: string } | Image> = [{ type: 'text', text: prompt }]
       for (const source of sources) {
@@ -169,15 +172,16 @@ export class VisionBridge {
           { type: 'image', data: resized.data, mimeType: resized.mimeType })
       }
       controller.signal.throwIfAborted()
-      this.options.beforeRequest?.(controller.signal)
       if (this.disposed || !this.options.available()) throw new VisionFailure('cancelled')
+      ticket = this.options.beforeRequest?.(controller.signal, 'vision')
       this.status({ id: randomUUID(), imageCount: sources.length, ...selection })
       const reply = await this.options.runtime.completeSimple(model, {
         systemPrompt: SYSTEM_PROMPT,
         messages: [{ role: 'user', content, timestamp: Date.now() }], tools: []
       }, { signal: controller.signal, maxTokens: Math.min(4096, model.maxTokens), timeoutMs: TIMEOUT_MS, maxRetries: 0, toolChoice: 'none' })
       // Every actual receipt is billed once, including failed/cancelled requests.
-      this.options.session.sessionManager.appendUsage('vision', reply.provider || selection.providerId, reply.model || selection.modelId, reply.usage)
+      ticket?.record(reply)
+      this.options.session.sessionManager.appendUsage('vision', reply.provider || selection.providerId, reply.model || selection.modelId, reply.usage, ticket?.note)
       controller.signal.throwIfAborted()
       if (reply.stopReason === 'aborted') throw new VisionFailure('cancelled')
       if (reply.stopReason === 'error') throw new VisionFailure('request-failed', modelName(selection), reply.errorMessage)
@@ -198,6 +202,7 @@ export class VisionBridge {
       clearTimeout(timer)
       signal?.removeEventListener('abort', abort)
       this.controllers.delete(controller)
+      ticket?.uncertain()
     }
   }
 

@@ -176,14 +176,11 @@ export function EditMessageDialog({
     }
   }
 
-  // MorphingModal has no built-in Escape handling. The model picker's Select
-  // also closes on Escape, so let that win first (its trigger still reports
-  // aria-expanded=true while this handler runs).
+  // The model picker handles Escape in capture before it reaches the dialog.
   useEffect(() => {
     if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
-      if (document.querySelector('[aria-haspopup="listbox"][aria-expanded="true"]')) return
       event.preventDefault()
       onCancel()
     }
@@ -196,10 +193,7 @@ export function EditMessageDialog({
       viewId={open ? 'edit-message' : null}
       onClose={onCancel}
       placement="center"
-      // `overflow-visible` (overriding the panel's `overflow-hidden`) is
-      // load-bearing: the model picker's dropdown is absolutely positioned
-      // inside the panel and would otherwise be clipped away.
-      className="max-w-xl overflow-visible"
+      className="max-w-xl"
     >
       <div role="dialog" aria-modal="true" aria-label={t('chat.editMessageTitle')}>
         <h2 className="text-sm font-semibold text-foreground">
@@ -253,9 +247,6 @@ export function EditMessageDialog({
           />
         </div>
 
-        {/* Kept OUT of the scroll container above: that container clips on both
-            axes (`overflow-y-auto` forces `overflow-x` off `visible`), which
-            would cut off the model picker's dropdown. */}
         <div className="mt-3 flex items-center gap-1">
           <Tooltip content={t('composer.attachImage')}>
             <Button
@@ -285,6 +276,8 @@ export function EditMessageDialog({
               availableThinkingLevels={availableThinkingLevels}
               onChange={onModelChange}
               onThinkingLevelChange={onThinkingLevelChange}
+              panelId="edit-message-model-picker-panel"
+              portal
             />
           </div>
         </div>

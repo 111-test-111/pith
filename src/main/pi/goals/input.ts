@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { mkdir, open, rename, unlink, rm } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, join, relative } from 'node:path'
 import type { GoalInput, GoalPendingInputDTO } from '../../../shared/goal'
@@ -10,6 +10,7 @@ import { validateGeneratedImage } from '../image-output'
 const MAX_FILE = 12 * 1024 * 1024
 const MAX_TOTAL = 32 * 1024 * 1024
 const MAX_TEXT = 512 * 1024
+const READ_ATTACHMENT = constants.O_RDONLY | constants.O_NONBLOCK
 const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 interface Ref { hash: string; bytes: number; extension?: string }
 interface Receipt {
@@ -38,7 +39,8 @@ export class GoalInputStorage {
   private directory(id: string): string { return join(this.root, digest(Buffer.from(`${this.sessionId}\0${id}`))) }
   private receipt(id: string): Receipt {
     const path = join(this.directory(id), 'receipt.json')
-    if (statSync(path).size > 64 * 1024) throw new GoalInputError('goal-input-invalid')
+    const info = statSync(path)
+    if (!info.isFile() || info.size > 64 * 1024) throw new GoalInputError('goal-input-invalid')
     const r: Receipt = JSON.parse(readFileSync(path, 'utf8'))
     const validRef = (ref: Ref) => ref && /^[a-f0-9]{64}$/.test(ref.hash) && Number.isSafeInteger(ref.bytes) && ref.bytes >= 0 && ref.bytes <= MAX_FILE &&
       (ref.extension === undefined || /^\.[a-z0-9]{1,20}$/.test(ref.extension))
@@ -55,7 +57,10 @@ export class GoalInputStorage {
     try {
       const r = this.receipt(id)
       const available = r.status === 'pending' && !this.consumed(id) && [...r.files, ...r.images, r.blocks].every(ref => {
-        try { return statSync(join(this.directory(id), ref.hash + (ref.extension ?? ''))).size === ref.bytes } catch { return false }
+        try {
+          const info = statSync(join(this.directory(id), ref.hash + (ref.extension ?? '')))
+          return info.isFile() && info.size === ref.bytes
+        } catch { return false }
       })
       return { cwd: r.cwd, files: r.files.map(f => f.path), imageCount: r.images.length, available }
     } catch { return { cwd: '', files: [], imageCount: 0, available: false } }
@@ -87,7 +92,8 @@ export class GoalInputStorage {
       check(signal)
       const absolute = resolveFilePath({ cwd, path })
       if (absolute.length > 8192) throw new GoalInputError('goal-input-invalid')
-      const fd = await open(absolute, 'r').catch(() => { throw new GoalInputError('goal-input-file') })
+      // A FIFO must fail the regular-file check without waiting for a writer.
+      const fd = await open(absolute, READ_ATTACHMENT).catch(() => { throw new GoalInputError('goal-input-file') })
       let bytes: Buffer
       try {
         const before = await fd.stat()
@@ -131,9 +137,10 @@ export class GoalInputStorage {
     if (receipt.cwd !== cwd || receipt.status !== 'pending' || this.consumed(id)) throw new GoalInputError('goal-input-consumed')
     const get = async (ref: Ref) => {
       check(signal)
-      const path = join(this.directory(id), ref.hash + (ref.extension ?? '')), fd = await open(path, 'r')
+      const path = join(this.directory(id), ref.hash + (ref.extension ?? '')), fd = await open(path, READ_ATTACHMENT)
       try {
-        if ((await fd.stat()).size !== ref.bytes) throw new GoalInputError('goal-input-invalid')
+        const info = await fd.stat()
+        if (!info.isFile() || info.size !== ref.bytes) throw new GoalInputError('goal-input-invalid')
         const bytes = Buffer.alloc(ref.bytes + 1)
         let offset = 0
         while (offset < bytes.length) { check(signal); const read = await fd.read(bytes, offset, bytes.length - offset, offset); if (!read.bytesRead) break; offset += read.bytesRead }

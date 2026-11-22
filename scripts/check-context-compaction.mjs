@@ -103,7 +103,7 @@ try {
   assert.equal(JSON.stringify(persisted.data).includes('First history to summarize.'), false, 'the receipt contains statistics, not a duplicate transcript')
   const coldPath = join(f.temporary, 'cold-compaction.jsonl')
   await copyFile(f.managed.path, coldPath)
-  const coldSummary = f.app.peekSession(coldPath).messages.find(message => message.role === 'compactionSummary')
+  const coldSummary = (await f.app.peekSession(coldPath)).messages.find(message => message.role === 'compactionSummary')
   assert.deepEqual(coldSummary.process, process, 'a disk-only transcript recovers the process by compaction entry identity')
   assert.equal(JSON.parse((await readFile(coldPath, 'utf8')).trim().split('\n').at(-1)).type, 'custom', 'durable metadata stays outside model messages')
   assert(!f.session.messages.some(message => message.customType === 'pi-app:compaction-process'))

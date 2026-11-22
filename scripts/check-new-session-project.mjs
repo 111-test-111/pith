@@ -174,6 +174,8 @@ app.whenReady().then(()=>{
   assert.equal(await triggerText(), 'pi-app')
   assert.equal(await evaluate(`document.querySelector('${TRIGGER}').getAttribute('aria-expanded')`), 'false')
   assert.equal(await panelOpen(), false)
+  await click('[data-prompt-editor]')
+  await send('Input.insertText', { text: 'Keep this draft when changing projects.' })
   await click(TRIGGER)
   assert.equal(await panelOpen(), true)
   const options = await evaluate(`[...${projectList}.querySelectorAll('[role="option"]')].map(n=>n.innerText.replace(/\\n/g,' | '))`)
@@ -203,7 +205,12 @@ app.whenReady().then(()=>{
   assert.deepEqual(await evaluate('fixture.calls()'), ['/workspace/piws'])
   assert.ok(await evaluate(`document.querySelector('[data-window-titlebar]').innerText.includes('piws')`))
   assert.equal(await panelOpen(), false)
+  assert.equal(await evaluate(`document.querySelector('[data-prompt-editor]').innerText`), 'Keep this draft when changing projects.')
   await screenshot('switched-project')
+  await evaluate(`(()=>{const editor=document.querySelector('[data-prompt-editor]');editor.focus();const range=document.createRange();range.selectNodeContents(editor);const selection=getSelection();selection.removeAllRanges();selection.addRange(range)})()`)
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 })
+  await waitFor(`document.querySelector('[data-prompt-editor]').innerText.trim()===''`)
 
   // "No project" goes to the internal workspace, which stays out of the UI.
   await click(TRIGGER)

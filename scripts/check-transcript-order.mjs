@@ -1,11 +1,10 @@
 /**
  * Transcript ordering with the real PiStore/`buildTurns`: a message that reaches
  * the store after rows it chronologically precedes must still land in its own
- * slot. Regression for the auto-retry error row: `_prepareRetry` strips the
- * errored round from the live agent state, so it re-enters the renderer as a
- * plain event while the retry's rounds are already in the transcript — appending
- * it put that round (and its error disclosure) at the live edge, below content it
- * belongs above. No model calls, no user data.
+ * slot. The SDK omits the errored round from its live model context, so it can
+ * reach the renderer while the retry's rounds are already in the transcript.
+ * Appending it would make a recovered interruption look like the current
+ * frontier. No model calls, no user data.
  */
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -98,7 +97,7 @@ try {
     'the errored round opens the retry rounds instead of trailing them'
   )
   assert.notEqual(turn.assistants[turn.assistants.length - 1].timestamp, 101, 'the error row never trails the live edge')
-  console.log('PASS: a round arriving after the retry keeps its slot, so its error row renders above the new content.')
+  console.log('PASS: a failed attempt arriving after the retry keeps its slot before the newer assistant rounds.')
 
   // 2. The path that produced the drift: the event was retained for a background
   //    session and replayed once the rebuilt snapshot was applied.

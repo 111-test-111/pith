@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { Chat01, Folder, FolderPlus } from '@/lib/icons'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/motion/select'
 import { useI18n } from '@/i18n'
-import { PithIcon } from './PithIcon'
 
 /** Sentinel Select value for a projectless chat — project values are always
  * absolute paths, so this can never collide with a real folder. */
@@ -55,10 +54,9 @@ export function NewSessionHeader({ projectName, cwd, projects, onProjectChange, 
 
   return (
     <div className="mb-6 flex flex-col items-start text-left">
-      <div className="mb-5 flex max-w-full items-center gap-2 text-xs text-muted-foreground">
-        <PithIcon variant="mark" className="mr-1 size-7 text-primary" />
-        <span className="shrink-0">{t('newSession.label')}</span>
-        <span aria-hidden="true" className="h-3 w-px shrink-0 bg-border" />
+      {/* The landing page opens on its project, not on a brand header: the
+          selector is the only thing the row carries. */}
+      <div className="mb-5 flex max-w-full items-center text-xs text-muted-foreground">
         <Select
           value={cwd ?? NO_PROJECT}
           onValueChange={handleProjectChange}

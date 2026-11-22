@@ -77,7 +77,7 @@ npm run dist:linux   # AppImage + deb
 
 打包脚本会先构建，产物写入 `dist/`。配置覆盖 macOS、Windows 和 Linux；发布前在目标平台验证原生依赖、终端及沙箱行为。代码签名和 macOS 公证凭据由发布者提供。
 
-`resources/pith.svg` 是原生应用图标的母版，`npm run icons` 可重新生成已纳入版本控制的 PNG、ICO 和 ICNS。`resources/pith-square.svg` 提供方角底框版本。新会话页使用无背景的 `resources/pith-mark.svg`，在三种界面风格下都跟随应用强调色。Dock 和打包图标使用圆角母版。日常构建无需重新生成原生图标。
+`resources/icons/1024x1024.png` 从 OMP GUI 正式版的 `OMPAppIcon.icon` 导出，采用默认外观。运行 `npm run icons` 可用它重新生成较小尺寸的 PNG，以及 ICO 和 ICNS。日常构建直接使用已纳入版本控制的图标。
 
 ## 文档与许可
 

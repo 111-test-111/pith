@@ -126,6 +126,15 @@ export function ModelEditorDialog({
   const existingRef = useRef(existing)
   existingRef.current = existing
 
+  /** Extras the entry already carries, so a bulk action treats them as set. */
+  const seedExtras = (source: Record<string, unknown> | null | undefined): CopyExtras => {
+    if (!source) return null
+    const extras: NonNullable<CopyExtras> = {}
+    if (source.thinkingLevelMap !== undefined) extras.thinkingLevelMap = source.thinkingLevelMap
+    if (source.compat !== undefined) extras.compat = source.compat
+    return Object.keys(extras).length > 0 ? extras : null
+  }
+
   useEffect(() => {
     targetEpoch.current++
     if (!target) return
@@ -156,6 +165,8 @@ export function ModelEditorDialog({
         cacheRead: patch?.cost ? String(patch.cost.cacheRead) : '',
         cacheWrite: patch?.cost ? String(patch.cost.cacheWrite) : ''
       })
+      // Only the override's own extras count: a blank patch inherits them.
+      extrasRef.current = seedExtras(patch)
       return
     }
     const model = target.kind === 'carrier' ? existingRef.current : null
@@ -171,6 +182,7 @@ export function ModelEditorDialog({
       cacheRead: model?.cost ? String(model.cost.cacheRead) : '',
       cacheWrite: model?.cost ? String(model.cost.cacheWrite) : ''
     })
+    extrasRef.current = seedExtras(model)
   }, [target])
 
   if (!target) return null
@@ -533,9 +545,7 @@ export function ModelEditorDialog({
               disabled={saving} placeholder={target.kind === 'override' ? base?.name ?? '' : t('settings.modelNamePlaceholder')}
               classNames={PROVIDER_INPUT_CLASS_NAMES} />
           </div>
-          {target.kind === 'override' ? <p className="text-caption text-muted-foreground">{t('settings.overrideHint')}</p> : null}
-
-          <div className="rounded-item bg-muted/40 p-3">
+          <div>
             <div className="flex flex-wrap items-center gap-2">
               <Button variant="outline" size="sm" disabled={!idTrimmed || catalogLoading || saving} onClick={() => void handleCatalogFill()}>
                 {catalogLoading ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}

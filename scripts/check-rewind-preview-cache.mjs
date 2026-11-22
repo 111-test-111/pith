@@ -14,23 +14,33 @@ try {
   const { RewindPatchCache } = await import(pathToFileURL(outfile))
   const patch = { patch: '+content', truncated: false }
   const stats = { added: 1, removed: 2, binary: false }
-  const cache = new RewindPatchCache(), order = [], releases = []
-  let active = 0, peak = 0
-  const blockers = Array.from({ length: 3 }, (_, index) => cache.read('block-'+index, async () => {
-    active++; peak = Math.max(peak, active)
-    await new Promise(resolve => releases.push(resolve)); active--; return patch
-  }))
-  await tick(); assert.equal(releases.length, 3)
+  const cache = new RewindPatchCache(), order = []
+  let releaseBlock
+  const block = cache.read('block', async () => {
+    await new Promise(resolve => { releaseBlock = resolve })
+    return patch
+  })
+  await tick()
+  assert.equal(typeof releaseBlock, 'function')
   const totals = cache.readStatsBatch(['totals'], async () => { order.push('totals'); return [stats] })
   const away = cache.read('away', async () => { throw Error('offscreen work reached IPC') }, true, () => false).catch(error => error.code)
   const prefetched = cache.read('next', async () => { order.push('visible'); return patch }, true, () => false)
   const visible = cache.read('next', async () => { throw Error('duplicate read') }, false, () => true)
   const header = cache.readStats('header', async () => { order.push('header'); return stats })
-  releases.forEach(resolve => resolve())
-  await Promise.all([...blockers, prefetched, visible, header, totals])
+  await tick()
+  assert.deepEqual(order, [], 'the serial worker has no queued IPC behind its active request')
+  releaseBlock()
+  await Promise.all([block, prefetched, visible, header, totals])
   assert.equal(await away, 'cancelled')
-  assert.equal(peak, 3); assert.deepEqual(order, ['visible', 'header', 'totals'])
+  assert.deepEqual(order, ['visible', 'header', 'totals'])
   assert.strictEqual(cache.peek('next'), patch, 'fulfilled bodies are synchronously readable')
+
+  const coldCache = new RewindPatchCache(), coldOrder = []
+  await Promise.all([
+    coldCache.readStatsBatch(['background'], async () => { coldOrder.push('stats'); return [stats] }),
+    coldCache.read('first-patch', async () => { coldOrder.push('diff'); return patch })
+  ])
+  assert.deepEqual(coldOrder, ['diff', 'stats'], 'the visible diff takes priority over statistics queued in the same turn')
 
   let fetches = 0
   assert.deepEqual(await cache.readStatsBatch(['header','new'], async indices => {
@@ -58,5 +68,5 @@ try {
   await cache.read('strict',async()=>patch)
   releaseAgain();await tick()
   await assert.rejects(cache.read('closed',async()=>patch),error=>error.code==='cancelled')
-  console.log('PASS: visible priority, prefetch handoff, offscreen admission, 3-request concurrency, shared exact stats, retry, bounded synchronous cache and StrictMode cleanup')
+  console.log('PASS: visible priority, prefetch handoff, offscreen admission, serial IPC, shared exact stats, retry, bounded synchronous cache and StrictMode cleanup')
 } finally { await rm(temporary,{recursive:true,force:true}) }

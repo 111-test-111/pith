@@ -94,7 +94,7 @@ const asNumber = (value: unknown): number | undefined => (typeof value === 'numb
 const asStringArray = (value: unknown): string[] | undefined =>
   Array.isArray(value) && value.every((item) => typeof item === 'string') ? value as string[] : undefined
 
-function parseStart(data: unknown): SubagentRunStartData | null {
+export function parseSubagentRunStart(data: unknown): SubagentRunStartData | null {
   const record = asRecord(data)
   if (!record || record.version !== 1) return null
   const runId = asString(record.runId)
@@ -151,18 +151,24 @@ function parseWrittenFiles(value: unknown): SubagentWrittenFileDTO[] | undefined
   return files.length ? files : undefined
 }
 
-function parseResult(data: unknown): SubagentRunResultData | null {
+/** Validate terminal identity/status without projecting result text or file patches. */
+export function parseSubagentResultIdentity(data: unknown): Pick<SubagentRunResultData, 'runId' | 'status' | 'completedAt'> | null {
   const record = asRecord(data)
   if (!record || record.version !== 1) return null
-  const runId = asString(record!.runId)
-  const status = asString(record!.status)
-  const completedAt = asString(record!.completedAt)
+  const runId = asString(record.runId)
+  const status = asString(record.status)
+  const completedAt = asString(record.completedAt)
   if (!runId || !completedAt || (status !== 'completed' && status !== 'failed' && status !== 'aborted')) return null
+  return { runId, status, completedAt }
+}
+
+function parseResult(data: unknown): SubagentRunResultData | null {
+  const record = asRecord(data)
+  const identity = parseSubagentResultIdentity(record)
+  if (!record || !identity) return null
   return {
     version: 1,
-    runId,
-    status,
-    completedAt,
+    ...identity,
     result: asString(record.result),
     error: asString(record.error),
     ...(record.limitReached === true ? { limitReached: true as const } : {}),
@@ -194,7 +200,7 @@ export function readDiskSubagentRuns(entries: readonly SessionEntry[]): DiskSuba
   for (const entry of entries) {
     if (entry.type !== 'custom') continue
     if (entry.customType === SUBAGENT_RUN_TYPE) {
-      const start = parseStart(entry.data)
+      const start = parseSubagentRunStart(entry.data)
       if (!start || runs.has(start.runId)) continue
       runs.set(start.runId, { start, result: null, startEntryId: entry.id })
       order.push(start.runId)

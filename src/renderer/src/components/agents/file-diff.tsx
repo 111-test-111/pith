@@ -25,7 +25,6 @@ import {
 import {
   type AgentCodeLanguage,
   type AgentCodeToken,
-  type AgentCodeTokenLines,
   AgentCodeLine,
   useAgentCodeTokens,
 } from "@/components/agents/agent-code";
@@ -33,7 +32,7 @@ import { AgentDisclosure } from "@/components/agents/agent-disclosure";
 import { useI18n } from "@/i18n";
 import { SPRING_SWAP } from "@/lib/ease";
 import { cn } from "@/lib/utils";
-// local patch (pi-app): bounded row DOM for the scrollable hover preview.
+// local patch (pi-app): bounded row DOM for scrollable diff previews.
 import { useDiffWindow } from "@/lib/hooks/use-diff-window";
 // local patch (pi-app): row geometry follows the independent code preference.
 import { codeLineHeight, useCodeFontSize } from "@/lib/typography";
@@ -95,36 +94,31 @@ export interface FileDiffProps {
   /** local patch (pi-app): do not mount/highlight diff rows while collapsed. */
   lazyContent?: boolean;
   /** local patch (pi-app): render the diff body without its disclosure header,
-   * for hosts that supply their own chrome (the turn's written-files hover
-   * preview) — the body also drops the header's indent so it fills the panel. */
+   * for hosts that supply their own chrome (the review tab's per-file body) —
+   * the body also drops the header's indent so it fills the host. */
   headerless?: boolean;
   /** local patch (pi-app): `null` removes the body's height cap, so the diff
    * grows with the page and one scrollbar (with sticky file headers) drives the
    * whole view — the review tab's case — instead of a scroll region per file. */
   maxHeightOverride?: number | null;
-  /** local patch (pi-app): keep the clipped-edge ramp. The written-files hover
-   * preview clears it: inside its shadowed popover the extra edge fade read as a
-   * shadow gradient over the code. */
+  /** local patch (pi-app): keep the clipped-edge ramp. A host may opt out when
+   * another surface already supplies the edge treatment. */
   edgeFade?: boolean;
   /** local patch (pi-app): classes for the body's own frame. The review tab
    * squares its corners (`rounded-none`) so the diff sits flush under the file
    * header it belongs to; the vendored default is a rounded card. */
   bodyClassName?: string;
-  /** local patch (pi-app): skip Shiki for this diff. The preview panel turns it
-   * off: highlighting a few hundred rows lands ~10-95ms AFTER the panel mounts,
-   * which reads as the content settling twice on every hover hand-over. */
+  /** local patch (pi-app): skip Shiki for this diff. Callers turn it off for
+   * large or streaming diffs, where late tokens would repaint after mount. */
   highlight?: boolean;
-  // local patch (pi-app): the preview snapshots prewarmed tokens, avoiding an
-  // asynchronous plain-to-coloured repaint while the pointer switches files.
-  tokenLines?: AgentCodeTokenLines | null;
   // local patch (pi-app): only mount visible rows plus overscan in a bounded
   // preview. Unlike containRows, DOM creation is independent of file length.
   virtualize?: boolean;
   /** local patch (pi-app): skip layout/paint of rows outside the diff's own
-   * scrollport. A long `write` diff is thousands of rows, and measuring them all
-   * on every hover-preview mount made switching files stutter; the intrinsic
-   * size keeps the scroll height right without laying each row out. Only the
-   * preview turns this on — the transcript's diff keeps full fidelity. */
+   * scrollport. A long diff is thousands of rows, and measuring every row on
+   * each mount made the review pane stutter; the intrinsic size keeps the
+   * scroll height right without laying each row out. The transcript's diff
+   * keeps full fidelity. */
   containRows?: boolean;
   className?: string;
 }
@@ -186,7 +180,6 @@ export function FileDiff({
   icon,
   headerless = false,
   highlight = true,
-  tokenLines,
   virtualize = false,
   lazyContent = false,
   containRows = false,
@@ -216,16 +209,15 @@ export function FileDiff({
   const streaming = status === "streaming";
   const additions = additionsProp ?? parsedLines.filter((line) => line.type === "added").length;
   const deletions = deletionsProp ?? parsedLines.filter((line) => line.type === "removed").length;
-  // local patch (pi-app): plain/pretokenized previews need no joined copy of a
-  // large file on every scroll-window update.
+  // local patch (pi-app): plain previews need no joined copy of a large file on
+  // every scroll-window update.
   const code = useMemo(
-    () => highlight && tokenLines === undefined ? diffCodeText(parsedLines) : "",
-    [parsedLines, highlight, tokenLines],
+    () => highlight ? diffCodeText(parsedLines) : "",
+    [parsedLines, highlight],
   );
   // local patch (pi-app): Shiki and line DOM are deferred until the user
   // opens the diff, and never rerun for cumulative streaming snapshots.
-  const liveTokens = useAgentCodeTokens(code, language, highlight && tokenLines === undefined && currentOpen && !streaming);
-  const tokens = tokenLines === undefined ? liveTokens : tokenLines;
+  const tokens = useAgentCodeTokens(code, language, highlight && currentOpen && !streaming);
   const rowTokens = useMemo(() => {
     if (!tokens) return null;
     const byLine = new Map<FileDiffLine, AgentCodeToken[] | undefined>();

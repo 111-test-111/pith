@@ -1,6 +1,6 @@
 /** Real SDK + app snapshot/store integration, entirely in a temporary profile. No model/network calls. */
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -47,6 +47,16 @@ export function createAgentSessionServices(options){return create({...options,ag
 resourceLoaderOptions:{...options.resourceLoaderOptions,noExtensions:true,noSkills:true,noPromptTemplates:true,noThemes:true,noContextFiles:true,
 extensionFactories:[...(options.resourceLoaderOptions.extensionFactories??[]),{name:'fixture-transform',hidden:true,factory:pi=>{
 pi.on('tool_result',e=>{if(e.toolName==='todo_write'&&e.input.todos[0]?.content==='Rejected by extension')return {isError:true};});
+pi.on('context',e=>{
+  const tail=e.messages.at(-1);
+  if(tail?.role!=='user')return;
+  const text=tail.content[0]?.text;
+  if(text==='Append extension context'){
+    e.messages.push({role:'user',content:'Appended by an extension',timestamp:Date.now()});
+    return {messages:e.messages};
+  }
+  if(text==='Prune extension context')return {messages:[tail]};
+});
 }}]}})};` }))
     } }]
   })
@@ -93,21 +103,7 @@ pi.on('tool_result',e=>{if(e.toolName==='todo_write'&&e.input.todos[0]?.content=
   state.observe({ type: 'message_end', message: { ...clearedResult, toolCallId: 'clear-again' } })
   assert.deepEqual(state.snapshot.retainedItems, first.details.todos, 'repeated clears keep unfinished review history')
   assert.deepEqual(reconstructTodos([{ type: 'message', message: clearedResult }]), { toolCallId: 'cleared', items: [] }, 'an empty-only branch has no review history')
-  // Same-batch callback ordering must not freshen unseen results, including custom tails.
-  for (const order of ['activity-first', 'todo-first']) {
-    const local = new TodoState(memory), handlers = new Map()
-    local.extension().factory({ on: (name, handler) => handlers.set(name, handler) })
-    const todoEnd = () => local.observe({ type: 'message_end', message: result('same-batch', first.details) })
-    if (order === 'activity-first') { local.activityOccurred(); todoEnd() } else { todoEnd(); local.activityOccurred() }
-    const input = [{ role: 'custom', customType: 'bash_task_completion', content: 'finished', display: true, timestamp: 1 }]
-    const context = handlers.get('context')({ messages: input })
-    assert.match(context.messages.at(-1).content, /changed a task's status or scope/)
-    assert.match(context.messages.at(-1).content, /Never restate, summarize or acknowledge this list/)
-    assert.equal(input.length, 1, 'reminder never changes the original context')
-    assert.equal(handlers.get('context')({ messages: input }), undefined, 'no duplicate reminder without activity')
-    assert.equal(handlers.has('agent_settled'), false, 'no automatic todo wakeups')
-  }
-  console.log('PASS: sanitized/failed/legacy inputs, bounds, cancellation, stable IDs and freshness ordering.')
+  console.log('PASS: sanitized/failed/legacy inputs, bounds, cancellation and stable IDs.')
 
   const runtime = await ModelRuntime.create({ authPath: join(agentDir, 'auth.json'), modelsPath: join(agentDir, 'models.json'), modelsStorePath: join(agentDir, 'models-store'), refreshOnCreate: false })
   runtime.hasConfiguredAuth = () => true
@@ -119,6 +115,7 @@ pi.on('tool_result',e=>{if(e.toolName==='todo_write'&&e.input.todos[0]?.content=
   app.runtime = async () => runtime
   const manager = SessionManager.create(project, join(temporary, 'sessions'))
   const managed = await app.buildSession(manager)
+  await managed.lifecyclePromise
   const { session } = managed
   store.applySnapshot(app.snapshot())
   let time = Date.now(), requests = 0
@@ -146,6 +143,55 @@ pi.on('tool_result',e=>{if(e.toolName==='todo_write'&&e.input.todos[0]?.content=
   const catalog = buildToolCatalog(managed.resourceLoader, session.getAllTools(), session.getActiveToolNames(), new Set(), new Map(), new Map())
   assert.equal(catalog.tools.find((t) => t.name === 'todo_write')?.source.kind, 'builtin')
   assert(!catalog.extensions.some((e) => /todo-context/.test(e.name)))
+
+  const activeTools = session.getActiveToolNames()
+  const removedTool = 'write'
+  assert(requestSystem[0].toolsAdded.some(tool => tool.name === removedTool))
+  managed.gate.setAppActiveTools(activeTools.filter(name => name !== removedTool))
+  respond = () => [{ type: 'text', text: 'Extension context checked' }]
+  await session.prompt('Append extension context')
+  const appended = contexts.at(-1).messages
+  assert(appended[0].toolsAdded.some(tool => tool.name === removedTool), 'append preserves the original tool declaration')
+  assert(appended.slice(1).some(message => message.toolsRemoved?.some(tool => tool.name === removedTool)), 'removal stays at its historical position')
+  assert.equal(appended.at(-1).content, 'Appended by an extension')
+  await session.prompt('Prune extension context')
+  const pruned = contexts.at(-1).messages
+  assert.deepEqual(pruned.map(message => message.role), ['system', 'user'])
+  assert(!pruned[0].toolsAdded.some(tool => tool.name === removedTool), 'pruning restores the effective tool set')
+
+  await writeFile(join(project, 'cache.txt'), 'A tool result that extends the cache.\n')
+  const firstRound = contexts.length
+  let reads = 0
+  respond = () => ++reads <= 2 ? [{ type: 'toolCall', name: 'read', id: `cache-read-${reads}`, arguments: { path: 'cache.txt' } }] : [{ type: 'text', text: 'Both reads completed' }]
+  await session.prompt('Read the same file twice with an active Todo list')
+  assert.equal(contexts.length, firstRound + 3)
+  assert.deepEqual(managed.todos.snapshot, original)
+
+  const codex = await import(new URL('./api/openai-codex-responses.js', import.meta.resolve('@earendil-works/pi-ai')))
+  const codexModel = { ...model, id: 'gpt-6.2-sol', api: 'openai-codex-responses', provider: 'openai-codex', reasoning: true,
+    compat: { supportsAdditionalTools: true, supportsMidConvoSystemMessages: true, supportsMidConvoEffort: true } }
+  const jwt = `fixture.${Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'fixture' } })).toString('base64url')}.fixture`
+  const capture = async context => {
+    let payload
+    const stream = codex.stream(codexModel, context, {
+      apiKey: jwt, transport: 'sse', reasoningEffort: 'max', sessionId: session.sessionId, maxRetries: 0,
+      onPayload: body => { payload = JSON.parse(JSON.stringify(body)) },
+      fetch: async () => new Response('data: {"type":"response.completed","response":{"status":"completed","output":[]}}\n\n',
+        { headers: { 'content-type': 'text/event-stream' } })
+    })
+    const reply = await stream.result()
+    assert.equal(reply.stopReason, 'stop', reply.errorMessage)
+    return payload
+  }
+  const [firstRead, secondRead] = await Promise.all(contexts.slice(firstRound + 1).map(capture))
+  assert.equal(firstRead.prompt_cache_key, secondRead.prompt_cache_key)
+  const firstResult = firstRead.input.findLastIndex(item => item.type === 'function_call_output')
+  assert.equal(firstRead.input[firstResult]?.call_id, 'cache-read-1')
+  assert(!firstRead.input.slice(firstResult + 1).some(item => item.role === 'user'), 'the last tool result remains the final eligible cache boundary')
+  assert.deepEqual(secondRead.input.slice(0, firstResult + 1), firstRead.input.slice(0, firstResult + 1), 'the next Codex request can reuse the whole previous tool batch')
+  assert.equal(secondRead.input.findLast(item => item.type === 'function_call_output')?.call_id, 'cache-read-2')
+  console.log('PASS: Codex tool-result prefixes stay reusable with active Todo and tool removals; extension appends preserve tool history.')
+
   // Another extension can turn a successful execute into a failed final result.
   let next = true
   respond = () => { if (next) { next = false; return write('sdk-rejected', [{ content: 'Rejected by extension', status: 'completed' }]) } return [{ type: 'text', text: 'Rejected correctly' }] }
@@ -168,9 +214,12 @@ pi.on('tool_result',e=>{if(e.toolName==='todo_write'&&e.input.todos[0]?.content=
   const beforeWake = requests
   await session.sendCustomMessage({ customType: 'bash_task_completion', content: 'Tests exited 0', display: true }, { deliverAs: 'steer', triggerTurn: true })
   assert.equal(requests, beforeWake + 1, 'todo creates no extra provider turns')
-  assert.match(JSON.stringify(contexts.at(-1).messages), /Current task list/)
-  assert.doesNotMatch(await readFile(savedPath, 'utf8'), /<system-reminder>|Current task list/, 'ephemeral reminder is never persisted')
-  assert(!store.getState().messages.some((m) => JSON.stringify(m).includes('<system-reminder>')))
+  const compactedTodo = () => contexts.at(-1).messages.find(message => JSON.stringify(message.content ?? '').includes('Task list at compaction'))
+  const checkpoint = compactedTodo()
+  assert(checkpoint && JSON.stringify(checkpoint.content).includes(original.items[0].id), 'the compacted summary copy restores exact task IDs')
+  assert(!JSON.stringify(contexts.at(-1).messages.at(-1)).includes('Task list at compaction'), 'the note is anchored in the summary, ahead of new work')
+  assert.doesNotMatch(await readFile(savedPath, 'utf8'), /Task list at compaction/, 'the original summary is preserved')
+  assert(!store.getState().messages.some(message => JSON.stringify(message).includes('Task list at compaction')))
 
   // Finishing retains every row, including when the model clears its active list afterwards.
   const finishedItems = original.items.map((item) => ({ ...item, status: 'completed' }))
@@ -178,6 +227,7 @@ pi.on('tool_result',e=>{if(e.toolName==='todo_write'&&e.input.todos[0]?.content=
   respond = () => { if (next) { next = false; return write('sdk-finished', finishedItems) } return [{ type: 'text', text: 'Finished' }] }
   await session.prompt('finish every task')
   assert.deepEqual(store.getState().todos.items, finishedItems)
+  assert.deepEqual(compactedTodo(), checkpoint, 'successful updates extend the context without changing the cached checkpoint')
   // Clear is authoritative for active work; completed rows remain UI history.
   next = true
   respond = () => { if (next) { next = false; return write('sdk-clear', []) } return [{ type: 'text', text: 'Cleared' }] }
@@ -189,7 +239,7 @@ pi.on('tool_result',e=>{if(e.toolName==='todo_write'&&e.input.todos[0]?.content=
   await session.reload()
   assert.deepEqual(app.snapshot().todos.retainedItems, finishedItems)
   await session.sendCustomMessage({ customType: 'bash_task_completion', content: 'Already handled', display: true }, { deliverAs: 'steer', triggerTurn: true })
-  assert.doesNotMatch(JSON.stringify(contexts.at(-1).messages), /Current task list/, 'retained rows never become task reminders')
+  assert.deepEqual(compactedTodo(), checkpoint, 'clearing retains the original note in place, followed by the successful clear')
   // Screenshot regression: create three todos, update only some, then clear as a tool test.
   const testItems = ['in_progress', 'pending', 'pending'].map((status, i) => ({ id: `test-${i + 1}`, content: `Test step ${i + 1}`, status }))
   const updatedItems = testItems.map((item, i) => ({ ...item, status: i === 2 ? 'in_progress' : 'completed' }))
@@ -211,7 +261,7 @@ pi.on('tool_result',e=>{if(e.toolName==='todo_write'&&e.input.todos[0]?.content=
   await session.reload()
   assert.deepEqual(app.snapshot().todos, retainedTest, 'compaction and reload preserve unfinished review history')
   await session.sendCustomMessage({ customType: 'bash_task_completion', content: 'Unrelated later completion', display: true }, { deliverAs: 'steer', triggerTurn: true })
-  assert.doesNotMatch(JSON.stringify(contexts.at(-1).messages), /Current task list/, 'retained unfinished rows never restart active task reminders')
+  assert.equal(compactedTodo(), undefined, 'a later compaction does not restore cleared or retained rows as active tasks')
   // Manual leaf rewind path bypasses session_tree; the manager must restore it.
   const leafTime = Date.now() + 60000
   const leafUser = manager.appendMessage({ role: 'user', content: 'retry me', timestamp: leafTime })

@@ -245,7 +245,7 @@ app.whenReady().then(()=>{
   assert.equal(unfolded.expanded, 'true')
   assert.deepEqual(
     await evaluate(`[...document.querySelectorAll('[data-titlebar-overflow] [data-titlebar-action]')].map(button => button.dataset.titlebarAction)`),
-    ['compact', 'reload', 'system-prompt', 'picture-in-picture', 'rewind'],
+    ['compact', 'reload', 'picture-in-picture', 'rewind'],
     'all later actions are in the pocket'
   )
   assert.equal(await evaluate(`document.querySelector('[data-titlebar-action="picture-in-picture"] svg[data-app-icon]').dataset.appIcon`), 'PictureInPicture2')
@@ -297,13 +297,13 @@ app.whenReady().then(()=>{
   await evaluate(`fixture.event({type:'compaction_end',sessionPath:'/fixture/chat-0',reason:'manual'})`)
   // A consumed queued message: the card's removal and the user bubble land in
   // the same update, and the persisted message replaces the echo (no duplicate).
-  await evaluate(`fixture.event({type:'queue_update',sessionPath:'/fixture/chat-0',steering:[],followUp:[{text:'Review after finishing',originalText:'Review after finishing',imageCount:0,filePaths:[]}],delivered:[{text:'Check the current tool result',originalText:'Check the current tool result',imageCount:0,filePaths:[]}]})`)
+  await evaluate(`fixture.event({type:'queue_update',sessionPath:'/fixture/chat-0',steering:[],followUp:[{text:'Review after finishing',originalText:'Review after finishing',imageCount:0,filePaths:[]}],delivered:[{text:'Check the current tool result',originalText:'Check the current tool result',imageCount:0,filePaths:[],queuedDelivery:'steer'}]})`)
   await waitFor(`document.querySelectorAll('[data-queue-row]').length===1`)
   const deliveredBubble = `(() => {const bubbles=[...document.querySelectorAll('[data-user-bubble-body]')];return {count:bubbles.length,text:bubbles.at(-1)?.textContent??''}})()`
   const echoed = await evaluate(deliveredBubble)
   assert.equal(echoed.count, 1, 'the consumed message renders as a user row with the card removal: ' + JSON.stringify(echoed))
   assert.match(echoed.text, /Check the current tool result/)
-  await evaluate(`fixture.event({type:'message_end',sessionPath:'/fixture/chat-0',message:{role:'user',timestamp:Date.now(),content:'Check the current tool result'}})`)
+  await evaluate(`fixture.event({type:'message_end',sessionPath:'/fixture/chat-0',message:{role:'user',timestamp:Date.now(),queuedDelivery:'steer',content:'Check the current tool result'}})`)
   const settled = await evaluate(deliveredBubble)
   assert.equal(settled.count, 1, 'the persisted message replaces the echo instead of duplicating it: ' + JSON.stringify(settled))
   await evaluate(`fixture.event({type:'queue_update',sessionPath:'/fixture/chat-0',steering:[],followUp:[]})`)
@@ -430,7 +430,11 @@ app.whenReady().then(()=>{
   // the other session actions, and copies the session's own ID — not its file
   // path. `navigator.clipboard` refuses an unfocused document, so the write is
   // wrapped in the focus emulation the other CDP checks use.
-  await click('[data-resource-id="/fixture/chat-0"] button[aria-label]')
+  const rowMenuTrigger = '[data-resource-id="/fixture/chat-0"] button[aria-label]'
+  const rowMenuPoint = await evaluate(`(()=>{const r=document.querySelector('${rowMenuTrigger}').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...rowMenuPoint })
+  await waitFor(`document.querySelector('${rowMenuTrigger}').matches(':hover')`)
+  await click(rowMenuTrigger)
   const rowMenu = '[data-sidebar-resource-menu="/fixture/chat-0"]'
   await waitFor(`document.querySelector('${rowMenu}')`)
   const menuRows = await evaluate(`[...document.querySelectorAll('${rowMenu} button')].map((b) => b.innerText.trim())`)

@@ -1,4 +1,4 @@
-/** Actual process kills before/after child and Jev receipts and pool application. */
+/** Actual process kills before/after provider receipts and pool application. */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { readFile, rm } from 'node:fs/promises'
@@ -42,6 +42,17 @@ async function recover(checkpoint) {
   return out
 }
 try {
+  for (const phase of ['parent-claim', 'parent-receipt', 'parent-response', 'parent-entry', 'vision-claim', 'vision-response', 'vision-entry']) {
+    const checkpoint = await kill(phase)
+    const first = await recover(checkpoint), second = await recover(checkpoint)
+    const unknown = phase.endsWith('-claim')
+    assert.equal(first.before.goal.accountingAvailable, !unknown, phase)
+    assert.equal(first.result.code, unknown ? 'accounting' : 'quota', phase)
+    assert.equal(first.before.goal.tokens, unknown ? 0 : 2, phase)
+    assert.deepEqual(first.before.goal.billing, { parentTokens: unknown ? 0 : 2, subagentTokens: 0, jevTokens: 0, unresolved: unknown ? 1 : 0 }, phase)
+    assert.deepEqual(second.before.goal.billing, first.before.goal.billing, 'matching SDK entries never rebill a paid request')
+    console.log(`PASS goal-accounting-recovery: SIGKILL after ${phase}, recovered twice without replay/double charge`)
+  }
   for (const phase of ['jev-claim', 'jev-receipt', 'jev-applied', 'child-claim', 'child-receipt', 'child-response', 'child-entry', 'child-applied', 'child-deleted', 'fork']) {
     const checkpoint = await kill(phase)
     const first = await recover(checkpoint), second = await recover(checkpoint)

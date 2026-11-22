@@ -18,7 +18,7 @@ User settings own the effective turn limit (1–200 or unlimited). Legacy profil
 
 `runtime.ts` registers launch cancellation before awaits. Creation and whole-run checkout leases fence parent snapshots/restores through child work, background drain and cleanup. Stop is awaitable: cancel launches, silence deliveries, clear child queues, stop bash/debug and await SDK settlement before releasing ownership.
 
-Children use the same manager/registry/task/shutdown lifecycle, own Todo/change/task state, and have no Rewind recorder. Live instances and their own SessionManager are reused for resume; never open a second writer over a live session file. Human chat views are read-only; normal prompt/resend/queue APIs reject child mutation.
+Children use the same manager/registry/task/shutdown lifecycle, own Todo/change/task state, and have no Rewind recorder. Live instances and their own SessionManager are reused for resume; never open a second writer over a live session file. Child composers submit through the parent runtime. Ordinary prompt and transcript-editing APIs reject child mutation.
 
 `protocol.ts` records per-run `pith_subagent_run` and terminal `pith_subagent_result`, keyed by run ID. Parent dispatch ownership must remain on the selected branch for resume. Status follows final stop reason, caught failure and explicit abort; prompt resolution alone is not completion. Limit completion is `completed + limitReached`, while user Stop is `aborted`. Terminal persistence failure reports failed; reopen shows an unpaired start as interrupted. Interrupted work is never auto-dispatched.
 
@@ -34,9 +34,13 @@ Rewind collects known child writes from parent records, falling back to readable
 
 ## Human controls and views
 
-Roster Guide/Stop/Continue payloads pin `expectedRunId`; main compares atomically, so a stale action cannot target a replacement run. Successful IPC waits for authoritative roster events instead of optimistic status changes. Human controls do not depend on model reuse/communication toggles.
+The rail and main-chat child views use the ordinary composer for text, pasted images, file attachments and attachment previews. Send pins `expectedRunId` before steering the active run or resuming the same child after settlement. Image admission follows the child model's capabilities and its existing Vision tool grant. The parent is loaded without navigation when needed. Rejected sends restore the draft and attachments. Drafts stay in memory when previewing a file or switching views. The roster retains Stop, which also pins the run. Human sending works independently of the model reuse and communication toggles.
 
-`peekSession` reads committed child history without activation. `agent:<path>` rail tabs reuse `ChatView`; a non-visible child has roster progress without a streaming transcript overlay. The rail has no composer/session mutation actions. The full child chat offers an explicit return-to-parent action. Completed child debug targets are cleaned even when viewed.
+While the child is settled, the user can choose a configured model for the next send. That selection is saved with the new run and becomes its continuation default. The user's choice changes the model only. The parent's permission boundary and the child's frozen tool ceiling still apply.
+
+`peekSession` reads committed child history without activation. `agent:<path>` rail tabs reuse `ChatView`; a child outside the main chat has roster progress and committed transcript rows. Its transcript sequence carries across managed lifetimes so the same rail can receive repeated replies. Both composers show the context ring's used tokens and window on hover or click. A cold rail uses an estimate from the selected branch and the configured model's window. The main child composer also offers a return-to-parent action. Completed child debug targets are cleaned even when viewed.
+
+Review opens the selected child turn's diffs. In a child rail tab, the back action returns to the same transcript position. File restore uses the parent turn's checkpoint and coverage.
 
 ## Verification
 

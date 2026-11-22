@@ -52,6 +52,75 @@ export function ReviewFileHeader({ displayPath, fullPath, collapsed, onToggle, a
 
 const OVERSCAN = 24
 const EMPTY_LINES: FileDiffLine[] = []
+const EMPTY_RANGE = { start: 0, end: 0 }
+const PARSED_CACHE_BYTES = 8 * 1024 * 1024
+
+interface PreparedDiff {
+  lines: FileDiffLine[]
+  lineCount: number
+  gutterColumns: number
+  bytes: number
+  presentation?: { layout: DiffLayout; detailed: boolean; rows: readonly DiffRow[] }
+}
+
+const parsedCache = new Map<string, PreparedDiff>()
+let parsedBytes = 0
+
+function prepareDiff(patch: string): PreparedDiff {
+  const cached = parsedCache.get(patch)
+  if (cached) {
+    parsedCache.delete(patch)
+    parsedCache.set(patch, cached)
+    return cached
+  }
+  const lines = parseUnifiedDiff(patch)
+  const content = diffContentLines(lines)
+  // Include row objects, pair metadata and the most recent display layout.
+  const bytes = patch.length * 2 + lines.length * 160
+  const prepared = { lines, lineCount: content.length, gutterColumns: diffGutterColumns(content), bytes }
+  if (bytes <= PARSED_CACHE_BYTES) {
+    parsedCache.set(patch, prepared)
+    parsedBytes += bytes
+    while (parsedCache.size > 32 || parsedBytes > PARSED_CACHE_BYTES) {
+      const [oldest, value] = parsedCache.entries().next().value!
+      parsedCache.delete(oldest)
+      parsedBytes -= value.bytes
+    }
+  }
+  return prepared
+}
+
+function displayRows(prepared: PreparedDiff, layout: DiffLayout, detailed: boolean) {
+  const cached = prepared.presentation
+  if (cached?.layout === layout && cached.detailed === detailed) return cached.rows
+  const rows = diffDisplayRows(prepared.lines, layout, detailed)
+  prepared.presentation = { layout, detailed, rows }
+  return rows
+}
+
+/** The estimate keeps remote bodies spaced before the patch has been read. */
+export function estimateDiffHeight(added: number | undefined, removed: number | undefined, rowHeight: number, layout: DiffLayout) {
+  if (added === undefined && removed === undefined) return 100
+  const changed = layout === 'stacked' ? (added ?? 0) + (removed ?? 0) : Math.max(added ?? 0, removed ?? 0)
+  return Math.min(16_000, Math.max(64, (Math.ceil(changed * 1.35) + 1) * rowHeight))
+}
+
+/** Once shown, reserve the measured height even while the body is offscreen. */
+export function useDiffBodyHeight(ready: boolean, fallback: number) {
+  const ref = useRef<HTMLDivElement>(null)
+  const height = useRef<number | undefined>(undefined)
+  useLayoutEffect(() => {
+    const body = ref.current
+    if (!ready || !body) return
+    if (body.clientWidth) height.current = body.offsetHeight
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width) height.current = entry.contentRect.height
+    })
+    observer.observe(body)
+    return () => observer.disconnect()
+  }, [ready])
+  return { ref, height: height.current ?? fallback }
+}
 
 /** One page scrollport, even for a huge diff. Window rows against the owning
  * review's scroll position, including wrapped continuations. */
@@ -59,18 +128,18 @@ export const ReviewDiffBody = memo(function ReviewDiffBody({ patch, displayPath,
   patch: string; displayPath: string; scrollRootRef: RefObject<HTMLElement | null>; scrollContentRef?: RefObject<HTMLElement | null>; layoutKey?: unknown; wrap?: boolean; layout?: DiffLayout
 }) {
   const detailed = useDiffStyle() === 'detailed'
-  const parsed = useMemo(() => parseUnifiedDiff(patch), [patch])
-  const contentLines = useMemo(() => diffContentLines(parsed), [parsed])
-  const gutterColumns = useMemo(() => diffGutterColumns(contentLines), [contentLines])
+  const prepared = useMemo(() => prepareDiff(patch), [patch])
+  const { lines: parsed, lineCount, gutterColumns } = prepared
   const gutterWidth = diffGutterWidth(gutterColumns)
-  const virtual = contentLines.length > 400
+  const virtual = lineCount > 120 || patch.length > 64 * 1024
+  const highlight = lineCount <= 400 && patch.length <= 32_000
   const split = layout === 'side-by-side'
-  const rows = useMemo(() => virtual ? diffDisplayRows(parsed, layout, detailed) : EMPTY_LINES, [parsed, virtual, layout, detailed])
+  const rows = useMemo(() => virtual ? displayRows(prepared, layout, detailed) : EMPTY_LINES, [prepared, virtual, layout, detailed])
   const rowHeight = codeLineHeight(useCodeFontSize())
   const anchor = useRef<{ first: number; rowHeight: number; patch: string; rows: readonly DiffRow[]; wrapped: WrappedDiff | null } | null>(null)
   const ref = useRef<HTMLDivElement>(null)
   useWheelScroll(ref)
-  const [range, setRange] = useState({ start: 0, end: 100 })
+  const [range, setRange] = useState(EMPTY_RANGE)
   const { ruler, wrapped, tabSize } = useDiffWrap(rows, wrap && virtual, layout, gutterWidth, rowHeight)
   const rowCount = wrapped?.rows ?? rows.length
   const labelId = useId()
@@ -118,7 +187,7 @@ export const ReviewDiffBody = memo(function ReviewDiffBody({ patch, displayPath,
   const widths = virtual && !wrap ? diffLineWidths(parsed) : undefined
   const start = Math.min(range.start, rowCount), end = Math.min(range.end, rowCount)
   const visible = useMemo(() => virtual ? diffRowsInWindow(rows, wrapped, start, end) : undefined, [rows, virtual, wrapped, start, end])
-  return <div ref={ref} data-review-diff data-review-lines={contentLines.length} className="relative overflow-x-auto" aria-labelledby={labelId}>
+  return <div ref={ref} data-review-diff data-review-lines={lineCount} className="relative overflow-x-auto" aria-labelledby={labelId}>
     <span id={labelId} className="sr-only">{displayPath ? t('rewind.diffLabel', { path: displayPath }) : t('diff.changes')}</span>
     {wrap && virtual ? <DiffWrapRuler ruler={ruler} layout={layout} gutter={gutterWidth} /> : null}
     <div className="font-mono text-code" style={virtual ? {
@@ -129,7 +198,7 @@ export const ReviewDiffBody = memo(function ReviewDiffBody({ patch, displayPath,
     } : undefined}>
       <FileDiff headerless open maxHeightOverride={null} bodyClassName="rounded-none" containRows wrap={wrap}
         layout={layout} displayRows={visible} lineWidths={widths} gutterColumns={gutterColumns}
-        file={displayPath} lines={virtual ? EMPTY_LINES : parsed} status="complete" highlight={!virtual && patch.length <= 32000} />
+        file={displayPath} lines={virtual && !highlight ? EMPTY_LINES : parsed} status="complete" highlight={highlight} />
     </div>
   </div>
 })

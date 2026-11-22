@@ -20,23 +20,23 @@ type AppArtworkProps = Pick<
 /** One app-owned drawing, bound through `GLYPHS` like any pack export. */
 export type AppArtworkComponent = (props: AppArtworkProps) => ReactElement
 
-/** Subagent: code brackets branching into two independent task nodes. Original
- * app-owned artwork, drawn on the same 24 grid as both interface families. */
-const subagentStroke = {
+const roundedStroke = {
   stroke: 'currentColor',
   strokeWidth: UI_ICON_STROKE,
   strokeLinecap: 'round',
   strokeLinejoin: 'round'
 } as const
 
+/** Subagent: code brackets branching into two independent task nodes. Original
+ * app-owned artwork, drawn on the same 24 grid as both interface families. */
 export const SubagentRoundedArtwork = [
   ['path', {
     d: 'M9 3.5L6 6.5L9 9.5M15 3.5L18 6.5L15 9.5M12 9.5V12.5M5 15.5V12.5H19V15.5',
-    ...subagentStroke,
+    ...roundedStroke,
     key: 'code-branch'
   }],
-  ['rect', { x: 2, y: 15.5, width: 6, height: 6, rx: 1.5, ...subagentStroke, key: 'child-left' }],
-  ['rect', { x: 16, y: 15.5, width: 6, height: 6, rx: 1.5, ...subagentStroke, key: 'child-right' }]
+  ['rect', { x: 2, y: 15.5, width: 6, height: 6, rx: 1.5, ...roundedStroke, key: 'child-left' }],
+  ['rect', { x: 16, y: 15.5, width: 6, height: 6, rx: 1.5, ...roundedStroke, key: 'child-right' }]
 ] as const
 
 /** The same code-branch silhouette as filled, 2-unit outlines for square UI. */
@@ -60,6 +60,19 @@ export function SubagentSquareArtwork({ size = 24, color, ...props }: AppArtwork
       />
     </svg>
   )
+}
+
+// Square rendering of LinkBackward's arrow head and curved tail, with a
+// filled outline and angular corners on the native 24 grid.
+const restoreSquareArrow = 'M10.75 4.25V9.5H11.25C17.25 9.5 21.5 14 21.5 19.75V22.5L19.7 20.5C17.5 17.75 14.75 16 10.75 16V21.25L2 12.75Z M8.75 8.9L4.85 12.75L8.75 16.6V14H10.75C14.45 14 17.27 15.15 19.27 17.55C18.1 13.9 14.9 11.5 11.25 11.5H8.75Z'
+
+export function restoreSquareArtwork(badge: ReactElement): AppArtworkComponent {
+  return function RestoreSquareArtwork({ size = 24, color, ...props }) {
+    return <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width={size} height={size} color={color} fill={color ?? 'currentColor'} {...props}>
+      <path d={restoreSquareArrow} fillRule="evenodd" />
+      <g aria-hidden="true">{badge}</g>
+    </svg>
+  }
 }
 
 /** Diff: a plus above a minus — the same change mark the squircle style's

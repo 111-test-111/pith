@@ -32,8 +32,16 @@ const declaredToolNames = request => {
 }
 try {
   await fixture.managed.lifecyclePromise
+  const builtIn = fixture.app.builtInSystemPrompt().text
   await fixture.session.prompt('Reply OK.')
   const baseline = systemText(fixture.requests.at(-1))
+  const [preamble, rules, docs] = builtIn.split('\n\n')
+  assert.equal(preamble, baseline.split('\n\n', 1)[0], 'Settings uses the SDK opening sent to the model')
+  assert.equal(docs, baseline.match(/<docs>[\s\S]*?<\/docs>/)?.[0], 'Settings uses the same document guidance as Pith requests')
+  const defaultRules = rules.split('\n').slice(1, -1)
+  const liveRules = baseline.match(/<rules>[\s\S]*?<\/rules>/)?.[0].split('\n')
+  assert(defaultRules.length && defaultRules.every(rule => liveRules?.includes(rule)), 'Settings uses the SDK general rules')
+  assert(!builtIn.includes(append.trim()) && !/<(?:addendum|project_context|tools|skills|cwd)>/.test(builtIn), 'Settings excludes the session-specific prompt sections')
   assert(baseline.length < 6500, `Default system prompt exceeds 6500 characters: ${baseline.length}`)
   assert.equal(fixture.app.systemPrompt(fixture.managed.path), baseline, 'The settled viewer retains the actual provider prompt')
   assert(baseline.includes(append.trim()), 'User append content is preserved in the provider request')
@@ -46,6 +54,7 @@ try {
   const enabled = systemText(fixture.requests.at(-1))
   assert(enabled.length < 8500, `Optional-tool system prompt exceeds 8500 characters: ${enabled.length}`)
   assert(enabled.includes(append.trim()))
+  assert.equal(fixture.app.builtInSystemPrompt().text, builtIn, 'Live tools do not change the built-in preview')
   assert(fixture.session.getActiveToolNames().includes('debug'))
 
   // Fetch detailed help through the real SDK tool loop, without launching a target.
@@ -166,7 +175,9 @@ try {
   const readerPath = expected.find(row => row[0] === 'fixture-reader')[2]
   const updatedDescription = `${readerDescription} Reloaded matching condition stays complete.`
   await writeFile(readerPath, skillSource('fixture-reader', updatedDescription))
-  await resources.app.reloadSession(resources.managed.path)
+  const beforeReload = await resources.app.contextDetail(resources.managed.path)
+  const reloaded = await resources.app.reloadSession(resources.managed.path)
+  assert.notEqual(reloaded.contextUsage?.revision, beforeReload.usage.revision, 'Reload tells the open prompt viewer to refresh')
   assert.equal(resources.app.systemPrompt(resources.managed.path), resources.session.systemPrompt, 'Resource reload invalidates the last request preview')
   await resources.session.prompt('Reply after reloading resources.')
   assert.deepEqual(skillRows(systemText(resources.requests.at(-1))), [['fixture-reader', updatedDescription, readerPath]])
@@ -192,11 +203,13 @@ try {
   assert.equal(resources.app.systemPrompt(resources.managed.path), '', 'An empty forced prompt is not replaced by the SDK base')
 
   const systemPath = join(resources.temporary, 'agent', 'SYSTEM.md')
+  const builtInPrompt = resources.app.builtInSystemPrompt().text
   await writeFile(systemPath, 'User-owned custom system prefix.\n')
   await resources.app.reloadSession(resources.managed.path)
   await resources.session.prompt('Reply with the user custom system.')
   const custom = resources.app.systemPrompt(resources.managed.path)
   assert(custom.startsWith('User-owned custom system prefix.'))
+  assert.equal(resources.app.builtInSystemPrompt().text, builtInPrompt, 'Custom system text stays in the session viewer')
   assert(custom.includes('<available_skills>'), 'Custom SYSTEM keeps SDK skill presentation')
   assert(!custom.includes('Skills: JSON rows'))
   assert(custom.includes(append.trim()))

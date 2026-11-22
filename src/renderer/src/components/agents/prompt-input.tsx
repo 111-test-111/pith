@@ -77,6 +77,10 @@ export interface PromptInputProps extends Omit<
   loading?: boolean;
   // local patch (pi-app): wait for session tools without disabling draft editing.
   submitDisabled?: boolean;
+  // local patch (pi-app): pane editors keep Escape away from the main chat.
+  mainComposer?: boolean;
+  submitLabel?: string;
+  stopLabel?: string;
   onStop?: () => void;
   minRows?: number;
   maxRows?: number;
@@ -107,6 +111,9 @@ export function PromptInput({
   onQueueSubmit,
   loading = false,
   submitDisabled = false,
+  mainComposer = true,
+  submitLabel,
+  stopLabel = "Stop generating",
   onStop,
   minRows = 2,
   maxRows = 8,
@@ -134,9 +141,11 @@ export function PromptInput({
   const currentModel = models.find(
     (option) => option.value === currentModelValue,
   );
-  const canSubmit = Boolean(currentValue.trim()) && !disabled && !submitDisabled && !loading;
+  // local patch (pi-app): a draft containing only attachments can be sent.
+  const hasDraft = Boolean(currentValue.trim() || attachments);
+  const canSubmit = hasDraft && !disabled && !submitDisabled && !loading;
   // local patch (pi-app): a non-empty draft can be queued while streaming.
-  const canQueue = Boolean(onQueueSubmit) && Boolean(currentValue.trim()) && !disabled && !submitDisabled;
+  const canQueue = Boolean(onQueueSubmit) && hasDraft && !disabled && !submitDisabled;
 
   const setValue = (next: string) => {
     if (value === undefined) setInternalValue(next);
@@ -154,7 +163,7 @@ export function PromptInput({
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     const prompt = currentValue.trim();
-    if (!prompt || disabled || submitDisabled) return;
+    if (!hasDraft || disabled || submitDisabled) return;
     if (loading) {
       if (!onQueueSubmit) return;
       onQueueSubmit(prompt, currentModelValue);
@@ -197,13 +206,14 @@ export function PromptInput({
           {attachments}
         </div>
       ) : null}
-      {/* local patch (pi-app): native inline flow replaces the textarea overlay. */}
+      {/* local patch (pi-app): glide while editing, but collapse an emptied
+          draft immediately so sending doesn't drag the live edge downward. */}
       <div
         ref={editor.viewportRef}
         data-prompt-viewport=""
         onMouseDown={editor.onMouseDown}
         className="w-full overflow-y-auto bg-transparent px-2 pt-1.5 text-content text-foreground"
-        style={{ maskImage, ...(appReduceMotion ? null : { transition: "height 120ms ease-out" }) }}
+        style={{ maskImage, transition: !appReduceMotion && currentValue ? "height 120ms ease-out" : undefined }}
       >
         <div ref={editor.contentRef} className="whitespace-pre-wrap [overflow-wrap:anywhere]">
           {!currentValue ? <span aria-hidden="true" className="pointer-events-none absolute text-muted-foreground/55">{placeholder}</span> : null}
@@ -214,7 +224,7 @@ export function PromptInput({
             // The stop-run Escape is the app dispatcher's only bare-key
             // command; it fires from THIS field (pi parity) but from no
             // other input (see shortcut-dispatcher).
-            data-main-composer=""
+            data-main-composer={mainComposer ? "" : undefined}
             role="textbox"
             aria-multiline="true"
             aria-label={ariaLabel}
@@ -356,7 +366,7 @@ export function PromptInput({
             variant="ghost"
             size="icon"
             disabled={loading && !canQueue ? !onStop : !canQueue && !canSubmit}
-            aria-label={loading ? (canQueue ? "Queue message" : "Stop generating") : "Send prompt"}
+            aria-label={loading && !canQueue ? stopLabel : submitLabel ?? (loading ? "Queue message" : "Send prompt")}
             onClick={loading && !canQueue ? onStop : undefined}
             className={cn(
               "size-8 disabled:opacity-40",

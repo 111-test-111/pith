@@ -1,14 +1,24 @@
 @import "tailwindcss";
 @import "./sidebar-pane-layout.css";
 
-/* Native highlights track beUI token text through scrolling and panel resizing. */
-::highlight(file-search-matches) {
-  background-color: color-mix(in oklch, var(--primary) 22%, transparent);
+/* Same gold/orange palette as browser find. Dark ink keeps every highlighted
+ * glyph readable regardless of its original syntax color or the app accent. */
+:root {
+  --find-match: #ffdb59;
+  --find-current: #ff9e61;
+  --find-ink: #271709;
 }
-::highlight(file-search-active) {
-  background-color: color-mix(in oklch, var(--primary) 42%, transparent);
-  text-decoration: underline;
-  text-decoration-color: var(--primary);
+.dark {
+  --find-match: #d9a329;
+  --find-current: #ffa46e;
+}
+::highlight(file-search-matches), ::highlight(file-markdown-search-matches) {
+  background-color: var(--find-match);
+  color: var(--find-ink);
+}
+::highlight(file-search-active), ::highlight(file-markdown-search-active) {
+  background-color: var(--find-current);
+  color: var(--find-ink);
 }
 
 @custom-variant dark (&:is(.dark *));
@@ -733,103 +743,146 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) .window-titlebar {
     radial-gradient(100% 60% at 100% 100%, color-mix(in oklch, var(--primary) 4%, transparent) 0%, transparent 48%);
 }
 
-/* Session organization uses the existing theme, corners and compact glyphs.
- * The viewport stays flush with the sidebar's bottom edge; only obscured rows
- * receive useScrollFade's shared edge ramps. */
-.session-sidebar .sessions-tree [role="treeitem"] {
-  border-radius: var(--app-radius-item);
-  /* Session and group titles retain primary contrast even when unselected. */
-  color: var(--foreground);
+/* Align the heading and standalone-task column with the leading edge of
+ * a project's folder glyph. Tree depth doesn't affect those text insets. */
+.session-sidebar {
+  --session-gutter-inset: 8px;
+  --session-gutter-size: 20px;
+  --session-glyph-size: 16px;
+  --session-leading-column: calc(var(--session-gutter-inset) + (var(--session-gutter-size) - var(--session-glyph-size)) / 2);
 }
-.session-sidebar .sessions-tree [role="treeitem"]:has([data-session-row]) {
+.session-sidebar-heading { padding-inline-start: var(--session-leading-column); }
+.sessions-tree {
+  --session-row-gap: 1px;
+  --session-section-gap: 12px;
+  row-gap: var(--session-row-gap);
+}
+.sessions-tree [role="treeitem"] {
+  --session-title-inset: calc(var(--session-gutter-inset) + var(--session-gutter-size) + 8px);
+  --ai-sidebar-row-inset: var(--session-title-inset);
   min-height: calc(var(--app-line-ui) + 8px);
-}
-.session-sidebar .sessions-tree [role="treeitem"][aria-selected="true"] {
-  background: color-mix(in oklch, var(--primary) 12%, transparent);
+  border-radius: var(--app-radius-item);
   color: var(--foreground);
 }
-/* Row actions carry no frame: the row's own hover fill shows through and the
- * glyph alone answers the pointer, so a floated control never paints a second
- * rectangle inside the row. */
-.session-sidebar .sessions-tree [role="treeitem"] button[aria-haspopup="dialog"]:is(:hover, :focus-visible, [aria-expanded="true"]) {
-  color: var(--foreground);
-}
-.session-sidebar .sessions-tree [role="treeitem"]:has([data-session-group]) {
-  min-height: 32px;
-  font-size: var(--app-text-ui-xs);
+.sessions-tree [role="treeitem"][aria-selected="true"] {
+  background: var(--accent);
   font-weight: 500;
 }
-.session-sidebar .sessions-tree [role="treeitem"][aria-level="1"]:has([data-session-group]) {
-  margin-top: 8px;
+.sessions-tree [data-resource-label]:not(.session-row-title) {
+  mask-image: none;
+  text-overflow: ellipsis;
 }
-.session-sidebar .sessions-tree [role="treeitem"]:first-child {
-  margin-top: 0;
+.sessions-tree .session-row-title[data-overflow] {
+  mask-image: linear-gradient(to right, black calc(100% - 2rem), transparent);
 }
-.session-group-count {
-  flex-shrink: 0;
+.sessions-tree [data-session-group]:has(> [data-section-chevron]) > [data-resource-label] {
+  flex: 0 1 auto;
+}
+.sessions-tree [data-session-gutter] {
+  position: absolute;
+  inset-inline-start: var(--session-gutter-inset);
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  display: grid;
+  width: var(--session-gutter-size);
+  place-items: center;
+}
+.sessions-tree [data-session-gutter] > svg {
+  inline-size: var(--session-glyph-size);
+  block-size: var(--session-glyph-size);
+}
+.sessions-tree [role="treeitem"][aria-level="1"] {
   color: var(--muted-foreground);
-  font-weight: 400;
+  font-weight: 500;
+}
+.sessions-tree [role="treeitem"][aria-level="1"]:not(.session-sidebar-leading) {
+  --ai-sidebar-row-inset: 28px;
+  font-size: var(--app-text-ui-xs);
+}
+.sessions-tree [role="treeitem"].session-sidebar-leading { --session-title-inset: var(--session-leading-column); }
+/* Tasks have no icon gutter of their own. Keep their status visible next to
+ * the time even when the time yields to row actions. */
+.sessions-tree .session-sidebar-leading [data-session-row] [data-session-gutter] {
+  position: static;
+  order: 1;
+  translate: none;
+  width: auto;
+  flex-shrink: 0;
+}
+.sessions-tree .session-sidebar-leading .session-row-time { order: 2; }
+.sessions-tree [role="treeitem"][aria-level="1"]:not(:first-child, :has([data-section-chevron])),
+.sessions-tree [role="treeitem"]:has([data-session-group="project"]):not([data-resource-id="section:projects"] + *) {
+  margin-block-start: 8px;
+}
+/* Tasks and Projects use the same separation from the preceding content,
+ * counting the row gap only when another row precedes the heading. */
+.sessions-tree > [role="treeitem"]:has([data-section-chevron]) {
+  margin-block-start: calc(var(--session-section-gap) - var(--session-row-gap));
+}
+.sessions-tree > [role="treeitem"]:first-child:has([data-section-chevron]) {
+  margin-block-start: var(--session-section-gap);
+}
+.sessions-tree [role="treeitem"][aria-expanded="true"] .session-project-count {
+  display: none;
+}
+.sessions-tree .session-row-time {
+  /* The menu takes this slot on hover without moving or re-truncating titles. */
+  min-inline-size: 1.75rem;
+  white-space: nowrap;
+}
+.sessions-tree [role="treeitem"]:has([data-more-row], [data-session-subagents]) {
+  min-height: calc(var(--app-line-ui) + 4px);
+  color: var(--muted-foreground);
+  font-size: var(--app-text-ui-xs);
+}
+.sessions-tree [role="treeitem"]:has([data-session-subagents]) {
+  --ai-sidebar-row-inset: calc(var(--session-title-inset) + 6px);
+  --session-subagents-line: max(1.5rem, calc(var(--app-line-ui) + 4px));
+  min-height: var(--session-subagents-line);
+}
+/* The count and the avatar strip share a first line and a leading chevron.
+ * Each wrap line adds height, but switching a single line never does. */
+[data-session-subagents] :is(.session-subagents-disclosure, .session-subagents-count),
+[data-session-subagents="expanded"] [data-subagents-content] > * {
+  min-block-size: var(--session-subagents-line);
+  align-items: center;
+}
+.sessions-tree [role="treeitem"]:has([data-more-row], [data-session-subagents]):hover {
+  background: transparent;
+  color: var(--foreground);
 }
 .session-group-action {
   opacity: 0;
+  pointer-events: none;
   color: var(--muted-foreground);
   transition: opacity 120ms ease-out, color 120ms ease-out;
 }
-/* This rule is unlayered, so it outranks the button variant's layered
- * `hover:text-foreground`: without this the glyph kept its muted tone while the
- * pointer was on it. Hover and keyboard focus both strengthen it, and nothing
- * paints a frame. */
 .session-group-action:is(:hover, :focus-visible) {
   color: var(--foreground);
   background: transparent;
 }
-/* Keyboard focus only, never plain `:focus-within`: a pointer click on a
- * project header lands on the row itself (the tree keeps a roving tabindex),
- * so `:focus-within` kept the new-chat action painted after the pointer had
- * left the row — while the row menu, gated on `:focus-visible`, hid correctly.
- * The row's own `:focus-visible` covers arrow/Tab focus, `:has(...)` covers a
- * tabbed-to action inside the row. */
-.session-sidebar [role="treeitem"]:is(:hover, :focus-visible, :has(:focus-visible), [data-menu-open="true"]) .session-group-action {
-  opacity: 1;
+/* A pointer focus isn't enough to keep hover chrome visible after mouseout. */
+.sessions-tree [role="treeitem"]:is(:hover, :focus-visible, :has(:focus-visible), [data-menu-open="true"], [data-touch-actions="true"]) {
+  & .session-group-action {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  & .session-project-count { visibility: hidden; }
+  &:not([data-touch-actions="true"]) .session-row-time { visibility: hidden; }
+  & [data-session-group] { margin-inline-end: 1.75rem; }
+  &:has(.session-group-action) [data-session-group] { margin-inline-end: 3.5rem; }
+  & button[aria-haspopup="dialog"] { opacity: 1; }
 }
-.session-sidebar [role="treeitem"]:is(:hover, :focus-visible, :has(:focus-visible), [data-menu-open="true"]) .session-group-count {
-  visibility: hidden;
+.sessions-tree [role="treeitem"] button[aria-haspopup="dialog"]:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  color: var(--foreground);
 }
-/* An active row yields its trailing chrome in place: the count and the
- * disclosure arrow keep their slots (nothing shifts, and at rest the arrow sits
- * exactly where it always did) while the floated row actions take that space,
- * and the title's tail fades earlier so no glyph can read under a button. */
-.session-sidebar .sessions-tree [role="treeitem"]:is(:hover, :focus-visible, :has(:focus-visible), [data-menu-open="true"]) .session-group-chevron {
-  visibility: hidden;
+@media (hover: hover) {
+  .sessions-tree [role="treeitem"]:not(:is(:hover, :focus-visible, :has(:focus-visible), [data-menu-open="true"], [data-touch-actions="true"])) button[aria-haspopup="dialog"] {
+    pointer-events: none;
+  }
 }
-/* The row actions float over the trailing edge, so an active row ends its
- * content BEFORE them: a session row moves its whole trailing cluster — title,
- * unread dot and a running spinner — left by the action's width, and a project
- * row gives its title the room its count and arrow no longer need. The title
- * keeps its existing gradient fade, which now ends clear of the button. */
-.session-sidebar .sessions-tree [role="treeitem"]:is(:hover, :focus-visible, :has(:focus-visible), [data-menu-open="true"]) [data-session-row] {
-  margin-right: 2rem;
-}
-.session-sidebar .sessions-tree [role="treeitem"]:is(:hover, :focus-visible, :has(:focus-visible), [data-menu-open="true"]) [data-session-group] [data-resource-label] {
-  margin-right: 1.75rem;
-}
-.session-sidebar [role="treeitem"]:has([data-more-row]) {
-  min-height: 28px;
-  font-size: var(--app-text-ui-xs);
-}
-.session-sidebar [role="treeitem"]:has([data-more-row]):hover {
-  background: transparent;
-  color: var(--primary);
-}
-@media (hover: none) {
-  .session-group-action { opacity: 1; }
-  .session-sidebar [role="treeitem"]:has(.session-group-action) .session-group-count { visibility: hidden; }
-  /* A finger never hovers, so the always-visible actions take the trailing
-   * space outright: the arrow yields in place and the title tail fades early,
-   * exactly as it does under a pointer. */
-  .session-sidebar [role="treeitem"]:has(.session-group-action) .session-group-chevron { visibility: hidden; }
-  .session-sidebar [role="treeitem"] [data-session-row] { margin-right: 2rem; }
-  .session-sidebar [role="treeitem"] [data-session-group] [data-resource-label] { margin-right: 1.75rem; }
+.sessions-tree [data-touch-actions="true"] {
+  & [data-session-row] { margin-inline-end: 1.75rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   .session-group-action { transition: none; }
@@ -927,12 +980,6 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) .window-titlebar {
 [data-markdown] a {
   text-decoration: none;
 }
-@media (hover: hover) {
-  [data-markdown] a:hover:not(:has(> [data-markdown-file-icon])) {
-    text-decoration: underline dotted;
-    text-underline-offset: 3px;
-  }
-}
 /* Include the trailing gap in the image's native selection box. */
 [data-markdown-file-icon] > img {
   display: inline;
@@ -969,17 +1016,20 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) .window-titlebar {
   white-space: nowrap;
 }
 [data-markdown-alert] {
-  border-color: var(--primary);
+  --markdown-alert-color: var(--primary);
+  border-color: var(--markdown-alert-color);
 }
 [data-markdown-alert-title] {
-  color: var(--primary);
+  color: var(--markdown-alert-color);
 }
-[data-markdown-alert='warning'], [data-markdown-alert='caution'] {
-  border-color: var(--destructive);
+[data-markdown-alert='warning'], [data-markdown-alert='caution'], [data-markdown-alert='error'] {
+  --markdown-alert-color: var(--destructive);
 }
-[data-markdown-alert='warning'] > [data-markdown-alert-title],
-[data-markdown-alert='caution'] > [data-markdown-alert-title] {
-  color: var(--destructive);
+[data-turn-interruption] > [data-markdown-alert='warning'] {
+  --markdown-alert-color: var(--color-amber-700);
+}
+.dark [data-turn-interruption] > [data-markdown-alert='warning'] {
+  --markdown-alert-color: var(--color-amber-400);
 }
 
 /* Each transcript boundary owns one positive margin, with no flex gap to add

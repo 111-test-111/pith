@@ -34,7 +34,10 @@ process.on('unhandledRejection', (reason) => {
 
 const DEFAULT_WIDTH = 1320
 const DEFAULT_HEIGHT = 880
-const MIN_WIDTH = 760
+// The floor has to leave Settings' 240px rail enough room for its widest
+// content: the usage records table spends five equal columns, so below ~900
+// the date clips and the cost's estimate marker runs into the tokens column.
+const MIN_WIDTH = 900
 const MIN_HEIGHT = 560
 /** Resize/move fire per frame; one write per gesture is enough. */
 const BOUNDS_SAVE_DELAY_MS = 400
@@ -170,6 +173,8 @@ app.whenReady().then(async () => {
   // BrowserWindow.icon does not set the macOS Dock icon during development.
   if (process.platform === 'darwin') app.dock?.setIcon(join(iconDirectory, '512x512.png'))
   const pi = createPiManager()
+  // Hydrate the last snapshot and start the worker scan without holding the window.
+  pi.startUsageStats()
   const pictureInPicture = registerPictureInPictureIpc()
   const isQuitting = registerIpc(pi, () => pictureInPicture.mainWindow(), (preferences) => pictureInPicture.setPreferences(preferences))
   app.on('before-quit', () => pictureInPicture.dispose())

@@ -27,8 +27,7 @@ import { cn } from "@/lib/utils";
 
 // local patch (pi-app): image information can sit beside its shared anchor.
 type Side = "top" | "right" | "bottom" | "left";
-// local patch (pi-app): "center" anchors the panel on the trigger's midpoint
-// (the turn's hover-preview pops out of the middle of its row).
+// local patch (pi-app): "center" anchors the panel on the trigger's midpoint.
 type Align = "start" | "end" | "center";
 
 type MorphContextValue = {

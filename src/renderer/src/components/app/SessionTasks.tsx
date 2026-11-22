@@ -23,14 +23,13 @@ import type { GoalUIState } from '@/state/pi-store'
 type Panel = 'todo' | 'bash' | 'agents' | 'ask' | 'jev' | 'goal'
 
 /** One stable overlay owner for all task views, including Jev. Switching tabs never moves the transcript. */
-export const SessionTasks = memo(function SessionTasks({ todos, subagents = [], askUserRecords = [], busy, sessionPath = null, onOpenSession, jevState = null, goal = null, goalSeq = 0, goalAvailable = false, goalRestricted = false, goalInitializing = false, goalUI, onGoalDraft, onGoalEnd, onGoalState }: {
+export const SessionTasks = memo(function SessionTasks({ todos, subagents = [], askUserRecords = [], busy, sessionPath = null, onOpenSession, jevState = null, goal = null, goalSeq = 0, goalAvailable = false, goalRestricted = false, goalInitializing = false, goalUI, onGoalEnd, onGoalState }: {
   goal?: GoalSnapshotDTO | null
   goalSeq?: number
   goalAvailable?: boolean
   goalRestricted?: boolean
   goalInitializing?: boolean
   goalUI?: GoalUIState
-  onGoalDraft?: (draft: Pick<GoalUIState, 'limits' | 'acceptance'>) => void
   onGoalEnd?: () => void
   onGoalState?: (path: string, goal: GoalSnapshotDTO | null, seq: number) => void
   jevState?: JevWorkflowDTO | null
@@ -45,7 +44,7 @@ export const SessionTasks = memo(function SessionTasks({ todos, subagents = [], 
   /** Open a subagent child session as the visible chat. */
   onOpenSession?: (path: string) => void
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const records = askUserRecords
   const tasks = useBashTasks().filter((task) => task.background)
   const [selected, setSelected] = useState<Panel | null>(null)
@@ -87,7 +86,14 @@ export const SessionTasks = memo(function SessionTasks({ todos, subagents = [], 
   const hasTasks = !!(showGoal || items.length || tasks.length || subagents.length || records.length || jevState)
   if (!hasTasks) return null
   const title = selected === 'goal' ? t('goal.title') : selected === 'jev' ? t('jev.panelTitle') : selected === 'todo' ? t('todo.title') : selected === 'bash' ? t('taskPanel.background') : selected === 'agents' ? t('taskPanel.agents') : t('askUser.recordsTitle')
-  const summary = selected === 'goal' ? null : selected === 'jev' ? t('jev.panelSummary') : selected === 'todo'
+  const goalSummary = selected === 'goal' && goal && t(!goal.accountingAvailable ? 'goal.summaryUnavailable' :
+    goal.limits.tokenBudget === null ? 'goal.summary' : 'goal.summaryLimited', {
+    runs: goal.accountingAvailable || goal.billing ? goal.autoRuns : '—',
+    max: goal.limits.maxAutoRuns,
+    tokens: goal.tokens.toLocaleString(locale),
+    budget: goal.limits.tokenBudget?.toLocaleString(locale) ?? ''
+  })
+  const summary = selected === 'goal' ? goalSummary : selected === 'jev' ? t('jev.panelSummary') : selected === 'todo'
     ? t('todo.progress', { done, total: items.length })
     : selected === 'bash'
       ? t('bashTask.summary', { count: tasks.length, running })
@@ -130,16 +136,16 @@ export const SessionTasks = memo(function SessionTasks({ todos, subagents = [], 
       <div className={cn('absolute inset-x-0 top-full transition-opacity duration-150', open ? 'opacity-100' : 'pointer-events-none opacity-0')}>
         <AgentDisclosure id={`${baseId}-panel`} role="region" aria-labelledby={selected ? `${baseId}-${selected}` : undefined}
           open={open} data-task-panel={selected ?? ''} className="border-b border-border bg-popover">
-          <div className="flex min-h-12 items-center gap-3 border-b border-border/60 px-3 py-2">
+          {selected ? <div data-task-panel-header className="flex min-h-12 items-center gap-3 border-b border-border/60 px-3 py-2">
             <div className="min-w-0 flex-1">
               <div className="text-sm font-medium">{title}</div>
-              {summary ? <div className="text-xs text-muted-foreground">{summary}{selected === 'todo' && cancelled > 0 ? ` · ${t('todo.cancelledCount', { count: cancelled })}` : ''}</div> : null}
+              {summary ? <div data-task-panel-summary className={cn('text-xs text-muted-foreground', selected === 'goal' && 'truncate tabular-nums')}>{summary}{selected === 'todo' && cancelled > 0 ? ` · ${t('todo.cancelledCount', { count: cancelled })}` : ''}</div> : null}
             </div>
             {selected === 'todo' && (retained || unfinished) ? <span className="text-xs text-muted-foreground">{t(retained ? 'todo.retained' : working ? 'todo.working' : 'todo.paused')}</span> : null}
             <Button size="icon" variant="ghost" className="size-7" aria-label={t('taskPanel.close')} onClick={() => { focusTrigger(); close() }}>
               <X aria-hidden="true" className="size-3.5" />
             </Button>
-          </div>
+          </div> : null}
           {selected === 'todo' ? (
             <TodoList headerless collapseOnComplete={false} className="rounded-none border-0" title={t('todo.title')}
               // The drawer's list frame: the same 16.5rem cap, 4px edge padding
@@ -160,9 +166,9 @@ export const SessionTasks = memo(function SessionTasks({ todos, subagents = [], 
             <SubagentList runs={subagents} sessionPath={sessionPath} onOpenSession={onOpenSession} />
           ) : null}
           {selected === 'jev' && sessionPath ? <JevWorkflowPanel key={sessionPath} sessionPath={sessionPath} state={jevState} /> : null}
-          {showGoal && goalUI && sessionPath && onGoalState && onGoalDraft && onGoalEnd ? <div hidden={selected !== 'goal'}>
-            <GoalPanel sessionPath={sessionPath} goal={goal} seq={goalSeq} busy={busy || goalInitializing || !!goal?.executing} restricted={goalRestricted} visible={open && selected === 'goal'}
-              ui={goalUI} onDraft={onGoalDraft} onEnd={onGoalEnd} onState={onGoalState} />
+          {showGoal && goal && goalUI && sessionPath && onGoalState && onGoalEnd ? <div hidden={selected !== 'goal'}>
+            <GoalPanel key={goal.id} sessionPath={sessionPath} goal={goal} seq={goalSeq} busy={busy || goalInitializing || goal.executing} restricted={goalRestricted} visible={open && selected === 'goal'}
+              pending={goalUI.pending} onEnd={onGoalEnd} onState={onGoalState} />
           </div> : null}
           {selected === 'ask' ? <AskUserRecordList records={records} /> : null}
         </AgentDisclosure>

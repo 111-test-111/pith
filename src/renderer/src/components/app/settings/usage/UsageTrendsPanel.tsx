@@ -384,6 +384,17 @@ function turnModelLabel(turn: UsageTurnRecordDTO): { label: string; title: strin
   return { label: turn.models.length > 1 ? `${primary} +${turn.models.length - 1}` : primary, title }
 }
 
+/** "deepseek" or "deepseek +1" — the provider that carried the turn, plus a
+ * hidden count. `models` is ordered by tokens, so its first entry is also the
+ * turn's dominant provider. */
+function turnProviderLabel(turn: UsageTurnRecordDTO): { label: string; title: string } {
+  const providers = turn.models.map((m) => m.provider).filter((p, i, all) => all.indexOf(p) === i)
+  return {
+    label: providers.length > 1 ? `${providers[0]} +${providers.length - 1}` : providers[0],
+    title: providers.join(' · ')
+  }
+}
+
 function UsageRecordsTable({
   records,
   locale,
@@ -413,16 +424,19 @@ function UsageRecordsTable({
 
   return (
     <div>
+      {/* Five equal columns: the turn's date, provider, model, tokens and cost
+          each take a fifth of the row, so the columns stay aligned as the
+          window resizes instead of trading width between each other. */}
       <table className="w-full table-fixed border-collapse text-xs">
         <colgroup>
-          <col className="w-[38%]" />
-          <col />
-          <col className="w-[18%]" />
-          <col className="w-[14%]" />
+          {Array.from({ length: 5 }, (_, column) => (
+            <col key={column} className="w-1/5" />
+          ))}
         </colgroup>
         <thead>
           <tr className="border-b border-border/70 text-left text-caption font-medium text-muted-foreground">
             <th className="px-1 py-1.5">{t('settings.usage.col.date')}</th>
+            <th className="px-1 py-1.5">{t('settings.usage.col.provider')}</th>
             <th className="px-1 py-1.5">{t('settings.usage.col.model')}</th>
             <th className="px-1 py-1.5 text-right">{t('settings.usage.col.tokens')}</th>
             <th className="px-1 py-1.5 text-right">{t('settings.usage.col.cost')}</th>
@@ -430,6 +444,7 @@ function UsageRecordsTable({
         </thead>
         <tbody>
           {visible.map((r, i) => {
+            const provider = turnProviderLabel(r)
             const model = turnModelLabel(r)
             const rangeTitle = `${formatRecordTime(r.startTs, locale)} – ${formatRecordTime(r.endTs, locale)} · ${r.requests}`
             return (
@@ -437,11 +452,14 @@ function UsageRecordsTable({
                 <td className="truncate px-1 py-1.5 tabular-nums text-muted-foreground" title={rangeTitle}>
                   {formatRecordTime(r.startTs, locale)}
                 </td>
+                <td className="truncate px-1 py-1.5 text-muted-foreground" title={provider.title}>
+                  {provider.label}
+                </td>
                 <td className="truncate px-1 py-1.5" title={model.title}>
                   {model.label}
                 </td>
                 <td className="px-1 py-1.5 text-right tabular-nums">{formatTokenCount(r.tokens)}</td>
-                <td className="px-1 py-1.5 text-right tabular-nums">{formatCost(r.cost)} <span className="text-muted-foreground">{t(r.totalFromProvider ? 'billing.reported' : 'billing.estimated')}</span></td>
+                <td className="whitespace-nowrap px-1 py-1.5 text-right tabular-nums">{formatCost(r.cost)} <span className="text-muted-foreground">{t(r.totalFromProvider ? 'billing.reported' : 'billing.estimated')}</span></td>
               </tr>
             )
           })}

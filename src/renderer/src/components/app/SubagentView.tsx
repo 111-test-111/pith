@@ -1,11 +1,10 @@
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { ToolResult } from '@/components/agents/tool-result'
 import { Button } from '@/components/motion/button'
 import { FileDiff, Subagent, MessageSquareText } from '@/lib/icons'
 import { formatTime } from '@/lib/format'
 import { useI18n } from '@/i18n'
 import { useCappedListFade } from '@/lib/hooks/use-capped-list-fade'
-import { SubagentActionDialog, type SubagentActionTarget, type SubagentHumanAction } from './SubagentActionDialog'
 import { SUBAGENT_READ_ONLY_TOOLS, type SubagentMessageDetails, type SubagentRunDTO } from '../../../../shared/types'
 
 /**
@@ -118,18 +117,16 @@ function formatElapsed(seconds: number, t: ReturnType<typeof useI18n>['t']): str
   return t('subagent.elapsedHours', { hours: Math.floor(seconds / 3600), minutes: Math.floor((seconds % 3600) / 60) })
 }
 
-function SubagentRow({ run, sessionPath, onOpenSession, onAction }: {
+function SubagentRow({ run, sessionPath, onOpenSession }: {
   run: SubagentRunDTO
   sessionPath: string
   onOpenSession?: (path: string) => void
-  onAction: (run: SubagentRunDTO, action: SubagentHumanAction, trigger: HTMLButtonElement) => void
 }) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [error, setError] = useState(false)
   const live = run.status === 'running'
-  const humanAction: SubagentHumanAction = live ? 'steer' : 'resume'
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     if (!live) return
@@ -183,25 +180,12 @@ function SubagentRow({ run, sessionPath, onOpenSession, onAction }: {
         collapseOnComplete={false}>
         {open ? (
           <div className="space-y-2">
-            {/* Human control lives only in the expanded body, so the shared
-                36px collapsed row and its open-session link never move. The
-                latest roster remains authoritative after an action. */}
-            <div data-subagent-actions="" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              {/* The vendored row's own footer already names the status in
-                  English; only `interrupted` needs a localized word here. */}
-              {run.status === 'interrupted' ? <span>{t('subagent.interrupted')}</span> : null}
-              <Button
-                data-subagent-action={humanAction}
-                variant="ghost"
-                size="sm"
-                onClick={(event) => onAction(run, humanAction, event.currentTarget)}
-              >
-                {t(humanAction === 'steer' ? 'subagent.steer' : 'subagent.resume')}
+            {live ? (
+              <Button data-subagent-stop="" variant="destructive" size="sm" disabled={stopping} onClick={() => void stop()}>
+                {t('subagent.stop')}
               </Button>
-              {live ? (
-                <Button variant="destructive" size="sm" disabled={stopping} onClick={() => void stop()}>{t('subagent.stop')}</Button>
-              ) : null}
-            </div>
+            ) : null}
+            {run.status === 'interrupted' ? <p className="text-xs text-muted-foreground">{t('subagent.interrupted')}</p> : null}
             {error ? <p className="text-xs text-destructive" role="status">{t('subagent.operationFailed')}</p> : null}
             {run.writtenFiles?.length ? (
               <div className="space-y-1 text-xs">
@@ -245,66 +229,25 @@ export function SubagentList({ runs, sessionPath, onOpenSession }: {
   sessionPath: string
   onOpenSession?: (path: string) => void
 }) {
-  const [actionTarget, setActionTarget] = useState<SubagentActionTarget | null>(null)
-  const actionTriggerRef = useRef<HTMLButtonElement | null>(null)
   // The drawer's list frame (see the bash list): the same 16.5rem cap, 4px edge
   // padding, 8px row gaps and edge fade, so all four panels match.
   const { list, mask } = useCappedListFade(runs.map((run) => run.sessionId).join('\n'))
 
-  useEffect(() => {
-    setActionTarget(null)
-    actionTriggerRef.current = null
-  }, [sessionPath])
-
-  const openAction = (run: SubagentRunDTO, action: SubagentHumanAction, trigger: HTMLButtonElement) => {
-    actionTriggerRef.current = trigger
-    setActionTarget({
-      action,
-      sessionId: run.sessionId,
-      runId: run.runId,
-      description: run.description
-    })
-  }
-  const closeAction = () => {
-    setActionTarget(null)
-    requestAnimationFrame(() => {
-      if (actionTriggerRef.current?.isConnected) actionTriggerRef.current.focus({ preventScroll: true })
-      actionTriggerRef.current = null
-    })
-  }
-  const actionRun = actionTarget
-    ? runs.find((run) => run.sessionId === actionTarget.sessionId) ?? null
-    : null
-
   return (
-    <>
-      <div
-        ref={list}
-        data-subagents-list=""
-        // The drawer's list frame (see the bash list): the same 16.5rem cap,
-        // 4px edge padding, 8px row gaps and edge fade, so all four panels match.
-        className="max-h-[16.5rem] space-y-2 overflow-y-auto p-1"
-        style={{ maskImage: mask, WebkitMaskImage: mask }}
-      >
-        {runs.map((run) => (
-          <SubagentRow
-            key={run.sessionId}
-            run={run}
-            sessionPath={sessionPath}
-            onOpenSession={onOpenSession}
-            onAction={openAction}
-          />
-        ))}
-      </div>
-      {actionTarget ? (
-        <SubagentActionDialog
-          key={`${actionTarget.sessionId}:${actionTarget.runId}:${actionTarget.action}`}
-          target={actionTarget}
-          run={actionRun}
+    <div
+      ref={list}
+      data-subagents-list=""
+      className="max-h-[16.5rem] space-y-2 overflow-y-auto p-1"
+      style={{ maskImage: mask, WebkitMaskImage: mask }}
+    >
+      {runs.map((run) => (
+        <SubagentRow
+          key={run.sessionId}
+          run={run}
           sessionPath={sessionPath}
-          onClose={closeAction}
+          onOpenSession={onOpenSession}
         />
-      ) : null}
-    </>
+      ))}
+    </div>
   )
 }

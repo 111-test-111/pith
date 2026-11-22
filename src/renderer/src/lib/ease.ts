@@ -73,12 +73,9 @@ export const SPRING_GLIDE = {
 // discrete, user-initiated elements — buttons, icon/label swaps, one sent
 // bubble. Content must never overshoot: it can be large and can be inserted
 // many times a second by a fast model, where a 4% scale wobble on a whole turn
-// reads as jitter. `MESSAGE_POP_UP` is the single active transcript exception
-// (`BUBBLE_POP` only runs when `MessageBubble.animateIn` is enabled, which the
-// app currently never does), and it runs only on the optimistic user bubble.
-// Every other thing that appears in the transcript goes through `RowReveal`
-// (components/app/RowReveal.tsx): opacity only, no transform, no layout
-// animation.
+// reads as jitter. The app transcript does not opt into beUI's message springs.
+// `RowReveal` (components/app/RowReveal.tsx) uses opacity only, with no
+// transform or layout animation.
 
 /**
  * Content duration scale. Use `fast` for rows/notices appearing in the

@@ -3,17 +3,12 @@ import { Button } from '@/components/motion/button'
 import { Input } from '@/components/motion/input'
 import { Checkbox } from '@/components/motion/checkbox'
 import { useI18n } from '@/i18n'
+import type { BuiltInSystemPromptDTO } from '../../../../../shared/types'
 import { SettingsGroup, SettingsRow } from './SettingsRow'
 
-/**
- * Prompt settings: the global append system prompt
- * (~/.pi/agent/APPEND_SYSTEM.md) and whether AGENTS.md/CLAUDE.md context files
- * are injected. The main process owns both files/settings and reloads every
- * live session so a change reaches the next turn without a restart.
- * UI is beUI-native: the vendored `Input` (multiline), `Checkbox` and `Button`.
- */
 export function PromptSection() {
   const { t } = useI18n()
+  const [builtInPrompt, setBuiltInPrompt] = useState<BuiltInSystemPromptDTO | 'error' | null>(null)
   const [path, setPath] = useState('')
   const [value, setValue] = useState('')
   const [savedValue, setSavedValue] = useState('')
@@ -24,6 +19,10 @@ export function PromptSection() {
 
   useEffect(() => {
     let alive = true
+    void window.pi.builtInSystemPrompt().then(
+      prompt => { if (alive) setBuiltInPrompt(prompt) },
+      () => { if (alive) setBuiltInPrompt('error') }
+    )
     void Promise.all([window.pi.appendPrompt(), window.pi.appInfo()])
       .then(([prompt, info]) => {
         if (!alive) return
@@ -85,6 +84,30 @@ export function PromptSection() {
           />
         </SettingsRow>
       </SettingsGroup>
+
+      <section className="space-y-3">
+        <div className="px-1">
+          <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            {t('settings.promptBuiltIn')}
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">{t('settings.promptBuiltInDesc')}</p>
+        </div>
+        {builtInPrompt === 'error' ? (
+          <p role="alert" className="px-1 text-xs text-destructive">{t('systemPrompt.loadFailed')}</p>
+        ) : (
+          <Input
+            multiline
+            readOnly
+            rows={8}
+            maxRows={18}
+            value={builtInPrompt?.text ?? ''}
+            aria-label={t('settings.promptBuiltIn')}
+            aria-busy={builtInPrompt === null}
+            placeholder={t('systemPrompt.loading')}
+            classNames={{ field: 'bg-muted/40', input: 'font-mono text-code' }}
+          />
+        )}
+      </section>
 
       <div className="space-y-3">
         {/* No SettingsGroup card here: the editor is the surface, so an extra

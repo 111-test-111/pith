@@ -16,28 +16,33 @@ export async function checkTurnFoldUi(evaluate, pause, capture = async () => {})
         hidden: body?.parentElement.getAttribute('aria-hidden'),
         height: body?.parentElement.getBoundingClientRect().height,
         inert: body?.parentElement.inert,
-        errors: body ? [...body.querySelectorAll('button[aria-expanded]')].map(button => button.textContent).filter(text => /^(Error|Stopped)/.test(text)) : [],
+        errors: [...group.querySelectorAll('button[aria-expanded]')].map(button => button.textContent).filter(text => /^(Error|Stopped)$/.test(text)),
+        notes: [...group.querySelectorAll('[data-turn-interruption]')].map(note => ({
+          kind: note.querySelector('[data-markdown-alert]').dataset.markdownAlert,
+          reason: note.querySelector('p:last-child').textContent,
+          insideFold: !!note.closest('[data-turn-process]')
+        })),
         actions: [...column.querySelectorAll('button[aria-label]')].filter(button => !button.closest('[data-turn-process]')).map(button => button.getAttribute('aria-label')),
       };
     };
     window.toggleTurnFold = () => document.querySelector('#turn-fixture [data-turn-process]').parentElement.previousElementSibling.querySelector('button').click();`)
-  const snapshot = async (rounds, live = false, withWrite = true) => {
+  const snapshot = async (rounds, live = false, withWrite = true, stop) => {
     await evaluate(`window.expectedCards=${live || !withWrite ? 0 : 1};
-      window.turnStore.applySnapshot(window.turnSnapshot([
+      window.turnStore.applySnapshot({...window.turnSnapshot([
         ...window.initialTurnMessages.slice(0,${withWrite ? 3 : 1}),${rounds}
-      ],${live}));`)
+      ],${live}),turnStop:${JSON.stringify(stop)}});`)
     await pause(80)
   }
   const read = () => evaluate('window.foldRead()')
   const toggle = async () => { await evaluate('window.toggleTurnFold()'); await pause(260) }
-  const assertClosed = (state, label, stopped = false) => {
+  const assertClosed = (state, label) => {
     assert.equal(state.hidden, 'true', label + ': process is collapsed')
     assert.equal(state.height, 0, label + ': collapsed process takes no height')
     assert.equal(state.inert, true, label + ': collapsed controls cannot receive focus')
-    assert.doesNotMatch(state.tail, /Error|phase|partial/, label + ': no process/error leaks below the fold')
-    if (stopped) assert.match(state.tail, /Stopped/, label + ': terminal Stop remains visible')
-    else assert.doesNotMatch(state.tail, /Stopped/, label + ': earlier Stops belong to the process')
+    assert.doesNotMatch(state.tail, /phase|partial/, label + ': no process leaks below the fold')
+    assert.deepEqual(state.errors, [], label + ': no per-attempt Error or Stopped disclosures')
   }
+  const block = (kind, reason) => [{ kind, reason, insideFold: false }]
 
   // Multiple failed attempts and a manual continuation still share one final
   // answer. The final round itself contributes reasoning to the process.
@@ -54,7 +59,8 @@ export async function checkTurnFoldUi(evaluate, pause, capture = async () => {})
   assert.match(state.tail, /Final answer/)
   assert.match(state.folded, /phase after first error/)
   assert.match(state.folded, /phase after manual stop/)
-  assert.deepEqual(state.errors, ['Error', 'Stopped'])
+  assert.deepEqual(state.notes, [])
+  assert.doesNotMatch(state.folded, /provider failed|Request aborted/)
   await capture('turn-errors-folded')
   await toggle()
   state = await read()
@@ -204,8 +210,10 @@ export async function checkTurnFoldUi(evaluate, pause, capture = async () => {})
       await snapshot(`window.round(30,window.prose('phase before interruption')),
         {...window.round(40,${partial ? "window.prose('partial answer')" : '[]'}),stopReason:'${reason}',errorMessage:'interrupted detail'}`)
       state = await read()
-      assertClosed(state, reason + ' with partial=' + partial, reason === 'aborted')
-      assert.deepEqual(state.errors, reason === 'error' ? ['Error'] : [])
+      assertClosed(state, reason + ' with partial=' + partial)
+      assert.deepEqual(state.notes, reason === 'error' ? block('error', 'interrupted detail')
+        : block('warning', 'The response was cancelled before it finished.'))
+      assert.doesNotMatch(state.folded, /interrupted detail/)
       assert.ok(state.actions.includes('Continue response'), 'Continue stays accessible outside the fold')
       assert.ok(state.actions.includes('Retry response'), 'Retry stays accessible outside the fold')
       assert.ok(state.actions.includes('Fork from here'), 'Fork stays accessible outside the fold')
@@ -214,8 +222,22 @@ export async function checkTurnFoldUi(evaluate, pause, capture = async () => {})
 
   await snapshot(`{...window.round(30,[]),stopReason:'error',errorMessage:'only error'}`, false, false)
   state = await read()
-  assertClosed(state, 'error-only turn')
-  assert.deepEqual(state.errors, ['Error'], 'an error by itself is real fold content')
+  assert.equal(state.hidden, undefined, 'an error-only turn has no empty fold to expand')
+  assert.deepEqual(state.notes, block('error', 'only error'))
+
+  await snapshot(`{...window.round(30,[]),stopReason:'error',errorMessage:'old retry reason',omittedFromContext:true}`, false, false)
+  state = await read()
+  assert.deepEqual(state.notes, block('warning', 'The response ended before it could finish.'), 'a restored retry omission does not expose the old transport error')
+  assert.ok(state.actions.includes('Continue response'))
+
+  await snapshot(`{...window.round(30,[]),stopReason:'aborted'}`, false, false, { timestamp: 30, reason: 'stopped' })
+  assert.deepEqual((await read()).notes, block('note', 'Response stopped.'), 'a restored manual stop uses Note')
+  await snapshot(`{...window.round(30,[]),stopReason:'length'}`, false, false)
+  assert.deepEqual((await read()).notes, block('warning', 'The model reached its response length limit.'))
+  await snapshot(`{...window.round(30,[]),stopReason:'aborted',errorMessage:'GOAL_TOKEN_BUDGET'}`, false, false)
+  assert.deepEqual((await read()).notes, block('warning', 'Goal paused after reaching its token budget.'))
+  await snapshot(`{...window.round(30,[]),stopReason:'aborted'}`, false, false, { timestamp: 30, reason: 'storage' })
+  assert.deepEqual((await read()).notes, block('error', 'Goal storage is unavailable. Automatic execution is stopped to preserve accounting.'))
 
   // Compare with a real completed reply's footer, not with the process-row gap.
   await snapshot(`window.round(20,window.prose('Earlier investigation')),
@@ -304,7 +326,8 @@ export async function checkTurnFoldUi(evaluate, pause, capture = async () => {})
   await snapshot(`{...window.round(30,[]),stopReason:'error',errorMessage:'retry error'},
     window.round(40,window.prose('phase during retry'))`, true)
   assert.equal((await read()).hidden, undefined, 'a live retry never folds')
-  assert.match((await read()).tail, /Error.*phase during retry/)
+  assert.match((await read()).tail, /phase during retry/)
+  assert.deepEqual((await read()).notes, [])
   await evaluate(`window.turnStep({type:'message_end',message:window.round(50,window.prose('Final answer'))});
     window.turnStep({type:'agent_settled'},1)`)
   await pause(80)
@@ -315,7 +338,15 @@ export async function checkTurnFoldUi(evaluate, pause, capture = async () => {})
   await pause(80)
   state = await read()
   assertClosed(state, 'late error')
-  assert.equal(state.errors.length, 2)
+  assert.deepEqual(state.notes, [])
   assert.match(state.tail, /Final answer/)
-  console.log('PASS: whole-turn folding contains errors, earlier stops, later process, partial output and late retry events; terminal Stop/actions keep regular gaps in compact mode and live turns stay expanded.')
+
+  await evaluate(`window.expectedCards=0;
+    window.turnStore.applySnapshot(window.turnSnapshot(window.initialTurnMessages.slice(0,1)));
+    window.turnStep({type:'agent_settled',userAborted:true,aborted:true,turnStop:{timestamp:10,reason:'stopped'}});`)
+  const noteText = () => evaluate(`[...document.querySelectorAll('#turn-fixture [data-turn-interruption] p:last-child')].map(node => node.textContent)`)
+  assert.deepEqual(await noteText(), ['Response stopped.'], 'a Stop before the first assistant message still has a Note')
+  await evaluate(`window.turnStep({type:'agent_start'});window.turnStep({type:'pi_error',message:'Could not start the model'});`)
+  assert.deepEqual(await noteText(), ['Could not start the model'], 'a terminal IPC failure without an assistant message uses the same Note')
+  console.log('PASS: interrupted turns fold their process above one final block classified by its cause; recovered attempts and late retries stay out of the transcript.')
 }

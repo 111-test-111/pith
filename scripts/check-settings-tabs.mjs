@@ -45,6 +45,7 @@ body { margin: 0; background: var(--background); }
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {SettingsPage} from '/src/components/app/settings/SettingsPage.tsx';
+import {initUsageStats} from '/src/lib/usage-stats-store.ts';
 import {JevWorkflowStatus} from '/src/components/app/JevWorkflowStatus.tsx';
 import {I18nProvider, useI18n} from '/src/i18n/index.tsx';
 import en from '/src/i18n/locales/en.ts';
@@ -61,8 +62,9 @@ document.documentElement.dataset.corners = 'square';
 // counts so the assertions can prove what fired and what did not.
 window.calls = [];
 const count = (name, value) => { window.calls.push(name); return Promise.resolve(value) };
+window.promptFixture = { builtIn: 'Fixture base role, built-in rules and documentation.', append: 'Fixture global instructions.' };
 const appInfo = {
-  version: '9.9.9', checkpointsEnabled: true, startup: 'resume',
+  version: '9.9.9', checkpointsEnabled: true, startup: 'resume', contextFiles: true,
   subagentsEnabled: true, subagentMaxConcurrent: 4, bashMaxWaitMs: 10000,
   sandboxMode: 'workspace-write', sandbox: { support: 'ready', backend: 'seatbelt' },
   browserConsent: true, browserAgentToolsEnabled: false, browserSearchEngine: 'google'
@@ -144,7 +146,13 @@ window.pi = {
   openExternal: () => count('openExternal', undefined),
   toolsCatalog: () => count('toolsCatalog', catalog),
   setExtensionEnabled: (id, enabled) => count('setExtensionEnabled', { ...catalog }),
-  usageStats: () => count('usageStats', usage),
+  usageStats: () => count('usageStats', new Promise(resolve => { window.resolveUsageBootstrap = () => resolve(usage); })),
+  onUsageStatsUpdated: (listener) => {
+    window.pushUsage = (requests) => listener({ ...usage, totalRequests: requests, models: usage.models.map(model => ({
+      ...model, totalRequests: requests, days: { [dayKey(0)]: { tokens: model.totalTokens, cost: model.totalCost, requests } }
+    })) });
+    return () => { delete window.pushUsage; };
+  },
   providers: () => count('providers', [
     { id: 'openai', name: 'OpenAI', authTypes: ['api_key', 'oauth'], authenticated: false, canLogin: true, builtin: true, custom: false, discoverable: false, modelCount: 1 },
     { id: 'openrouter', name: 'OpenRouter', authTypes: ['api_key'], authenticated: false, canLogin: true, builtin: true, custom: true, discoverable: false, api: 'anthropic-messages', baseUrl: 'https://openrouter.ai/api/v1', modelCount: 2 },
@@ -203,7 +211,12 @@ window.pi = {
     cost:{input:1,output:2,cacheRead:0.1,cacheWrite:0.2}, compat:{supportsStore:false}
   }]),
   catalogPreset: () => count('catalogPreset', {
-    exactMatches:1, matchedProviderName:'Fixture', preset:{contextWindow:64000,maxTokens:2048},
+    exactMatches:1, matchedProviderName:'Fixture',
+    preset:{
+      contextWindow:64000, maxTokens:2048,
+      // The ladder models.dev publishes for this id, already translated.
+      thinkingLevelMap:{off:'none',minimal:null,low:'low',medium:'medium',high:'high',xhigh:null,max:'max'}
+    },
     price:{status:'unreliable',reason:'no-exact-match'}
   }),
   testModel: (id, model) => count('testModel', { ok: true, latencyMs: 12, status: 200, model }),
@@ -216,7 +229,8 @@ window.pi = {
     window.savedDefaultModels.push(window.defaultModelChoice);
     return count('setDefaultModel', undefined);
   },
-  appendPrompt: () => count('appendPrompt', '')
+  builtInSystemPrompt: () => count('builtInSystemPrompt', { text: window.promptFixture.builtIn }),
+  appendPrompt: () => count('appendPrompt', { path: '/fixture/APPEND_SYSTEM.md', text: window.promptFixture.append })
 };
 if (!localStorage.getItem('pi-app:locale')) localStorage.setItem('pi-app:locale', 'en');
 
@@ -260,6 +274,9 @@ function WorkflowFixture(){
   const [state,setState]=React.useState(null); window.setWorkflow=setState;
   return h(JevWorkflowStatus,{state});
 }
+// Match the shell entry: one cache read and a push subscription before any tab mounts.
+initUsageStats();
+initUsageStats();
 createRoot(document.getElementById('root')).render(
   h(I18nProvider, null, h(LocaleBridge), h(SettingsPage, { open: true, onBack: () => {}, accent: 'violet', onAccentChange: () => {} }), h(WorkflowFixture))
 );
@@ -388,7 +405,10 @@ app.on('window-all-closed',()=>app.quit());`
   assert.ok(panels.slice(1).every((p) => p.content === 0), 'unvisited panels render no section content (header scaffold only)')
   assert.equal(await evaluate('window.callsOf("toolsCatalog")'), 0, 'no catalog read on open')
   assert.equal(await evaluate('window.callsOf("subagentProfiles")'), 0, 'no subagent profile read on open')
-  assert.equal(await evaluate('window.callsOf("usageStats")'), 0, 'no usage aggregation on open')
+  assert.equal(await evaluate('window.callsOf("usageStats")'), 1, 'one cached snapshot read at shell startup, not a Settings read')
+  // A worker push may overtake the startup cache reply. Render the newer one
+  // on first visit even if the older reply subsequently arrives.
+  await evaluate('window.pushUsage(72); window.resolveUsageBootstrap()')
   assert.equal(await evaluate('window.callsOf("providers")'), 0, 'no providers read on open')
 
   // Automatic naming is opt-in by default for existing settings, persists
@@ -473,13 +493,42 @@ app.on('window-all-closed',()=>app.quit());`
 
   // 7. Visiting Usage must not refire Tools' or Subagents' mount effects —
   //    the deactivated panels' subtrees are kept, not torn down.
-  await evaluate(`window.openTab('Usage')`)
+  const requests = `document.querySelector('[data-usage-stat="' + window.en['settings.usage.requests'] + '"]')`
+  assert.equal(await evaluate(`window.tab('Usage').click(); new Promise(resolve => requestAnimationFrame(() => resolve(!!${requests})))`), true,
+    'the first Usage frame already contains the cached charts')
+  await waitFor(`${requests}?.textContent.includes('72')`, 'a late startup reply cannot revert the pushed snapshot')
   panels = await evaluate('window.panels()')
   assert.ok(!panels[13].hidden, 'Usage is the active panel')
-  assert.ok((await evaluate('window.callsOf("usageStats")')) >= 1, 'usage fetched on first visit')
+  assert.equal(await evaluate('window.callsOf("usageStats")'), 1, 'opening Usage performs no IPC read')
+  await evaluate('window.pushUsage(84)')
+  await waitFor(`${requests}?.textContent.includes('84')`, 'an open Usage view updates from background snapshots')
+  await evaluate(`window.openTab('General'); window.pushUsage(96); window.tab('Usage').click()`)
+  await waitFor(`${requests}?.textContent.includes('96')`, 'returning to Usage uses the snapshot pushed while hidden')
+  assert.equal(await evaluate('window.callsOf("usageStats")'), 1, 'revisits and received updates never request a refresh')
   assert.equal(await evaluate('window.callsOf("toolsCatalog")'), 2, 'a hidden Tools/Subagents panel does not refetch the catalog')
   assert.equal(await evaluate('window.callsOf("subagentProfiles")'), 1, 'a hidden Subagents panel does not refetch profiles')
   assert.ok(panels[8].tools >= 2, 'the hidden Tools list is still mounted')
+
+  // 7b. At the window's minimum width the panel reflows instead of keeping a
+  //     min-content width: the settings column used to stay ~1072px wide (the
+  //     `max-w-5xl` content plus its gutters) and spill past the window, which
+  //     cut the usage cards and the calendar off at the right edge. The five
+  //     record columns also stay exactly equal as the window resizes.
+  await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 800, deviceScaleFactor: 1, mobile: false })
+  await pause(400)
+  const usageLayout = await evaluate(`(()=>{
+    const port=[...document.querySelectorAll('[data-settings-scrollport]')].find(el=>el.offsetParent!==null);
+    const card=port.querySelector('table').closest('section');
+    const columns=[...port.querySelectorAll('table tbody tr:first-child td')].map(td=>Math.round(td.getBoundingClientRect().width));
+    return {viewport:innerWidth, portRight:Math.round(port.getBoundingClientRect().right), portWidth:port.clientWidth, contentWidth:port.scrollWidth, cardRight:Math.round(card.getBoundingClientRect().right), columns};
+  })()`)
+  assert.ok(usageLayout.portRight <= usageLayout.viewport, 'the narrow panel reflows inside the window instead of spilling past it: ' + JSON.stringify(usageLayout))
+  assert.ok(usageLayout.contentWidth <= usageLayout.portWidth, 'and scrolls vertically only: ' + JSON.stringify(usageLayout))
+  assert.ok(usageLayout.cardRight <= usageLayout.viewport, 'the records card stays inside the window: ' + JSON.stringify(usageLayout))
+  assert.equal(usageLayout.columns.length, 5, 'the turns table carries date, provider, model, tokens and cost: ' + JSON.stringify(usageLayout))
+  assert.equal(new Set(usageLayout.columns).size, 1, 'and all five columns are equally wide: ' + JSON.stringify(usageLayout))
+  await send('Emulation.clearDeviceMetricsOverride')
+  await pause(300)
 
   // 8. Returning to Tools reuses the mounted panel; the General draft still
   //    survives the second round trip.
@@ -491,8 +540,21 @@ app.on('window-all-closed',()=>app.quit());`
   // 9. Never-visited sections stay empty and silent through all of it.
   assert.equal(await evaluate('window.callsOf("providers")'), 0, 'Providers never mounted, never read')
   assert.equal(await evaluate('window.callsOf("appendPrompt")'), 0, 'Prompt never mounted, never read')
+  assert.equal(await evaluate('window.callsOf("builtInSystemPrompt")'), 0, 'the built-in prompt is lazy too')
   assert.equal(await evaluate('window.callsOf("setBrowserAgentTools")'), 0, 'Browser never mounted, never toggled')
   assert.equal(await evaluate('window.callsOf("browserClearData")'), 0, 'Browser never mounted, never cleared')
+
+  await evaluate(`window.openTab('Prompt')`)
+  const builtInPrompt = `document.querySelector('textarea[aria-label="' + window.en['settings.promptBuiltIn'] + '"]')`
+  const appendPrompt = `document.querySelector('textarea[aria-label="' + window.en['settings.prompt'] + '"]')`
+  await waitFor(`${builtInPrompt}?.value === window.promptFixture.builtIn`, 'the built-in prompt displays the received text')
+  assert.equal(await evaluate(`${builtInPrompt}.readOnly`), true, 'the built-in prompt is read-only')
+  assert.equal(await evaluate(`${appendPrompt}.readOnly`), false, 'the global append prompt is editable')
+  assert.equal(await evaluate(`${appendPrompt}.value`), await evaluate('window.promptFixture.append'))
+  assert(await evaluate(`Boolean(${builtInPrompt}.compareDocumentPosition(${appendPrompt}) & Node.DOCUMENT_POSITION_FOLLOWING)`), 'the built-in preview precedes the append editor')
+  await evaluate(`${builtInPrompt}.focus()`)
+  await send('Input.insertText', { text: 'An attempted edit.' })
+  assert.equal(await evaluate(`${builtInPrompt}.value`), await evaluate('window.promptFixture.builtIn'), 'typing cannot change the built-in text')
 
   // Jev uses native controls, never reads a secret back, and retains only an unsaved draft.
   assert.equal(await evaluate('window.callsOf("jevSettings")'), 0)
@@ -855,6 +917,12 @@ app.on('window-all-closed',()=>app.quit());`
   await evaluate('document.querySelector("[data-copy-model]").click()')
   await waitFor("window.providerField('settings.contextWindow').value === '128000'", 'copy applies the chosen configuration')
   assert.equal(await evaluate("window.providerField('settings.modelId').value"), 'fixture-new', 'copy retains the destination ID')
+  // A catalog fill also writes the thinking ladder the listing publishes.
+  const fillsBefore = await evaluate('window.callsOf("catalogPreset")')
+  await clickProviderText('settings.fillFromCatalog')
+  await waitFor(`window.callsOf("catalogPreset") === ${fillsBefore + 1}`, 'catalog fill asks for the preset')
+  await waitFor('!!document.querySelector(\'[role=dialog] [role=status]\')', 'catalog fill reports its result')
+  assert.equal(await evaluate("window.providerField('settings.contextWindow').value"), '128000', 'a filled field keeps the copied value')
   await evaluate('window.modelsConfigSaveFailure = true')
   await clickProviderText('settings.saveModel')
   await waitFor('!!document.querySelector("[role=dialog] [role=alert]")', 'a failed model save retains the editor')
@@ -864,6 +932,11 @@ app.on('window-all-closed',()=>app.quit());`
   assert.equal(await evaluate('window.modelConfig.providers["fixture-local"].models.length'), 1, 'retry never duplicates a newly staged model')
   assert.equal(await evaluate('window.modelConfig.providers["fixture-local"].models[0].contextWindow'), 128000)
   assert.deepEqual(await evaluate('window.modelConfig.providers["fixture-local"].models[0].compat'), { supportsStore:false })
+  assert.deepEqual(await evaluate('window.modelConfig.providers["fixture-local"].models[0].thinkingLevelMap'),
+    { off:'none', minimal:null, low:'low', medium:'medium', high:'high', xhigh:null, max:'max' },
+    'the catalog thinking ladder is saved with the model')
+  assert.equal(await evaluate(`document.body.innerText.includes('inherit the built-in definition')`), false,
+    'the model editor no longer carries an inherit hint row')
   await waitFor('!!document.querySelector("[data-provider-model]")', 'the saved model reaches the inventory')
   await providerShot('provider-detail')
   await evaluate('window.changeLocale("zh-CN")')

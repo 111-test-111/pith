@@ -18,7 +18,7 @@ const sdk = fileURLToPath(import.meta.resolve('@earendil-works/pi-coding-agent')
  * The fake stream is installed inside the mocked createAgentSessionFromServices
  * so it exists before PiManager takes ownership of the session.
  */
-export async function createPlanFixture({ respond: initialRespond, extensionFactories = [], withRewind = false, keepRecentTokens = 20000, providerCallbacks = false, prepareAgentDir, loadDiscoveredExtensions = false, loadSkills = false, loadContextFiles = false, imageSkillPath, temporaryRoot, reuseBundle = false, sessionPath, keepFiles = false, autoNameSessions = false, modelInput = ['text'] } = {}) {
+export async function createPlanFixture({ respond: initialRespond, extensionFactories = [], withRewind = false, keepRecentTokens = 20000, providerCallbacks = false, prepareAgentDir, loadDiscoveredExtensions = false, loadSkills = false, loadContextFiles = false, imageSkillPath, temporaryRoot, reuseBundle = false, sessionPath, keepFiles = false, autoNameSessions = false, modelInput = ['text'], sdkSettings = {} } = {}) {
   const temporary = temporaryRoot ?? await mkdtemp(join(tmpdir(), 'pith-plan-mode-'))
   const agentDir = join(temporary, 'agent')
   const project = join(temporary, 'project')
@@ -85,7 +85,7 @@ export function createAgentSessionServices(options){
   return create({
     ...options,
     agentDir:getAgentDir(),
-    settingsManager:SettingsManager.inMemory({compaction:{enabled:false,keepRecentTokens:${keepRecentTokens}},retry:{enabled:false}}),
+    settingsManager:SettingsManager.inMemory({compaction:{enabled:false,keepRecentTokens:${keepRecentTokens}},retry:{enabled:false},...${JSON.stringify(sdkSettings)}}),
     resourceLoaderOptions:{
       ...options.resourceLoaderOptions,
       noExtensions:${!loadDiscoveredExtensions},

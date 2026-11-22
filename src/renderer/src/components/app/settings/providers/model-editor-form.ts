@@ -55,7 +55,8 @@ export function jsonEquals(a: unknown, b: unknown): boolean {
 /**
  * Fill only the form's empty fields from a models.dev preset. Cost is
  * all-or-nothing: the group is filled only when the form is blank and the
- * preset carries a complete one.
+ * preset carries a complete one. A thinking ladder is written the same way —
+ * an entry that already declares one keeps it.
  */
 export function applyCatalogFill(
   form: FormSnapshot,
@@ -86,6 +87,10 @@ export function applyCatalogFill(
   if (costFormIsEmpty(next.cost) && preset.cost) {
     for (const key of COST_KEYS) next.cost[key] = String(preset.cost[key])
     appliedCount += 4
+  }
+  if (next.extras?.thinkingLevelMap === undefined && preset.thinkingLevelMap) {
+    next.extras = { ...(next.extras ?? {}), thinkingLevelMap: { ...preset.thinkingLevelMap } }
+    appliedCount += 1
   }
   return { next, appliedCount }
 }

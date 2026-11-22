@@ -229,8 +229,6 @@ export function ProvidersSection() {
                         inheritLabel={t(slot.reserved ? 'settings.defaultModelReserved' : slot.id === 'vision' ? 'vision.disabled' : slot.id === 'naming' ? 'settings.sessionNamingModelAuto' : 'settings.defaultModelAuto')}
                         unknownModelLabel={(slot.id === 'vision' ? visionValue : slot.id === 'naming' ? namingValue : defaultValue) ?? undefined}
                         panelId={'default-model-picker-' + slot.id}
-                        textClassName="text-xs"
-                        optionTextClassName="text-xs"
                         className="w-56 max-w-[55%] shrink-0"
                         triggerClassName="h-10 w-full justify-start border border-border/70 bg-background"
                         disabled={slot.reserved || (slot.id === 'vision' && (loading || visionSaving)) || (slot.id === 'naming' && (loading || namingSaving))}

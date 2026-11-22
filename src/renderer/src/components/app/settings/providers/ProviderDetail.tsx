@@ -199,7 +199,17 @@ export function ProviderDetail({
   }, [provider.id])
 
   const rows = useMemo<ModelRow[]>(() => {
-    const composed: ModelRow[] = (inventory ?? []).map((model) => {
+    // A carrier the draft no longer holds is gone from this provider, but the
+    // SDK inventory only reflects that after the save lands and recomposes.
+    // Drop such rows now so deleting one takes effect on the click itself.
+    const carrierIds = new Set(
+      (entry?.models ?? [])
+        .map((model) => (typeof model?.id === 'string' ? model.id.trim() : ''))
+        .filter(Boolean)
+    )
+    const composed: ModelRow[] = (inventory ?? [])
+      .filter((model) => !configLoaded || model.source === 'builtin' || carrierIds.has(model.id))
+      .map((model) => {
       const carrierIndex = (entry?.models ?? []).findIndex(
         (candidate) => typeof candidate?.id === 'string' && candidate.id.trim() === model.id
       )

@@ -7,6 +7,7 @@ import { Tooltip } from '@/components/motion/tooltip'
 import { LoaderProgress } from '@/components/motion/loader'
 import { useI18n } from '@/i18n'
 import {
+  BROWSER_FIND_QUERY_LIMIT,
   BROWSER_PARTITION,
   isHumanBrowserOwner,
   buildMarkerUrl,
@@ -38,6 +39,7 @@ import { useBrowserSearchEngine } from '@/lib/browser/search-engine'
 import { useBrowserLoadingProgress } from '@/lib/browser/use-loading-progress'
 import { BrowserOverlays } from './BrowserOverlays'
 import { BrowserAnnotate } from './BrowserAnnotate'
+import { useBrowserFind } from './use-browser-find'
 
 /** Electron guest queries the pane needs — declared here because the renderer
  *  must not import Electron. The JSX element itself is @types/react's built-in
@@ -57,15 +59,6 @@ export interface BrowserWebviewElement {
   reload(): void
   loadURL(url: string): Promise<void>
   setZoomFactor(factor: number): void
-  /** In-page find + print (Task 12) — the webview's own DOM API. `findNext:
-   *  true` is the only shape that reports `found-in-page` on a webview guest
-   *  (measured: `false` yields no event at all, so the counter never renders),
-   *  and it also continues the live session — a step moves the active match by
-   *  exactly one. The ordinal it starts from follows Chromium's continuation
-   *  rule (it can be >1 when the document carries a selection), so the UI never
-   *  assumes a starting ordinal. */
-  findInPage(text: string, options?: { forward?: boolean; findNext?: boolean; matchCase?: boolean }): number
-  stopFindInPage(action: 'clearSelection' | 'keepSelection' | 'activateSelection'): void
   print(): Promise<void>
   /** Annotation mode (Task 16): runs the elementFromPoint resolver inside
    *  the LIVE guest document — the webview's execution channel always binds
@@ -138,20 +131,6 @@ export interface BrowserPageViewProps {
    *  a capture layer or consume keystrokes. */
   active: boolean
 }
-
-/** A queued find step waits this long for the previous request to report.
- *  Chromium's own find-next latency is ~3ms on a 3-match page and ~100ms on a
- *  3000-match one (measured in check-browser-ui), so this only matters when a
- *  payload never arrives at all. */
-const FIND_STEP_SETTLE_MS = 250
-/** Backlog cap for held-key repeats: queuing more than this would trail the
- *  user's intent by seconds (each step costs a guest round trip). */
-const FIND_STEP_QUEUE_LIMIT = 10
-/** Beat between a request's payload and the next queued request. Firing the
- *  next one in the same tick as the payload was measured to make one press in ~5
- *  report an unchanged ordinal (Chromium is still settling the match it just
- *  activated), so the queue waits before draining the next press. */
-const FIND_STEP_GRACE_MS = 120
 
 /** Icon-only toolbar button (the FilesPane ToolButton pattern). `className`
  *  lets a caller re-tint the glyph (the failed-download indicator). */
@@ -435,187 +414,8 @@ export function BrowserPageView({ page, selected, displayUrl, onNavChange, onWeb
   // it is content zoom and does not interact with the element's box.
   const deviceSize = resolveDeviceSize(device)
 
-  // ---- In-page find (Task 12) ----
-  // The bar's state lives in THIS view's lifecycle: only the selected page
-  // renders it, and losing selection closes it (effect below), so switching
-  // pages never carries a bar or a stale counter across.
-  const [findOpen, setFindOpen] = useState(false)
-  const [findQuery, setFindQuery] = useState('')
-  /** Last found-in-page payload; `final` marks the settled count. */
-  const [findCount, setFindCount] = useState<{ ordinal: number; matches: number; final: boolean } | null>(null)
-  const findInputRef = useRef<HTMLInputElement | null>(null)
-  // Mirrors for the code that must not depend on fresh renders: the
-  // found-in-page listener is attached once, and closeFind runs from effects.
-  const findOpenRef = useRef(false)
-  const lastFindTextRef = useRef('')
-  const findQueryRef = useRef('')
-  /** Step queue: one find request in flight, further presses accumulate. */
-  const findQueueRef = useRef<{
-    pending: number
-    inFlight: boolean
-    timer: number | null
-  }>({ pending: 0, inFlight: false, timer: null })
-  const settleTimeoutRef = useRef<() => void>(() => {})
-  useEffect(() => { findQueryRef.current = findQuery }, [findQuery])
-
-  const openFind = useCallback(() => {
-    findOpenRef.current = true
-    setFindOpen(true)
-    // Already open (⌘F again): the field just takes focus. Freshly opened:
-    // the mount-focus effect below runs once the bar exists.
-    findInputRef.current?.focus()
-  }, [])
-
-  /** Drop queued steps and any pending settle: the query they belonged to is
-   *  gone (bar closed, a new query replaced it, or the document navigated). */
-  const resetFindQueue = useCallback(() => {
-    const queue = findQueueRef.current
-    queue.pending = 0
-    queue.inFlight = false
-    if (queue.timer !== null) { window.clearTimeout(queue.timer); queue.timer = null }
-  }, [])
-
-  const closeFind = useCallback(() => {
-    findOpenRef.current = false
-    setFindOpen(false)
-    setFindCount(null)
-    lastFindTextRef.current = ''
-    resetFindQueue()
-    const wv = webviewRef.current as unknown as BrowserWebviewElement | null
-    try { wv?.stopFindInPage('clearSelection') } catch { /* guest not ready */ }
-  }, [resetFindQueue])
-
-  /** One find step against the guest. Changed query text tears the previous
-   *  session down first, so the fresh find starts from the top instead of
-   *  continuing the old one. */
-  const runFind = useCallback((text: string, backward = false) => {
-    const wv = webviewRef.current as unknown as BrowserWebviewElement | null
-    if (!wv || text.length === 0) return
-    const inputHadFocus = document.activeElement === findInputRef.current
-    const startsSession = text !== lastFindTextRef.current
-    try {
-      // A changed query tears the previous session down so the fresh find does
-      // not resume mid-document; a follow-up step keeps the live session.
-      if (startsSession) {
-        // A new query supersedes whatever is still queued for the old one.
-        resetFindQueue()
-        wv.stopFindInPage('clearSelection')
-        // The old query's ordinal/total must not be read as this one's.
-        setFindCount(null)
-      }
-      // findNext: true is the only shape that emits `found-in-page` on a webview
-      // guest — measured in check-browser-ui: a session started with `false`
-      // produces NO event at all (so the counter stays blank), while `true`
-      // advances the live session and keeps reporting. Follow-up steps therefore
-      // send `true` as well; they CONTINUE the session rather than restarting it
-      // (the step ordinal is measured to move by exactly one).
-      wv.findInPage(text, { forward: !backward, findNext: true })
-      lastFindTextRef.current = text
-    } catch { /* guest not ready — the next edit retries */ }
-    // findInPage can hand keyboard focus to the guest; take it straight back
-    // so typing in the field keeps flowing (only when the field had it).
-    if (inputHadFocus) findInputRef.current?.focus()
-  }, [resetFindQueue])
-
-  /** Put ONE step on the wire (the queue's drain lands here). */
-  const sendFindStep = useCallback((direction: 1 | -1) => {
-    const queue = findQueueRef.current
-    const wv = webviewRef.current as unknown as BrowserWebviewElement | null
-    const text = findQueryRef.current
-    if (!wv || text.length === 0) { queue.pending = 0; queue.inFlight = false; return }
-    queue.inFlight = true
-    if (queue.timer !== null) window.clearTimeout(queue.timer)
-    queue.timer = window.setTimeout(() => { settleTimeoutRef.current() }, FIND_STEP_SETTLE_MS)
-    const inputHadFocus = document.activeElement === findInputRef.current
-    try {
-      // findNext: true is the only shape that emits `found-in-page` on a webview
-      // guest (measured: `false` produces no event at all, so the counter would
-      // stay blank) and it continues the live session — one step, one match.
-      wv.findInPage(text, { forward: direction === 1, findNext: true })
-    } catch { queue.inFlight = false }
-    if (inputHadFocus) findInputRef.current?.focus()
-  }, [])
-
-  /**
-   * Drain one queued press. Only ONE request is ever in flight: Chromium drops
-   * find-next requests that arrive while a search is running (measured in
-   * check-browser-ui: a tight burst of 5 presses produced 3 payloads and
-   * advanced 2 matches), so rapid presses are queued here and sent one at a
-   * time rather than being silently coalesced away. Focus was never the cause —
-   * it stays in the field, measured flat, 3000-match and subframe fixtures.
-   */
-  const runFindSteps = useCallback(() => {
-    const queue = findQueueRef.current
-    if (queue.inFlight || queue.pending === 0) return
-    const direction = queue.pending > 0 ? 1 : -1
-    queue.pending -= direction
-    sendFindStep(direction)
-  }, [sendFindStep])
-
-  /**
-   * A request settled: its payload arrived, or nothing came back in time. The
-   * next queued press goes out after a beat — that gap is what keeps Chromium
-   * from collapsing the request, and it is the ONLY protection the queue can
-   * offer: the payload's ordinal is not a reliable liveness signal (measured: a
-   * paced burst on a 3-match page repeats one ordinal, while the same burst on a
-   * 3000-match page advances monotonically 3,4,5,6,7). Re-issuing on a repeated
-   * ordinal would therefore double-step a press that had already landed, and the
-   * highlight itself is not observable (Chromium paints find matches without
-   * leaving a DOM selection; the guest's `window.getSelection()` stays empty).
-   */
-  const confirmFindStep = useCallback(() => {
-    const queue = findQueueRef.current
-    if (queue.timer !== null) { window.clearTimeout(queue.timer); queue.timer = null }
-    if (!queue.inFlight) return
-    queue.inFlight = false
-    if (queue.pending === 0) return
-    queue.timer = window.setTimeout(() => { queue.timer = null; runFindSteps() }, FIND_STEP_GRACE_MS)
-  }, [runFindSteps])
-
-  /** No payload inside the settle window: release the queue for the next press. */
-  const settleTimeout = useCallback(() => { confirmFindStep() }, [confirmFindStep])
-  useEffect(() => { settleTimeoutRef.current = settleTimeout }, [settleTimeout])
-
-  /** A press on Enter/Shift+Enter or the △▽ buttons: queued, never dropped. */
-  const findStep = useCallback((direction: 1 | -1) => {
-    if (findQueryRef.current.length === 0) return
-    const queue = findQueueRef.current
-    queue.pending = Math.max(-FIND_STEP_QUEUE_LIMIT, Math.min(FIND_STEP_QUEUE_LIMIT, queue.pending + direction))
-    runFindSteps()
-  }, [runFindSteps])
-
-  // Debounced find (200ms after the last edit): non-empty runs findInPage,
-  // empty clears the selection and the counter. The timer cleanup means a
-  // close/query change can never leave a trailing findInPage behind, and a
-  // query Enter/⌘F already searched suppresses the still-pending timer.
-  useEffect(() => {
-    if (!findOpen) return
-    const text = findQuery
-    if (text.length === 0) {
-      const wv = webviewRef.current as unknown as BrowserWebviewElement | null
-      try { wv?.stopFindInPage('clearSelection') } catch { /* guest not ready */ }
-      lastFindTextRef.current = ''
-      setFindCount(null)
-      return
-    }
-    const timer = window.setTimeout(() => {
-      if (text === lastFindTextRef.current) return
-      runFind(text)
-    }, 200)
-    return () => window.clearTimeout(timer)
-  }, [findOpen, findQuery, runFind])
-
-  // Focus the field when the bar appears (⌘F / T13 menu) — after the mount,
-  // since openFind's direct focus() finds no field yet on the first frame.
-  useEffect(() => {
-    if (findOpen) findInputRef.current?.focus()
-  }, [findOpen])
-
-  // The bar belongs to the selected page: losing selection closes it (the
-  // guest's highlight is cleared with it).
-  useEffect(() => {
-    if (!selected) closeFind()
-  }, [closeFind, selected])
+  const { findOpen, findQuery, findCount, findInputRef, openFind, closeFind, changeFindQuery, findStep, setFindGuestId } =
+    useBrowserFind(selected && active, restart ?? 0)
 
   // ---- annotation mode (Task 16) ----
   // Per-page selection-scoped view state, like the device state above: only
@@ -703,9 +503,6 @@ export function BrowserPageView({ page, selected, displayUrl, onNavChange, onWeb
   }, [])
   useEffect(() => () => {
     if (urlErrorTimerRef.current !== null) window.clearTimeout(urlErrorTimerRef.current)
-    // A queued step's settle timer must not outlive the pane.
-    const queue = findQueueRef.current
-    if (queue.timer !== null) window.clearTimeout(queue.timer)
   }, [])
 
   /** User-typed URL or query → resolved → whitelist-gated → guest loadURL. Returns
@@ -758,16 +555,12 @@ export function BrowserPageView({ page, selected, displayUrl, onNavChange, onWeb
     const wv = webviewRef.current
     if (!wv) return
     const onDomReady = () => {
+      if (wv !== webviewRef.current) return
+      const guest = wv as unknown as BrowserWebviewElement
       // Re-apply zoom on EVERY dom-ready — deliberately OUTSIDE the one-shot
       // handshake latch below: the first marker→site navigation and later
       // cross-origin navigations can reset the guest's zoom factor.
-      applyZoom(wv as unknown as BrowserWebviewElement, pageZoomRef.current)
-      if (handshakeCompleteRef.current) return
-      handshakeCompleteRef.current = true
-      // Register the guest with the service (state-only until a reconcile
-      // upgrades it): ownership, current URL, and the webContentsId the
-      // main-process input-event relay keys on.
-      const guest = wv as unknown as BrowserWebviewElement
+      applyZoom(guest, pageZoomRef.current)
       let webContentsId: number | undefined
       try {
         const wcId = guest.getWebContentsId()
@@ -775,6 +568,12 @@ export function BrowserPageView({ page, selected, displayUrl, onNavChange, onWeb
       } catch {
         /* guest not ready — reconcile still registers ownership by marker */
       }
+      setFindGuestId(webContentsId ?? null)
+      if (handshakeCompleteRef.current) return
+      handshakeCompleteRef.current = true
+      // Register the guest with the service (state-only until a reconcile
+      // upgrades it): ownership, current URL, and the webContentsId the
+      // main-process input-event relay keys on.
       void window.pi.browserSeen({
         id: page.id,
         owner: page.owner,
@@ -874,43 +673,19 @@ export function BrowserPageView({ page, selected, displayUrl, onNavChange, onWeb
         updateBrowserHistoryFaviconFor(lastNavUrlRef.current, favicon)
       }
     }
-    const onFoundInPage = (event: Event) => {
-      // Only while the bar is open — a payload landing after close must not
-      // resurrect it.
-      if (!findOpenRef.current) return
-      const result = (event as unknown as {
-        result?: { finalUpdate?: boolean; activeMatchOrdinal?: number; matches?: number }
-      }).result
-      if (!result) return
-      const ordinal = result.activeMatchOrdinal ?? 0
-      const matches = result.matches ?? 0
-      if (result.finalUpdate) {
-        setFindCount({ ordinal, matches, final: true })
-        // This request is done: a burst's next queued press may go out.
-        confirmFindStep()
-        return
-      }
-      // Intermediate payloads arrive while Chromium is still counting, so the
-      // TOTAL is only trusted once settled — but the active ordinal is already
-      // true at that point. Taking it immediately makes the readout track the
-      // highlight instead of lagging a whole count behind each step.
-      setFindCount((prev) => (prev ? { ...prev, ordinal, final: false } : { ordinal, matches, final: false }))
-    }
     wv.addEventListener('dom-ready', onDomReady)
     wv.addEventListener('did-navigate', onNav)
     wv.addEventListener('did-navigate-in-page', onNavInPage)
     wv.addEventListener('page-title-updated', onTitle)
     wv.addEventListener('page-favicon-updated', onFavicon)
-    wv.addEventListener('found-in-page', onFoundInPage)
     return () => {
       wv.removeEventListener('dom-ready', onDomReady)
       wv.removeEventListener('did-navigate', onNav)
       wv.removeEventListener('did-navigate-in-page', onNavInPage)
       wv.removeEventListener('page-title-updated', onTitle)
       wv.removeEventListener('page-favicon-updated', onFavicon)
-      wv.removeEventListener('found-in-page', onFoundInPage)
     }
-  }, [page.id, page.owner, page.navigateTo, restart, onNavChange, onWebContentsId, confirmFindStep])
+  }, [page.id, page.owner, page.navigateTo, restart, onNavChange, onWebContentsId, setFindGuestId])
 
   // IRON RULE: an unselected agent page must never take `display: none` —
   // keep it hosted at full size, invisible and pointer-transparent.
@@ -1094,7 +869,8 @@ export function BrowserPageView({ page, selected, displayUrl, onNavChange, onWeb
             <Input
               ref={findInputRef}
               value={findQuery}
-              onChange={setFindQuery}
+              maxLength={BROWSER_FIND_QUERY_LIMIT}
+              onChange={changeFindQuery}
               placeholder={t('browser.findPlaceholder')}
               aria-label={t('browser.findPlaceholder')}
               spellCheck={false}
@@ -1119,7 +895,7 @@ export function BrowserPageView({ page, selected, displayUrl, onNavChange, onWeb
               role="status"
               aria-live="polite"
               data-find-count
-              data-find-final={findCount?.final ? 'true' : 'false'}
+              data-find-final={findCount ? 'true' : 'false'}
               className="w-16 shrink-0 text-center text-micro tabular-nums text-muted-foreground"
             >
               {findCount && findCount.matches > 0 ? t('browser.findCount', { x: findCount.ordinal, y: findCount.matches }) : ''}

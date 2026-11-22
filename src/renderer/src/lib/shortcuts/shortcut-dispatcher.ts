@@ -172,7 +172,7 @@ export function installShortcutDispatcher(doc: Document): () => void {
     // Esc in other editors/fields belongs to that control, never the running agent.
     if (
       command.id === 'stopAgent' &&
-      target?.closest('input, textarea, [contenteditable="true"]') &&
+      target?.closest('input, textarea, [contenteditable="true"], [contenteditable="plaintext-only"]') &&
       !target.closest('[data-main-composer]')
     ) {
       return

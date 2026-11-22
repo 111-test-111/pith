@@ -306,28 +306,13 @@ const canonicalWorkspace = await realpath(workspace)
   assert.match(String((await cancelled)?.message ?? ''), /cancelled/, 'an aborted question is cancelled, not approved')
   assert.deepEqual(listPendingEscalations(sessionPath), [], 'a cancelled question leaves the queue')
 
-  // 4. The arguments are validated: a malformed request is an error, never a
-  //    silently narrower call. A request the current mode already SATISFIES is
-  //    not an escalation at all — the call runs under the current (wider) mode
-  //    with no question asked; at the ceiling this used to hard-fail.
-  assert.equal(
-    await ask(inside, undefined, 'why not').then(() => 'ok', () => 'invalid'),
-    'invalid',
-    'a justification without a mode is invalid'
-  )
+  // 4. Confined calls validate elevation requests. Full access ignores them.
+  await assert.rejects(() => ask(inside, undefined, 'why not'), /justification is only valid together/)
+  await assert.rejects(() => ask(inside, 'read-only'), /invalid sandbox_permissions/)
   mode = 'danger-full-access'
-  assert.equal(
-    await ask(inside, 'workspace-write').then(() => 'ok', () => 'not-wider'),
-    'ok',
-    'a request the current mode already satisfies runs without a question'
-  )
-  assert.deepEqual(listPendingEscalations(sessionPath), [], 'a satisfied request asks nothing')
-  assert.equal(mode, 'danger-full-access', 'a satisfied request leaves the session mode untouched')
-  assert.equal(
-    await ask(inside, 'read-only').then(() => 'ok', () => 'invalid'),
-    'invalid',
-    'read-only is never a valid escalation target'
-  )
+  await ask(inside, 'null', null)
+  assert.match(await readFile(inside, 'utf8'), /edited/)
+  assert.deepEqual(listPendingEscalations(sessionPath), [], 'full access asks nothing')
   mode = 'read-only'
 
   const writeParams = { path: outside, content: 'complete write content 中文\n'.repeat(2000), sandbox_permissions: 'danger-full-access', justification: 'review the complete write' }

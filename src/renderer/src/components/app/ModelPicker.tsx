@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { Check } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
 import { useI18n } from '@/i18n'
 import type { MessageKey } from '@/i18n/locales/en'
+import { useScrollFade } from '@/lib/hooks/use-scroll-fade'
 import { useOverlayMotion } from '@/lib/overlay-motion'
 import { PresenceGate } from '@/lib/presence-gate'
 import { cn } from '@/lib/utils'
@@ -47,11 +48,8 @@ interface ModelPickerProps {
   inheritThinkingLabel?: string
   /** Keep a saved model visible when it is absent from the current catalog. */
   unknownModelLabel?: string
-  /** Trigger and option type scale. The composer keeps its 12px control type; the
-   * scheduled-task form passes the form's own scale (14px). */
+  /** Trigger type scale. The popup has one text role across all surfaces. */
   textClassName?: string
-  /** Menu options can follow a settings surface's compact control scale. */
-  optionTextClassName?: string
   /** Portalled placement keeps this exact picker usable inside a modal scrollport. */
   portal?: boolean
   /** Separate simultaneous picker instances keep distinct ARIA panel targets. */
@@ -65,27 +63,50 @@ interface ModelPickerProps {
 const modelKey = (model: { providerId: string; id: string }) => `${model.providerId}/${model.id}`
 
 const NO_THINKING_LEVELS: readonly ThinkingLevel[] = []
-const ROW = 'flex h-auto w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm font-normal outline-none transition-colors disabled:pointer-events-none disabled:opacity-50'
+const PANEL_TEXT = 'text-xs'
+const ROW = cn(
+  'flex h-auto w-full min-w-0 items-center justify-between gap-2 px-2.5 py-1.5 text-left font-normal leading-ui-tight focus-visible:ring-offset-0',
+  'aria-selected:bg-primary/10 aria-selected:text-foreground aria-checked:bg-primary/10 aria-checked:text-foreground',
+  PANEL_TEXT
+)
+const VIEWPORT_MARGIN = 8
+const TRIGGER_GAP = 8
+const SUBMENU_GAP = 4
+
+interface PanelPosition {
+  side: 'top' | 'bottom'
+  left: number
+  top: number
+}
+
+function focusAdjacent(event: ReactKeyboardEvent<HTMLDivElement>) {
+  if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+  const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+  const current = options.findIndex((option) => option === event.target)
+  if (current === -1) return
+  let index = current
+  if (event.key === 'Home') index = 0
+  if (event.key === 'End') index = options.length - 1
+  if (event.key === 'ArrowUp') index = Math.max(0, current - 1)
+  if (event.key === 'ArrowDown') index = Math.min(options.length - 1, current + 1)
+  event.preventDefault()
+  options[index]?.focus()
+}
+
+/** Reveal a row without scrolling the surrounding chat or modal. */
+function revealRow(viewport: HTMLDivElement, row: HTMLElement) {
+  const top = row.offsetTop
+  const bottom = top + row.offsetHeight
+  if (top < viewport.scrollTop) viewport.scrollTop = top
+  else if (bottom > viewport.scrollTop + viewport.clientHeight) viewport.scrollTop = bottom - viewport.clientHeight
+}
 
 /**
- * One trigger, two cascaded panels: the first lists the models, and picking a
- * reasoning model pops the thinking-level list out BESIDE it, so both choices
- * live in a single surface. The level panel hangs off the model panel with a
- * tight 4px gap — close enough to read as one menu. It is anchored to one row,
- * so scrolling the model list dismisses it rather than sliding it along. Layout-anchored like the
- * sandbox picker beside it (`absolute` against the trigger's own box, no
- * portal): the composer moves in ways no window resize or scroll reports
- * (see `check-composer-pickers.mjs`'s panel drag), and a portalled panel
- * would drift away from its trigger.
+ * Browse providers and pick a model from one popup. Composer placement stays
+ * relative to the trigger through workspace reflow. Clipped surfaces use a portal.
  *
- * Picking a model applies it immediately (same as the old two-picker flow)
- * and opens the level panel with the session's SDK-authoritative
- * `availableThinkingLevels`; those describe the PREVIOUS model until the
- * switch's snapshot lands, so the level panel mounts only once the target's
- * levels arrive. A model without
- * reasoning (or with nothing but "off") just applies and closes. The level
- * panel opens to the right of the model panel, flipping left at the viewport
- * edge, and is vertically centered on the clicked row (clamped to the viewport).
+ * Model changes apply immediately. The thinking submenu is anchored to the
+ * chosen row once the session snapshot carries that model's supported levels.
  */
 export function ModelPicker({
   models,
@@ -100,7 +121,6 @@ export function ModelPicker({
   inheritThinkingLabel,
   unknownModelLabel,
   textClassName = 'text-xs',
-  optionTextClassName = textClassName,
   portal = false,
   panelId,
   ariaLabel,
@@ -112,27 +132,28 @@ export function ModelPicker({
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
+  const providerRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const submenuRef = useRef<HTMLDivElement>(null)
-  const [open, setInternalOpen] = useState(false)
-  const setOpen = useCallback((next: boolean) => {
-    if (!next && panelRef.current?.contains(document.activeElement)) {
-      triggerRef.current?.focus({ preventScroll: true })
-    }
-    setInternalOpen(next)
-  }, [])
-  const [placement, setPlacement] = useState<'top' | 'bottom'>('bottom')
-  const [panelHeight, setPanelHeight] = useState(0)
+  const [open, setOpen] = useState(false)
+  const [browsedProvider, setBrowsedProvider] = useState<string | null>(null)
+  const [position, setPosition] = useState<PanelPosition | null>(null)
   /** Keep the row itself: it may scroll while the model snapshot is in flight. */
   const [submenu, setSubmenu] = useState<{ key: string | null; row: HTMLButtonElement } | null>(null)
-  const [submenuPosition, setSubmenuPosition] = useState<{ top: number; side: 'left' | 'right' }>({ top: 0, side: 'right' })
+  const [submenuPosition, setSubmenuPosition] = useState<{ top: number; left: number; side: 'left' | 'right' }>({ top: 0, left: 0, side: 'right' })
+  const close = useCallback(() => {
+    if (panelRef.current?.contains(document.activeElement)) {
+      triggerRef.current?.focus({ preventScroll: true })
+    }
+    setSubmenu(null)
+    setOpen(false)
+  }, [])
   /**
    * Model key whose snapshot is in flight. Cleared in a render-phase adjust
    * the moment `value` becomes that key (the snapshot landed); the ref-free
    * state keeps the level rows' disabled state honest in that exact render.
    */
   const [pendingModel, setPendingModel] = useState<string | null>(null)
-  const [floatingPosition, setFloatingPosition] = useState({ left: 0, top: 0 })
   if (pendingModel !== null && pendingModel === value) setPendingModel(null)
 
   const grouped = useMemo(() => {
@@ -160,75 +181,108 @@ export function ModelPicker({
     [models, value]
   )
 
+  const activeProvider = grouped.find((group) => group.providerId === browsedProvider)
+    ?? grouped.find((group) => group.providerId === current?.providerId)
+    ?? grouped[0]
+  const activeProviderId = activeProvider?.providerId
+  const hasProviders = grouped.length > 0
+  const { maskImage: providerFade } = useScrollFade(providerRef, { dependsOn: hasProviders })
+  const { maskImage: modelFade } = useScrollFade(listRef)
+
   const switching = pendingModel !== null
   const showLevel = Boolean(onThinkingLevelChange && (current?.reasoning || (onInheritModel && value === null)) && availableThinkingLevels.length > 1)
   const showSubmenu = open && submenu !== null && submenu.key === value && !switching && showLevel
+  const placement = position?.side ?? 'bottom'
   const submenuSide = submenuPosition.side
   const overlay = useOverlayMotion(placement)
   const submenuOverlay = useOverlayMotion(submenuSide)
 
-  // Measure the full resting surface, including padding and borders. Scaling
-  // never changes offsetHeight, so placement stays steady during the entrance.
-  const measurePanel = () => panelRef.current?.offsetHeight ?? 0
-
-  useLayoutEffect(() => {
-    if (!open) return
-    const measure = () => setPanelHeight(measurePanel())
-    measure()
-    const observer = new ResizeObserver(measure)
-    if (listRef.current) observer.observe(listRef.current)
-    return () => observer.disconnect()
-  }, [open])
-
+  // Keep the panel's resting box inside the viewport. Inline placement stays
+  // attached to the composer when its containing layout moves.
   useLayoutEffect(() => {
     if (!open) return
     const trigger = triggerRef.current
-    if (!trigger) return
-    const rect = trigger.getBoundingClientRect()
-    const below = window.innerHeight - rect.bottom
-    const above = rect.top
-    setPlacement(below < panelHeight + 16 && above > below ? 'top' : 'bottom')
-  }, [open, panelHeight])
-
-  useLayoutEffect(() => {
-    if (!open || !portal) return
+    const panel = panelRef.current
+    if (!trigger || !panel) return
     const update = () => {
-      const rect = triggerRef.current?.getBoundingClientRect()
-      if (!rect) return
-      const left = Math.max(8, Math.min(rect.left, window.innerWidth - 328))
-      const top = placement === 'top' ? rect.top - panelHeight - 8 : rect.bottom + 8
-      setFloatingPosition((previous) => previous.left === left && previous.top === top ? previous : { left, top })
+      const rect = trigger.getBoundingClientRect()
+      const below = window.innerHeight - rect.bottom
+      const above = rect.top
+      const maxHeight = Math.max(0, Math.max(below, above) - VIEWPORT_MARGIN - TRIGGER_GAP)
+      panel.style.setProperty('--model-picker-available-height', `${maxHeight}px`)
+      const height = panel.offsetHeight
+      const side = below < height + VIEWPORT_MARGIN + TRIGGER_GAP && above > below ? 'top' : 'bottom'
+      const width = panel.offsetWidth
+      const maxLeft = window.innerWidth - width - VIEWPORT_MARGIN
+      const anchorLeft = rect.left <= maxLeft ? rect.left : rect.right - width
+      const left = Math.max(VIEWPORT_MARGIN, Math.min(anchorLeft, maxLeft))
+      const next: PanelPosition = {
+        side,
+        left: portal ? left : left - rect.left,
+        top: portal ? (side === 'top' ? rect.top - height - TRIGGER_GAP : rect.bottom + TRIGGER_GAP) : 0
+      }
+      setPosition((previous) =>
+        previous?.side === next.side && previous.left === next.left && previous.top === next.top
+          ? previous : next
+      )
     }
     update()
-    window.addEventListener('scroll', update, true)
+    const observer = new ResizeObserver(update)
+    observer.observe(panel)
+    observer.observe(trigger)
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && panel.contains(event.target)) return
+      update()
+    }
+    window.addEventListener('scroll', onScroll, true)
     window.addEventListener('resize', update)
     return () => {
-      window.removeEventListener('scroll', update, true)
+      observer.disconnect()
+      window.removeEventListener('scroll', onScroll, true)
       window.removeEventListener('resize', update)
     }
-  }, [open, portal, placement, panelHeight])
+  }, [open, portal])
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const rail = providerRef.current
+    const provider = rail?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
+    if (rail && provider) revealRow(rail, provider)
+    const list = listRef.current
+    if (!list) return
+    list.scrollTop = 0
+    const selected = list.querySelector<HTMLButtonElement>('[aria-selected="true"]')
+    if (selected) revealRow(list, selected)
+  }, [open, activeProviderId])
+
+  const positioned = position !== null
+  useLayoutEffect(() => {
+    if (open && positioned && document.activeElement === triggerRef.current) {
+      panelRef.current?.focus({ preventScroll: true })
+    }
+  }, [open, positioned])
 
   // Outside pointer / Escape close the whole cascade.
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      setOpen(false)
-      setSubmenu(null)
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      event.preventDefault()
+      close()
     }
     const onPointer = (event: PointerEvent) => {
       if (rootRef.current && !rootRef.current.contains(event.target as Node) && !panelRef.current?.contains(event.target as Node)) {
-        setOpen(false)
-        setSubmenu(null)
+        close()
       }
     }
-    window.addEventListener('keydown', onKey)
+    // A picker in a modal gets Escape before its parent.
+    window.addEventListener('keydown', onKey, true)
     window.addEventListener('pointerdown', onPointer)
     return () => {
-      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('pointerdown', onPointer)
     }
-  }, [open, setOpen])
+  }, [open, close])
 
   // Measure the final level list before its first paint. Center on the actual
   // visible row, allowing the submenu to extend above/below the model panel;
@@ -236,8 +290,11 @@ export function ModelPicker({
   useLayoutEffect(() => {
     if (!submenu || switching || submenu.key !== value) return
     if (!showLevel) {
+      close()
+      return
+    }
+    if (!submenu.row.isConnected) {
       setSubmenu(null)
-      setOpen(false)
       return
     }
     const panel = panelRef.current
@@ -249,11 +306,18 @@ export function ModelPicker({
       // Undo the model panel's entrance scale before writing layout pixels.
       const scale = panelBox.height / panel.offsetHeight || 1
       const center = (rowBox.top + rowBox.height / 2 - panelBox.top) / scale - panel.clientTop
-      const minTop = (8 - panelBox.top) / scale - panel.clientTop
-      const maxTop = (window.innerHeight - 8 - panelBox.top) / scale - panel.clientTop - sub.offsetHeight
+      const restingTop = placement === 'top' ? panelBox.bottom - panel.offsetHeight : panelBox.top
+      const minTop = VIEWPORT_MARGIN - restingTop - panel.clientTop
+      const maxTop = window.innerHeight - VIEWPORT_MARGIN - restingTop - panel.clientTop - sub.offsetHeight
       const top = Math.max(minTop, Math.min(center - sub.offsetHeight / 2, maxTop))
-      const side = panelBox.right + (sub.offsetWidth + 4) * scale <= window.innerWidth ? 'right' : 'left'
-      setSubmenuPosition((previous) => previous.top === top && previous.side === side ? previous : { top, side })
+      const rightStart = panelBox.left + panel.offsetWidth + SUBMENU_GAP
+      const leftStart = panelBox.left - sub.offsetWidth - SUBMENU_GAP
+      const maxLeft = window.innerWidth - VIEWPORT_MARGIN - sub.offsetWidth
+      const side = rightStart <= maxLeft || leftStart < VIEWPORT_MARGIN ? 'right' : 'left'
+      const target = side === 'right' ? rightStart : leftStart
+      const left = Math.max(VIEWPORT_MARGIN, Math.min(target, maxLeft)) - panelBox.left - panel.clientLeft
+      setSubmenuPosition((previous) => previous.top === top && previous.left === left && previous.side === side
+        ? previous : { top, left, side })
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -264,7 +328,7 @@ export function ModelPicker({
       observer.disconnect()
       window.removeEventListener('resize', measure)
     }
-  }, [submenu, switching, value, showLevel, placement])
+  }, [submenu, switching, value, showLevel, placement, position, activeProviderId, close])
 
   // Scrolling the model list moves every row under the level panel's anchor.
   // The cascade closes instead of drifting along: the panel is positioned
@@ -288,11 +352,13 @@ export function ModelPicker({
     const hasLevels = Boolean(onThinkingLevelChange && model.reasoning && (key !== value || availableThinkingLevels.length > 1))
     if (key !== value) {
       if (onThinkingLevelChange) setPendingModel(key)
-      void Promise.resolve(onChange(model)).catch(() => setPendingModel(null))
+      void Promise.resolve(onChange(model)).catch(() => {
+        setPendingModel((pending) => pending === key ? null : pending)
+        setSubmenu((anchor) => anchor?.row === row ? null : anchor)
+      })
     }
     if (!hasLevels) {
-      setSubmenu(null)
-      setOpen(false)
+      close()
       return
     }
     setSubmenu({ key, row })
@@ -300,166 +366,195 @@ export function ModelPicker({
 
   const pickLevel = (level: ThinkingLevel) => {
     onThinkingLevelChange?.(level)
-    setSubmenu(null)
-    setOpen(false)
+    close()
   }
 
   const pickInherited = (row: HTMLButtonElement) => {
     onInheritModel?.()
     if (onThinkingLevelChange && availableThinkingLevels.length > 1) setSubmenu({ key: null, row })
-    else { setSubmenu(null); setOpen(false) }
+    else close()
   }
 
-  const listId = panelId ?? 'model-picker-panel'
+  const pickerId = panelId ?? 'model-picker-panel'
+  const listId = `${pickerId}-models`
 
   const panel = (
-      <motion.div
-        ref={panelRef}
-        id={listId}
-        role="listbox"
-        aria-label={t('model.listAria')}
-        aria-hidden={!open}
-        inert={!open}
-        {...overlay}
-        animate={open ? 'open' : 'closed'}
-        style={{
-          pointerEvents: open ? 'auto' : 'none',
-          transformOrigin: placement === 'top' ? 'bottom left' : 'top left',
-          ...(portal ? floatingPosition : {}),
-          visibility: portal && panelHeight === 0 ? 'hidden' : undefined
-        }}
-        className={cn(
-          portal ? 'fixed z-[110] w-80' : 'absolute left-0 z-20 w-80',
-          'rounded-xl border border-border bg-background p-1 shadow-overlay',
-          !portal && (placement === 'top' ? 'bottom-full mb-2' : 'top-full mt-2')
-        )}
-      >
-        <div ref={listRef} className="max-h-80 overflow-y-auto">
-          {onInheritModel ? (
-            <Button variant="ghost"
-              type="button"
-              role="option"
-              aria-selected={value === null}
-              onClick={(event) => pickInherited(event.currentTarget)}
-              className={cn(ROW, optionTextClassName, value === null ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted')}
+    <motion.div
+      ref={panelRef}
+      id={pickerId}
+      role={open ? 'dialog' : undefined}
+      aria-label={ariaLabel ?? t('model.choose')}
+      aria-hidden={!open}
+      inert={!open}
+      tabIndex={-1}
+      {...overlay}
+      animate={open ? 'open' : 'closed'}
+      style={{
+        pointerEvents: open ? 'auto' : 'none',
+        transformOrigin: placement === 'top' ? 'bottom left' : 'top left',
+        visibility: positioned ? undefined : 'hidden',
+        left: position?.left,
+        top: portal ? position?.top : undefined
+      }}
+      className={cn(
+        portal ? 'fixed z-[110]' : 'absolute left-0 z-20',
+        'flex max-h-[min(22rem,var(--model-picker-available-height,100vh))] w-104 max-w-[calc(100vw-1rem)] flex-col rounded-card border border-border bg-background leading-ui-tight shadow-overlay outline-none',
+        grouped.length > 1 && 'h-88',
+        !portal && (placement === 'top' ? 'bottom-full mb-2' : 'top-full mt-2'),
+        PANEL_TEXT
+      )}
+    >
+      <div className="flex min-h-0 flex-auto overflow-hidden rounded-inherit">
+        {hasProviders ? (
+          <div className="flex w-13 shrink-0 flex-col border-r border-border/70 bg-muted/40">
+            <div
+              ref={providerRef}
+              role="group"
+              aria-label={t('settings.providers')}
+              onKeyDown={focusAdjacent}
+              style={{ maskImage: providerFade }}
+              className="relative min-h-0 overflow-y-auto overscroll-contain"
             >
-              <span>{inheritLabel ?? t('model.choose')}</span>
-              {value === null ? <Check className="h-3.5 w-3.5 shrink-0" /> : null}
-            </Button>
-          ) : null}
-          {grouped.map((group, index) => (
-            <div key={group.providerId}>
-              {index > 0 ? <div aria-hidden className="mx-1 my-1 h-px bg-border" /> : null}
-              <div className="flex items-center gap-1.5 px-2.5 pb-0.5 pt-1.5 text-micro font-medium uppercase tracking-wide text-muted-foreground">
-                <ProviderIcon providerId={group.providerId} name={group.providerName} size={12} />
-                <span className="truncate">{group.providerName}</span>
-                <span className="ml-auto font-normal normal-case">{group.models.length}</span>
-              </div>
-              {group.models.map((model) => {
-                const key = modelKey(model)
-                const selected = key === value
-                return (
-                  <Button variant="ghost"
-                    key={key}
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    data-model-option={key}
-                    onClick={(event) => pickModel(model, event.currentTarget)}
-                    className={cn(
-                      ROW,
-                      optionTextClassName,
-                      selected
-                        ? 'bg-muted text-foreground'
-                        : 'text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:bg-muted'
-                    )}
+              <div className="flex flex-col items-center gap-1 py-2">
+                {grouped.map(({ providerId, providerName }) => (
+                  <Button
+                    key={providerId}
+                    variant="ghost"
+                    size="icon"
+                    aria-label={providerName}
+                    aria-pressed={activeProviderId === providerId}
+                    aria-controls={listId}
+                    title={providerName}
+                    data-model-provider={providerId}
+                    onClick={() => {
+                      if (activeProviderId === providerId) return
+                      setSubmenu(null)
+                      setBrowsedProvider(providerId)
+                    }}
+                    className="size-9 shrink-0 aria-pressed:bg-primary/15 aria-pressed:text-primary focus-visible:ring-offset-0"
                   >
-                    {/* Name/meta column, with the inputs it accepts stated
-                        in the meta line. */}
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className={cn('truncate text-foreground', optionTextClassName)}>{model.name}</span>
-                      <span className="flex min-w-0 items-center gap-1 text-caption text-muted-foreground">
-                        <span className="truncate">
-                          {model.reasoning ? t('model.reasoning') : t('model.standard')}
-                          {model.contextWindow
-                            ? ` · ${t('model.contextK', { k: Math.round(model.contextWindow / 1000) })}`
-                            : ''}
-                        </span>
-                        <ModelInputBadges input={model.input} />
-                      </span>
-                    </span>
-                    {selected ? <Check className="h-3.5 w-3.5 shrink-0" /> : null}
+                    <ProviderIcon providerId={providerId} name={providerName} size={20} inheritFontSize />
                   </Button>
-                )
-              })}
+                ))}
+              </div>
             </div>
-          ))}
-          {grouped.length === 0 ? (
-            <p className="px-3 py-6 text-center text-xs text-muted-foreground">
-              {t('model.noProviders')}
-            </p>
-          ) : null}
-        </div>
-
-        <AnimatePresence>
-          {showSubmenu ? (
-            <PresenceGate key={submenu?.key ?? '__inherit__'}>
-              {({ gate }) => (
-                <motion.div
-                  ref={submenuRef}
-                  role="menu"
-                  aria-label={t('model.thinkingTitle')}
-                  data-thinking-panel=""
-                  {...submenuOverlay}
-                  {...gate}
-                  style={{ ...gate.style, top: submenuPosition.top, transformOrigin: submenuSide === 'right' ? 'center left' : 'center right' }}
-                  className={cn(
-                    'absolute z-10 w-44 rounded-xl border border-border bg-background p-1 shadow-overlay',
-                    submenuSide === 'right' ? 'left-full ml-1' : 'right-full mr-1'
-                  )}
+          </div>
+        ) : null}
+        <div className="flex min-w-0 flex-1 flex-col">
+          {activeProvider ? (
+            <h3 className="shrink-0 truncate px-4 pb-1 pt-2 font-semibold leading-ui text-foreground" title={activeProvider.providerName}>
+              {activeProvider.providerName}
+            </h3>
+          ) : (
+            <p className="px-4 py-4 text-muted-foreground">{t('model.noProviders')}</p>
+          )}
+          <div id={listId} role="listbox" aria-label={t('model.listAria')} onKeyDown={focusAdjacent}
+            className="flex min-h-0 flex-1 flex-col"
+          >
+            <div ref={listRef} data-model-list="" style={{ maskImage: modelFade }}
+              className="relative min-h-0 overflow-y-auto overscroll-contain"
+            >
+              <div className={cn('grid gap-0.5', activeProvider && 'px-2 py-1.5')}>
+                {activeProvider?.models.map((model) => {
+                  const key = modelKey(model)
+                  const selected = key === value
+                  const description = [
+                    t(model.reasoning ? 'model.reasoning' : 'model.standard'),
+                    model.contextWindow ? t('model.contextK', { k: Math.round(model.contextWindow / 1000) }) : null
+                  ].filter(Boolean).join(' · ')
+                  return (
+                    <Button
+                      key={key}
+                      variant="ghost"
+                      role="option"
+                      aria-selected={selected}
+                      data-model-option={key}
+                      onClick={(event) => pickModel(model, event.currentTarget)}
+                      className={ROW}
+                    >
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate font-medium text-foreground" title={model.name}>{model.name}</span>
+                        <span className="flex min-h-[var(--app-line-ui)] min-w-0 items-center gap-1.5 text-muted-foreground">
+                          <span className="truncate" title={description}>{description}</span>
+                          <ModelInputBadges input={model.input} textClassName="text-caption" />
+                        </span>
+                      </span>
+                      {selected ? <Check aria-hidden="true" className="size-4 shrink-0 text-primary" /> : null}
+                    </Button>
+                  )
+                })}
+              </div>
+            </div>
+            {onInheritModel ? (
+              <div className="mt-auto shrink-0 border-t border-border/70 px-2 py-1.5">
+                <Button variant="ghost"
+                  role="option"
+                  aria-selected={value === null}
+                  onClick={(event) => pickInherited(event.currentTarget)}
+                  className={ROW}
                 >
-                  <div className="px-2.5 pb-0.5 pt-1.5 text-micro font-medium uppercase tracking-wide text-muted-foreground">
-                    {t('model.thinkingTitle')}
-                  </div>
-                  {onInheritThinking ? (
-                    <Button variant="ghost"
-                      type="button"
-                      role="menuitem"
-                      aria-checked={thinkingLevel === null}
-                      onClick={() => { onInheritThinking(); setSubmenu(null); setOpen(false) }}
-                      className={cn(ROW, optionTextClassName, thinkingLevel === null ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted')}
-                    >
-                      <span>{inheritThinkingLabel ?? inheritLabel ?? t('model.choose')}</span>
-                      {thinkingLevel === null ? <Check className="h-3.5 w-3.5 shrink-0" /> : null}
-                    </Button>
-                  ) : null}
-                  {availableThinkingLevels.map((level) => (
-                    <Button variant="ghost"
-                      key={level}
-                      type="button"
-                      role="menuitem"
-                      aria-checked={level === thinkingLevel}
-                      data-thinking-option={level}
-                      disabled={switching}
-                      onClick={() => pickLevel(level)}
-                      className={cn(
-                        ROW,
-                        optionTextClassName,
-                        level === thinkingLevel
-                          ? 'bg-muted text-foreground'
-                          : 'text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:bg-muted'
-                      )}
-                    >
-                      <span className={cn('truncate text-foreground', optionTextClassName)}>{levelLabel(t, level)}</span>
-                      {level === thinkingLevel ? <Check className="h-3.5 w-3.5 shrink-0" /> : null}
-                    </Button>
-                  ))}
-                </motion.div>
-              )}
-            </PresenceGate>
-          ) : null}
-        </AnimatePresence>
-      </motion.div>
+                  <span className="truncate">{inheritLabel ?? t('model.choose')}</span>
+                  {value === null ? <Check aria-hidden="true" className="size-4 shrink-0 text-primary" /> : null}
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </div>
+
+      <AnimatePresence>
+        {showSubmenu ? (
+          <PresenceGate key={submenu?.key ?? '__inherit__'}>
+            {({ gate }) => (
+              <motion.div
+                ref={submenuRef}
+                role="menu"
+                aria-label={t('model.thinkingTitle')}
+                data-thinking-panel=""
+                onKeyDown={focusAdjacent}
+                {...submenuOverlay}
+                {...gate}
+                style={{
+                  ...gate.style,
+                  top: submenuPosition.top,
+                  left: submenuPosition.left,
+                  transformOrigin: submenuSide === 'right' ? 'center left' : 'center right'
+                }}
+                className="absolute z-10 max-h-[calc(100vh-1rem)] w-44 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-card border border-border bg-background p-1.5 shadow-overlay"
+              >
+                <div aria-hidden="true" className="px-2.5 pb-1 pt-1.5 font-semibold text-foreground">
+                  {t('model.thinkingTitle')}
+                </div>
+                {onInheritThinking ? (
+                  <Button variant="ghost"
+                    role="menuitemradio"
+                    aria-checked={thinkingLevel === null}
+                    onClick={() => { onInheritThinking(); close() }}
+                    className={ROW}
+                  >
+                    <span className="truncate">{inheritThinkingLabel ?? inheritLabel ?? t('model.choose')}</span>
+                    {thinkingLevel === null ? <Check aria-hidden="true" className="size-4 shrink-0 text-primary" /> : null}
+                  </Button>
+                ) : null}
+                {availableThinkingLevels.map((level) => (
+                  <Button variant="ghost"
+                    key={level}
+                    role="menuitemradio"
+                    aria-checked={level === thinkingLevel}
+                    data-thinking-option={level}
+                    onClick={() => pickLevel(level)}
+                    className={ROW}
+                  >
+                    <span className="truncate">{levelLabel(t, level)}</span>
+                    {level === thinkingLevel ? <Check aria-hidden="true" className="size-4 shrink-0 text-primary" /> : null}
+                  </Button>
+                ))}
+              </motion.div>
+            )}
+          </PresenceGate>
+        ) : null}
+      </AnimatePresence>
+    </motion.div>
   )
 
   return (
@@ -469,12 +564,15 @@ export function ModelPicker({
         ref={triggerRef}
         disabled={disabled}
         aria-label={ariaLabel ?? t('model.choose')}
-        aria-haspopup="listbox"
+        aria-haspopup="dialog"
         aria-expanded={open}
-        aria-controls={listId}
+        aria-controls={pickerId}
         onClick={() => {
-          if (open) setSubmenu(null)
-          setOpen(!open)
+          if (open) close()
+          else {
+            setBrowsedProvider(null)
+            setOpen(true)
+          }
         }}
         className={cn("relative z-10 flex h-8 w-auto items-center justify-between gap-2 rounded-control border-0 bg-transparent px-2.5 font-normal text-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50", textClassName, triggerClassName)}
       >

@@ -78,7 +78,7 @@ try {
   const child = [...f.managed.subagents.roster.values()][0]
   assert.equal(charges.find(c => c.kind === 'jev' && c.sessionId === child.sessionId).subagentRunId, child.runId, 'child Jev provenance pins the actual child run, independently of its parent dispatch')
   f.setRespond(() => [text('A fresh child continuation.')])
-  await f.app.subagentAction({ sessionPath: f.managed.path, sessionId: child.sessionId, expectedRunId: child.runId, action: 'resume', message: 'Continue the owned child.' })
+  await f.app.subagentAction({ childPath: child.sessionPath, expectedRunId: child.runId, action: 'send', message: 'Continue the owned child.' })
   await until(() => !f.managed.subagents.runs.size, 'resumed child settles')
   f.managed.goals.syncAccounting()
   assert.equal(f.managed.goals.snapshot.tokens, g.tokens + 2, 'a new run bills only its new SDK request')
@@ -250,4 +250,31 @@ try {
   assert.equal((await call(broken, 'resume')).code, 'storage')
   assert.equal(broken.manager.getLeafId(), leaf, 'corrupt accounting cannot append a replacement zero ledger/branch fact')
   console.log('PASS goal-accounting: deleted charge receipt retains spent amount and refuses further execution')
+
+  const late = await fixture()
+  let started = false, release
+  const gate = new Promise(resolve => { release = resolve })
+  late.modules.setPlanFixtureStream(() => {
+    started = true
+    const response = { role: 'assistant', content: [text('Paid primary provider response after Stop.')], api: 'openai-completions',
+      provider: 'fixture', model: 'fixture', timestamp: Date.now(), stopReason: 'stop', usage: usage(7) }
+    return { async *[Symbol.asyncIterator]() { await gate; yield { type: 'done', message: response } }, result: async () => { await gate; return response } }
+  })
+  const lateSession = late.modules.SessionManager.create(late.project, join(late.temporary, 'sessions'))
+  const managed = await late.app.buildSession(lateSession)
+  await managed.lifecyclePromise
+  await call(late, 'create', { objective: 'Retain stopped primary usage', acceptance: 'Record the provider response once',
+    limits: { maxAutoRuns: 1, tokenBudget: 7 } }, managed)
+  try {
+    await until(() => started, 'primary request dispatched')
+    late.app.abort()
+  } finally { release() }
+  await until(() => idle(managed), 'stopped primary request drained')
+  assert.equal(managed.goals.snapshot.reason, 'stopped')
+  assert.deepEqual(managed.goals.snapshot.billing, { parentTokens: 7, subagentTokens: 0, jevTokens: 0, unresolved: 0 })
+  assert.equal((await call(late, 'resume', {}, managed)).code, 'quota')
+  late.app.goalAccounting.recover(managed.goals.billingOwner())
+  managed.goals.syncAccounting()
+  assert.equal(managed.goals.snapshot.tokens, 7)
+  console.log('PASS goal-accounting: a known primary reply arriving after Stop retains one charge')
 } finally { for (const f of fixtures.reverse()) await f.close() }

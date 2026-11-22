@@ -45,7 +45,8 @@ app.commandLine.appendSwitch('remote-debugging-port','0');
 app.whenReady().then(()=>{
  const model={providerId:'fixture',providerName:'Fixture',id:'reasoning',name:'Reasoning model',reasoning:true,thinkingLevels:['off','low','high'],input:['text'],contextWindow:128000,maxTokens:8192,available:true,costInputPerM:0,costOutputPerM:0};
  const models=[model,...Array.from({length:63},(_,index)=>({...model,id:'extra-'+index,name:'Fixture model '+(index+1),reasoning:index%2===0,thinkingLevels:index%2===0?['off','low','high']:['off']}))];
- const snapshot=(path='/fixture/session.jsonl')=>({sessionId:path==='/fixture/run.jsonl'?'fixture-run-session':'fixture',sessionPath:path,cwd:'/workspace/pi-app',projectless:false,messages:path==='/fixture/run.jsonl'?[{role:'user',content:'Scheduled task',timestamp:Date.now()-2000},{role:'assistant',content:[{type:'text',text:'## Run conversation'}],provider:'fixture',model:'reasoning',stopReason:'stop',timestamp:Date.now()-1000}]:[],model,thinkingLevel:'high',availableThinkingLevels:['off','low','high'],isStreaming:false,scheduledTaskSession:path==='/fixture/run.jsonl',eventSequence:0});
+ const usage={tokens:42,contextWindow:128000,percent:0.033,sessionCost:0,cacheHitRate:null};
+ const snapshot=(path='/fixture/session.jsonl')=>({sessionId:path==='/fixture/run.jsonl'?'fixture-run-session':'fixture',sessionPath:path,cwd:'/workspace/pi-app',projectless:false,messages:path==='/fixture/run.jsonl'?[{role:'user',content:'Scheduled task',timestamp:Date.now()-2000},{role:'assistant',content:[{type:'text',text:'## Run conversation'}],provider:'fixture',model:'reasoning',stopReason:'stop',timestamp:Date.now()-1000}]:[],model,thinkingLevel:'high',availableThinkingLevels:['off','low','high'],contextUsage:usage,isStreaming:false,scheduledTaskSession:path==='/fixture/run.jsonl',eventSequence:0});
  const sampleTask={id:'fixture-task',revision:1,name:'Fixture task',prompt:${JSON.stringify(samplePrompt)},target:{type:'new_session',cwd:'/workspace/pi-app',environment:'local'},schedule:{type:'interval',minutes:60},status:'active',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),nextRunAt:new Date(Date.now()+3600000).toISOString()};
  const runDates=${JSON.stringify(runDates)};
  const sampleRun={id:'fixture-run',taskId:'fixture-task',taskName:'Fixture task',status:'succeeded',trigger:'manual',scheduledFor:runDates.latest,createdAt:runDates.latest,startedAt:runDates.latest,finishedAt:runDates.latest,sessionId:'fixture-run-session',sessionPath:'/fixture/run.jsonl',cwd:'/workspace/pi-app',summary:${JSON.stringify(sampleRunOutput.slice(0, 12_000))}};
@@ -56,6 +57,16 @@ app.whenReady().then(()=>{
  ipcMain.handle('pi:init',()=>snapshot());
  ipcMain.handle('pi:newSession',()=>snapshot());
  ipcMain.handle('pi:openSession',(_,path)=>snapshot(path));
+ ipcMain.handle('pi:contextDetail',(_,path)=>({
+   sessionPath:path,sessionId:snapshot(path).sessionId,provider:'fixture',model:model.id,thinkingLevel:'high',
+   usage,breakdown:{user:12,assistant:10,toolResults:0,other:20,total:42},categories:[],
+   tokens:{input:32,output:10,reasoning:0,cacheRead:0,cacheWrite:0,total:42},cost:0,
+   userMessages:1,assistantMessages:1,toolCalls:0,toolResults:0,totalMessages:2,createdAt:null,lastActivity:null
+ }));
+ ipcMain.handle('pi:systemPrompt',(_,path)=>{
+   if(path!=='/fixture/run.jsonl')throw new Error('Expected the selected scheduled conversation');
+   return 'Scheduled session system prompt';
+ });
  ipcMain.handle('pi:listSessions',()=>[]);
  ipcMain.handle('pi:models',()=>models);
  ipcMain.handle('pi:providers',()=>[]);
@@ -267,6 +278,9 @@ app.whenReady().then(()=>{
   assert.ok(modelFacts.count === 64 && modelFacts.topmost && modelFacts.position === 'fixed', `shared model picker opens above the dialog with the full catalog: ${JSON.stringify(modelFacts)}`)
   assert.ok(modelMs < 700, `64-model picker becomes visible promptly (${Math.round(modelMs)}ms)`)
   await screenshot('model')
+  await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))`)
+  await waitFor(`document.getElementById('scheduled-model-picker-panel').getAttribute('aria-hidden')==='true'`)
+  assert.ok(await evaluate(`document.querySelector(${JSON.stringify(modal)})?.closest('[inert]')===null`), 'Escape dismisses the picker and leaves the editor interactive')
   await click(`[...document.querySelector(${JSON.stringify(modal)}).querySelectorAll('button')].find(b=>/^(Cancel|取消)$/.test(b.textContent?.trim()??''))`)
   await waitFor(`!document.querySelector(${JSON.stringify(modal)})`)
   await click(`[...document.querySelectorAll('nav button')].find(b=>/^(History|历史)/.test(b.textContent?.trim()??''))`)
@@ -326,11 +340,21 @@ app.whenReady().then(()=>{
   assert.deepEqual(conversation.mutatingActions, [{ id: 'compact', disabled: true }, { id: 'reload', disabled: true }], 'scheduled conversations disable compaction and reload independently of harmless titlebar additions')
   assert.ok(conversation.editorDisabled && conversation.sendDisabled && conversation.modelDisabled && conversation.permissionDisabled, `scheduled conversations prevent prompt and configuration changes: ${JSON.stringify(conversation)}`)
   assert.deepEqual(conversation.messageMutations, [], 'scheduled transcript offers no edit, retry, continue, fork or rewind actions')
-  assert.ok(conversation.copyAvailable && conversation.inspectionEnabled, 'read-only conversations retain copy and inspection actions')
+  assert.ok(conversation.copyAvailable && !conversation.inspectionEnabled, 'read-only conversations retain copy and use the rail for prompt inspection')
   await evaluate(`(()=>{for(const selector of ['[data-titlebar-action="compact"]','[data-titlebar-action="reload"]','button[aria-label="Send prompt"]','button[aria-label="Choose model"],button[aria-label="选择模型"]','button[aria-label="Sandbox mode"],button[aria-label="沙箱模式"]'])document.querySelector(selector)?.click();document.querySelector('[data-prompt-editor]')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));})()`)
   await pause(100)
   assert.deepEqual(await evaluate('window.__scheduledFixture.mutationCalls()'), [], 'disabled controls and Enter cannot dispatch scheduled-session mutations')
   await click(`document.querySelector('[data-titlebar-more]')`)
+  await click(`document.querySelector('button[aria-label="Context usage"],button[aria-label="上下文用量"]')`)
+  const promptToggle = "document.querySelector('[data-context-system-prompt] button[aria-expanded]')"
+  await waitFor(`(() => {
+    const button = ${promptToggle};
+    if (button?.getAttribute('aria-expanded') !== 'false') return false;
+    const rect = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  })()`)
+  await click(promptToggle)
+  await waitFor(`document.querySelector('[data-system-prompt-text]')?.textContent==='Scheduled session system prompt'`)
   await screenshot('run-conversation')
   assert.deepEqual(exceptions, [], 'no renderer exception while opening editor and dropdowns')
   console.log(`ok   scheduled editor: ${Math.round(openMs)}ms to mount, ${Math.round(layout.width)}×${Math.round(layout.height)}, 64-model menu ${Math.round(modelMs)}ms, 60-minute grid ${Math.round(minuteMs)}ms, stable first frames`)

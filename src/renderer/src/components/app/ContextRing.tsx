@@ -52,15 +52,18 @@ function formatCost(cost: number, reported = false): string | null {
  *
  * Clicking opens the rail's context tab, which is the same readout plus the
  * fields the bubble has no room for. The trigger is therefore a real button
- * when a caller wires one up (the tooltip's own press rule then takes the
- * bubble away on the click that opened the pane) and stays a plain `status`
- * readout in a view with no rail to open, like an opened subagent child.
+ * when a caller wires one up. A child composer pins its compact readout on
+ * click using the same bubble as hover.
  *
  * The numbers are printed at full precision (exact token count, one decimal of
  * percent) on purpose: on a large window a coarse readout moves so rarely that a
  * live ring reads as frozen.
  */
-export function ContextRing({ usage, onOpen }: { usage: ContextUsageDTO | null; onOpen?: () => void }) {
+export function ContextRing({ usage, onOpen, compact = false }: {
+  usage: ContextUsageDTO | null
+  onOpen?: () => void
+  compact?: boolean
+}) {
   const { t } = useI18n()
 
   if (!usage || !usage.contextWindow) return null
@@ -85,7 +88,8 @@ export function ContextRing({ usage, onOpen }: { usage: ContextUsageDTO | null; 
     <Tooltip
       side="top"
       delay={HOVER_DELAY_MS}
-      className="w-56 whitespace-normal rounded-xl px-3.5 py-3 text-left font-normal"
+      openOnClick={compact}
+      className={`${compact ? 'w-max whitespace-nowrap' : 'w-56 whitespace-normal'} rounded-xl px-3.5 py-3 text-left font-normal`}
       content={
         <div>
           <p className="text-sm font-medium tabular-nums text-foreground">
@@ -107,7 +111,7 @@ export function ContextRing({ usage, onOpen }: { usage: ContextUsageDTO | null; 
                 )
               : '—'}
           </p>
-          <div className="mt-2.5 grid grid-cols-2 gap-3 border-t border-border pt-2.5">
+          {compact ? null : <div className="mt-2.5 grid grid-cols-2 gap-3 border-t border-border pt-2.5">
             <div className="min-w-0">
               <p className="truncate text-micro font-medium uppercase tracking-wide text-muted-foreground/70">
                 {t('context.cacheHitLabel')}
@@ -130,11 +134,12 @@ export function ContextRing({ usage, onOpen }: { usage: ContextUsageDTO | null; 
                 {cost ?? '—'}
               </p>
             </div>
-          </div>
+          </div>}
         </div>
       }
     >
       <Button
+        type="button"
         variant="ghost"
         size="icon"
         aria-label={t('context.label')}

@@ -15,7 +15,7 @@ import {
   useState,
   type ReactNode
 } from 'react'
-import { ArrowLeftFromLine, ArrowRight, Brain, ChevronDown, CircleX, GitFork, Pencil, RefreshCw } from '@/lib/icons'
+import { ArrowLeftFromLine, ArrowRight, Brain, ChevronDown, GitFork, Pencil, RefreshCw } from '@/lib/icons'
 import { AgentActivity } from '@/components/agents/agent-activity'
 import { AgentDisclosure } from '@/components/agents/agent-disclosure'
 import {
@@ -26,7 +26,7 @@ import {
 } from '@/components/agents/message'
 import { ToolResult, ToolResultOutput } from '@/components/agents/tool-result'
 import { StreamingResponse } from '@/components/agents/streaming-response'
-import { Markdown } from '@/lib/markdown'
+import { Markdown, MarkdownAlert } from '@/lib/markdown'
 import { SummaryRow } from './SummaryRow'
 import { useFileNavigation } from '@/lib/file-navigation'
 import { ACTIVITY_BODY_INDENT, TRANSCRIPT_ROW, TRANSCRIPT_ROW_WIDTH } from '@/lib/transcript-rhythm'
@@ -170,6 +170,7 @@ export const UserItem = memo(function UserItem({
   steer = false,
   showActions = false,
   actionsAlwaysVisible = false,
+  attachedFiles,
   onEdit,
   onRewind
 }: {
@@ -185,12 +186,15 @@ export const UserItem = memo(function UserItem({
   /** True only for the transcript's newest row: its actions stay visible
    * instead of being revealed on hover like every older message. */
   actionsAlwaysVisible?: boolean
+  /** Absolute attachment paths supplied by a transient user message. */
+  attachedFiles?: readonly string[]
   /** Opens the edit-and-resend dialog for this message. */
   onEdit?: (message: UserMsg) => void
   onRewind?: (message: UserMsg) => void
 }) {
   const { t } = useI18n()
-  const { text, files, images } = extractUserDisplay(message.content)
+  const { text, files: parsedFiles, images } = extractUserDisplay(message.content)
+  const files = attachedFiles ?? parsedFiles
   const fileNavigation = useFileNavigation()
   const actions = showActions ? (
     <MessageActions alwaysVisible={actionsAlwaysVisible} overlay={steer}>
@@ -204,10 +208,11 @@ export const UserItem = memo(function UserItem({
     </MessageActions>
   ) : null
   return (
+    // Paint at rest: the persisted message can replace the optimistic echo
+    // mid-animation, which would snap a translated bubble into place.
     <Message
       from="user"
       data-row="text"
-      animateIn={Boolean((message as any).__optimistic)}
       data-rail-id={railId}
       data-turn-steer={steer || undefined}
       className={cn(spaced && 'mt-4', steer && 'group/steer relative')}
@@ -413,8 +418,6 @@ interface AssistantPartsProps extends ToolContext {
    * indices stay absolute, so `toolPlan` lookups are unaffected. */
   blocksFrom?: number
   blocksTo?: number
-  /** A terminal Stop is hosted outside the process by the group. */
-  showStatus?: boolean
 }
 
 /** One assistant model round (thinking + tool calls + text) inside a merged group. */
@@ -434,7 +437,6 @@ const AssistantParts = memo(function AssistantParts({
   toolPlan,
   blocksFrom,
   blocksTo,
-  showStatus = true,
   toolResults,
   toolRuns,
 }: AssistantPartsProps) {
@@ -443,13 +445,8 @@ const AssistantParts = memo(function AssistantParts({
   // this memoized round re-render on its own when the preference flips.
   const [showReasoning] = useShowReasoning()
   const blocks = groupContent(message.content)
-  const hasContent = blocks.length > 0
   const from = blocksFrom ?? 0
   const to = blocksTo ?? blocks.length
-  // Only the instance that owns the round's tail paints its error disclosure
-  // and its completion row; a folded half of the same round must not repeat
-  // them (the row belongs at the very bottom of the turn).
-  const ownsTail = to >= blocks.length
 
   // Retry/fork ride in the completion-actions row of the turn's final text
   // block (rendered only when `showActions`, i.e. the turn is idle and this is
@@ -471,7 +468,7 @@ const AssistantParts = memo(function AssistantParts({
       </>
     ) : null
 
-  if (!hasContent && !streaming && !message.errorMessage) return null
+  if (!blocks.length) return null
 
   return (
     <>
@@ -601,56 +598,20 @@ const AssistantParts = memo(function AssistantParts({
           </MessageBubble>
         )
       })}
-
-      {ownsTail && showStatus ? <AssistantStatus message={message} streaming={streaming} /> : null}
     </>
   )
 }, assistantPartsPropsEqual)
 
-/** Errors belong to the process; the current turn's terminal Stop remains
- * visible beside its actions, with the regular transcript spacing. */
-function AssistantStatus({ message, streaming = false }: {
-  message: AssistantMsg
-  streaming?: boolean
-}) {
-  const { t } = useI18n()
-  if (!message.errorMessage) return null
-  // A user-stopped round is not a failure: it reads as a neutral
-  // "stopped" row instead of a red error disclosure (the SDK reports the
-  // abort through the same `errorMessage` field).
-  const stopped = message.stopReason === 'aborted'
-  const tone = 'text-muted-foreground'
-  const summary = message.errorMessage === 'JEV_WORKFLOW_PAUSED' ? t('jev.phase.paused') : stopped ? t('subagent.aborted') : t('chat.error')
+export interface TurnInterruption {
+  kind: 'note' | 'warning' | 'error'
+  reason: string
+}
+
+export function TurnInterruptionBlock({ kind, reason }: TurnInterruption) {
   return (
-    // Reuses the reasoning disclosure (beUI AgentActivity): a collapsed row
-    // that expands to the raw provider/SDK error instead of dumping a red
-    // box into the transcript.
-    <RowReveal animate={streaming} rowKind="process" className="w-full">
-      <AgentActivity
-        status="complete"
-        summary={
-          // Same leading-icon shape as the reasoning and tool rows (a
-          // 16px glyph plus an 8px gap = the 24px text indent): a 14px
-          // glyph on a 6px gap made this row's icon hug its label while
-          // every row around it started at the shared indent.
-          <span className={cn(tone, 'inline-flex items-center gap-2')}>
-            {!stopped && <CircleX aria-hidden="true" className="size-4 shrink-0" />}
-            {summary}
-          </span>
-        }
-        defaultOpen={false}
-        collapseOnComplete={false}
-        // Same indent as the reasoning body it shares this disclosure with.
-        contentClassName={cn(WRAP_ANYWHERE, ACTIVITY_BODY_INDENT)}
-        items={[
-          {
-            id: 'error',
-            type: 'text' as const,
-            content: <span className={tone}>{message.errorMessage === 'JEV_WORKFLOW_PAUSED' ? t('jev.workflowResume') : message.errorMessage}</span>,
-          },
-        ]}
-      />
-    </RowReveal>
+    <div data-turn-interruption data-row="text" role={kind === 'error' ? 'alert' : 'status'} className={cn('text-content', WRAP_ANYWHERE)}>
+      <MarkdownAlert kind={kind}><p className="whitespace-pre-wrap">{reason}</p></MarkdownAlert>
+    </div>
   )
 }
 
@@ -703,7 +664,6 @@ function sameToolResults(
 
 function assistantPartsPropsEqual(prev: AssistantPartsProps, next: AssistantPartsProps): boolean {
   if (
-    prev.showStatus !== next.showStatus ||
     prev.message !== next.message ||
     prev.streaming !== next.streaming ||
     prev.showActions !== next.showActions ||
@@ -762,8 +722,8 @@ export interface AssistantGroupProps extends ToolContext {
   /** False while a run streams: retry rewinds the session (SDK requires idle)
    * and fork switches the active session mid-observation. */
   showActions?: boolean
-  /** Terminal retry failure prose, unframed and inside the turn's process. */
-  failure?: string
+  /** Reason shown as the interrupted turn's reply after the process fold. */
+  interruption?: TurnInterruption
   /** True only for the transcript's newest turn: its completion-actions row
    * (icons + timestamp) stays visible instead of revealing on hover. */
   actionsAlwaysVisible?: boolean
@@ -805,7 +765,8 @@ function assistantGroupPropsEqual(prev: AssistantGroupProps, next: AssistantGrou
     prev.onEdit !== next.onEdit ||
     prev.onRewind !== next.onRewind ||
     prev.showActions !== next.showActions ||
-    prev.failure !== next.failure ||
+    prev.interruption?.kind !== next.interruption?.kind ||
+    prev.interruption?.reason !== next.interruption?.reason ||
     prev.actionsAlwaysVisible !== next.actionsAlwaysVisible ||
     prev.spinnerSeed !== next.spinnerSeed ||
     prev.onReview !== next.onReview ||
@@ -836,20 +797,20 @@ function assistantGroupPropsEqual(prev: AssistantGroupProps, next: AssistantGrou
  * the reasoning (and any tool calls) the final round emitted before it wrote
  * that prose — is process and folds away, so a finished turn reads as its
  * answer alone. Interrupted turns have no completed reply: all their blocks
- * fold away, with the terminal Stop row hosted separately by the group.
+ * fold away, leaving the interruption note in the reply's place.
  */
 interface TurnBoundary {
   round: number
   block: number
 }
 
-function replyBoundary(messages: AssistantMsg[], results: Map<string, ToolResultMsg>, failed: boolean, afterSteer: number): TurnBoundary {
+function replyBoundary(messages: AssistantMsg[], results: Map<string, ToolResultMsg>, incomplete: boolean, afterSteer: number): TurnBoundary {
   for (let round = afterSteer; round < messages.length; round++) {
     const blocks = groupContent(messages[round].content)
     const block = blocks.findIndex(b => b.kind === 'tool' && b.parts.some(call => submittedPlanRef(results.get(call.id))))
     if (block >= 0) return { round, block }
   }
-  if (failed || continuationTarget(messages)) return { round: messages.length, block: 0 }
+  if (incomplete) return { round: messages.length, block: 0 }
   for (let round = messages.length - 1; round >= afterSteer; round--) {
     const blocks = groupContent(messages[round].content)
     for (let block = blocks.length - 1; block >= 0; block--) {
@@ -867,10 +828,8 @@ function foldedRoundRenders(
   index: number,
   blocksTo: number | undefined,
   plan: ToolPlan,
-  showReasoning: boolean,
-  outsideStatus: AssistantMsg | undefined
+  showReasoning: boolean
 ): boolean {
-  if (blocksTo === undefined && message !== outsideStatus && message.errorMessage) return true
   return groupContent(message.content).slice(0, blocksTo).some((block, blockIndex) => {
     if (block.kind === 'tool') return Boolean(plan.get(toolPlanKey(index, blockIndex))?.length)
     return block.kind === 'text' ? textBlockRenders(block) : showReasoning
@@ -951,7 +910,7 @@ export const AssistantGroup = memo(function AssistantGroup({
   onEdit,
   onRewind,
   showActions = false,
-  failure,
+  interruption,
   actionsAlwaysVisible = false,
   cwd,
   spinnerSeed,
@@ -968,11 +927,15 @@ export const AssistantGroup = memo(function AssistantGroup({
   // Grouping preference: off turns the plan into one singleton row per call,
   // restoring the pre-grouping transcript without touching the render path.
   const [toolGrouping] = useToolGrouping()
-  const [processOpen, setProcessOpen] = useState(false)
+  const [openProcessAt, setOpenProcessAt] = useState<number | null>(null)
   const processId = useId()
   const live = streamingIndex >= 0 || pending
   const lastRound = messages[messages.length - 1]
-  const outsideStatus = !live && lastRound?.stopReason === 'aborted' && lastRound.errorMessage ? lastRound : undefined
+  const turnTimestamp = messages[0]?.timestamp ?? insertions?.[0]?.message.timestamp ?? 0
+  // A new settlement gets its own closed fold. A late, older round leaves the
+  // fold's anchor intact.
+  const foldAnchor = lastRound?.timestamp ?? turnTimestamp
+  const processOpen = openProcessAt === foldAnchor
   // Frontier step of the live turn, for the waiting row's spinner verb: the
   // newest content part of the newest round — the tool call that is running, or
   // the reasoning/prose the model is writing now. Only the live turn needs it.
@@ -985,7 +948,8 @@ export const AssistantGroup = memo(function AssistantGroup({
   // boundary is the turn's own final reply block, so every block before it is
   // process — including the reasoning the reply's own round emitted first.
   const latestSteer = insertions?.findLast(isTurnSteer)
-  const boundary = live ? { round: 0, block: 0 } : replyBoundary(messages, toolResults, Boolean(failure), latestSteer?.beforeRound ?? 0)
+  const incomplete = Boolean(interruption || continuationTarget(messages))
+  const boundary = live ? { round: 0, block: 0 } : replyBoundary(messages, toolResults, incomplete, latestSteer?.beforeRound ?? 0)
   const tailMessages = messages.slice(boundary.round)
   // Plan runs per sequence: the folded process and the visible tail never merge
   // across the fold, which is a deliberate UI break. The boundary round goes
@@ -1028,8 +992,6 @@ export const AssistantGroup = memo(function AssistantGroup({
     () => turnDurationMs(messages, toolResults, retryFrom, latestSteer?.message),
     [messages, toolResults, retryFrom, latestSteer?.message]
   )
-  const turnTimestamp = messages[0]?.timestamp ?? insertions?.[0]?.message.timestamp ?? 0
-  const hasParts = live || Boolean(continueFrom) || Boolean(failure) || betweenRounds.size > 0 || lateDeliveries.length > 0 || messages.some((message) => message.content.length > 0 || message.errorMessage)
   // Copy/feedback actions (and the turn timestamp beside them) belong to the
   // turn's final prose only: phase text that precedes tool calls must stay
   // chrome-free, and an unfinished tool round has no completed answer to act
@@ -1045,13 +1007,6 @@ export const AssistantGroup = memo(function AssistantGroup({
     lastBlock?.kind === 'text' &&
       lastBlock.parts.some((part) => (part.text ?? '').trim().length > 0)
   )
-  // A turn that did not finish cleanly (user pressed Stop → stopReason
-  // 'aborted', or the stream died → 'error') has no completed answer to act on:
-  // suppress the copy/feedback/timestamp row and fall back to a bare retry/fork
-  // row, which is rendered after the error disclosure — i.e. at the very
-  // bottom of the turn.
-  const incomplete =
-    Boolean(continueFrom) || Boolean(failure) || Boolean(continuationTarget(messages))
   const showTurnActions = !live && lastRoundHasText && !incomplete && boundary.round < messages.length
   /**
    * The files this turn wrote, derived here rather than passed in: the group's
@@ -1094,9 +1049,9 @@ export const AssistantGroup = memo(function AssistantGroup({
       </div>
     ) : null
   const writtenFilesInFooter = showTurnActions && Boolean(writtenFilesNode)
-  const showStandaloneActions = !live && showActions && !showTurnActions && Boolean(retryFrom || forkAt || continueFrom)
-
-  if (!hasParts) return null
+  const showStandaloneActions = !live && showActions && !showTurnActions && Boolean(
+    continueFrom || (onResend && retryFrom) || (onFork && forkAt)
+  )
 
   const renderInsertion = (insertion: TurnInsertion, index: number) => {
     if (isTurnSteer(insertion)) return (
@@ -1117,7 +1072,6 @@ export const AssistantGroup = memo(function AssistantGroup({
       <AssistantParts
         key={`${message.timestamp}-${index}-${folded ? 'process' : 'reply'}`}
         message={message}
-        showStatus={message !== outsideStatus}
         messageIndex={index}
         blocksFrom={!folded && index === boundary.round ? boundary.block : undefined}
         blocksTo={folded && index === boundary.round ? boundary.block : undefined}
@@ -1153,16 +1107,11 @@ export const AssistantGroup = memo(function AssistantGroup({
       })
       const message = messages[index]
       const blocksTo = index === boundary.round ? boundary.block : undefined
-      if (message && foldedRoundRenders(message, index, blocksTo, foldedToolPlan, showReasoning, outsideStatus)) {
+      if (message && foldedRoundRenders(message, index, blocksTo, foldedToolPlan, showReasoning)) {
         section.rows.push(renderRound(message, index, true))
       }
     }
     section.rows.push(...lateDeliveries.map(renderInsertion))
-    if (failure) section.rows.push(
-      <p key="failure" data-turn-failure data-row="text" className={cn('text-content text-destructive', WRAP_ANYWHERE)}>
-        {failure}
-      </p>
-    )
     const bodyIds = sections.map(({ rows }, index) => rows.length ? `${processId}-${index}` : '')
     const controls = bodyIds.filter(Boolean).join(' ')
     const processBody = (index: number) => bodyIds[index] ? (
@@ -1180,7 +1129,7 @@ export const AssistantGroup = memo(function AssistantGroup({
           status="complete"
           summary={t('chat.turnDuration', { duration: formatDuration(t, turnDuration) })}
           open={processOpen}
-          onOpenChange={setProcessOpen}
+          onOpenChange={(open) => setOpenProcessAt(open ? foldAnchor : null)}
           externalContentIds={controls}
           collapseOnComplete={false}
           items={[]}
@@ -1200,11 +1149,12 @@ export const AssistantGroup = memo(function AssistantGroup({
     if (message) rows.push(renderRound(message, index, false))
   }
 
+  // A superseded attempt without visible content has no row or footer.
+  if (!live && !rows.length && !interruption && !continueFrom && !writtenFilesNode) return null
+
   return (
-    // No `animateIn`: the pop is an underdamped spring (it overshoots and
-    // wobbles the whole turn), and an assistant turn fills with content while
-    // it streams, so the wobble lands on a large block and reads as jitter.
-    // The rise-from-the-live-edge entrance stays with sent user messages.
+    // An assistant turn fills with content while it streams. Moving the
+    // whole turn independently of the scroll position would read as jitter.
     <Message from="assistant" data-assistant-group={turnTimestamp}>
       <MessageContent data-transcript-rows>
         {rows}
@@ -1225,14 +1175,17 @@ export const AssistantGroup = memo(function AssistantGroup({
             timestamp stays rightmost). A turn that ended on tools or an error
             renders no such row, so keep the standalone actions row for it.
             Actions own one fixed leading gap, whether the preceding row is
-            Stop, a card or the collapsed process itself. */}
-        {outsideStatus || showStandaloneActions ? (
-          <div data-turn-ending data-transcript-gap-before={outsideStatus ? 'roomy' : 'actions'} className="flex w-full flex-col">
-            {outsideStatus ? <AssistantStatus message={outsideStatus} /> : null}
+            the interruption note, a card or the collapsed process itself. */}
+        {interruption || showStandaloneActions ? (
+          <div data-turn-ending data-transcript-gap-before={interruption ? 'roomy' : 'actions'} className="flex w-full flex-col">
+            {interruption ? <TurnInterruptionBlock {...interruption} /> : null}
             {showStandaloneActions ? (
-              <MessageActions alwaysVisible={actionsAlwaysVisible}>
+              <MessageActions alwaysVisible={actionsAlwaysVisible || Boolean(interruption || continueFrom)}>
                 {onContinue && continueFrom ? (
-                  <MessageAction label={t('chat.messageContinue')} onClick={() => onContinue(continueFrom)}>
+                  <MessageAction label={t('chat.messageContinue')} onClick={() => {
+                    setOpenProcessAt(null)
+                    onContinue(continueFrom)
+                  }}>
                     <ArrowRight className="size-3.5" />
                   </MessageAction>
                 ) : null}

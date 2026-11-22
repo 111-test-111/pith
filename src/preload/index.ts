@@ -11,6 +11,8 @@ import type { BinaryPreviewRequest, PreviewResult } from '../shared/file-preview
 import type { JevSettingsDTO, JevSettingsUpdate, JevActionResult, JevEvaluationDTO, JevTraceDTO, JevTracePageDTO } from '../shared/types'
 import type {
   BrowserDownloadInfo,
+  BrowserFindRequest,
+  BrowserFindResult,
   BrowserFocusGuestPayload,
   BrowserGuestAppShortcutInfo,
   BrowserGuestShortcutInfo,
@@ -46,6 +48,7 @@ import type {
   DebugTerminalResult,
   BashTaskRequest,
   AppendPromptDTO,
+  BuiltInSystemPromptDTO,
   AuthPromptDTO,
   AuthNotifyDTO,
   CatalogRecommendationDTO,
@@ -94,6 +97,7 @@ import type {
   SessionSearchResultDTO,
   SessionSummaryDTO,
   SideChatAskPayload,
+  SideChatAskResult,
   SideChatEvent,
   SkillContentDTO,
   StartupSessionMode,
@@ -284,10 +288,9 @@ setAlwaysOnTop: (flag: boolean): Promise<boolean> => ipcRenderer.invoke('window:
   askUserEngage: (requestId: string, ownerPath: string): Promise<boolean> =>
     ipcRenderer.invoke('askUser:engage', requestId, ownerPath),
   listSubagents: (sessionPath: string): Promise<SubagentRunDTO[]> => ipcRenderer.invoke('subagents:list', sessionPath),
-  /** One session's transcript without making it the active session (the rail's
-   * read-only subagent view). */
+  /** One session's transcript without making it the active session. */
   peekSession: (path: string): Promise<SessionSnapshotDTO> => ipcRenderer.invoke('pi:peekSession', path),
-  subagentAction: (payload: SubagentActionPayload): Promise<void> => ipcRenderer.invoke('subagents:action', payload),
+  subagentAction: (payload: SubagentActionPayload): Promise<PromptAdmissionDTO | void> => ipcRenderer.invoke('subagents:action', payload),
   setSubagentsEnabled: (enabled: boolean): Promise<boolean> => ipcRenderer.invoke('subagents:setEnabled', enabled),
   setSubagentReuseEnabled: (enabled: boolean): Promise<boolean> => ipcRenderer.invoke('subagents:setReuseEnabled', enabled),
   setSubagentCommsEnabled: (enabled: boolean): Promise<boolean> => ipcRenderer.invoke('subagents:setCommsEnabled', enabled),
@@ -323,7 +326,8 @@ setAlwaysOnTop: (flag: boolean): Promise<boolean> => ipcRenderer.invoke('window:
   listSessions: (): Promise<SessionSummaryDTO[]> => ipcRenderer.invoke('pi:listSessions'),
   searchSessions: (request: SessionSearchRequest): Promise<SessionSearchResultDTO> =>
     ipcRenderer.invoke('pi:searchSessions', request),
-  usageStats: (): Promise<UsageStatsDTO> => ipcRenderer.invoke('pi:usageStats'),
+  usageStats: (): Promise<UsageStatsDTO | null> => ipcRenderer.invoke('pi:usageStats'),
+  onUsageStatsUpdated: (cb: (stats: UsageStatsDTO) => void): (() => void) => subscribe('pi:usageStatsUpdated', cb),
   resourceRuntime: (): Promise<ResourceResult<ResourceRuntimeDTO>> => ipcRenderer.invoke('resources:runtime'),
   resourceStorage: (): Promise<ResourceResult<ResourceStorageDTO>> => ipcRenderer.invoke('resources:storage'),
   contextDetail: (sessionPath?: string): Promise<ContextDetailDTO> =>
@@ -341,7 +345,7 @@ setAlwaysOnTop: (flag: boolean): Promise<boolean> => ipcRenderer.invoke('window:
    * `pi:side-chat`. The exchange list lives in the renderer, so main holds no
    * side-chat state between questions.
    */
-  sideChatAsk: (payload: SideChatAskPayload): Promise<{ exchangeId: string }> =>
+  sideChatAsk: (payload: SideChatAskPayload): Promise<SideChatAskResult> =>
     ipcRenderer.invoke('pi:sideChatAsk', payload),
   sideChatAbort: (exchangeId: string): Promise<{ accepted: boolean }> =>
     ipcRenderer.invoke('pi:sideChatAbort', exchangeId),
@@ -393,6 +397,7 @@ setAlwaysOnTop: (flag: boolean): Promise<boolean> => ipcRenderer.invoke('window:
   configuredModels: (): Promise<ModelConfigSourceDTO[]> =>
     ipcRenderer.invoke('pi:configuredModels'),
 
+  builtInSystemPrompt: (): Promise<BuiltInSystemPromptDTO> => ipcRenderer.invoke('pi:builtInSystemPrompt'),
   appendPrompt: (): Promise<AppendPromptDTO> => ipcRenderer.invoke('pi:appendPrompt'),
   setAppendPrompt: (text: string): Promise<AppendPromptDTO> =>
     ipcRenderer.invoke('pi:setAppendPrompt', text),
@@ -428,6 +433,10 @@ setAlwaysOnTop: (flag: boolean): Promise<boolean> => ipcRenderer.invoke('window:
   searchFiles: (query: string): Promise<FileHitDTO[]> =>
     ipcRenderer.invoke('files:search', query),
   resolveFilePath: (request: FileBrowserRequest): Promise<string> => ipcRenderer.invoke('files:resolvePath', request),
+  listRecentFiles: (cwd: string): Promise<string[]> => ipcRenderer.invoke('files:listRecent', cwd),
+  recordRecentFile: (request: FileBrowserRequest): Promise<void> => ipcRenderer.invoke('files:recordRecent', request),
+  clearRecentFiles: (cwd: string): Promise<void> => ipcRenderer.invoke('files:clearRecent', cwd),
+  onRecentFilesChanged: (listener: () => void) => subscribe('files:recentChanged', listener),
   readFile: (path: string): Promise<FilePreviewDTO> => ipcRenderer.invoke('files:read', path),
   listFileDirectory: (request: FileBrowserRequest, offset?: number): Promise<FileDirectoryDTO> => ipcRenderer.invoke('files:directory', request, offset),
   readFileDocument: (request: FileBrowserRequest): Promise<FileDocumentDTO> => ipcRenderer.invoke('files:document', request),
@@ -491,6 +500,8 @@ setAlwaysOnTop: (flag: boolean): Promise<boolean> => ipcRenderer.invoke('window:
    * reconcile upgrades it to a full registration). */
   browserSeen: (payload: BrowserSeenPayload): Promise<void> =>
     ipcRenderer.invoke('browser:seen', payload),
+  browserFind: (request: BrowserFindRequest): void => ipcRenderer.send('browser:find', request),
+  onBrowserFindResult: (cb: (result: BrowserFindResult) => void) => subscribe('browser:find-result', cb),
   /** Resolves the element under viewport coordinates (human annotation). */
   browserElementAt: (id: string, x: number, y: number): Promise<ElementAtInfo | null> =>
     ipcRenderer.invoke('browser:elementAt', id, x, y),

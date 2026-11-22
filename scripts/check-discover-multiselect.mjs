@@ -82,6 +82,37 @@ try {
     await evaluate('(()=>{const input=document.querySelector("input");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,' + JSON.stringify(value) + ');input.dispatchEvent(new Event("input",{bubbles:true}))})()')
     await pause(100)
   }
+  // Selecting a row must not resize it: the checkbox frame holds the row's
+  // leading whether or not it draws its mark, so toggling never shifts the list.
+  const rowHeights = async () => Object.fromEntries(JSON.parse(await evaluate(`JSON.stringify([...document.querySelectorAll('[data-discovered-model]')].map((row) => [row.dataset.discoveredModel, Math.round(row.getBoundingClientRect().height * 100) / 100]))`)))
+  // The dialog scales in while its list mounts, so a single read can catch a
+  // mid-animation frame; two agreeing reads are a settled list.
+  const settledHeights = async () => {
+    let previous = await rowHeights()
+    for (let i = 0; i < 40; i++) {
+      await pause(50)
+      const current = await rowHeights()
+      if (JSON.stringify(current) === JSON.stringify(previous)) return current
+      previous = current
+    }
+    return previous
+  }
+  // Sub-pixel rounding moves every row a little; the baseline regression moved
+  // only the selected row, by more than two pixels.
+  const assertHeightsHold = async (id, context) => {
+    const before = await settledHeights()
+    const compare = (after, step) => {
+      assert.deepEqual(Object.keys(after), Object.keys(before), `the list keeps its rows (${step})`)
+      for (const [rowId, height] of Object.entries(after)) {
+        assert(Math.abs(height - before[rowId]) <= 0.5, `${rowId} keeps its height when a row is ${step} (${context}): ${before[rowId]} -> ${height}`)
+      }
+    }
+    await toggle(id)
+    compare(await settledHeights(), 'selected')
+    await toggle(id)
+    compare(await settledHeights(), 'cleared')
+  }
+  await assertHeightsHold('beta-2', 'at rest')
   await toggle('alpha-1')
   assert.equal(await evaluate('document.querySelector("[data-discovered-model=alpha-1] [role=checkbox]").getAttribute("aria-checked")'), 'true')
   await evaluate('document.querySelector("[data-discovered-model=gamma-3] [role=checkbox]").focus()')
@@ -94,6 +125,7 @@ try {
   await toggle('beta-2')
   await search('catalog-309')
   assert.equal(await evaluate('document.querySelector("[data-discovered-model]").dataset.discoveredModel'), 'catalog-309', 'search reaches models beyond the display cap')
+  await assertHeightsHold('catalog-309', 'on a filtered list')
   await toggle('catalog-309')
   await search('')
   assert.equal(await evaluate('document.querySelector("[data-discovered-model=alpha-1] [role=checkbox]").getAttribute("aria-checked")'), 'true', 'changing search retains selections')

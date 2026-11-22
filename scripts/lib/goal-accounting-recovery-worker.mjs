@@ -1,4 +1,4 @@
-/** SIGKILL barriers around real SDK files and fsynced independent charge receipts. */
+/** SIGKILL barriers around real SDK files and fsynced provider charge receipts. */
 import assert from 'node:assert/strict'
 import { closeSync, fsyncSync, openSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
@@ -32,6 +32,50 @@ if (input.mode === 'recover') {
   await f.close()
   await new Promise(resolve => process.stdout.write(JSON.stringify(out) + '\n', resolve))
   process.exit(0)
+}
+if (input.phase.startsWith('parent') || input.phase.startsWith('vision')) {
+  const book = f.app.goalAccounting
+  let images
+  if (input.phase.startsWith('vision')) {
+    const runtime = await f.app.runtime(), main = f.session.model
+    const vision = { ...main, id: 'fixture-vision', input: ['text', 'image'] }
+    runtime.getModel = (provider, id) => [main, vision].find(model => model.provider === provider && model.id === id)
+    runtime.completeSimple = async () => {
+      if (input.phase === 'vision-claim') barrier()
+      return { role: 'assistant', content: [{ type: 'text', text: 'Fixture image evidence.' }], provider: vision.provider, model: vision.id,
+        api: vision.api, timestamp: Date.now(), stopReason: 'stop', usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } }
+    }
+    f.managed.vision.options.selection = () => ({ providerId: vision.provider, modelId: vision.id })
+    images = [{ type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==' }]
+    const append = f.manager.appendUsage.bind(f.manager)
+    f.manager.appendUsage = (...args) => {
+      if (args[0] === 'vision' && input.phase === 'vision-response') barrier()
+      const entry = append(...args)
+      if (args[0] === 'vision' && input.phase === 'vision-entry') {
+        f.managed.goals.host.storage.sync()
+        barrier()
+      }
+      return entry
+    }
+  } else {
+    if (input.phase === 'parent-claim') f.setRespond(() => barrier())
+    if (input.phase === 'parent-receipt') book.apply = () => barrier()
+    const append = f.manager.appendMessage.bind(f.manager)
+    f.manager.appendMessage = message => {
+      if (message.role === 'assistant' && input.phase === 'parent-response') barrier()
+      const entry = append(message)
+      if (message.role === 'assistant' && input.phase === 'parent-entry') {
+        f.managed.goals.host.storage.sync()
+        barrier()
+      }
+      return entry
+    }
+  }
+  assert.equal((await call('create', { objective: 'Recover provider usage', acceptance: 'Provider usage remains spent once',
+    limits: { maxAutoRuns: 1, tokenBudget: 2 }, images })).ok, true)
+  await sleep(12_000)
+  assert.fail(`No provider charge barrier reached for ${input.phase}`)
 }
 assert.equal((await call('create', { objective: 'Retain independent accounting', acceptance: 'Each fee survives process loss once', limits: { maxAutoRuns: 1, tokenBudget: null } })).ok, true)
 for (let i = 0; i < 900 && !(f.managed.goals.snapshot?.reason === 'runs' && f.session.isIdle && !f.managed.goals.preparing); i++) await sleep(10)

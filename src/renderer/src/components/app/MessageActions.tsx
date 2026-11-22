@@ -81,7 +81,7 @@ export function CopyAction({ text, label = 'chat.messageCopy', copiedLabel = 'ch
     void navigator.clipboard?.writeText(text).then(() => {
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1600)
-    })
+    }, () => {})
   }
   return (
     <MessageAction label={t(copied ? copiedLabel : label)} onClick={copy}>

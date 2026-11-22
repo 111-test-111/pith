@@ -27,7 +27,6 @@
  * question the user is actually working on never expires under them.
  *
  * Subagent children register their questions under the PARENT's session path
- * (a child has no composer, so its question could never be answered there)
  * with a source marker; the parent's panel shows the badge and answering
  * resolves the child's call.
  */
@@ -205,9 +204,10 @@ export function clearSubagentAskUserRequests(childPath: string): void {
 
 const parameters = Type.Object({
   mode: Type.Optional(
-    Type.Union([Type.Literal('blocking'), Type.Literal('async')], {
+    Type.Enum(['blocking', 'async'], {
+      type: 'string',
       description:
-        'blocking (default): wait for the user before continuing. async: return immediately and keep working; the answer (or the fact there is none) arrives later as a message.'
+        'blocking (default) waits when you need the answer first. async returns a receipt while independent work continues. The outcome arrives later as a message.'
     })
   ),
   questions: Type.Array(
@@ -266,17 +266,10 @@ export function createAskUserTool(deps: AskUserToolDeps): ToolDefinition<typeof 
     label: 'Ask user',
     parameters,
     executionMode: 'sequential',
-    description: [
-      'Ask the user 1-4 structured questions to gather information or decisions you cannot infer yourself.',
-      'Each question offers 2-4 candidate options (a short label plus an optional explanation); the user picks one, checks several when multiSelect is set, and can always type a free-form answer instead.',
-      'Use it when the answer changes what you do next (scope, preference, strategy, missing context).',
-      'Mode "async" returns immediately and delivers the answer later as a message — use it when you have independent work to do meanwhile; "blocking" (the default) waits when the answer decides your next step.',
-      'Questions auto-close after a while if the user never touches them.',
-      'Do NOT use it to confirm actions you are already allowed to take, for yes/no questions you can settle yourself, or to dump questions the user already answered.'
-    ].join(' '),
-    promptSnippet: 'Ask the user structured questions when the answer changes what you do next.',
+    description: 'Ask structured questions when a missing fact or user decision changes your next step. The user can select options or enter a free-form answer. Untouched questions may time out.',
+    promptSnippet: 'Ask the user structured questions.',
     promptGuidelines: [
-      'Ask only for user-owned decisions or missing facts that change your next step, never to reconfirm authorized work. Use async while independent work remains. Do not duplicate open/dismissed questions; after dismissal, proceed with stated assumptions.'
+      'Skip questions you can resolve yourself and confirmations for authorized work. Avoid repeating answered, open or dismissed questions. After dismissal, proceed with stated assumptions.'
     ],
     async execute(toolCallId, args, signal) {
       const questions = normalizeAskUserQuestions(args.questions)

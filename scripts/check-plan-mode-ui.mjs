@@ -289,6 +289,7 @@ try {
     await page.goto(url + '?locale=' + locale + '&cards=1')
     const card = page.locator('[data-plan-card="s1"]')
     await card.getByText('Reviewable plan', { exact: true }).waitFor()
+    assert.equal(await page.locator('[data-turn-interruption]').count(), 0, 'a successful submission ends at the reviewable plan')
     for (const corners of ['square', 'squircle']) for (const dark of [false, true]) {
       await page.evaluate(({ corners, dark }) => { document.documentElement.dataset.corners = corners; document.documentElement.classList.toggle('dark', dark) }, { corners, dark })
       // Let the real theme transition finish before retaining visual evidence.

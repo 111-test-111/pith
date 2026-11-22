@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { AlertTriangle, ArrowLeftFromLine, Check, ChevronRight } from '@/lib/icons'
 import { CenterMorphModal, CenterMorphModalContent } from '@/components/motion/center-morph-modal'
 import { Button } from '@/components/motion/button'
@@ -6,12 +6,13 @@ import { AgentDisclosure } from '@/components/agents/agent-disclosure'
 import { RewindPatchCache, type RewindTotals } from '@/lib/rewind-preview'
 import type { DiffLayout } from '@/lib/diff-layout'
 import { refreshViewportVisibility, useViewportVisibility } from '@/lib/hooks/use-viewport-visibility'
-import { ReviewCollapseButton, ReviewFileHeader, ReviewDiffBody } from './ReviewDiff'
+import { estimateDiffHeight, ReviewCollapseButton, ReviewFileHeader, ReviewDiffBody, useDiffBodyHeight } from './ReviewDiff'
 import { DiffLayoutButton, DiffWrapButton } from './DiffControls'
 import { RewindActions } from './RewindActions'
 import { useI18n } from '@/i18n'
+import { codeLineHeight, useCodeFontSize } from '@/lib/typography'
 import { cn } from '@/lib/utils'
-import type { RewindChangeDTO, RewindCommitDTO, RewindErrorDTO, RewindListDTO, RewindMode, RewindOperationDTO, RewindPreviewDTO, RewindStatsDTO, RewindUncoveredPathDTO } from '../../../../shared/types'
+import type { RewindChangeDTO, RewindCommitDTO, RewindErrorDTO, RewindListDTO, RewindMode, RewindOperationDTO, RewindPreviewDTO, RewindResult, RewindStatsDTO, RewindUncoveredPathDTO } from '../../../../shared/types'
 
 function ErrorMessage({ error, message }: { error: RewindErrorDTO; message?: string }) {
   const { t } = useI18n()
@@ -84,6 +85,7 @@ function HistoryRow({ operation, selected, disabled, dates, onPreview }: {
 
 const changeKey = (change: RewindChangeDTO) => `${change.area}:${change.stage ?? 0}:${change.path}`
 const patchKey = (preview: RewindPreviewDTO, change: RewindChangeDTO) => `${preview.token}:${changeKey(change)}`
+const TOTALS_BATCH_SIZE = 4
 function readPatch(cache: RewindPatchCache, path: string, preview: RewindPreviewDTO, change: RewindChangeDTO, prefetch = false, needed?: () => boolean) {
   return cache.read(patchKey(preview, change), async () => {
     const reply = await window.pi.rewindPatch(path, preview.token, change.path, change.area, change.stage)
@@ -103,12 +105,12 @@ function PreviewTotals({ path, preview, cache }: { path: string; preview: Rewind
     setFailed(false)
     void (async () => {
       const total: RewindTotals = { added: 0, removed: 0, binary: 0 }
-      for (let offset = 0; offset < preview.changes.length; offset += 16) {
+      for (let offset = 0; offset < preview.changes.length; offset += TOTALS_BATCH_SIZE) {
         // Let visible rows schedule first, and check cancellation between
         // bounded batches instead of holding the worker for the whole repo.
         await new Promise(resolve => setTimeout(resolve, 0))
         if (cancelled) return
-        const chunk = preview.changes.slice(offset, offset + 16)
+        const chunk = preview.changes.slice(offset, offset + TOTALS_BATCH_SIZE)
         const stats = await cache.readStatsBatch(chunk.map(change => patchKey(preview, change)), async indices => {
           const reply = await window.pi.rewindStatsBatch(path, preview.token, indices.map(index => chunk[index]))
           if ('error' in reply) throw reply.error
@@ -132,94 +134,78 @@ function PreviewTotals({ path, preview, cache }: { path: string; preview: Rewind
   </span>
 }
 
-function DiffRow({ path, preview, change, neighbors, collapsed, layoutKey, onToggle, scrollRootRef, cache, onRestore, restoreDisabled, wrap }: {
-  path: string; preview: RewindPreviewDTO; change: RewindChangeDTO; collapsed: boolean; onToggle: () => void
-  scrollRootRef: RefObject<HTMLElement | null>; cache: RewindPatchCache
-  onRestore?: () => void; restoreDisabled?: boolean
-  neighbors: RewindChangeDTO[]; layoutKey: unknown
-  wrap: boolean
+const DiffRow = memo(function DiffRow({ path, preview, change, index, collapsed, layoutKey, onToggle, scrollRootRef, scrollContentRef, cache, onRestore, restoreDisabled, layout, wrap, rowHeight }: {
+  path: string; preview: RewindPreviewDTO; change: RewindChangeDTO; collapsed: boolean; onToggle: (change: RewindChangeDTO) => void
+  scrollRootRef: RefObject<HTMLElement | null>; scrollContentRef: RefObject<HTMLElement | null>; cache: RewindPatchCache
+  onRestore?: (file: string, trigger: HTMLButtonElement) => Promise<void>; restoreDisabled?: boolean
+  index: number; layoutKey: unknown
+  layout: DiffLayout; wrap: boolean; rowHeight: number
 }) {
   const { t } = useI18n()
-  const { ref, visible, checkVisibility } = useViewportVisibility<HTMLElement>(scrollRootRef)
-  const wantsBody = useRef(!collapsed)
-  wantsBody.current = !collapsed
-  const canRead = useCallback(() => wantsBody.current && checkVisibility(), [checkVisibility])
+  const { ref, position, showBody, canReadBody } = useViewportVisibility<HTMLElement>(scrollRootRef, !collapsed)
   const key = patchKey(preview, change)
   const subscribe = useCallback((listener: () => void) => cache.subscribe(key, listener), [cache, key])
   const snapshot = useCallback(() => cache.peek(key), [cache, key])
   const result = useSyncExternalStore(subscribe, snapshot)
-  const [layout, setLayout] = useState<DiffLayout>('stacked')
   const [error, setError] = useState<RewindErrorDTO>()
-  const bodyHeight = useRef(100)
-  const bodyRef = useRef<HTMLDivElement>(null)
   const contentId = useId()
   const [stats, setStats] = useState<RewindStatsDTO>()
   const [statsFailed, setStatsFailed] = useState(false)
+  const ready = !!(change.binary || result || error)
+  const body = useDiffBodyHeight(showBody && ready, estimateDiffHeight(stats?.added, stats?.removed, rowHeight, layout))
   useEffect(() => {
-    if (!visible || change.binary) return
+    if (position !== 'visible' || change.binary) return
     let cancelled = false
-    void cache.readStats(`${preview.token}:${change.area}:${change.stage ?? 0}:${change.path}`, async () => {
+    void cache.readStats(key, async () => {
       const reply = await window.pi.rewindStats(path, preview.token, change.path, change.area, change.stage)
       if ('error' in reply) throw reply.error
       return reply.value
     }).then(value => { if (!cancelled) { setStats(value); setStatsFailed(false) } }, () => { if (!cancelled) setStatsFailed(true) })
     return () => { cancelled = true }
-  }, [visible, path, preview.token, change, cache])
-  useLayoutEffect(() => {
-    const body = bodyRef.current
-    if (!visible || collapsed || !body) return
-    const measure = () => { bodyHeight.current = body.offsetHeight }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(body)
-    return () => observer.disconnect()
-  }, [visible, collapsed])
-  useLayoutEffect(() => visible && !collapsed ? cache.pin(key) : undefined, [visible, collapsed, cache, key])
+  }, [position, path, preview.token, change, cache, key])
+  useLayoutEffect(() => showBody ? cache.pin(key) : undefined, [showBody, cache, key])
   useEffect(() => {
-    if (collapsed || !visible) return
-    if (change.binary) return
+    if (!showBody || position !== 'visible' || change.binary) return
     let cancelled = false
     setError(undefined)
-    void readPatch(cache, path, preview, change, false, canRead).catch(failure => {
+    void readPatch(cache, path, preview, change, false, canReadBody).catch(failure => {
       if (failure?.code === 'cancelled') return
       if (!cancelled) setError(failure && typeof failure === 'object' && 'code' in failure ? failure : { code: 'storage' })
     })
     return () => { cancelled = true }
-  }, [collapsed, visible, path, preview.token, change, cache, canRead])
+  }, [showBody, position, path, preview, change, cache, canReadBody])
   useEffect(() => {
-    if (!visible || collapsed) return
+    if (!showBody || position !== 'visible' || !ready) return
     // Adjacent bodies are ready when a tall diff above them is collapsed;
-    // prefetch bytes only, leaving offscreen parsing and DOM unmounted.
-    for (const neighbor of neighbors) if (!neighbor.binary) void readPatch(cache, path, preview, neighbor, true, canRead).catch(() => {})
-  }, [visible, collapsed, path, preview, neighbors, cache, canRead])
+    // enqueue that lookahead once the exposed body has loaded.
+    for (const neighbor of preview.changes.slice(index + 1, index + 3)) {
+      if (!neighbor.binary) void readPatch(cache, path, preview, neighbor, true, canReadBody).catch(() => {})
+    }
+  }, [showBody, position, ready, path, preview, index, cache, canReadBody])
   return <section ref={ref}>
-    <ReviewFileHeader pathTooltip={false} displayPath={change.path || t('rewind.indexMetadata')} collapsed={collapsed} onToggle={onToggle} contentId={contentId} added={stats?.added} removed={stats?.removed} showZeroStats={!!stats}
+    <ReviewFileHeader pathTooltip={false} displayPath={change.path || t('rewind.indexMetadata')} collapsed={collapsed} onToggle={() => onToggle(change)} contentId={contentId} added={stats?.added} removed={stats?.removed} showZeroStats={!!stats}
       statsLabel={change.binary || stats?.binary ? t('rewind.binaryLabel') : statsFailed ? t('rewind.statsUnavailable') : !stats ? t('rewind.statsLoading') : undefined}
       detail={<span className="shrink-0 text-xs text-muted-foreground">{change.stage ? t('rewind.indexStage', { stage: change.stage }) : t(`rewind.area.${change.area}`)}</span>}
-      action={<>
-        {result?.patch && !change.binary ? <DiffLayoutButton layout={layout} onChange={setLayout} className="size-6" /> : null}
-        {onRestore ? <Button data-rewind-file-restore={change.path} variant="ghost" size="icon" className="size-6 shrink-0" disabled={restoreDisabled} aria-label={t('rewind.restoreFile', { path: change.path })} onClick={onRestore}><ArrowLeftFromLine aria-hidden="true" className="size-3.5" /></Button> : null}
-      </>} />
-    {collapsed ? null : !visible ? <div id={contentId} data-rewind-placeholder aria-hidden="true" style={{ height: bodyHeight.current }} /> : <div id={contentId} ref={bodyRef}>
+      action={onRestore ? <Button data-rewind-file-restore={change.path} variant="ghost" size="icon" className="size-6 shrink-0" disabled={restoreDisabled} aria-label={t('rewind.restoreFile', { path: change.path })} onClick={event => void onRestore(change.path, event.currentTarget)}><ArrowLeftFromLine aria-hidden="true" className="size-3.5" /></Button> : null} />
+    {collapsed ? null : !showBody ? <div id={contentId} data-rewind-placeholder aria-hidden="true" style={{ height: body.height }} /> : <div id={contentId} ref={body.ref} style={ready ? undefined : { minHeight: body.height }}>
       {change.beforeMode !== change.afterMode || change.binary || (result && !result.patch) ? <p className="px-3 py-2 text-xs text-muted-foreground">{t(`rewind.change.${change.kind}`)} · {t('rewind.fileMetadata', { bytes: change.bytes, before: change.beforeMode?.toString(8) ?? '—', after: change.afterMode?.toString(8) ?? '—' })}</p> : null}
       {change.binary ? <p className="px-3 pb-2 text-xs text-muted-foreground">{t('rewind.binary')}</p> : error ? <ErrorMessage error={error} /> : result ? <>
-        {result.patch ? <ReviewDiffBody patch={result.patch} displayPath={change.path} scrollRootRef={scrollRootRef} layoutKey={layoutKey} layout={layout} wrap={wrap} /> : <p className="px-3 pb-2 text-xs text-muted-foreground">{t(result.binary ? 'rewind.binary' : 'rewind.metadataOnly')}</p>}
+        {result.patch ? <ReviewDiffBody patch={result.patch} displayPath={change.path} scrollRootRef={scrollRootRef} scrollContentRef={scrollContentRef} layoutKey={layoutKey} layout={layout} wrap={wrap} /> : <p className="px-3 pb-2 text-xs text-muted-foreground">{t(result.binary ? 'rewind.binary' : 'rewind.metadataOnly')}</p>}
         {result.truncated ? <p className="px-3 py-2 text-xs text-muted-foreground">{t('rewind.truncated')}</p> : null}
       </> : <p role="status" className="px-3 pb-2 text-xs text-muted-foreground">{t('rewind.loading')}</p>}
     </div>}
   </section>
-}
+})
 
-/** The preview is the confirmation surface. Its token identifies the exact
- * disk plan; changing a mode never silently refreshes that plan.
+type RestoreTarget = { preview: RewindPreviewDTO; mode: RewindMode }
+type RestoreConfirmation = RestoreTarget & { mode: 'files' | 'all'; trigger: HTMLButtonElement }
+
+/** The preview token identifies the disk plan for every restore action.
  *
  * An anchored open (`messageEntryId` names one user turn) lands ON that turn's
  * before-turn checkpoint instead of listing it for a second click, and
- * `initialMode` preselects the restore mode the entry point stands for — the
- * user bubble's Rewind is conversation-only, the changed-files list's Undo is
- * files-only. The preference rides only that first automatic selection; a
- * manual click afterwards keeps the ordinary defaults, and the user can still
- * switch modes in the toolbar. */
+ * `initialMode` highlights the matching action on first selection. The user
+ * bubble points to conversation restore and the changed-files list to files. */
 export function RewindDialog({ sessionPath, messageTimestamp, messageEntryId, initialMode, onClose, onCommitted }: {
   sessionPath: string | null
   messageTimestamp?: number
@@ -231,39 +217,42 @@ export function RewindDialog({ sessionPath, messageTimestamp, messageEntryId, in
   const { t, locale } = useI18n()
   const [list, setList] = useState<RewindListDTO>()
   const [preview, setPreview] = useState<RewindPreviewDTO>()
+  const [layout, setLayout] = useState<DiffLayout>('stacked')
   const [wrap, setWrap] = useState(true)
-  const [filePreview, setFilePreview] = useState<RewindPreviewDTO>()
   const [mode, setMode] = useState<RewindMode>('conversation')
   const [error, setError] = useState<RewindErrorDTO>()
   const [loading, setLoading] = useState(false)
   const [fileLoading, setFileLoading] = useState(false)
   const [executing, setExecuting] = useState(false)
   const [success, setSuccess] = useState<RewindOperationDTO>()
-  const [confirming, setConfirming] = useState(false)
+  const [restoreConfirmation, setRestoreConfirmation] = useState<RestoreConfirmation>()
+  const confirming = !!restoreConfirmation
   const cancelConfirmRef = useRef<HTMLButtonElement>(null)
-  const restoreButtonRef = useRef<HTMLButtonElement>(null)
   const cancelConfirm = () => {
-    const file = filePreview?.file
-    setConfirming(false); setFilePreview(undefined)
-    requestAnimationFrame(() => {
-      const button = file ? [...document.querySelectorAll<HTMLButtonElement>('[data-rewind-file-restore]')].find(node => node.dataset.rewindFileRestore === file) : undefined
-      ;(button ?? restoreButtonRef.current)?.focus({ preventScroll: true })
-    })
+    const trigger = restoreConfirmation?.trigger
+    setRestoreConfirmation(undefined)
+    requestAnimationFrame(() => trigger?.focus({ preventScroll: true }))
   }
   const [visibleRows, setVisibleRows] = useState(100)
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const bodyRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const rowHeight = codeLineHeight(useCodeFontSize())
+  const toggleChange = useCallback((change: RewindChangeDTO) => {
+    const key = changeKey(change)
+    setCollapsed(previous => ({ ...previous, [key]: !previous[key] }))
+  }, [])
   const cache = useMemo(() => new RewindPatchCache(), [sessionPath, preview?.token])
   useEffect(() => cache.retain(), [cache])
-  useLayoutEffect(() => refreshViewportVisibility(bodyRef.current), [collapsed, preview])
+  useLayoutEffect(() => refreshViewportVisibility(bodyRef), [collapsed, preview, visibleRows, layout, wrap, rowHeight])
   const allCollapsed = !!preview?.changes.length && preview.changes.every(change => collapsed[changeKey(change)])
+  const hasTextChanges = preview?.changes.some(change => !change.binary)
   const epoch = useRef(0)
   const operation = useRef<{ key: string; id: string } | undefined>(undefined)
   /** One automatic selection per anchored open; the interval reloads `list`
    * with a fresh identity, so the guard is a ref and not a dep comparison. */
   const autoSelected = useRef(false)
   const busy = useRef(false)
-  busy.current = executing
   useLayoutEffect(() => {
     if (!sessionPath) return
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -294,7 +283,7 @@ export function RewindDialog({ sessionPath, messageTimestamp, messageEntryId, in
     } catch { if (generation === epoch.current) setError({ code: 'storage' }) }
   }, [sessionPath])
   useEffect(() => {
-    ++epoch.current; setConfirming(false); setFilePreview(undefined); setLoading(false); setFileLoading(false); setList(undefined); setPreview(undefined); setError(undefined); setSuccess(undefined); setMode(initialMode ?? 'conversation')
+    ++epoch.current; setRestoreConfirmation(undefined); setLoading(false); setFileLoading(false); setList(undefined); setPreview(undefined); setError(undefined); setSuccess(undefined); setMode(initialMode ?? 'conversation')
     autoSelected.current = false
     operation.current = undefined
     if (!sessionPath) return
@@ -303,16 +292,19 @@ export function RewindDialog({ sessionPath, messageTimestamp, messageEntryId, in
     const timer = setInterval(() => { if (!busy.current) void load() }, 2000)
     return () => { ++epoch.current; unsubscribe(); clearInterval(timer) }
   }, [sessionPath, messageEntryId, initialMode, load])
-  const select = async (id: string, action?: 'undo' | 'redo', actionMode?: RewindMode) => {
-    if (!sessionPath || executing) return
+  const select = async (id: string, action?: 'undo' | 'redo', preferredMode?: RewindMode) => {
+    if (!sessionPath || busy.current) return
     const generation = ++epoch.current
-    setLoading(true); setPreview(undefined); setFilePreview(undefined); setError(undefined); setSuccess(undefined); setVisibleRows(100); setCollapsed({})
+    setLoading(true); setPreview(undefined); setRestoreConfirmation(undefined); setError(undefined); setSuccess(undefined); setVisibleRows(100); setCollapsed({})
     operation.current = undefined
     try {
       const reply = await window.pi.rewindPreview(sessionPath, id, action)
       if (generation !== epoch.current) return
       if ('error' in reply) setError(reply.error)
-      else { setPreview(reply.value); setMode(actionMode ?? (reply.value.conversationUnavailable ? 'files' : 'conversation')) }
+      else {
+        setPreview(reply.value)
+        setMode(!action && reply.value.conversationUnavailable ? 'files' : preferredMode ?? 'conversation')
+      }
     } catch { if (generation === epoch.current) setError({ code: 'storage' }) }
     finally { if (generation === epoch.current) setLoading(false) }
   }
@@ -320,10 +312,8 @@ export function RewindDialog({ sessionPath, messageTimestamp, messageEntryId, in
   // lands on its own turn's before-turn checkpoint, and every other open lands
   // on the NEWEST checkpoint (main sorts them newest first) — that is the state
   // the caller came to inspect, and asking for a second click showed nothing.
-  // `files`/`all` ride along as the preselected mode; `conversation` is the
-  // ordinary default and stays unnamed so `conversationUnavailable` can still
-  // fall back to `files`. A busy engine or an uncommitted operation holds the
-  // automatic choice back until the interval reports a quiet repository.
+  // A busy engine or an uncommitted operation holds the automatic choice back
+  // until the interval reports a quiet repository.
   useEffect(() => {
     if (!sessionPath || autoSelected.current || !list?.checkpoints.length) return
     if (list.busy || list.pending.length) return
@@ -332,35 +322,40 @@ export function RewindDialog({ sessionPath, messageTimestamp, messageEntryId, in
       : list.checkpoints.find(cp => cp.trigger === 'before-turn' && cp.messageEntryId === messageEntryId)
     if (!target) return
     autoSelected.current = true
-    void select(target.id, undefined, initialMode === 'files' || initialMode === 'all' ? initialMode : undefined)
+    void select(target.id, undefined, initialMode)
   }, [sessionPath, messageEntryId, initialMode, list])
-  const requestFile = async (file: string) => {
-    if (!sessionPath || !preview || loading || fileLoading || executing) return
+  const requestFile = useCallback(async (file: string, trigger: HTMLButtonElement) => {
+    if (!sessionPath || !preview || loading || fileLoading || confirming || busy.current) return
     const generation = ++epoch.current
-    setFileLoading(true); setError(undefined); setFilePreview(undefined)
+    setFileLoading(true); setError(undefined)
     try {
       const reply = await window.pi.rewindPreviewFile(sessionPath, preview.token, file)
       if (generation !== epoch.current) return
       if ('error' in reply) setError(reply.error)
-      else { setFilePreview(reply.value); setConfirming(true) }
+      else setRestoreConfirmation({ preview: reply.value, mode: 'files', trigger })
     } catch { if (generation === epoch.current) setError({ code: 'storage' }) }
     finally { if (generation === epoch.current) setFileLoading(false) }
-  }
-  const commit = async (recoveryId?: string, skipUncovered = false) => {
-    if (!sessionPath || executing || (!preview && !recoveryId)) return
-    const singlePreview = recoveryId ? undefined : filePreview
-    setConfirming(false); setFilePreview(undefined); setExecuting(true); setError(undefined); setSuccess(undefined)
+  }, [sessionPath, preview, loading, fileLoading, confirming])
+  const commit = async (target: RestoreTarget | { recoveryId: string }, skipUncovered = false) => {
+    if (!sessionPath || busy.current) return
+    busy.current = true
+    setRestoreConfirmation(undefined); setExecuting(true); setError(undefined); setSuccess(undefined)
     const generation = epoch.current
     try {
-      const selected = singlePreview ?? preview, selectedMode = singlePreview ? 'files' : mode
-      const key = `${selected?.token}:${selectedMode}`
-      if (!operation.current || operation.current.key !== key) operation.current = { key, id: crypto.randomUUID() }
-      const reply = recoveryId ? await window.pi.rewindRecover(sessionPath, recoveryId) : await window.pi.rewindRestore({ sessionPath, token: selected!.token, mode: selectedMode, operationId: operation.current.id, ...(skipUncovered ? { skipUncovered: true } : {}) })
+      let reply: RewindResult<RewindCommitDTO>
+      if ('recoveryId' in target) {
+        reply = await window.pi.rewindRecover(sessionPath, target.recoveryId)
+      } else {
+        const { token } = target.preview
+        const key = `${token}:${target.mode}`
+        if (!operation.current || operation.current.key !== key) operation.current = { key, id: crypto.randomUUID() }
+        reply = await window.pi.rewindRestore({ sessionPath, token, mode: target.mode, operationId: operation.current.id, ...(skipUncovered ? { skipUncovered: true } : {}) })
+      }
       if ('error' in reply) { if (generation === epoch.current) setError(reply.error) }
       else {
         onCommitted(reply.value)
-        if (generation === epoch.current) { setSuccess(reply.value.operation); setPreview(undefined); setFilePreview(undefined) }
-        if (singlePreview && preview) {
+        if (generation === epoch.current) { setSuccess(reply.value.operation); setPreview(undefined) }
+        if ('preview' in target && target.preview.file && !target.preview.action && preview) {
           try {
             const refreshed = await window.pi.rewindPreview(sessionPath, preview.checkpointId)
             if (generation === epoch.current) {
@@ -371,8 +366,8 @@ export function RewindDialog({ sessionPath, messageTimestamp, messageEntryId, in
         }
       }
       await load()
-    } catch { if (generation === epoch.current) setError({ code: 'recovery', operationId: operation.current?.id }) }
-    finally { setExecuting(false) }
+    } catch { if (generation === epoch.current) setError({ code: 'recovery', operationId: 'recoveryId' in target ? target.recoveryId : operation.current?.id }) }
+    finally { busy.current = false; setExecuting(false) }
   }
   const dates = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })
   const checkpoints = messageTimestamp === undefined ? list?.checkpoints : list?.checkpoints.filter(cp => messageEntryId !== undefined && cp.messageEntryId === messageEntryId && cp.trigger === 'before-turn')
@@ -380,17 +375,27 @@ export function RewindDialog({ sessionPath, messageTimestamp, messageEntryId, in
   // payload) keeps the generic busy sentence rather than guessing at one.
   const busyReason = list?.busy ? list.busyReason : undefined
   const captureBusy = list?.error?.code === 'busy'
-  const blocked = list?.busy ? { code: 'busy' as const } : mode !== 'conversation' ? preview?.blocked : undefined
-  const excluded = preview?.excluded ?? []
-  const partialPaths = !filePreview && mode !== 'conversation' ? preview?.uncovered ?? [] : []
-  const emptyPartialFiles = mode === 'files' && !!partialPaths.length && !preview?.changes.length
-  const confirmTitle = partialPaths.length ? 'rewind.partialTitle' : 'rewind.forceTitle'
-  const requestCommit = () => {
-    setFilePreview(undefined)
-    if (mode !== 'conversation' && (preview?.changes.length || preview?.uncovered?.length)) setConfirming(true)
-    else void commit()
-  }
+  const blocked = list?.busy ? { code: 'busy' as const } : !preview?.action || mode !== 'conversation' ? preview?.blocked : undefined
+  const emptyPartialFiles = !!preview?.uncovered?.length && !preview.changes.length
   const needsRefresh = error?.code === 'changed' || error?.code === 'expired'
+  const restoreDisabled = !preview || loading || fileLoading || executing || confirming || !!list?.busy || !!list?.pending.length || needsRefresh
+  const isRestoreDisabled = (target: RewindMode) => restoreDisabled
+    || (target !== 'files' && !!preview?.conversationUnavailable)
+    || (target !== 'conversation' && !!preview?.blocked)
+    || (target === 'files' && emptyPartialFiles)
+  const historyLabel = preview?.action ? t(preview.action === 'undo' ? 'rewind.confirmUndo' : 'rewind.confirmRedo', {
+    scope: t(`rewind.mode.${mode}`)
+  }) : undefined
+  const confirmPreview = restoreConfirmation?.preview
+  const singleFile = !confirmPreview?.action ? confirmPreview?.file : undefined
+  const partialPaths = !singleFile ? confirmPreview?.uncovered ?? [] : []
+  const confirmTitle = partialPaths.length ? 'rewind.partialTitle' : 'rewind.forceTitle'
+  const requestCommit = (target: RewindMode, trigger: HTMLButtonElement) => {
+    if (!preview || busy.current || isRestoreDisabled(target)) return
+    if (target !== 'conversation' && (preview.changes.length || preview.uncovered?.length)) {
+      setRestoreConfirmation({ preview, mode: target, trigger })
+    } else void commit({ preview, mode: target })
+  }
   return <>
     <CenterMorphModal open={!!sessionPath} onOpenChange={changeOpen}>
       <CenterMorphModalContent ariaLabel={t('rewind.title')} ariaDescribedBy={descriptionId} closeButtonLabel={t('rewind.close')} showCloseButton={!executing} dismissible={!executing} suspended={confirming} className="max-w-5xl">
@@ -427,65 +432,60 @@ export function RewindDialog({ sessionPath, messageTimestamp, messageEntryId, in
             </>}
           </div>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <div data-rewind-toolbar role="toolbar" aria-label={t('rewind.toolbar')} className="@container shrink-0 border-b border-border px-3 py-2.5">
-              <div className="flex min-w-0 items-center gap-2">
-                {preview ? <>
-                  <span data-rewind-change-count aria-label={t('rewind.changeCount', { count: preview.changes.length })} className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground"><span className="hidden @min-[500px]:inline">{t('rewind.changeCount', { count: preview.changes.length })}</span><span className="@min-[500px]:hidden">{preview.changes.length}</span></span>
-                  <PreviewTotals key={preview.token} path={sessionPath!} preview={preview} cache={cache} />
-                  {preview.changes.some(change => !change.binary) ? <DiffWrapButton wrap={wrap} onChange={setWrap} /> : null}
-                  <ReviewCollapseButton allCollapsed={allCollapsed} onClick={() => setCollapsed(Object.fromEntries(preview.changes.map(change => [changeKey(change), !allCollapsed])))} />
+            <div data-rewind-toolbar role="toolbar" aria-label={t('rewind.toolbar')} aria-busy={loading || executing} className="@container shrink-0 border-b border-border px-3 py-2.5">
+              <div className="flex min-h-8 min-w-0 items-center gap-2">
+                {preview && !loading ? <>
+                  <div className="flex min-w-0 items-center gap-2 overflow-hidden">
+                    <span data-rewind-change-count aria-label={t('rewind.changeCount', { count: preview.changes.length })} className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground"><span className="hidden @min-[500px]:inline">{t('rewind.changeCount', { count: preview.changes.length })}</span><span className="@min-[500px]:hidden">{preview.changes.length}</span></span>
+                    <PreviewTotals key={preview.token} path={sessionPath!} preview={preview} cache={cache} />
+                  </div>
+                  <div className="ml-auto flex shrink-0 items-center gap-1">
+                    {preview.changes.length ? <ReviewCollapseButton allCollapsed={allCollapsed} onClick={() => setCollapsed(Object.fromEntries(preview.changes.map(change => [changeKey(change), !allCollapsed])))} /> : null}
+                    {hasTextChanges ? <>
+                      <DiffWrapButton wrap={wrap} onChange={setWrap} className="size-8" />
+                      <DiffLayoutButton layout={layout} onChange={setLayout} className="size-8" />
+                    </> : null}
+                    <RewindActions key={preview.token} mode={mode} action={preview.action} actionLabel={historyLabel} confirming={confirming} executing={executing}
+                      isDisabled={isRestoreDisabled} onRestore={requestCommit} />
+                  </div>
                 </> : null}
-                <RewindActions key={preview?.token} mode={mode} onModeChange={setMode} onRestore={requestCommit} actionRef={restoreButtonRef}
-                  actionLabel={executing ? t('rewind.executing') : preview?.action === 'undo' ? t('rewind.confirmUndo') : preview?.action === 'redo' ? t('rewind.confirmRedo') : undefined}
-                  disabled={!preview || loading || fileLoading || executing || !!blocked || emptyPartialFiles || !!list?.pending.length || needsRefresh}
-                  modeDisabled={!preview || loading || fileLoading || executing || confirming || !!preview.action} conversationUnavailable={preview?.conversationUnavailable} infoDisabled={!preview || confirming}
-                  information={<>
-                    {preview?.scopeRoot ? <p className="break-all font-medium text-foreground">{t('rewind.scopeRoot', { path: preview.scopeRoot })}</p> : null}
-                    <p className="leading-ui">{t('rewind.coverageDescription')}</p>
-                    <div className="space-y-1.5">
-                      <p className="font-medium text-foreground">{t('rewind.coveragePaths')} ({excluded.length})</p>
-                      <p className="leading-ui">{t('rewind.coverageDynamic')}</p>
-                      {!excluded.length ? <p>{t('rewind.coverageEmpty')}</p> : excluded.slice(0, 200).map((item, index) => <p key={index} className="break-all">{item.path} · {t(`rewind.excluded.${item.reason}`)}</p>)}
-                      {excluded.length > 200 ? <p>{t('rewind.moreExcluded', { count: excluded.length - 200 })}</p> : null}
-                    </div>
-                    <p className="leading-ui">{t('rewind.totalExplanation')}</p>
-                  </>} />
               </div>
             </div>
             {/* Padding stays inside the scrollport so sticky file headers meet
                 its top edge; the controls above never participate in scrolling. */}
             <div ref={bodyRef} data-rewind-scroll className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
-              {error || success || list?.error || list?.pending.length || !preview || loading ? <div className="space-y-4 p-5">
-                {error ? <ErrorMessage error={error} /> : null}
-                {needsRefresh && preview ? <Button variant="outline" size="sm" onClick={() => void select(preview.checkpointId, preview.action, mode)}>{t('rewind.refreshPreview')}</Button> : null}
-                {list?.error && !error ? <ErrorMessage error={list.error} message={captureBusy ? t('rewind.captureBusy') : undefined} /> : null}
-                {success ? <p role="status" className="flex items-center gap-2 text-sm"><Check className="size-4 shrink-0 text-primary" />{success.status === 'committed' && success.skipped?.length ? t('rewind.partialSuccess', { count: success.skipped.length }) : t('rewind.success')}</p> : null}
-                {list?.pending.map(op => <div key={op.id} className="space-y-3 rounded-card border border-destructive/30 p-4">
-                  <p className="text-sm font-medium">{t('rewind.recovery')}</p><p className="text-xs leading-ui text-muted-foreground">{t('rewind.recoveryDescription')}</p>
-                  {op.conflicts?.length ? <p className="break-all text-xs">{op.conflicts.join('\n')}</p> : null}
-                  {op.recoveryPath ? <Button variant="ghost" size="sm" onClick={() => void window.pi.openPath(op.recoveryPath!)}>{t('rewind.openRecovery')}</Button> : null}
-                  <Button variant="outline" size="sm" disabled={executing} onClick={() => void commit(op.id)}>{t('rewind.recover')}</Button>
-                </div>)}
-                {loading ? <p role="status" className="text-sm text-muted-foreground">{t('rewind.loading')}</p> : !preview && !success && !list?.pending.length ? <p className="text-sm text-muted-foreground">{t('rewind.select')}</p> : null}
-              </div> : null}
-              {preview && !loading ? <>
-                <div className="space-y-3 px-4 py-3">
-                  <p className="text-xs leading-ui text-muted-foreground">{preview.file ? t('rewind.explain.singleFile', { path: preview.file }) : t(`rewind.explain.${mode}`)}</p>
-                  {!!preview.uncovered?.length ? <div data-rewind-uncovered role="alert" className="space-y-2 rounded-card border border-destructive/25 bg-destructive/5 p-3 text-sm">
-                    <p className="flex items-center gap-2 font-medium"><AlertTriangle className="size-4 shrink-0 text-destructive" />{t('rewind.uncoveredTitle', { count: preview.uncovered.length })}</p>
-                    <p className="text-xs leading-ui text-muted-foreground">{t('rewind.uncoveredDescription')}</p>
-                    <UncoveredFiles paths={preview.uncovered} />
-                  </div> : null}
-                  {blocked && blocked.code !== 'uncovered' && blocked.code !== error?.code && (captureBusy || blocked.code !== list?.error?.code) ? <ErrorMessage error={blocked} message={busyReason ? t(`rewind.busy.${busyReason}`) : undefined} /> : null}
-                </div>
-                {/* Mode controls the restore action, never the file preview. */}
-                <>
-                  {!preview.changes.length ? <p className="px-4 py-3 text-xs text-muted-foreground">{t(preview.uncovered?.length ? 'rewind.noCoveredChanges' : 'rewind.noChanges')}</p> : preview.changes.slice(0, visibleRows).map((change, index) => <DiffRow key={`${preview.token}:${changeKey(change)}`} path={sessionPath!} preview={preview} change={change} wrap={wrap} neighbors={preview.changes.slice(index + 1, index + 3)} collapsed={!!collapsed[changeKey(change)]} layoutKey={collapsed} onToggle={() => setCollapsed(previous => ({ ...previous, [changeKey(change)]: !previous[changeKey(change)] }))} scrollRootRef={bodyRef} cache={cache}
-                    onRestore={change.singleFile && !preview.action ? () => void requestFile(change.path) : undefined}
-                    restoreDisabled={executing || loading || fileLoading || !!list?.busy || !!list?.pending.length || needsRefresh || (!!preview.blocked && preview.blocked.code !== 'uncovered')} />)}
-                  {visibleRows < preview.changes.length ? <div className="p-4"><Button variant="ghost" size="sm" onClick={() => setVisibleRows(value => value + 100)}>{t('rewind.showMore')}</Button></div> : null}
-                </>
-              </> : null}
+              <div ref={contentRef}>
+                {error || success || list?.error || list?.pending.length || !preview || loading ? <div className="space-y-4 p-5">
+                  {error ? <ErrorMessage error={error} /> : null}
+                  {needsRefresh && preview ? <Button variant="outline" size="sm" onClick={() => void select(preview.checkpointId, preview.action, mode)}>{t('rewind.refreshPreview')}</Button> : null}
+                  {list?.error && !error ? <ErrorMessage error={list.error} message={captureBusy ? t('rewind.captureBusy') : undefined} /> : null}
+                  {success ? <p role="status" className="flex items-center gap-2 text-sm"><Check className="size-4 shrink-0 text-primary" />{success.status === 'committed' && success.skipped?.length ? t('rewind.partialSuccess', { count: success.skipped.length }) : t('rewind.success')}</p> : null}
+                  {list?.pending.map(op => <div key={op.id} className="space-y-3 rounded-card border border-destructive/30 p-4">
+                    <p className="text-sm font-medium">{t('rewind.recovery')}</p><p className="text-xs leading-ui text-muted-foreground">{t('rewind.recoveryDescription')}</p>
+                    {op.conflicts?.length ? <p className="break-all text-xs">{op.conflicts.join('\n')}</p> : null}
+                    {op.recoveryPath ? <Button variant="ghost" size="sm" onClick={() => void window.pi.openPath(op.recoveryPath!)}>{t('rewind.openRecovery')}</Button> : null}
+                    <Button variant="outline" size="sm" disabled={executing} onClick={() => void commit({ recoveryId: op.id })}>{t('rewind.recover')}</Button>
+                  </div>)}
+                  {loading ? <p role="status" className="text-sm text-muted-foreground">{t('rewind.loading')}</p> : !preview && !success && !list?.pending.length ? <p className="text-sm text-muted-foreground">{t('rewind.select')}</p> : null}
+                </div> : null}
+                {preview && !loading ? <>
+                  <div className="space-y-3 px-4 py-3 empty:hidden">
+                    {historyLabel || preview.changes.length ? <p className="text-xs leading-ui text-muted-foreground">{historyLabel ?? t('rewind.explain.checkpoint')}</p> : null}
+                    {!!preview.uncovered?.length ? <div data-rewind-uncovered role="alert" className="space-y-2 rounded-card border border-destructive/25 bg-destructive/5 p-3 text-sm">
+                      <p className="flex items-center gap-2 font-medium"><AlertTriangle className="size-4 shrink-0 text-destructive" />{t('rewind.uncoveredTitle', { count: preview.uncovered.length })}</p>
+                      <p className="text-xs leading-ui text-muted-foreground">{t('rewind.uncoveredDescription')}</p>
+                      <UncoveredFiles paths={preview.uncovered} />
+                    </div> : null}
+                    {blocked && blocked.code !== 'uncovered' && blocked.code !== error?.code && (captureBusy || blocked.code !== list?.error?.code) ? <ErrorMessage error={blocked} message={busyReason ? t(`rewind.busy.${busyReason}`) : undefined} /> : null}
+                  </div>
+                  <>
+                    {!preview.changes.length ? <p className="px-4 py-3 text-xs text-muted-foreground">{t(preview.uncovered?.length ? 'rewind.noCoveredChanges' : 'rewind.noChanges')}</p> : preview.changes.slice(0, visibleRows).map((change, index) => <DiffRow key={patchKey(preview, change)} path={sessionPath!} preview={preview} change={change} layout={layout} wrap={wrap} index={index} rowHeight={rowHeight} collapsed={!!collapsed[changeKey(change)]} layoutKey={collapsed} onToggle={toggleChange} scrollRootRef={bodyRef} scrollContentRef={contentRef} cache={cache}
+                      onRestore={change.singleFile && !preview.action ? requestFile : undefined}
+                      restoreDisabled={restoreDisabled || (!!preview.blocked && preview.blocked.code !== 'uncovered')} />)}
+                    {visibleRows < preview.changes.length ? <div className="p-4"><Button variant="ghost" size="sm" onClick={() => setVisibleRows(value => value + 100)}>{t('rewind.showMore')}</Button></div> : null}
+                  </>
+                </> : null}
+              </div>
             </div>
           </div>
         </div>
@@ -496,16 +496,18 @@ export function RewindDialog({ sessionPath, messageTimestamp, messageEntryId, in
       <CenterMorphModalContent ariaLabel={t(confirmTitle)} ariaDescribedBy={confirmDescriptionId} closeButtonLabel={t('rewind.close')} initialFocusRef={cancelConfirmRef} className="max-w-lg">
       <div className="p-6">
         <h2 className="flex items-center gap-2 text-base font-semibold"><AlertTriangle className="size-5 text-destructive" />{t(confirmTitle)}</h2>
-        <p id={confirmDescriptionId} className="mt-3 text-sm leading-ui-loose text-muted-foreground">{filePreview ? t('rewind.forceFileDescription') : t('rewind.forceDescription', { count: preview?.changes.length ?? 0 })}</p>
+        <div id={confirmDescriptionId} className="mt-3 space-y-2 text-sm leading-ui-loose text-muted-foreground">
+          {restoreConfirmation && !singleFile ? <p>{historyLabel ?? t(`rewind.explain.${restoreConfirmation.mode}`)}</p> : null}
+          <p>{singleFile ? t('rewind.forceFileDescription') : t('rewind.forceDescription', { count: confirmPreview?.changes.length ?? 0 })}</p>
+        </div>
         {partialPaths.length ? <div data-rewind-partial-confirm className="mt-3 space-y-3 text-sm">
-          <p className="text-xs leading-ui text-muted-foreground">{t(`rewind.explain.${mode}`)}</p>
           <p className="font-medium">{t('rewind.partialDescription', { count: partialPaths.length })}</p>
           <UncoveredFiles paths={partialPaths} />
         </div> : null}
-        {filePreview?.file ? <p className="mt-3 break-all rounded-control bg-muted/40 p-3 text-sm font-medium">{filePreview.file}</p> : null}
+        {singleFile ? <p className="mt-3 break-all rounded-control bg-muted/40 p-3 text-sm font-medium">{singleFile}</p> : null}
         <div className="mt-5 flex justify-end gap-2">
           <Button ref={cancelConfirmRef} variant="outline" size="sm" onClick={cancelConfirm}>{t('common.cancel')}</Button>
-          <Button variant="destructive" size="sm" className="hover:bg-destructive hover:text-white" onClick={() => void commit(undefined, !!partialPaths.length)}>{t(partialPaths.length ? 'rewind.partialConfirm' : 'rewind.forceConfirm')}</Button>
+          <Button variant="destructive" size="sm" className="hover:bg-destructive hover:text-white" onClick={() => restoreConfirmation && void commit(restoreConfirmation, !!partialPaths.length)}>{t(partialPaths.length ? 'rewind.partialConfirm' : 'rewind.forceConfirm')}</Button>
         </div>
       </div>
       </CenterMorphModalContent>

@@ -158,9 +158,10 @@ app.whenReady().then(()=>{
   // its own any more — it lives in the model menu's second-level panel.
   const MODEL = `document.querySelector('button[aria-controls="model-picker-panel"]')`
   const SANDBOX = `document.querySelector('button[aria-haspopup=listbox]:has([data-sandbox-mode-icon])')`
+  const chooseProvider = id => click(`document.querySelector('#model-picker-panel [data-model-provider="${id}"]')`)
   assert(await evaluate(`Boolean(${MODEL})`), 'the model trigger is in the composer')
   assert(await evaluate(`Boolean(${SANDBOX})`), 'the sandbox trigger is in the composer')
-  assert.equal(await evaluate(`document.querySelectorAll('form button[aria-haspopup=listbox]').length`), 2, 'the model and thinking pickers merged into one trigger beside the sandbox picker')
+  assert.equal(await evaluate(`document.querySelectorAll('form button[aria-controls="model-picker-panel"], form button[aria-haspopup=listbox]').length`), 2, 'the model and thinking pickers merged into one trigger beside the sandbox picker')
 
   // The layout the merge implies: one model trigger leads the composer's
   // row; the sandbox picker sits in the bottom-right send cluster (right of
@@ -190,7 +191,8 @@ app.whenReady().then(()=>{
       if (p.left < r.left - 0.5 || p.right > r.right + 0.5 || p.top < r.top - 0.5 || p.bottom > r.bottom + 0.5)
         clippers.push((a.className || a.tagName).toString().slice(0, 60))
     }
-    return { dx: Math.round(p.left - t.left), dr: Math.round(p.right - t.right), dy: Math.round(p.top - t.bottom),
+    return { dx: Math.round(p.left - t.left), dr: Math.round(p.right - t.right),
+      gap: Math.round(p.top >= t.bottom ? p.top - t.bottom : t.top - p.bottom),
       panelWidth: Math.round(p.width), panelHeight: Math.round(p.height),
       triggerLeft: Math.round(t.left), triggerWidth: Math.round(t.width), triggerRight: Math.round(t.right),
       position: getComputedStyle(panel).position, topmost: !!hit && panel.contains(hit),
@@ -204,14 +206,14 @@ app.whenReady().then(()=>{
   // aligns its panel to the trigger's LEFT edge; the sandbox picker's trigger
   // sits at the composer's right edge, so its panel aligns to the trigger's
   // RIGHT edge instead.
-  for (const [name, trigger, width, align] of [['model', MODEL, 320, 'left'], ['sandbox', SANDBOX, 288, 'right']]) {
+  for (const [name, trigger, width, align] of [['model', MODEL, 416, 'left'], ['sandbox', SANDBOX, 288, 'right']]) {
     await click(trigger)
     await waitFor(`document.getElementById(${trigger}.getAttribute('aria-controls')).getAttribute('aria-hidden') === 'false'`)
     await pause(500)
     const measured = await facts(trigger)
     if (align === 'left') assert.ok(Math.abs(measured.dx) <= 1, `${name}: the panel starts on the trigger's left edge (${show(measured)})`)
     else assert.ok(Math.abs(measured.dr) <= 1, `${name}: the panel's right edge lands on the trigger's right edge (${show(measured)})`)
-    assert.ok(measured.dy >= -14 && measured.dy <= 14, `${name}: and sits against its trigger's edge (${show(measured)})`)
+    assert.ok(measured.gap >= 0 && measured.gap <= 14, `${name}: and sits against its trigger's edge (${show(measured)})`)
     assert.equal(measured.position, 'absolute', `${name}: the panel belongs to the layout, not to a portal`)
     assert.equal(measured.panelWidth, width, `${name}: the panel keeps its own width (${show(measured)})`)
     assert.equal(measured.topmost, true, `${name}: the panel is painted above the landing content (${show(measured)})`)
@@ -231,6 +233,7 @@ app.whenReady().then(()=>{
   // may flash, and the first painted height must already be the final height.
   await click(MODEL)
   await waitFor(`document.getElementById(${MODEL}.getAttribute('aria-controls')).getAttribute('aria-hidden') === 'false'`)
+  await chooseProvider('minimax')
   await pause(500)
   await evaluate(`window.thinkingFrames=[];window.recordThinking=true;
     window.sampleThinking=()=>{
@@ -293,18 +296,19 @@ app.whenReady().then(()=>{
   const mergedText = await evaluate(`(${MODEL}).textContent`)
   assert.match(mergedText, /Off|关闭/, `the merged trigger shows the picked level (got "${mergedText}")`)
 
-  // The panel overlaps the landing cards, and it must cover them — a panel that
-  // dropped into the layout could otherwise be painted underneath them.
+  // The panel floats over the landing layout whichever side of the trigger
+  // has room for the enlarged surface.
   await click(MODEL)
   await pause(500)
   const overCards = await evaluate(`(()=>{
     const panel=document.getElementById(${MODEL}.getAttribute('aria-controls'));
     const p=panel.getBoundingClientRect();
     const composer=document.querySelector('[data-prompt-viewport]').getBoundingClientRect();
-    const hit=document.elementFromPoint(p.left+40, p.bottom-6);
-    return {reachesPastComposer:p.bottom>composer.bottom+20, hitInside:!!hit&&panel.contains(hit), hitTag:hit?hit.tagName:'none'};
+    const above=p.bottom<=composer.bottom, hit=document.elementFromPoint(p.left+40, above?p.top+6:p.bottom-6);
+    return {reachesPastComposer:above?p.top<composer.top-20:p.bottom>composer.bottom+20,
+      hitInside:!!hit&&panel.contains(hit), hitTag:hit?hit.tagName:'none'};
   })()`)
-  assert.equal(overCards.reachesPastComposer, true, `the panel overlaps what is below the composer (${show(overCards)})`)
+  assert.equal(overCards.reachesPastComposer, true, `the panel reaches beyond the composer (${show(overCards)})`)
   assert.equal(overCards.hitInside, true, `and it covers what it overlaps (${show(overCards)})`)
 
   // The real-world move the old measurement could not see: dragging the panel
@@ -335,22 +339,27 @@ app.whenReady().then(()=>{
     const sub=document.querySelector('[data-thinking-panel]'), s=sub.getBoundingClientRect();
     const row=document.querySelector('[data-model-option="${key}"]').getBoundingClientRect();
     const p=document.getElementById('model-picker-panel').getBoundingClientRect();
+    const centeredTop=row.top+(row.height-s.height)/2;
     return {centerDy:s.top+s.height/2-row.top-row.height/2,top:s.top,bottom:s.bottom,
+      expectedTop:Math.max(8,Math.min(centeredTop,innerHeight-8-s.height)),
       abovePanel:s.top<p.top,side:s.right<p.left?'left':'right',viewportHeight:innerHeight,
       options:[...sub.querySelectorAll('[data-thinking-option]')].map(o=>o.dataset.thinkingOption)};
   })()`)
   // The long menu is taller than this model list. It must be free to extend
   // above the list to center on its first row (the old panel clamp prevented it).
+  await chooseProvider('deepseek')
   await click(`document.querySelector('[data-model-option="deepseek/fixture"]')`)
   await waitFor(`document.querySelector('[data-thinking-option="max"]')`)
   await pause(250)
   const tall = await thinkingGeometry('deepseek/fixture')
   assert.equal(tall.options.length, 7)
-  assert.ok(Math.abs(tall.centerDy) <= 1, `the tall menu centers on the first row (${show(tall)})`)
+  assert.ok(Math.abs(tall.top - tall.expectedTop) <= 1, `the tall menu centers on the row within the viewport (${show(tall)})`)
   assert.equal(tall.abovePanel, true, 'the model panel does not clamp the submenu to its own top')
   await screenshot('thinking-tall-centered')
 
   // The previous model's ['off'] list must not suppress a reasoning target.
+  await chooseProvider('minimax')
+  assert.equal(await evaluate(`document.querySelector('[data-thinking-panel]:not([inert])')===null`), true, 'browsing another provider dismisses the previous thinking menu')
   await click(`document.querySelector('[data-model-option="minimax/plain"]')`)
   await waitFor(`${MODEL}.textContent.includes('Standard')`)
   assert.equal(await isOpen(MODEL), false, 'a non-reasoning model closes the cascade')
@@ -366,18 +375,17 @@ app.whenReady().then(()=>{
   // would point at a row that is no longer the one it was opened from. The
   // model panel itself stays open.
   await evaluate(`(()=>{
-    const row=document.querySelector('[data-model-option="minimax/m27"]');
-    const list=document.getElementById('model-picker-panel').firstElementChild;
-    list.style.maxHeight='112px';
-    list.scrollTop=row.offsetTop-list.offsetTop-24;
+    const list=document.querySelector('#model-picker-panel [data-model-list]');
+    list.style.maxHeight='72px';
+    list.scrollTop=24;
   })()`)
   await pause(200)
-  assert.ok(await evaluate(`document.getElementById('model-picker-panel').firstElementChild.scrollTop>0`), 'the fixture really scrolls the list')
+  assert.ok(await evaluate(`document.querySelector('#model-picker-panel [data-model-list]').scrollTop>0`), 'the fixture really scrolls the list')
   await waitFor(`!document.querySelector('[data-thinking-panel]')`)
   assert.equal(await isOpen(MODEL), true, 'scrolling the list keeps the model panel open')
   // Reopen on the row, now unscrolled: the following checks need the cascade
   // open, and the picker must keep working after a scroll.
-  await evaluate(`(()=>{const list=document.getElementById('model-picker-panel').firstElementChild;list.scrollTop=0;list.style.maxHeight=''})()`)
+  await evaluate(`(()=>{const list=document.querySelector('#model-picker-panel [data-model-list]');list.scrollTop=0;list.style.maxHeight=''})()`)
   await pause(200)
   await click(`document.querySelector('[data-model-option="minimax/m27"]')`)
   await waitFor(`document.querySelector('[data-thinking-option="high"]')`)
@@ -387,11 +395,12 @@ app.whenReady().then(()=>{
   // Near the top/right viewport edges, keep the tall menu visible and flip
   // left. Moving only the fixture's trigger box preserves the real component.
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
-    (()=>{const list=document.getElementById('model-picker-panel').firstElementChild;
+    (()=>{const list=document.querySelector('#model-picker-panel [data-model-list]');
     list.style.maxHeight='';list.scrollTop=0;
-    const root=${MODEL}.parentElement;root.style.position='fixed';root.style.top='0';root.style.left=(innerWidth-328)+'px';})()`)
+    const root=${MODEL}.parentElement;root.style.position='fixed';root.style.top='0';root.style.left=(innerWidth-320)+'px';})()`)
   await evaluate(`${MODEL}.click()`)
   await pause(250)
+  await evaluate(`document.querySelector('#model-picker-panel [data-model-provider="deepseek"]').click()`)
   await evaluate(`document.querySelector('[data-model-option="deepseek/fixture"]').click()`)
   await waitFor(`document.querySelector('[data-thinking-option="max"]')`)
   await pause(250)
@@ -399,6 +408,7 @@ app.whenReady().then(()=>{
   assert.equal(edge.side, 'left', `the submenu flips left at the right edge (${show(edge)})`)
   assert.ok(edge.top >= 7 && edge.top <= 9, `the viewport alone limits upward expansion (${show(edge)})`)
   assert.ok(edge.bottom <= edge.viewportHeight - 7, 'the whole menu remains in the viewport')
+  assert.ok(await evaluate(`document.getElementById('model-picker-panel').getBoundingClientRect().right<=innerWidth-7`), 'the wider model panel fits at the right edge')
 
   // Production permission cards share the editor's width, including narrow
   // chats after a window resize. Long commands and file content stay complete.
@@ -528,7 +538,7 @@ app.whenReady().then(()=>{
   const modelsBefore = calls.models.length
   await click(MODEL)
   await waitFor(`document.getElementById(${MODEL}.getAttribute('aria-controls')).getAttribute('aria-hidden')==='false'`)
-  await pause(500)
+  await chooseProvider('minimax')
   await click(`document.querySelector('[data-model-option="minimax/m27"]')`)
   await waitFor(`(${MODEL}).textContent.includes('MiniMax')`)
   calls = await fixtureCalls()
@@ -540,6 +550,9 @@ app.whenReady().then(()=>{
   await click(SANDBOX)
   await waitFor(`Boolean(document.querySelector('[data-sandbox-mode-option="read-only"]'))`)
   await pause(400)
+  const modeGlyphs = await evaluate(`(()=>Object.fromEntries([...document.querySelectorAll('[data-sandbox-mode-option]')].map(node=>[node.dataset.sandboxModeOption,node.querySelector('svg')?.dataset.appIcon])))()`)
+  assert.deepEqual(modeGlyphs, { 'read-only': 'Hand', 'workspace-write': 'UserEdit', 'danger-full-access': 'AlertTriangle' },
+    'each permission keeps its own glyph — hands off, may write, unconfined: ' + show(modeGlyphs))
   await click(`document.querySelector('[data-sandbox-mode-option="read-only"]')`)
   await waitFor(`(${SANDBOX}).textContent.includes('Read only')`)
   calls = await fixtureCalls()

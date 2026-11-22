@@ -1,14 +1,16 @@
-import { readFile, mkdir, writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { Resvg } from '@resvg/resvg-js'
 
-// One vector master; no platform tools or font installation required.
-const root = new URL('../', import.meta.url)
-const svg = await readFile(new URL('resources/pith.svg', root), 'utf8')
-const output = new URL('resources/icons/', root)
-await mkdir(output, { recursive: true })
-const sizes = [16, 24, 32, 48, 64, 128, 256, 512, 1024]
-const images = new Map()
+// Resize the checked-in sRGB export of the OMP GUI release icon without platform tools.
+const output = new URL('../resources/icons/', import.meta.url)
+const masterSize = 1024
+const master = await readFile(new URL(`${masterSize}x${masterSize}.png`, output))
+const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${masterSize}" height="${masterSize}">
+  <image width="${masterSize}" height="${masterSize}" href="data:image/png;base64,${master.toString('base64')}"/>
+</svg>`
+const sizes = [16, 24, 32, 48, 64, 128, 256, 512]
+const images = new Map([[masterSize, master]])
 for (const size of sizes) {
   const png = new Resvg(svg, { fitTo: { mode: 'width', value: size } }).render().asPng()
   images.set(size, png)
@@ -34,7 +36,7 @@ icoSizes.forEach((size, index) => {
 await writeFile(new URL('icon.ico', output), Buffer.concat([icoHeader, ...icoSizes.map((size) => images.get(size))]))
 
 // macOS ICNS: standard and Retina PNG representations, up to 512pt @2x.
-const icnsTypes = { icp4: 16, icp5: 32, icp6: 64, ic07: 128, ic08: 256, ic09: 512, ic10: 1024, ic11: 32, ic12: 64, ic13: 256, ic14: 512 }
+const icnsTypes = { icp4: 16, icp5: 32, icp6: 64, ic07: 128, ic08: 256, ic09: 512, ic10: masterSize, ic11: 32, ic12: 64, ic13: 256, ic14: 512 }
 const chunks = Object.entries(icnsTypes).map(([type, size]) => {
   const png = images.get(size)
   const header = Buffer.alloc(8)

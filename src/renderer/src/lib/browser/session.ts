@@ -160,6 +160,13 @@ export function recordRecentUrl(url: string): void {
   for (const cb of recentsListeners) cb()
 }
 
+export function clearBrowserRecents(): void {
+  if (!getRecentUrls().length) return
+  recentsCache = []
+  writeList(RECENTS_KEY, recentsCache)
+  for (const cb of recentsListeners) cb()
+}
+
 /** Accept legacy URL entries as well as blank tabs with explicit owners. */
 function parseOpenPages(value: unknown): OpenBrowserPageEntry[] {
   if (!Array.isArray(value)) return []

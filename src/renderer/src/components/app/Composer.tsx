@@ -1,15 +1,17 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
   type ClipboardEvent as ReactClipboardEvent,
   type DragEvent as ReactDragEvent,
   type ReactNode
 } from 'react'
-import { CalendarCheck, Check, Target, Subagent, ImagePlus, LinkSimple, Loader2, NotebookPen, X } from '@/lib/icons'
+import { CalendarCheck, Check, Target, ImagePlus, LinkSimple, Loader2, NotebookPen, X } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
 import { PromptInput } from '@/components/agents/prompt-input'
 import type { PromptEditorHandle } from '@/lib/hooks/use-prompt-editor'
@@ -20,10 +22,10 @@ import {
   type StreamingBehavior
 } from '@/lib/streaming-behavior'
 import { useShortcutHandlers, type ShortcutHandlers } from '@/lib/shortcuts/use-shortcuts'
+import { ComposerDraft } from '@/state/composer-draft'
 import type {
   ContextUsageDTO,
   PlanStateDTO, SessionMode,
-  FileHitDTO,
   ImageContent,
   ModelDTO,
   QueuedItemDTO,
@@ -46,26 +48,20 @@ import { cn } from '@/lib/utils'
 import { NewSessionHeader, type NewSessionContext } from './NewSession'
 import { ShaderBackdrop } from './ShaderBackdrop'
 
-export interface ImageAttachment {
-  id: string
-  name: string
-  dataUrl: string
-  image: ImageContent
-}
-
-export interface FileAttachment {
-  id: string
-  path: string
-  relPath: string
-  kind: FileHitDTO['kind']
-  size: number
-}
+type AuxiliaryComposer = {
+  modelKey: string | null
+  draft?: ComposerDraft
+  onStop?: () => void | Promise<void>
+} & (
+  | { kind: 'subagent'; main: boolean; submitDisabled: boolean; onOpenParent?: () => void }
+  | { kind: 'sideChat' }
+)
 
 interface ComposerProps {
   start?: NewSessionContext
   /** Permission cards share the editor's fitted width and stay above it. */
   approval?: ReactNode
-  models: ModelDTO[]
+  models: readonly ModelDTO[]
   model: ModelDTO | null
   thinkingLevel: ThinkingLevel
   /** Levels the current model supports; the cycle button only walks these. */
@@ -74,15 +70,13 @@ interface ComposerProps {
   initializing?: boolean
   /** A read-only session view: typing and submit are disabled. */
   readOnly?: boolean
+  /** A child has its own draft and sends through the parent's runtime. */
+  childComposer?: ReactNode
+  auxiliary?: AuxiliaryComposer
   /** Settings → General: keep the model and permission pickers usable while a
    * run streams. Off (the default) freezes both until the run settles; main
    * refuses a mid-run switch either way, so this only governs the gates. */
   allowMidRunChanges?: boolean
-  readOnlyKind?: 'subagent' | 'scheduled'
-  /** Parent session file of a read-only child view, for the banner's action. */
-  readOnlyParentPath?: string | null
-  /** Open another session (the child banner's "open parent"). */
-  onOpenSession?: (path: string) => void
   /** Escape stops the running turn. False while a full-page Settings or auth
    * overlay owns the surface, so Esc there does not abort a background run. */
   escapeStopsRun?: boolean
@@ -96,18 +90,19 @@ interface ComposerProps {
   sandboxMode?: SandboxMode
   sandbox?: SandboxStatusDTO | null
   sessionPath?: string | null
+  sessionDraft?: ComposerDraft
   goalEnabled?: boolean
   goalPending?: boolean
   goalError?: GoalErrorCode | null
   onGoalModeChange?: (enabled: boolean) => void
   /** Apply the snapshot a mode switch returns; the store owns that state. */
   onSandboxSnapshot?: (snapshot: SessionSnapshotDTO) => void
-  queued: { steering: QueuedItemDTO[]; followUp: QueuedItemDTO[] }
+  queued?: { steering: QueuedItemDTO[]; followUp: QueuedItemDTO[] }
   compactionQueued?: boolean
   onSend: (payload: { text: string; images: ImageContent[]; files: string[] }) => void | Promise<boolean>
   /** Queue the draft against the running turn — steer interrupts before the
    * next model call, followUp waits for the run to finish. */
-  onQueue: (payload: {
+  onQueue?: (payload: {
     text: string
     images: ImageContent[]
     files: string[]
@@ -115,13 +110,12 @@ interface ComposerProps {
   }) => void | Promise<boolean>
   /** Clear the session's queues; resolves with the recalled messages and
    * their full payloads (images, file paths). */
-  onRecallQueue: (stopping?: boolean) => Promise<RecalledItemDTO[]>
+  onRecallQueue?: (stopping?: boolean) => Promise<RecalledItemDTO[]>
   onModelChange: (model: ModelDTO) => void
-  onThinkingLevelChange: (level: ThinkingLevel) => void
+  onThinkingLevelChange?: (level: ThinkingLevel) => void
   /** Browser annotation insert (Task 16): Workspace subscribes to
    * `pith:browser-annotation` and hands a fresh { text, seq } per
-   * annotation. The draft lives in THIS component's state, so this one-way
-   * append is the only external write path — keep-the-draft semantics
+   * annotation. This appends to the current session's draft
    * (existing draft kept, \n\n separator), never an overwrite and never a
    * submit on the user's behalf. seq keeps two identical texts firing. */
   appendDraft?: { text: string; seq: number } | null
@@ -142,10 +136,9 @@ export function Composer({
   busy,
   initializing = false,
   readOnly = false,
+  childComposer,
+  auxiliary,
   allowMidRunChanges = false,
-  readOnlyKind = 'subagent',
-  readOnlyParentPath = null,
-  onOpenSession,
   escapeStopsRun = true,
   contextUsage,
   onOpenContext,
@@ -154,6 +147,7 @@ export function Composer({
   sandboxMode = DEFAULT_SANDBOX_MODE,
   sandbox = null,
   sessionPath = null,
+  sessionDraft,
   goalEnabled = false,
   goalPending = false,
   goalError = null,
@@ -169,6 +163,11 @@ export function Composer({
   appendDraft = null
 }: ComposerProps) {
   const { t } = useI18n()
+  const hasSessionControls = auxiliary === undefined
+  const child = auxiliary?.kind === 'subagent' ? auxiliary : undefined
+  const sideChat = auxiliary?.kind === 'sideChat'
+  const inRail = sideChat || (child !== undefined && !child.main)
+  const modelPanelId = useId()
   // Paint the chosen mode in the click's render, while main persists and
   // applies it. Sending stays gated until that request has settled.
   const [switchingMode, setSwitchingMode] = useState<SessionMode | null>(null)
@@ -237,15 +236,17 @@ export function Composer({
     void changeMode(mode)
   }, [initializing, pendingMode, plan?.mode, plan?.blockers, changeMode])
   const [behavior] = useStreamingBehavior()
-  const [value, setValue] = useState('')
-  const [images, setImages] = useState<ImageAttachment[]>([])
-  const [files, setFiles] = useState<FileAttachment[]>([])
+  const [localDraft] = useState(() => new ComposerDraft())
+  const draft = auxiliary?.draft ?? sessionDraft ?? localDraft
+  const { value, images, files } = useSyncExternalStore(draft.subscribe, draft.getSnapshot)
+  const { setValue, setImages, setFiles } = draft
   const [dragOver, setDragOver] = useState(false)
   const imageInputRef = useRef<HTMLInputElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const editorRef = useRef<PromptEditorHandle | null>(null)
   const [refining, setRefining] = useState(false)
   useEffect(() => {
+    if (!hasSessionControls) return
     setRefining(false)
     const refine = (event: Event) => {
       if ((event as CustomEvent).detail?.sessionPath !== sessionPath || readOnly) return
@@ -253,16 +254,14 @@ export function Composer({
     }
     window.addEventListener('pith:refine-plan', refine)
     return () => window.removeEventListener('pith:refine-plan', refine)
-  }, [sessionPath, readOnly, plan?.mode])
+  }, [sessionPath, readOnly, plan?.mode, hasSessionControls])
 
   const addImageFile = useCallback((file: globalThis.File) => {
-    // A read-only (subagent child) view never accepts new attachments; only
-    // the send path is otherwise reachable, which the disabled field blocks.
     if (readOnly) return
     void readImageAttachment(file).then((read) => {
       if (read) setImages((current) => [...current, { id: nextId(), ...read }])
     })
-  }, [readOnly])
+  }, [readOnly, setImages])
 
   const addFileHit = useCallback((hit: AttachmentTarget) => {
     if (readOnly) return
@@ -271,7 +270,7 @@ export function Composer({
         ? current
         : [...current, { id: nextId(), path: hit.path, relPath: hit.relPath, kind: hit.kind, size: hit.size }]
     )
-  }, [readOnly])
+  }, [readOnly, setFiles])
 
   /**
    * Attach a File from a picker, paste or drop, through the shared intake: the
@@ -306,7 +305,7 @@ export function Composer({
    * override is how Cmd/Ctrl+Enter submits the inverse of the preference. */
   const dispatch = (sendBehavior: StreamingBehavior) => {
     const text = value.trim()
-    if (parsePlanCommand(text)) {
+    if (hasSessionControls && parsePlanCommand(text)) {
       if (images.length || files.length) { setModeError('plan-command-attachments'); return }
       void changeMode(effectiveMode === 'plan' ? 'normal' : 'plan').then(changed => {
         if (changed) setValue(current => parsePlanCommand(current) ? '' : current)
@@ -316,8 +315,9 @@ export function Composer({
     // A queued or in-flight mode intent gates the send too: the first prompt
     // must go out under the mode the control shows, not race the flush IPC into
     // a 'busy' refusal (and a revert that silently downgrades the request).
-    if (initializing || readOnly || pendingMode !== null || modePending || goalPending) return
+    if (initializing || readOnly || child?.submitDisabled || pendingMode !== null || modePending || goalPending) return
     if (!text && !images.length && !files.length) return
+    if (busy && !onQueue) return
     const payload = {
       // Main appends file blocks; the SDK requires a space after the skill
       // name to treat those blocks as arguments when there is no request text.
@@ -325,14 +325,19 @@ export function Composer({
       images: images.map((a) => a.image),
       files: files.map((f) => f.path)
     }
-    const result = busy ? onQueue({ ...payload, streamingBehavior: sendBehavior }) : onSend(payload)
+    const result = busy ? onQueue?.({ ...payload, streamingBehavior: sendBehavior }) : onSend(payload)
     setRefining(false)
-    setValue('')
-    setImages([])
-    setFiles([])
+    const cleared = draft.clear()
     if (result && typeof result.then === 'function') void result.then(accepted => {
-      if (accepted || currentPath.current !== sessionPath) return
-      // The IPC may fail after typing has resumed. Preserve any newer draft.
+      if (accepted || !sessionDraft && currentPath.current !== sessionPath) return
+      if (auxiliary) {
+        setValue(current => [value, current].filter(Boolean).join('\n\n'))
+        setImages(current => [...images, ...current])
+        setFiles(current => [...files, ...current.filter(added => !files.some(file => file.path === added.path))])
+        return
+      }
+      // A late refusal only owns the source draft left by this submission.
+      if (sessionDraft && draft.getSnapshot() !== cleared) return
       setValue(current => current || value)
       setImages(current => current.length ? current : images)
       setFiles(current => current.length ? current : files)
@@ -377,12 +382,12 @@ export function Composer({
         }
       }
     },
-    [t]
+    [setFiles, setImages, setValue, t]
   )
 
   const handleRecall = async () => {
-    const items = await onRecallQueue()
-    if (!items.length) return
+    const items = await onRecallQueue?.()
+    if (!items?.length) return
     await mergeRecalled(items)
     editorRef.current?.focus()
   }
@@ -394,10 +399,15 @@ export function Composer({
    * messages (payload included). Main pauses wakeups, clears the queues and
    * aborts that same session atomically before returning the recalled drafts.
    */
+  const stopAuxiliary = auxiliary?.onStop
   const handleStop = useCallback(async () => {
-    const items = await onRecallQueue(true)
-    if (items.length) await mergeRecalled(items)
-  }, [onRecallQueue, mergeRecalled])
+    if (stopAuxiliary) {
+      await stopAuxiliary()
+      return
+    }
+    const items = await onRecallQueue?.(true)
+    if (items?.length) await mergeRecalled(items)
+  }, [stopAuxiliary, onRecallQueue, mergeRecalled])
 
   /**
    * Stop on Escape even when focus has left the composer (scrolling the
@@ -407,16 +417,17 @@ export function Composer({
    * `defaultPrevented`, and text fields other than the main composer keep
    * their own Escape. Registering nothing while idle leaves Esc untouched.
    */
+  const childOpen = childComposer != null
   const stopAgentHandlers = useMemo<ShortcutHandlers>(
     () =>
-      (busy || goalPending) && escapeStopsRun
+      !childOpen && !inRail && (busy || goalPending) && escapeStopsRun
         ? {
             stopAgent: () => {
               void handleStop()
             }
           }
         : {},
-    [busy, goalPending, escapeStopsRun, handleStop]
+    [childOpen, inRail, busy, goalPending, escapeStopsRun, handleStop]
   )
   useShortcutHandlers(stopAgentHandlers)
 
@@ -429,7 +440,13 @@ export function Composer({
   }, [])
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLSpanElement>) => {
-    if (event.nativeEvent.isComposing) return
+    if (event.nativeEvent.isComposing || event.defaultPrevented) return
+    if (sideChat && busy && event.key === 'Escape') {
+      event.preventDefault()
+      void handleStop()
+      return
+    }
+    if (auxiliary) return
     // While busy, Cmd/Ctrl+Enter queues with the inverse of the preferred
     // behavior. preventDefault keeps PromptInput's own Enter submit away.
     if (
@@ -479,8 +496,12 @@ export function Composer({
     }
   }
 
+  // Keep the ordinary draft while a child is open.
+  if (childOpen) return childComposer
+
   return (
-    <div className={cn('chat-gutter relative isolate shrink-0 bg-background pb-3', start && '@container flex min-h-0 flex-1 flex-col overflow-hidden')}>
+    <div data-subagent-composer={child ? '' : undefined}
+      className={cn('chat-gutter relative isolate shrink-0 bg-background pb-3', start && '@container flex min-h-0 flex-1 flex-col overflow-hidden')}>
       {start ? <ShaderBackdrop variant="dithering" /> : null}
       {/* Keep the composer in one tree position when the first turn begins;
           moving it between landing/transcript branches discards draft state. */}
@@ -497,22 +518,15 @@ export function Composer({
               data-composer-readonly=""
               className="mb-2 flex items-center gap-2 rounded-control border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground"
             >
-              {readOnlyKind === 'scheduled'
-                ? <CalendarCheck aria-hidden="true" className="size-3.5 shrink-0" />
-                : <Subagent aria-hidden="true" className="size-3.5 shrink-0" />}
-              <span className="min-w-0 flex-1">{t(readOnlyKind === 'scheduled' ? 'scheduledTasks.pane.readOnly' : 'subagent.readOnlyNotice')}</span>
-              {readOnlyParentPath && onOpenSession ? (
-                <Button variant="ghost" size="sm" onClick={() => onOpenSession(readOnlyParentPath)}>
-                  {t('subagent.openParent')}
-                </Button>
-              ) : null}
+              <CalendarCheck aria-hidden="true" className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1">{t('scheduledTasks.pane.readOnly')}</span>
             </div>
           ) : null}
 
           <div
             className={cn('rounded-card', dragOver && 'ring-1 ring-primary/60')}
           >
-            <QueuePanel
+            {hasSessionControls && queued ? <QueuePanel
               key={sessionPath}
               steering={queued.steering}
               followUp={queued.followUp}
@@ -520,9 +534,12 @@ export function Composer({
               onPromote={handlePromoteQueued}
               onRemove={handleRemoveQueued}
               onRecall={() => void handleRecall()}
-            />
+            /> : null}
             <PromptInput
-              aria-label={t('composer.inputAria')}
+              aria-label={t(child ? 'subagent.messageAria' : sideChat ? 'sidebar.chatInput' : 'composer.inputAria')}
+              mainComposer={!inRail}
+              submitLabel={child ? t('subagent.sendMessage') : sideChat ? t('sidebar.chatSend') : undefined}
+              stopLabel={child ? t('subagent.stop') : sideChat ? t('sidebar.chatStop') : undefined}
               className="composer-surface"
               minRows={start ? 3 : 2}
               value={value}
@@ -531,11 +548,11 @@ export function Composer({
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
               loading={busy || goalPending}
-              submitDisabled={initializing || readOnly || pendingMode !== null || modePending || goalPending}
+              submitDisabled={initializing || readOnly || child?.submitDisabled || pendingMode !== null || modePending || goalPending}
               disabled={readOnly}
-              onStop={() => void handleStop()}
+              onStop={!auxiliary || stopAuxiliary ? () => void handleStop() : undefined}
               onSubmit={() => dispatch(behavior)}
-              onQueueSubmit={() => dispatch(behavior)}
+              onQueueSubmit={onQueue ? () => dispatch(behavior) : undefined}
               maxRows={8}
               attachments={
                 images.length || files.length ? (
@@ -572,7 +589,7 @@ export function Composer({
                 ) : undefined
               }
               placeholder={
-                busy
+                child ? t('subagent.messagePlaceholder') : sideChat ? t('sidebar.chatPlaceholder') : busy
                   ? t(behavior === 'steer' ? 'composer.hintSteer' : 'composer.hintFollowUp', {
                       modifier: IS_MAC ? '⌘' : 'Ctrl'
                     })
@@ -583,10 +600,10 @@ export function Composer({
                   <ComposerActions
                     sessionPath={sessionPath}
                     initializing={initializing}
-                    disabled={readOnly || busy || goalPending}
-                    onSkillSelect={selectSkill}
+                    disabled={readOnly || (hasSessionControls && busy) || goalPending}
+                    onSkillSelect={hasSessionControls ? selectSkill : undefined}
                     actions={[
-                      {
+                      ...(hasSessionControls ? [{
                         value: 'toggle-plan',
                         label: (
                           <span className="flex w-full items-center justify-between gap-2">
@@ -596,7 +613,7 @@ export function Composer({
                         ),
                         icon: <NotebookPen />,
                         disabled: readOnly || busy || modePending || !sessionPath || (plan?.blockers.switch.some((blocker) => blocker !== 'initializing') ?? false)
-                      },
+                      }] : []),
                       ...(onGoalModeChange ? [{
                         value: 'toggle-goal',
                         label: <span className="flex w-full items-center justify-between gap-2"><span>{t('composer.goalMode')}</span>
@@ -628,13 +645,24 @@ export function Composer({
                   />
                   <ModelPicker
                     models={models}
-                    value={model ? `${model.providerId}/${model.id}` : null}
+                    value={model ? `${model.providerId}/${model.id}` : auxiliary?.modelKey ?? null}
+                    unknownModelLabel={auxiliary?.modelKey ?? undefined}
                     thinkingLevel={thinkingLevel}
                     availableThinkingLevels={availableThinkingLevels}
                     onChange={onModelChange}
                     onThinkingLevelChange={onThinkingLevelChange}
-                    disabled={(busy && !allowMidRunChanges) || initializing || readOnly}
+                    portal={inRail}
+                    panelId={auxiliary ? modelPanelId : undefined}
+                    className={auxiliary ? 'min-w-0' : undefined}
+                    triggerClassName={auxiliary ? 'max-w-full' : undefined}
+                    disabled={(busy && !allowMidRunChanges) || initializing || readOnly || child?.submitDisabled}
                   />
+                  {child?.onOpenParent ? (
+                    <Button type="button" variant="ghost" size="sm" className="h-8 shrink-0 text-xs"
+                      onClick={child.onOpenParent}>
+                      {t('subagent.openParent')}
+                    </Button>
+                  ) : null}
                   {effectiveMode === 'plan' ? (
                     <Button
                       type="button"
@@ -678,21 +706,21 @@ export function Composer({
                       EFFECTIVE value, which plan overlays with read-only, so
                       the stored one comes from the plan DTO (which every plan
                       state refresh carries, transition or not). */}
-                  <SandboxModePicker
+                  {hasSessionControls ? <SandboxModePicker
                     mode={plan?.configuredSandboxMode ?? sandboxMode}
                     status={sandbox}
                     sessionPath={sessionPath}
                     disabled={(busy && !allowMidRunChanges) || initializing || readOnly}
                     planRestricted={effectiveMode === 'plan'}
                     onSnapshot={(snapshot) => onSandboxSnapshot?.(snapshot)}
-                  />
+                  /> : null}
                   {initializing ? (
                     <LabelTooltip content={t('composer.initializing')}>
                       <span role="status" aria-label={t('composer.initializing')} className="grid size-7 place-items-center text-muted-foreground">
                         <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
                       </span>
                     </LabelTooltip>
-                  ) : <ContextRing usage={contextUsage ?? null} onOpen={onOpenContext} />}
+                  ) : <ContextRing usage={contextUsage ?? null} onOpen={onOpenContext} compact={child !== undefined} />}
                 </span>
               }
             />

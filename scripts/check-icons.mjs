@@ -35,14 +35,20 @@ const providers = [...providerMap.matchAll(/^  (?:'([^']+)'|([\w]+)): /gm)].map(
 const glyphTable = source.match(/const GLYPHS = \{([\s\S]+?)\n\}/)[1]
 const glyphs = [...glyphTable.matchAll(/^  (\w+): \{ rounded: ([\w.]+), square: (\w+) \},?$/gm)].map(([, name, glyph, square]) => ({ name, glyph, square }))
 const keycapNames = ['Command', 'Option', 'Control', 'Shift', 'Backspace', 'KeyArrowLeft', 'KeyArrowRight', 'KeyArrowUp', 'KeyArrowDown']
+const sharedNames = new Set(glyphs.filter(glyph => glyph.square === 'sharedArtwork').map(glyph => glyph.name))
 // App-owned filled artwork for meanings the Remix pack does not draw
 // (lib/app-artwork.tsx). The rendered gallery below still
 // validates its grid, fill and geometry; every other square glyph must be a
 // real Remix export.
-const appSquareArtwork = new Set(['DiffArtwork', 'DiffSideBySideSquareArtwork', 'DiffStackedSquareArtwork', 'SquareDotArtwork', 'SubagentSquareArtwork'])
+const appSquareArtwork = new Set([
+  'DiffArtwork', 'DiffSideBySideSquareArtwork', 'DiffStackedSquareArtwork', 'SquareDotArtwork', 'SubagentSquareArtwork',
+  'RestoreConversationSquareArtwork', 'RestoreFilesSquareArtwork', 'RestoreFilesAndConversationSquareArtwork'
+])
 // Original 24-grid stroke artwork uses the ordinary Stroke Rounded renderer
 // and receives the same rendered geometry, colour and weight checks below.
-const appStrokeArtwork = new Set(['SubagentRoundedArtwork'])
+const appStrokeArtwork = new Set([
+  'SubagentRoundedArtwork', 'RestoreConversationRoundedArtwork', 'RestoreFilesRoundedArtwork', 'RestoreFilesAndConversationRoundedArtwork'
+])
 // App-owned squircle artwork for meanings the Stroke Rounded pack does not
 // draw: the vendored Phosphor pins (lib/app-artwork.tsx). They keep that
 // family's native 256 canvas as filled drawings instead of being rescaled onto
@@ -63,7 +69,7 @@ for (const glyph of glyphs) {
     assert.equal(glyph.square, 'null', glyph.name + ': keyboard artwork is independent of style')
     continue
   }
-  assert.ok(appSquareArtwork.has(glyph.square) || typeof remix[glyph.square] === 'function', glyph.name + ': a Remix export (or app artwork) covers the square interface')
+  assert.ok(sharedNames.has(glyph.name) || appSquareArtwork.has(glyph.square) || typeof remix[glyph.square] === 'function', glyph.name + ': the square interface has an artwork binding')
   if (appRoundedArtwork.has(glyph.glyph) || appStrokeArtwork.has(glyph.glyph) || appDiffArtwork.has(glyph.glyph)) continue
   const artwork = hugeicons[glyph.glyph]
   assert.ok(Array.isArray(artwork) && artwork.length, glyph.name + ': ' + glyph.glyph + ' is a Hugeicons export')
@@ -221,7 +227,9 @@ function Fixture(){
  h('h2',null,'Primary actions · send / stop'),h('div',{id:'primary-actions',className:'row'},
    h('div',{style:{width:384,flexShrink:0}},h(PromptInput,{defaultValue:'Send example',onSubmit:()=>{}})),
    h('div',{style:{width:384,flexShrink:0}},h(PromptInput,{loading:true,onStop:()=>{window.stopPressed=true}}))),
- h('div',{id:'keycaps',className:'row'},h(ShortcutKeys,{binding:'Mod+Shift+Backspace',mac:true})),
+ h('div',{id:'keycaps',className:'row'},h(ShortcutKeys,{binding:'Control+Alt+Shift+Mod+Backspace',mac:true})),
+ h('div',{id:'compact-keycaps',className:'row'},h(ShortcutKeys,{binding:'Control+Alt+Shift+Mod+Backspace',mac:true,compact:true})),
+ h('div',{id:'portable-keycaps',className:'row'},h(ShortcutKeys,{binding:'Alt+Shift+Mod+Backspace',mac:false})),
  h('div',{id:'keycap-examples',className:'row',style:{flexWrap:'wrap'}},
    h(ShortcutKeys,{binding:'Mod+Shift+KeyM',mac:true}),
    h(ShortcutKeys,{binding:'Control+Alt+Mod+Shift+KeyW',mac:true}),
@@ -293,7 +301,7 @@ try {
     for(const icon of rendered){
       const keyboard = keycapNames.includes(icon.name)
       const appArtwork = style !== 'square' && appRoundedNames.has(icon.name)
-      const filled = style === 'square' && !keyboard
+      const filled = style === 'square' && !keyboard && !sharedNames.has(icon.name)
       assert.equal(icon.width,18,icon.name+': width')
       assert.equal(icon.height,18,icon.name+': height')
       assert.equal(icon.family,keyboard?'lucide-keycap':appArtwork?'app-artwork':filled?'remix':'hugeicons',icon.name+': active family')
@@ -357,6 +365,7 @@ try {
     assert.equal(await evaluate(`window.savedInput===document.querySelector('input[aria-label="Success example"]')&&window.savedInput.value==='Input success'`),true,style+': input stays mounted with its value')
     assert.equal(await evaluate('window.iconRef.current===document.querySelector("#props-icon")'),true,style+': SVG ref follows the active artwork')
     assert.deepEqual(current.filter(icon=>keycapNames.includes(icon.name)),rendered.filter(icon=>keycapNames.includes(icon.name)),style+': keyboard artwork stays stable')
+    assert.deepEqual(current.filter(icon=>sharedNames.has(icon.name)),rendered.filter(icon=>sharedNames.has(icon.name)),style+': history arrows retain their native artwork')
     assert.equal(await evaluate(`document.querySelector('input[aria-label="Success example"]').parentElement.querySelector('svg').dataset.iconFamily`),style==='square'?'remix':'hugeicons',style+': animated marks use the active family')
     const files=await fileGallery()
     assert.equal(await evaluate(`window.savedFileIcons.every((image,index)=>image===document.querySelectorAll('#file-types img')[index])`),true,style+': file rows keep the same image elements during live switching')
@@ -378,11 +387,15 @@ try {
   assert.equal(await evaluate(`(()=>{const svg=document.querySelector('#primary-actions [data-app-icon="Ban"]');return getComputedStyle(svg.querySelector('path')).stroke===getComputedStyle(svg.closest('button')).color})()`),true,'the stop stroke inherits the error red')
   await evaluate(`document.querySelector('#primary-actions [data-app-icon="Ban"]').closest('button').click()`)
   assert.equal(await evaluate('window.stopPressed'),true,'the migrated stop control still acts')
-  const keycaps=await evaluate(`Array.from(document.querySelectorAll('#keycaps svg')).map(svg=>({side:svg.getBoundingClientRect().width,family:svg.dataset.iconFamily,stroke:[...svg.querySelectorAll('path')].map(path=>path.getAttribute('stroke-width')||svg.getAttribute('stroke-width'))}))`)
-  assert.equal(keycaps.length,3,'command, shift and backspace render as keyboard marks')
-  assert(keycaps.every(mark=>mark.side>0&&mark.family==='lucide-keycap'&&mark.stroke.every(width=>width==='2')),'shortcut marks render the vendored Lucide artwork at its native stroke')
-  assert.equal(await evaluate('document.querySelectorAll("#keycaps kbd").length'),3,'each shortcut key has its own cap')
-  assert.equal(await evaluate('document.querySelector("#keycaps [role=group]").getAttribute("aria-label")'),'Shift+Meta+Backspace','the whole chord retains its accessible label')
+  const legends = selector => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector + ' kbd')}), key => key.textContent.trim())`)
+  for (const selector of ['#keycaps', '#compact-keycaps']) {
+    assert.deepEqual(await legends(selector), ['⌃', '⌥', '⇧', '⌘', '⌫'], 'both Mac displays use the same Unicode symbols')
+    assert.equal(await evaluate(`document.querySelector(${JSON.stringify(selector + ' [role=group]')}).getAttribute('aria-label')`),
+      'Control+Alt+Shift+Meta+Backspace', 'the whole chord retains its accessible label')
+  }
+  assert.equal(await evaluate(`document.querySelector('#compact-keycaps [role=group]').textContent.trim()`), '⌃⌥⇧⌘⌫', 'the compact Mac display groups the chord')
+  assert.deepEqual(await legends('#portable-keycaps'), ['Ctrl', 'Alt', 'Shift', ''], 'Windows and Linux use portable modifier names')
+  assert.equal(await evaluate(`document.querySelector('#portable-keycaps kbd:last-child svg')?.dataset.iconFamily`), 'lucide-keycap', 'the portable Backspace keeps its keyboard artwork')
   console.log('PASS: all '+expectedNames.length+' UI/keyboard glyphs, 16/18/20px galleries, primary actions, individual keycaps, CSS sizing, refs, accessibility and all three interface styles')
 
   for(const style of ['square','rounded','squircle']){

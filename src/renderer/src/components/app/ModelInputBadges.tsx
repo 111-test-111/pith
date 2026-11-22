@@ -1,6 +1,7 @@
 import { Image, Type, type IconComponent } from '@/lib/icons'
 import { useI18n } from '@/i18n'
 import type { MessageKey } from '@/i18n/locales/en'
+import { cn } from '@/lib/utils'
 
 /**
  * The SDK's `Model.input` values the app can render. A kind nobody mapped yet
@@ -19,15 +20,14 @@ interface ModelInputBadgesProps {
   /** `ModelDTO.input` (e.g. `['text','image']`). */
   input?: string[]
   className?: string
+  textClassName?: string
 }
 
 /**
  * What a model accepts as input, as compact chips ("Text", "Image"). Lives in
- * a model row's meta line beside the reasoning/context note, so both model
- * selection surfaces (the composer picker and Settings → default model) say
- * the same thing.
+ * a model row's metadata beside the reasoning and context information.
  */
-export function ModelInputBadges({ input, className }: ModelInputBadgesProps) {
+export function ModelInputBadges({ input, className, textClassName = 'text-micro' }: ModelInputBadgesProps) {
   const { t } = useI18n()
   const kinds = INPUT_ORDER.filter((kind) => input?.includes(kind))
   if (kinds.length === 0) return null
@@ -42,7 +42,7 @@ export function ModelInputBadges({ input, className }: ModelInputBadgesProps) {
         return (
           <span
             key={kind}
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-item bg-muted px-1 py-px text-micro font-medium leading-ui-tight text-muted-foreground"
+            className={cn('inline-flex shrink-0 items-center gap-0.5 rounded-item bg-muted px-1 py-px font-medium leading-ui-tight text-muted-foreground', textClassName)}
           >
             <Icon className="size-2.5 shrink-0" />
             {t(label)}

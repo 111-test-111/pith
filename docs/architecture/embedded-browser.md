@@ -42,7 +42,9 @@ Upload validates existing regular files, at most 20, then uses input.setInputFil
 
 ## Human browser controls
 
-beUI/i18n chrome provides navigation, URL, find, zoom, history, device sizing, downloads and clear-data confirmation. Reapply zoom at every dom-ready independently of handshake. Find-next requests serialize with bounded retries; preserve Chromium ordinal semantics. True popups keep opener login protocols and never become model pages.
+beUI/i18n chrome provides navigation, URL, find, zoom, history, device sizing, downloads and clear-data confirmation. Reapply zoom at every dom-ready independently of handshake. True popups keep opener login protocols and never become model pages.
+
+Page find uses a guest-scoped debugger session, independent of Playwright. A fixed script in isolated frame worlds caches text ranges and paints them with Chromium's CSS Highlight API; stepping replaces only the active highlight and reveals its range instantly, including in nested scrollports. The find field batches signed steps per animation frame and ignores stale query results. Closing the bar or leaving the tab clears the highlights and releases the session. Native find remains a fallback for unsupported documents or guests already being debugged.
 
 The new-page handshake may complete after its row appears. User tab selection, closing the selected tab and later new-page requests supersede that receipt's automatic selection; a late receipt must not pull focus away from the chosen tab.
 

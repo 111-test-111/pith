@@ -1,12 +1,14 @@
 import { isNothingToCompactError } from '../../../shared/compaction-errors'
 import { optimisticEchoText } from '../lib/attachments'
-import { DEFAULT_GOAL_LIMITS, validGoalLimits, type GoalErrorCode, type GoalInput, type GoalLimits, type GoalSnapshotDTO } from '../../../shared/goal'
+import { DEFAULT_GOAL_LIMITS, type GoalErrorCode, type GoalInput, type GoalSnapshotDTO } from '../../../shared/goal'
+import { ComposerDraft } from './composer-draft'
 import type { CompactionProcessStateDTO, CompactionQueueStateDTO } from '../../../shared/compaction'
 import type { VisionStateDTO, VisionErrorDTO } from '../../../shared/vision'
 import type {
   AssistantMsg,
   ChatMessage,
   ContextUsageDTO,
+  ImageContent,
   ModelRefDTO,
   PiEvent,
   PlanStateDTO,
@@ -16,11 +18,13 @@ import type {
   QueuedItemDTO,
   SessionSnapshotDTO,
   SubagentRunDTO,
+  SubagentRunRefDTO,
   ThinkingLevel,
   ToolCallContent,
   ToolResultMsg,
   ToolRunDTO,
   TodoSnapshotDTO,
+  TurnStopDTO,
   UserMsg
 } from '../../../shared/types'
 import { DEFAULT_SANDBOX_MODE, type SandboxEscalationRequestDTO, type SandboxMode, type SandboxStatusDTO } from '../../../shared/types'
@@ -29,13 +33,11 @@ import type { AskUserRecordDTO, PendingAskUserDTO } from '../../../shared/ask-us
 export type ToolRun = ToolRunDTO
 
 /**
- * In-flight work notice, kept as data (key + params) so the renderer composes
+ * Compaction notice, kept as data so the renderer composes
  * the sentence in the active locale instead of the main process shipping prose.
  */
 export interface Notice {
-  key: 'retrying' | 'retryFailed' | 'compacting' | 'compactFailed'
-  params?: { attempt?: number; maxAttempts?: number }
-  /** Raw SDK/provider error text, appended after the localized label. */
+  key: 'compacting' | 'compactFailed'
   detail?: string
 }
 
@@ -44,12 +46,10 @@ export interface GoalUIState {
   enabled: boolean
   /** Show the task-strip entry only after this mode has a submitted goal. */
   submitted: boolean
-  limits: GoalLimits
-  acceptance: string
   pending: boolean
   error: GoalErrorCode | null
 }
-const EMPTY_GOAL_UI: GoalUIState = { enabled: false, submitted: false, limits: DEFAULT_GOAL_LIMITS, acceptance: '', pending: false, error: null }
+const EMPTY_GOAL_UI: GoalUIState = { enabled: false, submitted: false, pending: false, error: null }
 
 export interface PiState {
   vision: VisionStateDTO
@@ -90,12 +90,13 @@ export interface PiState {
    * `isStreaming`.
    */
   awaitingRun: boolean
-  /** True while the visible session is itself a subagent child (read-only). */
+  /** True while the visible session is itself a subagent child. */
   subagentChild: boolean
   /** The visible conversation belongs to a scheduled task (read-only). */
   scheduledTaskSession: boolean
   /** Parent session file for a child view (the composer's "open parent"). */
   subagentParentPath: string | null
+  subagentRun: SubagentRunRefDTO | null
   activeChangeScopeId?: string | null
   /** SDK context usage for the composer ring; refreshed by the main process'
    * 2s poll (`context_usage`) and by every turn boundary. */
@@ -105,6 +106,8 @@ export interface PiState {
   eventSequence: number
   /** Partial assistant message while the agent is streaming a response. */
   streaming: AssistantMsg | null
+  /** The assistant or prompt at the frontier of a stopped run. */
+  turnStop: TurnStopDTO | null
   toolRuns: Record<string, ToolRun>
   /** Queued steer/follow-up messages with payload counts (mirror-fed). */
   queue: { steering: QueuedItemDTO[]; followUp: QueuedItemDTO[] }
@@ -145,11 +148,12 @@ export interface PiShellState {
   /** Pending steering/follow-up messages (SDK queue state) for the composer. */
   queue: { steering: QueuedItemDTO[]; followUp: QueuedItemDTO[] }
   compactionQueue: CompactionQueueStateDTO
-  /** True while the visible session is a subagent child (composer disabled). */
+  /** True while the visible session uses the parent-owned child composer. */
   subagentChild: boolean
   scheduledTaskSession: boolean
   /** Parent session file for a child view, when known. */
   subagentParentPath: string | null
+  subagentRun: SubagentRunRefDTO | null
   /** This session's subagent roster: the rail names its agent tabs from it and
    * the pane header reads live status/tokens from it. */
   subagents: SubagentRunDTO[]
@@ -157,6 +161,10 @@ export interface PiShellState {
 
 /** Fallback while no session/model is known (SDK returns all levels then). */
 const ALL_THINKING_LEVELS: ThinkingLevel[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+
+function optimisticUserMessage(content: UserMsg['content'], queuedDelivery?: UserMsg['queuedDelivery']): UserMsg & { __optimistic: true } {
+  return { role: 'user', content, timestamp: Date.now(), queuedDelivery, __optimistic: true }
+}
 
 /**
  * Prose part of a user message — the text before any inlined `<file path>`
@@ -237,6 +245,7 @@ const initialState: PiState = {
   subagentChild: false,
   scheduledTaskSession: false,
   subagentParentPath: null,
+  subagentRun: null,
   ready: false,
   cwd: null,
   projectless: false,
@@ -256,6 +265,7 @@ const initialState: PiState = {
   eventSequence: 0,
   messages: [],
   streaming: null,
+  turnStop: null,
   toolRuns: {},
   queue: { steering: [], followUp: [] },
   compactionQueue: EMPTY_COMPACTION_QUEUE,
@@ -287,6 +297,7 @@ function shellOf(state: PiState, availableThinkingLevels: ThinkingLevel[]): PiSh
     subagentChild: state.subagentChild,
     scheduledTaskSession: state.scheduledTaskSession,
     subagentParentPath: state.subagentParentPath,
+    subagentRun: state.subagentRun,
     subagents: state.subagents
   }
 }
@@ -331,6 +342,19 @@ export class PiStore {
   /** Fully rendered state of visited sessions. Re-activating one is synchronous;
    * the main-process snapshot only reconciles changes made in the background. */
   private sessionStates = new Map<string, PiState>()
+  private composerDrafts = new Map<string | null, ComposerDraft>()
+  composerDraftFor(path: string | null): ComposerDraft {
+    let draft = this.composerDrafts.get(path)
+    if (!draft) this.composerDrafts.set(path, draft = new ComposerDraft())
+    return draft
+  }
+  moveComposerDraft(from: string | null, to: string): void {
+    const draft = this.composerDrafts.get(from)
+    if (!draft || from === to) return
+    this.composerDrafts.set(to, draft)
+    this.composerDrafts.delete(from)
+  }
+  forgetComposerDraft(path: string): void { this.composerDrafts.delete(path) }
   /** Events may beat an openSession IPC response; retain them without
    * rendering and replay only those newer than the returned snapshot. */
   private planStates = new Map<string, PlanStateDTO>()
@@ -344,7 +368,7 @@ export class PiStore {
     let ui = this.goalUIStates.get(path)
     if (!ui) {
       const submitted = !!goal && goal.status !== 'cancelled' && !goal.dismissed
-      ui = { ...EMPTY_GOAL_UI, enabled: submitted, submitted, limits: goal?.limits ?? DEFAULT_GOAL_LIMITS }
+      ui = { ...EMPTY_GOAL_UI, enabled: submitted, submitted }
       this.goalUIStates.set(path, ui)
     }
     if (goal !== undefined && !ui.pending) {
@@ -354,8 +378,7 @@ export class PiStore {
         // A restored branch may arrive after an empty startup snapshot. Keep
         // completed goals discoverable too; only explicit End hides them.
         const submitted = !hidden
-        ui = { ...ui, enabled: submitted || ui.enabled && !ui.submitted, submitted,
-          ...(submitted ? { limits: goal!.limits } : {}), error: null }
+        ui = { ...ui, enabled: submitted || ui.enabled && !ui.submitted, submitted, error: null }
         this.goalUIStates.set(path, ui)
         this.goalPresentationKeys.set(path, key)
       }
@@ -371,14 +394,7 @@ export class PiStore {
     if (this.state.sessionPath === path) this.set({ goalUI })
   }
   openGoalMode(path: string): void {
-    const ui = this.goalUIFor(path)
-    // Unsubmitted edits to a previous goal's limits must not strand a new
-    // selection, which has no task panel until its first message is sent.
-    const limits = validGoalLimits(ui.limits) ? ui.limits : this.goalStates.get(path)?.goal?.limits ?? DEFAULT_GOAL_LIMITS
-    this.setGoalUI(path, { enabled: true, limits, error: null })
-  }
-  setGoalDraft(path: string, draft: Pick<GoalUIState, 'limits' | 'acceptance'>): void {
-    this.setGoalUI(path, { ...draft, error: null })
+    this.setGoalUI(path, { enabled: true, error: null })
   }
   /** IPC records the goal and admits its first user turn without awaiting that turn. */
   async startGoal(input: GoalInput & { text: string }): Promise<boolean> {
@@ -386,7 +402,7 @@ export class PiStore {
     if (!path) return false
     const ui = this.goalUIFor(path)
     if (!ui.enabled || ui.pending) return false
-    if (!input.text.trim() || !validGoalLimits(ui.limits)) {
+    if (!input.text.trim() || input.text.length > 8000) {
       this.setGoalUI(path, { error: 'invalid' }); return false
     }
     const identity = this.goalStates.get(path)
@@ -396,7 +412,7 @@ export class PiStore {
     this.setGoalUI(path, { pending: true, error: null })
     try {
       const result = await window.pi.goalAction({ sessionPath: path, expectedSeq: identity?.seq ?? 0, goalId: identity?.goal?.id ?? null,
-        action: 'create', objective: input.text, acceptance: ui.acceptance.trim() || input.text, limits: ui.limits, images: input.images, files: input.files })
+        action: 'create', objective: input.text, acceptance: input.text, limits: identity?.goal?.limits ?? DEFAULT_GOAL_LIMITS, images: input.images, files: input.files })
       if (!result.ok) {
         this.setGoalUI(path, { error: result.code })
         if (result.visionError) this.setSessionError(path, result.visionError)
@@ -404,7 +420,7 @@ export class PiStore {
       }
       this.goalEchoes.set(path, { goalId: result.goal?.id ?? null, message: echo })
       this.dispatch({ type: 'goal_update', sessionPath: path, goal: result.goal, goalSeq: result.seq })
-      this.setGoalUI(path, { acceptance: '', submitted: true })
+      this.setGoalUI(path, { submitted: true })
       accepted = true
       return true
     } catch { this.setGoalUI(path, { error: 'unavailable' }); return false }
@@ -511,6 +527,7 @@ export class PiStore {
 
   applySnapshot(snapshot: SessionSnapshotDTO): void {
     const sessionPath = snapshot.sessionPath ?? null
+    if (sessionPath && !this.state.ready) this.moveComposerDraft(null, sessionPath)
     const plan = this.mergePlanState(sessionPath, snapshot.plan)
     const jevWorkflow = this.mergeJevState(sessionPath, snapshot.jevWorkflow, snapshot.jevWorkflowSeq)
     const goal = this.mergeGoal(sessionPath, snapshot.goal, snapshot.goalSeq)
@@ -523,7 +540,10 @@ export class PiStore {
     // Roster revisions are independent of transcript revisions, and belong
     // only to this session. Never merge the outgoing chat into an incoming one.
     const subagents = mergeRoster(previousCached?.subagents ?? [], snapshot.subagents ?? [])
-    const cached = previousCached ? { ...previousCached, subagents, plan, jevWorkflow, ...goal, goalUI, compactionQueue, compactionProcess, vision } : undefined
+    const cachedRun = previousCached?.subagentRun
+    const snapshotRun = snapshot.subagentRun
+    const subagentRun = cachedRun && cachedRun.seq > (snapshotRun?.seq ?? -1) ? cachedRun : snapshotRun ?? null
+    const cached = previousCached ? { ...previousCached, subagents, subagentRun, plan, jevWorkflow, ...goal, goalUI, compactionQueue, compactionProcess, vision } : undefined
     if (cached) this.sessionStates.set(sessionPath!, cached)
     // A readiness/event push can overtake an IPC snapshot of a cached session.
     // Keep the newer projection (including its sequence), then replay any
@@ -572,6 +592,7 @@ export class PiStore {
       subagentChild: snapshot.subagentChild === true,
       scheduledTaskSession: snapshot.scheduledTaskSession === true,
       subagentParentPath: snapshot.subagentParentPath ?? null,
+      subagentRun,
       activeChangeScopeId: snapshot.activeChangeScopeId ?? null,
       contextUsage: unchanged ? cached.contextUsage : (snapshot.contextUsage ?? null),
       eventSequence: snapshotSequence,
@@ -580,6 +601,7 @@ export class PiStore {
       askUserRecords: unchanged ? cached.askUserRecords : (snapshot.askUserRecords ?? []),
       subagents,
       streaming: unchanged ? cached.streaming : (snapshot.streaming ?? null),
+      turnStop: snapshot.turnStop ?? (unchanged ? cached.turnStop : null),
       toolRuns: unchanged ? cached.toolRuns : (snapshot.toolRuns ?? {}),
       queue: unchanged ? cached.queue : (snapshot.queue ?? { steering: [], followUp: [] }),
       compactionQueue,
@@ -605,20 +627,6 @@ export class PiStore {
    * queue_update confirms it, but the IPC result is already authoritative. */
   clearQueue(): void {
     this.set({ queue: { steering: [], followUp: [] } })
-  }
-
-  /**
-   * A queued message the run consumed arrives with the queue_update that drops
-   * its row: echo the user row in the same commit, so the card and the bubble
-   * swap without a visible gap. Images stay off the wire (they never ride
-   * events), and the persisted message_end swaps the echo for the full payload
-   * a moment later. A removal the user asked for is never reported as delivery
-   * (main rebuilds those queues without consuming anything).
-   */
-  private echoDeliveredQueue(delivered: readonly QueuedItemDTO[]): void {
-    for (const item of delivered) {
-      this.appendOptimisticUser(optimisticEchoText(item.originalText || item.text, item.filePaths), [])
-    }
   }
 
   /**
@@ -713,16 +721,8 @@ export class PiStore {
   }
 
   /** Immediately show the outgoing prompt; replaced by the real message_end. */
-  appendOptimisticUser(text: string, images: UserMsg['content'] extends string ? never : any[]): UserMsg {
-    // SAFETY: the echo is a renderer-only row; `__optimistic` marks it for the
-    // message_end swap and `UserMsg` carries no such field, so a cast is the
-    // only way to keep the placeholder inside the transcript's message list.
-    const optimistic = {
-      role: 'user',
-      content: images.length ? [{ type: 'text', text }, ...images] : text,
-      timestamp: Date.now(),
-      __optimistic: true
-    } as unknown as UserMsg
+  appendOptimisticUser(text: string, images: ImageContent[]): UserMsg {
+    const optimistic = optimisticUserMessage(images.length ? [{ type: 'text', text }, ...images] : text)
     // The waiting row rides the echo: the run this prompt opens is already a
     // fact in the UI, so the spinner and its sentence appear in the same
     // commit as the bubble instead of waiting for `agent_start`.
@@ -865,7 +865,7 @@ export class PiStore {
 
       case 'agent_start':
         // The announced run owns the waiting row from here on (`isStreaming`).
-        this.set({ isStreaming: true, awaitingRun: false, activeChangeScopeId: event.changeScopeId ?? null, notice: null, error: null })
+        this.set({ isStreaming: true, awaitingRun: false, activeChangeScopeId: event.changeScopeId ?? null, notice: null, error: null, turnStop: null })
         break
 
       case 'message_start': {
@@ -933,8 +933,8 @@ export class PiStore {
             streaming:
               this.state.streaming?.timestamp === incoming.timestamp ? null : this.state.streaming
           })
-          // A round that ended aborted/errored runs no tool call of its own and
-          // ends the run, so whatever it left hanging is settled as failed here
+          // A round that ended aborted/errored runs no tool call of its own,
+          // so whatever it left hanging is settled as failed here
           // rather than staying "Running" until (or past) `agent_settled`.
           if (incoming.stopReason === 'aborted' || incoming.stopReason === 'error') {
             this.settleToolRuns()
@@ -1033,37 +1033,29 @@ export class PiStore {
         // The partial is already cleared by its message_end.
         break
 
-      case 'agent_settled':
+      case 'agent_settled': {
         // A settled run (or one that never announced itself) releases the
         // echo's waiting row too, so a prompt main dropped cannot spin forever.
-        this.set({ isStreaming: Boolean(event.continuing), streaming: null, awaitingRun: false })
+        const continuing = Boolean(event.continuing)
+        this.set({ isStreaming: continuing, streaming: null, awaitingRun: false, turnStop: event.turnStop ?? null })
         // The run is over: nothing can still be executing, so a run without an
         // end is one that never got to finish (Stop, provider error, a crash).
         this.settleToolRuns()
         break
-
-      case 'queue_update': {
-        this.set({
-          queue: { steering: [...event.steering], followUp: [...event.followUp] }
-        })
-        if (event.delivered?.length) this.echoDeliveredQueue(event.delivered)
-        break
       }
 
-      case 'auto_retry_start':
+      case 'queue_update': {
+        // Echo consumed rows with their delivery mode in the same commit as
+        // removal. A steer belongs to the running turn from its first frame.
+        const echoes = event.delivered?.map((item) =>
+          optimisticUserMessage(optimisticEchoText(item.originalText || item.text, item.filePaths), item.queuedDelivery)
+        )
         this.set({
-          notice: {
-            key: 'retrying',
-            params: { attempt: event.attempt, maxAttempts: event.maxAttempts }
-          }
+          queue: { steering: [...event.steering], followUp: [...event.followUp] },
+          ...(echoes?.length ? { messages: [...this.state.messages, ...echoes], awaitingRun: true } : {})
         })
         break
-
-      case 'auto_retry_end':
-        this.set({
-          notice: event.success ? null : { key: 'retryFailed', detail: event.finalError }
-        })
-        break
+      }
 
       case 'compaction_start':
         this.set({ notice: { key: 'compacting' } })
@@ -1111,7 +1103,7 @@ export class PiStore {
         const nothingToCompact = isNothingToCompactError(event.errorMessage)
         this.set({
           ...(messages ? { messages, streaming: null } : {}),
-          notice: event.errorMessage && !nothingToCompact
+          notice: event.errorMessage && !nothingToCompact && event.reason !== 'threshold' && event.reason !== 'overflow'
             ? { key: 'compactFailed', detail: event.errorMessage }
             : null,
           ...('contextUsage' in event ? { contextUsage: event.contextUsage ?? null } : {})

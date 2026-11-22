@@ -60,7 +60,9 @@ try {
     const checkpoint = await kill(phase)
     const result = await recover(checkpoint)
     assert.equal(result.before.goal.status, ['final','dismiss'].includes(phase) ? 'completed' : 'paused', phase)
-    assert.equal(result.before.goal.accountingAvailable, true, phase)
+    // Stop kills this worker in the provider call before its response receipt.
+    assert.equal(result.before.goal.accountingAvailable, phase !== 'stop', phase)
+    if (phase === 'stop') assert.equal(result.before.goal.billing.unresolved, 1)
     if (phase === 'usage' || phase === 'receipt' || phase === 'final') {
       const again = await recover({ ...checkpoint, goal: result.before.goal })
       assert.equal(again.before.goal.tokens, result.before.goal.tokens, 'reopening bills each committed charge once')
@@ -75,7 +77,10 @@ try {
     if (phase === 'receipt') assert(result.before.goal.criteria.every(c => c.state === 'verified'), 'committed receipt folds after a crash before the redundant state entry')
     assert.equal(result.before.goalUI.submitted,phase!=='dismiss','all retained goals remain discoverable after restart until explicit End')
     if(phase==='dismiss')assert.equal(result.before.goal.dismissed,true,'End survives a process kill without changing the completed outcome')
-    if (phase === 'plan') assert.equal(result.before.plan, 'plan')
+    if (phase === 'plan') {
+      assert.equal(result.before.plan, 'plan')
+      assert.equal(result.before.goal.reason, 'plan', 'the same durable transition fences Goal after the process dies')
+    }
     if (phase === 'rewind') {
       const committed = result.rewind.operations.find(op => op.status === 'committed')
       assert(committed, 'durable Rewind journal survived the process kill')

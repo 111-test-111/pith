@@ -68,6 +68,9 @@ export interface InputProps extends Omit<
   // INSIDE the multiline field's frame, above the first text line — pasting
   // grows the field itself instead of stacking a strip below it.
   attachments?: ReactNode;
+  // local patch (pi-app): multiline actions sit below the editable text
+  // inside the same field frame, outside the textarea's scrollport.
+  footer?: ReactNode;
 }
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
@@ -92,6 +95,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
     rows = 6,
     maxRows,
     attachments,
+    footer,
     ...rest
   },
   ref,
@@ -309,6 +313,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
           />
         )}
 
+        {multiline ? footer : null}
         {success ? (
           <AnimatedIcon
             icon="check"

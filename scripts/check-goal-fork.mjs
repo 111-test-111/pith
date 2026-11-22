@@ -58,7 +58,9 @@ try {
   assert.equal(snapshot(child).autoRuns,2)
   assert.equal(snapshot(parent).tokens,6)
   assert.equal(snapshot(child).tokens,6,'peer publication exposes the latest pool charge')
-  assert.equal(new Set(pool.read(goalId).billed).size,3,'copied historical entries are not billed twice')
+  const sharedLedger = pool.read(goalId)
+  assert.equal(new Set(sharedLedger.independent.billed).size,3,'the shared pool records one receipt per primary request')
+  assert.equal(sharedLedger.billed.length,0,'copied historical assistant entries do not add another charge')
   assert.equal(pool.read(goalId).run,null)
   assert.equal(childPool.read(goalId).run,null)
 

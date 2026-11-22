@@ -36,9 +36,11 @@ Exclusions include ignored/dependency/build paths, oversized or dense untracked 
 
 `<userData>/rewind` is a backup store, not an encrypted vault. Worker-owned filesystem/hash/diff operations use CAS deduplication and bounded caches. Keep 50 checkpoints per session, 100 full terminal transactions per checkout, unfinished transactions, and bounded idempotence records. At most 24 previews expire after 15 minutes; unreferenced CAS maintenance has a 24-hour grace period.
 
-Review and Rewind share `ReviewDiff.tsx`. Checkpoint text patches switch between stacked and side-by-side layouts through their file headers. Both layouts follow the detailed or simplified diff setting and reuse the loaded patch. Headers and counts load independently from capped patch text. Totals include every preview file and stage, including binary counts. A fixed toolbar stays outside the scrollport. Restore mode determines which changes are applied.
+Review and Rewind share `ReviewDiff.tsx`. The fixed toolbar groups expand/collapse, layout and wrapping controls on the right. The layout and wrapping choices apply to the whole preview, including files expanded later. Both layouts follow the detailed or simplified diff setting and reuse the loaded patch. Headers and counts load independently from capped patch text. Totals include every preview file and stage, including binary counts. Three icon buttons start files-only, conversation-only or combined restore from the same preview. History previews show one Undo or Redo button scoped to the original operation. Cancelling a confirmation returns focus to the button that opened it.
 
-IPC prioritizes visible bodies, header statistics, adjacent prefetch, then totals in batches up to 16. The shared body cache is 64 entries / roughly 8 MiB; collapsed entries can reopen synchronously while retained. Large diff rows are windowed; remote bodies are not parsed/mounted. Nested confirmations keep the parent mounted, suspend its trap and share scroll locking.
+Bulk disclosure updates every file header, then measures the expanded layout. Large nearby diffs render a window of rows. Distant bodies reserve an estimated height and reuse their measured height after the first visit. Parsed patches have a bounded cache for reopening and scrolling back.
+
+Each preview admits one patch or statistics request at a time to the serial worker. On-screen patches come first, followed by header statistics, adjacent patch prefetch and totals. Each totals request covers up to four entries. The patch cache retains up to 64 unpinned results within its roughly 8 MiB text budget, with visible results pinned while in use. Nested confirmations keep the parent mounted, suspend its trap and share scroll locking.
 
 ## Verification
 

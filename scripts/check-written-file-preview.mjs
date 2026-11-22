@@ -1,5 +1,5 @@
 /**
- * Real Chromium regression check for changed-file hover previews.
+ * Real Chromium regression check for changed-file lists and diff surfaces.
  * Run: node scripts/check-written-file-preview.mjs
  * Uses an isolated Electron profile and synthetic edit/write patches; no SDK,
  * real sessions, model calls, or test framework. Requires a graphical session.
@@ -31,7 +31,6 @@ import {setDiffStyle} from '/src/lib/diff-style.ts';
 import {setUiStyle} from '/src/lib/ui-style.ts';
 import {Markdown} from '/src/lib/markdown.tsx';
 import {setCodeThemes} from '/src/lib/code-theme-settings.ts';
-import {prefetchAgentCodeTokens} from '/src/components/agents/agent-code.tsx';
 import '/src/styles.css';
 localStorage.setItem('pi-app:locale','en');
 const sizes = [8, 3000, 220, 7000, 3, 380, 10000, 20];
@@ -46,7 +45,6 @@ files.push({filePath:'/fixture/cold.ts',displayPath:'src/cold.ts',added:1,patch:
 files.push({filePath:'/fixture/empty.ts',displayPath:'src/empty.ts'});
 files.push({filePath:'/fixture/empty-patch.ts',displayPath:'src/empty-patch.ts',patch:'--- a/empty-patch.ts\\n+++ b/empty-patch.ts\\n@@ -0,0 +0,0 @@\\n'});
 files.push({filePath:'/fixture/blank-patch.ts',displayPath:'src/blank-patch.ts',patch:'  \\n'});
-window.warmCold = () => prefetchAgentCodeTokens(coldCode,'typescript');
 // Every row is wrapped in the rail's navigation provider, so a click's hand-off
 // is observable without mounting the pane itself.
 window.railOpens = [];
@@ -108,6 +106,20 @@ window.renderDiffSurfaces = () => {
   React.createElement('div',{id:'review-diffs',style:{width:540,height:850}},
    React.createElement(FileNavigationProvider,{cwd:'/fixture',openFile:(target,view)=>window.railOpens.push({path:target.path,view})},
     React.createElement(ReviewFixture))))));
+};
+window.renderBulkReview = () => {
+ const body = Array.from({length:6000},(_,line)=>'+export const value'+line+' = "review preview content";').join('\\n');
+ const calls = Array.from({length:64},(_,index)=>({type:'toolCall',id:'bulk-'+index,name:'edit',arguments:{path:'bulk-'+index+'.ts'}}));
+ const messages = [{role:'assistant',timestamp:100,content:calls},...calls.map((call,index)=>({
+  role:'toolResult',toolCallId:call.id,toolName:call.name,content:[],isError:false,timestamp:101+index,
+  details:{patch:'@@ -0,0 +1,6001 @@\\n+fileMarker'+index+'\\n'+body}
+ }))];
+ const store = {subscribe:()=>()=>{},getState:()=>state};
+ const state = {cwd:'/fixture',messages};
+ const collapsed = Object.fromEntries(calls.map(call=>['100:/fixture/'+call.arguments.path,true]));
+ window.checkRoot.render(React.createElement(I18nProvider,null,
+  React.createElement('div',{id:'bulk-review',style:{width:410,height:650}},
+   React.createElement(ReviewPane,{store,focusTurnId:100,wrapLines:true,onWrapLinesChange:()=>{},savedCollapsed:collapsed}))));
 };
 window.fixtureReady=true;
 </script></body></html>`
@@ -180,7 +192,7 @@ app.on('window-all-closed',()=>app.quit());`)
     const gap=counts.getBoundingClientRect().left-label.getBoundingClientRect().right;
     return gap>=0 && gap<=10;
   })`)
-  // Native pointer movement must not interrupt the CDP hover sequence while
+  // Native pointer movement must not interrupt the CDP input sequence while
   // the user works. The hidden window still renders and receives CDP input.
   await send('Emulation.setFocusEmulationEnabled',{enabled:true})
   const move=(x,y)=>send('Input.dispatchMouseEvent',{type:'mouseMoved',x,y})
@@ -194,11 +206,6 @@ app.on('window-all-closed',()=>app.quit());`)
     await send('Input.dispatchKeyEvent',{type:'keyUp',key,code,windowsVirtualKeyCode})
   }
   const panels=()=>evaluate(`document.querySelectorAll('[data-morph-popover-portal]').length`)
-  const assertClosed=async(label)=>{
-    assert.ok(await evaluate(`[...document.querySelectorAll('[data-morph-popover-portal]')].every(p=>p.inert&&getComputedStyle(p).pointerEvents==='none')`),label+': exit releases input immediately')
-    for(let i=0;i<40&&await panels();i++)await pause(25)
-    assert.equal(await panels(),0,label+': the visual exit finishes')
-  }
   const rows=()=>evaluate(`[...document.querySelector('ul[data-plain-list]').querySelectorAll('li[data-written-file]')].map(e=>{
     const r=e.getBoundingClientRect();return {x:r.left+8,y:r.top+r.height/2,cx:r.left+r.width/2}
   })`)
@@ -221,167 +228,41 @@ app.on('window-all-closed',()=>app.quit());`)
   await pause(80)
   let positions = await rows()
   assert.equal(positions.length,3,'the show-less button restores the first three files')
-  await move(50,50);await pause(80)
-  await evaluate(`(()=>{window.firstOpenFrames=[];window.sampleFirstOpen=true;
-    function sample(){if(!window.sampleFirstOpen)return;const row=document.querySelector('ul[data-plain-list] button[aria-expanded="true"]');
-      if(row){const p=document.querySelector('[data-morph-popover-portal]');const v=p?.querySelector('[data-slot="file-diff-viewport"]');
-        window.firstOpenFrames.push({portal:!!p,visible:!!p&&getComputedStyle(p).visibility==='visible',viewport:!!v,rows:v?.querySelectorAll('.grid').length??0})}
-      requestAnimationFrame(sample)}requestAnimationFrame(sample)})()`)
-  await move(positions[0].x,positions[0].y)
-  for(let attempt=0;attempt<100 && await panels()!==1;attempt++) await pause(30)
-  assert.equal(await panels(),1,'hover opens one preview')
-  await pause(50)
-  assert.equal(await evaluate(`document.querySelector('[data-morph-popover-portal] [data-written-diff-path]').textContent`),'src/file-0.ts','the hover diff header names the file by its project-relative path')
-  const firstOpenFrames=await evaluate('window.sampleFirstOpen=false;window.firstOpenFrames')
-  assert.ok(firstOpenFrames.length>0,'first-open frame sampler observed the active row')
-  assert.ok(firstOpenFrames.every(frame=>frame.portal&&frame.visible&&frame.viewport&&frame.rows>0),
-    'the first expanded-row frame already contains a visible populated preview')
-  const hoverWrap = '[data-written-diff-toolbar] button[aria-label="Wrap lines"]'
-  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(hoverWrap)}).getAttribute('aria-pressed')`),'true','written-file previews default to wrapping')
-  await evaluate(`document.querySelector(${JSON.stringify(hoverWrap)}).click()`)
+  // Hovering the list is inert: no popover, no prefetch.
+  await move(positions[0].x,positions[0].y);await pause(700)
+  assert.equal(await panels(),0,'hovering a written-file row opens no diff popover')
+  await move(positions[1].x,positions[1].y);await pause(120)
+  assert.equal(await panels(),0,'sweeping across written-file rows opens no diff popover')
 
-  for (const {theme, top} of [{theme:'light',top:400},{theme:'dark',top:400},{theme:'light',top:40}]) {
-    await key('Escape');await move(50,50)
-    await evaluate(`document.getElementById('fixture').style.marginTop='${top}px'`)
-    positions=await rows()
-    await move(positions[0].x,positions[0].y);await pause(700)
-    await evaluate(`document.documentElement.classList.toggle('dark',${theme==='dark'})`)
-    if (process.env.PI_DIFF_SCREENSHOT_DIR) {
-      await mkdir(process.env.PI_DIFF_SCREENSHOT_DIR,{recursive:true})
-      const capture=await send('Page.captureScreenshot')
-      await writeFile(join(process.env.PI_DIFF_SCREENSHOT_DIR,`${theme}-${top}-short.png`),Buffer.from(capture.data,'base64'))
-    }
-    await evaluate(`(()=>{const token=window.sampleToken=(window.sampleToken??0)+1;window.originalPortal=document.querySelector('[data-morph-popover-portal]');
-      window.samples=[];window.sampleFrames=true;window.lastFrame=performance.now();
-      function sample(t){if(!window.sampleFrames||token!==window.sampleToken)return;
-        const p=document.querySelector('[data-morph-popover-portal]'),r=p?.getBoundingClientRect();
-        const viewport=p?.querySelector('[data-slot="file-diff-viewport"]');
-        const row=document.querySelector('ul[data-plain-list] button[aria-expanded="true"]')?.getBoundingClientRect();
-        window.samples.push({dt:t-window.lastFrame,visible:!!p&&getComputedStyle(p).visibility==='visible',
-          expectedHeight:viewport?Math.min(viewport.scrollHeight,320)+p.querySelector('[data-written-diff-toolbar]').offsetHeight+2:undefined,
-          same:p===window.originalPortal,height:r?.height,anchored:!!r&&!!row&&(Math.abs(r.bottom-row.top)<1||Math.abs(r.top-row.bottom)<1),
-          rows:p?.querySelectorAll('[data-slot="file-diff-viewport"] .grid').length});
-        window.lastFrame=t;requestAnimationFrame(sample)}requestAnimationFrame(sample)})()`)
-    for(let n=0;n<40;n++) { const r=positions[n%positions.length]; await move(r.x,r.y); await pause(25) }
-    const samples=await evaluate('window.sampleFrames=false;window.samples')
-    assert.ok(samples.length>10,'frame sampler ran')
-    assert.ok(samples.every(s=>s.visible&&s.same),'every frame retains the same visible portal')
-    assert.ok(samples.every(s=>s.anchored),'content and row anchor change before the same paint')
-    assert.ok(samples.every(s=>Math.abs(s.height-s.expectedHeight)<1),'each frame fits its diff content up to the height cap, without blank space')
-    assert.ok(new Set(samples.map(s=>s.height)).size>1,'short and long diffs use different natural heights')
-    assert.ok(samples.every(s=>s.rows<=40),'mounted diff DOM stays bounded')
-    // Timing is diagnostic, not a flaky machine-speed assertion.
-    console.log(`${theme}/${top===400?'above':'below'}: ${samples.length} frames, 0 blanks, max ${Math.max(...samples.map(s=>s.dt)).toFixed(1)}ms, <=40 mounted rows`)
-  }
-
-  await move(positions[1].x,positions[1].y)
-  await pause(80)
-  assert.equal(await evaluate(`document.querySelector('[data-morph-popover-portal] [data-written-diff-path]').textContent`),'src/file-1.ts','the header path follows the row that supplies the preview')
-  const rect=await evaluate(`(()=>{const r=document.querySelector('[data-morph-popover-portal]').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+150}})()`)
-  await move(rect.x,rect.y);await pause(240)
-  assert.equal(await panels(),1,'entering the portalled panel keeps it open')
-  const bottom=await evaluate(`(async()=>{const v=document.querySelector('[data-slot="file-diff-viewport"]');v.scrollTop=v.scrollHeight;
-    await new Promise(r=>setTimeout(r,80));return {height:v.scrollHeight,text:v.textContent,rows:v.querySelectorAll('.grid').length}})()`)
-  assert.equal(bottom.height,3001*20,'virtual rows include the hunk heading in the scroll range')
-  assert.ok(bottom.text.includes('file1Line3000'),'last line is reachable')
-  assert.ok(bottom.rows<=40,'scrolling does not expand the mounted window')
-  // The hover preview owns no edge fade: its diff viewport cuts at the cap
-  // rather than laying a shadow gradient over the code at either end.
-  const fadeAtEnd=await evaluate(`(()=>{const v=document.querySelector('[data-slot="file-diff-viewport"]');const s=getComputedStyle(v);return {fade:v.dataset.fade,mask:s.maskImage==='none'?'':s.maskImage,overflow:v.scrollHeight-v.clientHeight,top:v.scrollTop}})()`)
-  assert.ok(fadeAtEnd.overflow>0,'the preview body is taller than its cap')
-  assert.equal(fadeAtEnd.fade,'none','the preview viewport carries no edge fade')
-  assert.equal(fadeAtEnd.mask,'','and no mask ramp, scrolled to the end')
-  const fadeAtTop=await evaluate(`(async()=>{const v=document.querySelector('[data-slot="file-diff-viewport"]');v.scrollTop=0;await new Promise(r=>setTimeout(r,80));return {fade:v.dataset.fade,mask:getComputedStyle(v).maskImage}})()`)
-  assert.equal(fadeAtTop.fade,'none','scrolling back to the top does not reinstate a fade')
-  assert.equal(fadeAtTop.mask,'none','and the mask stays off there too')
-  await move(positions[1].cx,positions[1].y);await pause(240)
-  assert.equal(await panels(),1,'returning from panel to row keeps it open')
-  // The row's own activation is navigation: the hover preview closes and the
-  // file's diff opens in the rail instead of being pinned as a popover.
+  // Clicking still hands the file to the rail on the diff view.
   await evaluate('window.railOpens=[]')
-  await click(positions[1].cx,positions[1].y)
-  await assertClosed('clicking a row closes the hover preview')
+  await click(positions[1].cx,positions[1].y);await pause(120)
+  assert.equal(await panels(),0,'clicking a written-file row opens no popover')
   assert.deepEqual(await evaluate('window.railOpens'),[{path:'/fixture/file-1.ts',view:'diff'}],'the clicked row hands its own file to the rail on the diff view')
   assert.equal((await rows()).length,3,'activating a file row leaves the list at its default three files')
-  // Hover keeps its own contract: leaving and returning reopens the preview.
-  await move(50,50);await pause(80)
-  await move(positions[1].x,positions[1].y);await pause(700)
-  assert.equal(await panels(),1,'hover still opens the preview after a click navigated away')
-  await key('Escape');await pause(80)
-  await assertClosed('Escape dismissal')
-  await key('Tab','Tab',9);await pause(80)
-  assert.equal(await panels(),1,'keyboard focus opens the next file')
-  await evaluate(`const v=document.querySelector('[data-slot="file-diff-viewport"]');v.tabIndex=0;v.focus()`)
-  await key('Escape');await pause(80)
-  await assertClosed('Escape from the diff restores focus without reopening')
-  assert.ok(await evaluate(`document.activeElement.matches('ul[data-plain-list] button')`),'focus returns to the current row')
 
-  // Leave the list first: the pointer is sitting on row 1 already, and a hover
-  // only opens the preview on an actual enter.
-  await move(50,50);await pause(80)
-  await move(positions[1].x,positions[1].y);await pause(700)
-  await evaluate(`window.beforeRefresh=document.querySelector('[data-morph-popover-portal]');window.refreshFixture()`)
-  await pause(80)
-  assert.ok(await evaluate(`window.beforeRefresh===document.querySelector('[data-morph-popover-portal]')`),'equivalent transcript updates retain the portal')
-  assert.equal(await evaluate(`document.querySelector('ul[data-plain-list] button[aria-expanded="true"]').textContent.includes('file-1.ts')`),true,'updated rows retain the active state')
-  await click(50,50);await pause(80)
-  await assertClosed('Outside pointer dismissal')
+  // Keyboard focus is inert as well; the row button remains focusable.
+  await move(50,50)
+  await evaluate(`document.querySelector('ul[data-plain-list]').querySelectorAll('button')[0].focus()`)
+  await pause(120)
+  assert.equal(await panels(),0,'focusing a written-file row opens no diff popover')
+  assert.ok(await evaluate(`document.activeElement.matches('ul[data-plain-list] button')`),'the row keeps keyboard focus')
 
-  // Expand, reach a 10,000-line write, and verify offscreen tabs/CJK width.
+  // Expanded rows, including empty writes, still navigate on click.
   await evaluate(`document.querySelector('[data-written-files-more]').click()`)
   positions=await rows()
   assert.equal(positions.length,12)
-  await move(positions[6].x,positions[6].y);await pause(700)
-  const wide=await evaluate(`(async()=>{const v=document.querySelector('[data-slot="file-diff-viewport"]');
-    const initialWidth=v.scrollWidth;v.scrollTop=v.scrollHeight;await new Promise(r=>setTimeout(r,80));
-    return {initialWidth,width:v.scrollWidth,text:v.textContent,height:v.scrollHeight}})()`)
-  assert.equal(wide.height,10001*20)
-  assert.ok(wide.text.includes('END_OF_WIDE_LINE'))
-  assert.equal(wide.initialWidth,wide.width,'widest unmounted line reserves horizontal extent')
-  assert.ok(wide.width>2000,'CJK and tab columns have enough horizontal space')
-  await move(positions[0].x,positions[0].y);await pause(80)
-  assert.equal(await evaluate(`document.querySelector('[data-slot="file-diff-viewport"]').scrollTop`),0,'switching file resets scroll')
-  await move(positions[4].x,positions[4].y);await pause(100)
-  assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-morph-popover-portal] [data-diff-inline]')].map(mark=>mark.textContent)`), ['1000','2000'], 'the hover preview highlights the actual replacement')
-  const hoverToggle = '[data-morph-popover-portal] [data-diff-layout-toggle]'
-  await evaluate(`window.hoverLayoutButton=document.querySelector('${hoverToggle}');hoverLayoutButton.click()`)
-  await pause(100)
-  assert.ok(await evaluate(`hoverLayoutButton===document.querySelector('${hoverToggle}') && hoverLayoutButton.getAttribute('aria-pressed')==='true' && document.querySelector('[data-diff-side="before"]').textContent.includes('1000') && document.querySelector('[data-diff-side="after"]').textContent.includes('2000')`), 'the hover preview swaps layouts without replacing its control')
-  await evaluate('hoverLayoutButton.click()')
-
-  // Keyboard-open before the idle prefetch: warming cannot repaint this visit.
-  await key('Escape');await move(50,50)
-  await evaluate(`document.querySelector('ul[data-plain-list]').querySelectorAll('button')[8].focus()`)
-  await pause(40)
-  const plain=await evaluate(`document.querySelector('[data-slot="file-diff-viewport"]').innerHTML`)
-  assert.equal(await evaluate(`(()=>{const panel=document.querySelector('[data-morph-popover-portal]');return panel.offsetHeight-panel.querySelector('[data-written-diff-toolbar]').offsetHeight})()`),42,'the one-line preview fits the toolbar, heading and source row throughout entrance')
-  await evaluate('window.warmCold()')
-  assert.equal(await evaluate(`document.querySelector('[data-slot="file-diff-viewport"]').innerHTML`),plain,'late tokens do not repaint an open preview')
-  await move(positions[9].x,positions[9].y);await pause(80)
-  await assertClosed('moving from a real diff to an empty write closes the previous preview')
-  assert.equal(await evaluate(`document.querySelector('ul[data-plain-list]').querySelectorAll('button')[9].hasAttribute('aria-expanded')`),false,'an empty write advertises no preview')
   for (const index of [9,10,11]) {
-    await move(50,50);await move(positions[index].x,positions[index].y);await pause(700)
-    assert.equal(await panels(),0,'hovering a missing, header-only or blank patch opens no panel')
     await evaluate('window.railOpens=[]')
     await click(positions[index].cx,positions[index].y);await pause(80)
-    assert.equal(await panels(),0,'clicking an empty diff opens no panel')
-    assert.deepEqual(await evaluate('window.railOpens'),[{path:'/fixture/'+['empty.ts','empty-patch.ts','blank-patch.ts'][index-9],view:'diff'}],'a row without a preview still opens its file in the rail')
-    await key('Tab','Tab',9)
-    await evaluate(`document.querySelector('ul[data-plain-list]').querySelectorAll('button')[${index}].focus()`)
-    await pause(80)
-    await assertClosed('keyboard focus on an empty diff opens no panel')
+    assert.equal(await panels(),0,'clicking a file without a diff opens no popover')
+    assert.deepEqual(await evaluate('window.railOpens'),[{path:'/fixture/'+['empty.ts','empty-patch.ts','blank-patch.ts'][index-9],view:'diff'}],'a row without a diff still opens its file in the rail')
   }
 
-  await evaluate(`document.querySelectorAll('ul[data-plain-list]')[1].querySelector('button').focus()`)
-  await pause(80)
-  const owners=await evaluate(`[...document.querySelectorAll('[data-morph-popover-portal]')].map(p=>({inert:p.inert,pointer:getComputedStyle(p).pointerEvents}))`)
-  assert.equal(owners.filter(p=>!p.inert&&p.pointer==='auto').length,1,'moving to another turn retains only one interactive preview owner')
-  assert.ok(owners.filter(p=>p.inert).every(p=>p.pointer==='none'),'the previous owner releases input throughout its visual exit')
-  for(let i=0;i<40&&(await panels())>1;i++)await pause(25)
-  assert.equal(await panels(),1,'the previous owner finishes its visual exit')
+  await click(50,50);await pause(80)
+  assert.equal(await panels(),0,'the list never owns a popover')
   await evaluate('window.checkRoot.unmount()');await pause(80)
-  assert.equal(await panels(),0,'unmounting the transcript releases the preview')
+  assert.equal(await panels(),0,'unmounting the transcript leaves no preview behind')
   await evaluate('window.resetCheckRoot();window.renderDiffSurfaces()')
   await pause(120)
   const toolDiffButtons = '#transcript-diffs [data-diff-layout-toggle], #transcript-diffs button[aria-label="Wrap lines"]'
@@ -506,7 +387,7 @@ app.on('window-all-closed',()=>app.quit());`)
   await evaluate(`document.querySelectorAll(${JSON.stringify(fileToggles)})[1].click()`)
   await pause(120)
   const reopened = await readReview()
-  assert.equal(reopened.length, 4)
+  assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(fileToggles + '[aria-expanded="true"]')}).length`),4,'all four files are expanded after reopening one')
   assert.ok(!reopened[1].overflows && reopened[1].height > beforeWrap[1].height, 'a reopened file inherits the pane wrap state')
   await toggleReviewWrap()
   assert.deepEqual(await readReview(), beforeWrap, 'unwrapping restores horizontal scrolling in all files')
@@ -525,7 +406,7 @@ app.on('window-all-closed',()=>app.quit());`)
   assert.ok(comparison.every(view=>view.aligned && view.rightward && view.sharedContext), 'split views align the sides and repeat their unchanged context')
   assert.deepEqual(comparison.map(view=>view.marks),[['1000','enabled','2000','disabled'],['1000','enabled','2000','disabled']],'split views preserve both hunks and their word highlights')
   await evaluate(`document.querySelector(${JSON.stringify(fileToggles)}).click()`);await pause(80)
-  assert.equal(await evaluate(`document.querySelectorAll('#review-diffs [data-diff-layout="side-by-side"]').length`),4,'the reopened file inherits the Review layout')
+  assert.ok(await evaluate(`!!document.querySelector(${JSON.stringify(fileToggles)}).closest('section').querySelector('[data-diff-layout="side-by-side"]')`),'the reopened file inherits the Review layout')
   assert.ok(await evaluate(`Boolean(document.querySelector('#review-diffs [data-diff-side="before"] [data-diff-blank]'))`),'an insertion has a blank original cell')
   for (const style of ['square','rounded','squircle']) {
     await evaluate(`window.setUiStyle('${style}')`);await pause(50)
@@ -556,10 +437,48 @@ app.on('window-all-closed',()=>app.quit());`)
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-markdown] [data-diff-file]'), file=>file.dataset.diffFile)`),['edit.ts','second.ts'],'adjacent bare file headers split the patch into file sections')
   await evaluate(`document.querySelector('[data-markdown] [aria-label="Copy code"]').click()`);await pause(50)
   assert.ok(await evaluate('window.copiedPatch===window.fencedPatch'),'copy still produces the original patch in the split view')
+  await evaluate('window.renderBulkReview()')
+  for (let attempt=0;attempt<60&&!await evaluate(`document.querySelectorAll('#bulk-review [data-review-file-header]').length===64`);attempt++) await pause(30)
+  const bulk = await evaluate(`(async()=>{
+    const pane=document.querySelector('#bulk-review');
+    const root=pane.querySelector('.overflow-y-auto');
+    const frame=()=>new Promise(requestAnimationFrame);
+    const headers=()=>[...pane.querySelectorAll('[data-review-file-header] button[aria-expanded]')];
+    const toggle=label=>pane.querySelector('button[aria-label="'+label+'"]').click();
+    // Inspect the collapsed list before expanding, so past viewport visits
+    // cannot make those offscreen diff bodies eligible to mount.
+    for(let y=0;y<=root.scrollHeight;y+=480){root.scrollTop=y;await frame();await frame()}
+    root.scrollTop=0;await frame();await frame();
+    const started=performance.now();toggle('Expand all files');
+    await frame();
+    const disclosureMs=performance.now()-started,expanded=headers().filter(button=>button.getAttribute('aria-expanded')==='true').length;
+    for(let i=0;i<60&&!pane.querySelector('[data-review-diff] .grid');i++)await frame();
+    const visibleMs=performance.now()-started;
+    const first=pane.querySelector('[data-review-diff]'), firstText=first?.textContent;
+    const bodies=pane.querySelectorAll('[data-review-diff]').length;
+    const rows=pane.querySelectorAll('[data-review-diff] .grid').length;
+    // Skip across the first file and reach the following patch by scrolling.
+    root.scrollTop+=first.getBoundingClientRect().bottom-root.getBoundingClientRect().top-70;
+    for(let i=0;i<60&&!pane.textContent.includes('fileMarker1');i++)await frame();
+    const next=pane.textContent.includes('fileMarker1');
+    root.scrollTop+=1200;
+    for(let i=0;i<60&&first.isConnected;i++)await frame();
+    const released=!first.isConnected;
+    const folding=performance.now();toggle('Collapse all files');await frame();
+    return {disclosureMs,visibleMs,expanded,bodies,rows,firstText,next,released,foldMs:performance.now()-folding,
+      collapsed:headers().every(button=>button.getAttribute('aria-expanded')==='false'),remaining:pane.querySelectorAll('[data-review-diff]').length};
+  })()`)
+  assert.equal(bulk.expanded,64,'all Review disclosures update on the first frame')
+  assert(bulk.firstText.includes('fileMarker0')&&bulk.next,'the first patch paints and scrolling loads the next file')
+  assert(bulk.bodies<=3&&bulk.rows<150,'prior visits to collapsed files do not mount offscreen diffs: '+JSON.stringify({...bulk,firstText:undefined}))
+  assert(bulk.released,'scrolling away releases the first file’s diff body')
+  assert(bulk.collapsed&&bulk.remaining===0,'collapse-all removes the diff bodies on the first frame')
+  assert(Math.max(bulk.disclosureMs,bulk.visibleMs,bulk.foldMs)<1000,'bulk Review responds within one second')
+  console.log(`PASS: 64-file Review disclosure ${Math.round(bulk.disclosureMs)} ms, first visible diff ${Math.round(bulk.visibleMs)} ms, collapse ${Math.round(bulk.foldMs)} ms`)
   await evaluate('window.checkRoot.unmount()')
   console.log('Transcript and review diffs preserve hunk headings, correctly color changed words and switch to the original simple layout.')
   console.log(`Large write/edit diffs populate on first paint in ${largeOpenMs.toFixed(1)}ms, keep a bounded DOM, and skip whole-patch highlighting.`)
-  console.log('Passed first-paint hover, frame geometry, scroll, pin, keyboard, cold-token, cross-turn and cleanup checks.')
+  console.log('Passed inert hover, click navigation, diff geometry, scroll, keyboard and cleanup checks.')
 } finally {
   ws?.close()
   if (child && child.exitCode===null) {

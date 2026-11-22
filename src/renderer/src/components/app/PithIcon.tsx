@@ -1,15 +1,12 @@
-import roundedIcon from '../../../../../resources/pith.svg'
+import appIcon from '../../../../../resources/icons/256x256.png'
 import squareIcon from '../../../../../resources/pith-square.svg'
 import markIcon from '../../../../../resources/pith-mark.svg'
 import { cn } from '@/lib/utils'
 
 /** Decorative brand artwork; the adjacent translated text supplies its name.
  *
- * `rounded` is the packaging master used by the welcome screen and Dock;
- * `square` is its hard-edge tile variant. The background-free `mark` inherits
- * currentColor through an alpha mask, so the new-session header can use the
- * live app accent in either UI style. Native icons are generated from the
- * rounded master by `scripts/generate-icons.mjs`. */
+ * The default uses the same app artwork as the Dock. The background-free
+ * `mark` inherits currentColor through an alpha mask. */
 export function PithIcon({
   className,
   variant = 'rounded'
@@ -35,7 +32,7 @@ export function PithIcon({
 
   return (
     <img
-      src={variant === 'square' ? squareIcon : roundedIcon}
+      src={variant === 'square' ? squareIcon : appIcon}
       alt=""
       aria-hidden="true"
       draggable={false}

@@ -4,6 +4,7 @@ import { GitStore } from './git-store'
 import { SideChatStore } from './side-chat-store'
 import { TerminalStore } from './terminal-store'
 import type { PiShellState } from './pi-store'
+import { ComposerDraft, type ChildComposerDraft } from './composer-draft'
 
 const STORAGE_KEY = 'pi-app:workspace-panes:v1'
 const SAVED_SESSIONS_LIMIT = 48
@@ -20,7 +21,7 @@ interface PaneLayout {
   reviewWrapLines: boolean
 }
 type SavedPanes = PaneLayout & { files?: FileBrowserState; gitWrapLines: boolean }
-type PaneOwner = Pick<PiShellState, 'sessionId' | 'cwd' | 'subagentParentPath'>
+type PaneOwner = Pick<PiShellState, 'sessionId' | 'cwd' | 'projectless' | 'subagentParentPath'>
 const emptyLayout: SavedPanes = { mode: 'closed', tabs: [], active: null, pickerOpen: false, reviewTurnId: null, reviewWrapLines: true, gitWrapLines: true }
 
 /** A saved session file has its own execution directory. The SDK ID also
@@ -189,6 +190,16 @@ export class WorkspacePaneSession {
 }
 
 export class WorkspacePanes {
+  private readonly childDrafts = new Map<string, { parentPath: string | null; draft: ChildComposerDraft }>()
+
+  /** File preview switches the active rail tab while the child's draft stays open. */
+  draftForChild(path: string, parentPath: string | null): ChildComposerDraft {
+    const parked = this.childDrafts.get(path)
+    if (parked) return parked.draft
+    const draft = { input: new ComposerDraft(), modelChoice: null }
+    this.childDrafts.set(path, { parentPath, draft })
+    return draft
+  }
   private saved = readLayouts()
   private sessions = new Map<string, WorkspacePaneSession>()
   private owners = new Map<string, PaneOwner>()
@@ -202,6 +213,12 @@ export class WorkspacePanes {
         if (!key || !this.sessions.has(key)) return
         this.pending.add(key)
         this.timer ??= setTimeout(this.flush, 150)
+      })
+      session.files.subscribeOpen((path, tab) => {
+        const owner = this.owners.get(key)
+        if (owner?.cwd && !owner.projectless && !tab.gitDeletion) {
+          void window.pi.recordRecentFile({ cwd: owner.cwd, path }).catch(() => {})
+        }
       })
       this.sessions.set(key, session)
     }
@@ -232,6 +249,9 @@ export class WorkspacePanes {
     const scope = this.sessions.get(key)
     this.sessions.delete(key)
     this.owners.delete(key)
+    for (const [path, parked] of this.childDrafts) {
+      if (path === key || parked.parentPath === key) this.childDrafts.delete(path)
+    }
     scope?.dispose()
     this.pending.add(key)
     this.flush()
@@ -241,6 +261,7 @@ export class WorkspacePanes {
     const sessions = [...this.sessions.values()]
     this.sessions.clear()
     this.owners.clear()
+    this.childDrafts.clear()
     for (const session of sessions) session.dispose()
   }
 }

@@ -10,7 +10,9 @@ import { Type } from 'typebox'
 import { SessionManager, ModelRuntime, SettingsManager, createExtensionRuntime, createAgentSessionFromServices, sessionEntryToContextMessages } from '@earendil-works/pi-coding-agent'
 
 const temporary = await mkdtemp(join(tmpdir(), 'pith-subagent-integration-'))
-const sessionsDir = join(temporary, 'sessions')
+const agentDirBefore = process.env.PI_CODING_AGENT_DIR
+process.env.PI_CODING_AGENT_DIR = temporary
+const sessionsDir = join(temporary, 'sessions', 'fixture')
 const sessions = []
 const tick = () => new Promise(resolve => setImmediate(resolve))
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -27,9 +29,10 @@ const assistant = content => ({ role: 'assistant', content, timestamp: ++timesta
   usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } })
 const stream = final => ({ async *[Symbol.asyncIterator]() { yield { type: 'start', partial: { ...final, content: [] } }; yield { type: 'done', message: final } }, result: async () => final })
 try {
-  await mkdir(sessionsDir)
+  await mkdir(sessionsDir, { recursive: true })
   const bundle = join(temporary, 'modules.mjs')
   await build({ stdin: { contents: `export { PiManager } from './src/main/pi/manager';
+export { SessionListIndex } from './src/main/pi/session-list';
 export { CheckoutCoordinator } from './src/main/rewind/coordinator';
 export { loadSettings, saveSettings } from './src/main/settings';
 export { SubagentRuntime, SubagentParentState } from './src/main/pi/subagents/runtime';
@@ -56,8 +59,8 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
       builder.onResolve({ filter: /^proper-lockfile$|^@resvg\/resvg-js$|^ssh2$|^@xterm\/headless$/ }, args => ({ path: fileURLToPath(import.meta.resolve(args.path)), external: true }))
       builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: `export const app={getPath(){return ${JSON.stringify(temporary)}}}; export const shell={};` }))
     } }] })
-  const { PiManager, CheckoutCoordinator, loadSettings, saveSettings, SubagentRuntime, SubagentParentState, PiStore, buildTurns, collectChangeScopes, BashTaskManager, TaskNotifications, createManagedBashTools,
-    ChangeScopes, extractTurnWrittenFiles, extractReviewTurns, installSubagentResultHook, currentDiskRun, SUBAGENT_RUN_TYPE, SUBAGENT_RESULT_TYPE,
+  const { PiManager, SessionListIndex, CheckoutCoordinator, loadSettings, saveSettings, SubagentRuntime, SubagentParentState, PiStore, buildTurns, collectChangeScopes, BashTaskManager, TaskNotifications, createManagedBashTools,
+    ChangeScopes, extractTurnWrittenFiles, extractReviewTurns, installSubagentResultHook, currentDiskRun, readDiskSubagentRuns, SUBAGENT_RUN_TYPE, SUBAGENT_RESULT_TYPE, SUBAGENT_DISPATCH_TYPE,
     SUBAGENT_MESSAGE_TYPE } = await import(pathToFileURL(bundle))
 
   // Both independent clocks, both IPC arrival orders, and unrelated sessions.
@@ -81,36 +84,6 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
     assert(new SubagentParentState('a').nextSeq() > seq, 'parent reconstruction must not reset roster ordering')
   }
   console.log('PASS: roster session isolation, parked events, snapshot races and parent reconstruction.')
-
-  // The renderer's one typed action surface must route to the existing
-  // runtime methods without creating a parallel control path. Main owns the
-  // blank-message/open-parent guards before a runtime method can be reached.
-  {
-    const actionState = {}
-    const actionSession = {}
-    const routed = []
-    const manager = Object.create(PiManager.prototype)
-    Object.assign(manager, {
-      sessions: new Map([['/parent.jsonl', { session: actionSession, subagents: actionState }]]),
-      subagentRuntimeInstance: {
-        steer: (state, sessionId, message, expectedRunId) => routed.push({ action: 'steer', state, sessionId, message, expectedRunId }),
-        abort: (state, sessionId, expectedRunId) => routed.push({ action: 'abort', state, sessionId, expectedRunId }),
-        resume: async (state, session, sessionId, message, options) => { routed.push({ action: 'resume', state, session, sessionId, message, options }) }
-      }
-    })
-    await manager.subagentAction({ sessionPath: '/parent.jsonl', sessionId: 'child', expectedRunId: 'run-one', action: 'steer', message: 'redirect now' })
-    await manager.subagentAction({ sessionPath: '/parent.jsonl', sessionId: 'child', expectedRunId: 'run-two', action: 'resume', message: 'continue now' })
-    await manager.subagentAction({ sessionPath: '/parent.jsonl', sessionId: 'child', expectedRunId: 'run-three', action: 'abort' })
-    assert.deepEqual(routed, [
-      { action: 'steer', state: actionState, sessionId: 'child', message: 'redirect now', expectedRunId: 'run-one' },
-      { action: 'resume', state: actionState, session: actionSession, sessionId: 'child', message: 'continue now', options: { expectedRunId: 'run-two' } },
-      { action: 'abort', state: actionState, sessionId: 'child', expectedRunId: 'run-three' }
-    ])
-    await assert.rejects(manager.subagentAction({ sessionPath: '/parent.jsonl', sessionId: 'child', action: 'resume', message: 'missing identity' }), /run identity/)
-    await assert.rejects(manager.subagentAction({ sessionPath: '/parent.jsonl', sessionId: 'child', expectedRunId: 'run-one', action: 'steer', message: '   ' }), /required/)
-    await assert.rejects(manager.subagentAction({ sessionPath: '/closed.jsonl', sessionId: 'child', expectedRunId: 'run-one', action: 'resume', message: 'continue' }), /open session/)
-  }
-  console.log('PASS: panel Steer/Resume actions use the typed PiManager route and fail closed before runtime dispatch.')
 
   // One derivation for transcript + Review, including work on either side of a steer.
   {
@@ -157,9 +130,18 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
         const manager = SessionManager.create(temporary, sessionsDir, { parentSession: parent.getSessionFile() }); await materialize(manager)
         const session = { sessionId: manager.getSessionId(), sessionManager: manager, messages: [], isIdle: true, getLastAssistantText: () => 'done',
           subscribe: () => { counters.listeners++; return () => { counters.listeners-- } },
-          prompt: async () => { counters.prompts++; await over.promptGate?.promise },
+          prompt: async (message, options) => {
+            if (options.streamingBehavior === 'steer') {
+              counters.steers.push(message)
+              options.preflightResult('queued')
+              return
+            }
+            counters.prompts++
+            options.preflightResult?.('started')
+            await over.promptGate?.promise
+          },
           steer: message => { counters.steers.push(message) }, abort: async () => {} }
-        if (over.writeFailure) manager.appendCustomEntry = () => { throw Error('injected persistence failure') }
+        if (over.writeFailure) manager.appendCustomEntry = () => { throw new Error('injected persistence failure') }
         return { session, sessionManager: manager, path: manager.getSessionFile(), cwd: temporary, resource: options.resource, runId: options.runId,
           parentSessionId: options.parentSessionId, isSettled: () => settled,
           halt: async () => { counters.halts++; over.haltEntered?.resolve(); await over.haltGate?.promise },
@@ -271,7 +253,7 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
     await tick()
     assert.throws(() => e.runtime.steer(e.state, run.sessionId, 'stale redirect', 'older-run'), /run changed/)
     assert.throws(() => e.runtime.abort(e.state, run.sessionId, 'older-run'), /run changed/)
-    e.runtime.steer(e.state, run.sessionId, 'human redirect', run.runId)
+    await e.runtime.steer(e.state, run.sessionId, 'human redirect', run.runId)
     assert.deepEqual(e.counters.steers, ['human redirect'], 'Steer reaches only the exact live child run')
     promptGate.resolve()
     await completion
@@ -291,10 +273,16 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
   // Actual PiManager and SDK with only provider I/O replaced by local streams.
   const modelRuntime = await ModelRuntime.create({ authPath: join(temporary, 'auth.json'), modelsPath: join(temporary, 'models.json'), modelsStorePath: join(temporary, 'models-store'), refreshOnCreate: false })
   modelRuntime.hasConfiguredAuth = () => true
-  modelRuntime.checkAuth = () => { throw Error('Unexpected auth access') }
+  modelRuntime.checkAuth = async provider => provider === 'fixture' ? 'fixture-key' : undefined
   const model = { id: 'fixture', name: 'fixture', provider: 'fixture', api: 'openai-completions', baseUrl: 'http://127.0.0.1:1', reasoning: false,
     input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 200000, maxTokens: 4096 }
-  modelRuntime.getAvailableSnapshot = () => [model]
+  const imageModel = { ...model, id: 'image-model', name: 'Image model', input: ['text', 'image'], contextWindow: 64_000 }
+  const imageChoice = { providerId: imageModel.provider, id: imageModel.id }
+  const image = { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==' }
+  const attachment = join(temporary, 'instructions.txt')
+  await writeFile(attachment, 'Read this fixture.')
+  modelRuntime.getAvailableSnapshot = () => [model, imageModel]
+  modelRuntime.getModel = (provider, id) => [model, imageModel].find(entry => entry.provider === provider && entry.id === id)
   const loader = { getExtensions: () => ({ extensions: [], errors: [], runtime: createExtensionRuntime() }),
     getSkills: () => ({ skills: [], diagnostics: [] }), getPrompts: () => ({ prompts: [], diagnostics: [] }), getThemes: () => ({ themes: [], diagnostics: [] }),
     getAgentsFiles: () => ({ agentsFiles: [] }), getSystemPrompt: () => undefined, getSystemPromptSource: () => undefined,
@@ -305,24 +293,60 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
   // legacy run below has no dispatch entry, so branch ownership of a resume
   // is proven by its `agent` tool call + result on the selected branch —
   // exactly what a real pre-dispatch-era session looks like.
+  parent.resetLeaf() // dispatches from the runtime stubs are on an abandoned branch
   parent.appendMessage({ role: 'user', content: 'delegate the task', timestamp: ++timestamp })
   parent.appendMessage(assistant([call('call', 'agent', { subagent_type: 'worker' })]))
   parent.appendMessage({ role: 'toolResult', toolCallId: 'call', toolName: 'agent', isError: false, content: text('ok'), timestamp: ++timestamp })
   const child = SessionManager.create(temporary, sessionsDir, { parentSession: parent.getSessionFile() }); await materialize(child)
   const resource = { tools: ['write'], inheritContext: false }
-  child.appendCustomEntry(SUBAGENT_RUN_TYPE, { version: 1, runId: 'initial', parentSessionId: parent.getSessionId(), parentSessionPath: parent.getSessionFile(),
-    parentToolCallId: 'call', profile: 'worker', description: 'child', task: 'initial task', createdAt: new Date().toISOString(), runInBackground: false, resource })
-  child.appendCustomEntry(SUBAGENT_RESULT_TYPE, { version: 1, runId: 'initial', status: 'completed', completedAt: new Date().toISOString() })
+  const parentPath = parent.getSessionFile(), childPath = child.getSessionFile()
+  const createdAt = '2026-10-01T10:00:00.000Z'
+  const initial = { version: 1, runId: 'initial', parentSessionId: parent.getSessionId(), parentSessionPath: parentPath,
+    parentToolCallId: 'call', profile: 'worker', description: 'child', task: 'initial task', createdAt, runInBackground: false, resource }
+  const result = (runId, status) => ({ version: 1, runId, status, completedAt: new Date().toISOString(), result: 'not sidebar data' })
+  child.appendCustomEntry(SUBAGENT_RUN_TYPE, initial)
+  child.appendCustomEntry(SUBAGENT_RESULT_TYPE, result('initial', 'completed'))
+  const addDiskChild = async (name, overrides = {}, dispatchPath) => {
+    const manager = SessionManager.create(temporary, sessionsDir, { parentSession: parentPath }); await materialize(manager)
+    manager.appendCustomEntry(SUBAGENT_RUN_TYPE, { ...initial, parentDispatch: true, runId: name, description: name, ...overrides })
+    manager.appendMessage({ role: 'user', content: 'test the index', timestamp: ++timestamp })
+    const path = manager.getSessionFile()
+    parent.appendCustomEntry(SUBAGENT_DISPATCH_TYPE, { version: 1, runId: name, sessionPath: dispatchPath ?? path })
+    return manager
+  }
+  const interrupted = await addDiskChild('interrupted')
+  interrupted.appendCustomEntry(SUBAGENT_RESULT_TYPE, result('some-other-run', 'completed'))
+  interrupted.appendCustomEntry(SUBAGENT_RESULT_TYPE, result('interrupted', 'running'))
+  await addDiskChild('wrong parent id', { parentSessionId: 'another-parent' })
+  await addDiskChild('wrong start parent path', { parentSessionPath: childPath })
+  const wrongDispatch = await addDiskChild('wrong dispatch path', {}, childPath)
+  const scheduled = await addDiskChild('scheduled')
+  scheduled.appendCustomEntry('pith_scheduled_task', { version: 1, taskId: 'task', runId: 'scheduled', taskName: 'scheduled' })
+  const forkPath = SessionManager.open(parentPath).createBranchedSession(parent.getLeafId())
   const app = Object.create(PiManager.prototype)
   app.jevPreferences = { mode: 'workflow', choice: true, score: true, noul: true }
   app.trajectory = { write: async () => {}, settle: async () => {}, dispose: async () => {} }
   app.jevService = { enabledQuestionTypes: () => [], cancel() {}, dispose() {} }
-  const refusals = []
-  Object.assign(app, { checkoutCoordinator: new CheckoutCoordinator(), emit: () => {}, sessions: new Map(), planSequences: new Map(), sessionBuilds: new Map(),
+  const refusals = [], rosterEvents = []
+  Object.assign(app, { checkoutCoordinator: new CheckoutCoordinator(), sessions: new Map(), planSequences: new Map(), sessionBuilds: new Map(), visionRevisions: new Map(),
+    emit: (name, value) => { if (name === 'pi:event' && value.type === 'subagents_update') rosterEvents.push(value) },
+    sessionIndex: new SessionListIndex(), sessionListRevision: 0, sessionSearch: { warm() {} }, folders: [], cwd: temporary,
     disabledExtensions: new Set(), navigationEpoch: 0, closing: false, bashMaxWaitMs: 80, subagentMaxConcurrentSetting: 4, subagentsEnabledFlag: true,
-    commandTasksInstance: { list: () => [], stopSession: async () => {} }, servicesFor: async () => services,
+    commandTasksInstance: { list: () => [], stopSession: async () => {} }, servicesFor: async () => services, runtime: async () => modelRuntime,
     activateSession: managed => { app.activeSession = managed }, routeEvent: () => {}, contextUsageOf: () => null,
     notifyError: message => { refusals.push(message) } })
+  const listChildren = async () => (await app.listSessions()).find(row => row.path === parentPath)?.subagents ?? []
+  const childSummary = (path, description, status) => ({ path, description, status, createdAt })
+  const expectedInterrupted = childSummary(interrupted.getSessionFile(), 'interrupted', 'interrupted')
+  const initialRows = await app.listSessions()
+  assert.deepEqual(new Set(initialRows.map(row => row.path)), new Set([parentPath, forkPath]), 'only the parent and ordinary fork get standalone rows')
+  assert.equal(initialRows.find(row => row.path === forkPath).subagents, undefined, 'a fork copying dispatches does not inherit their children')
+  assert.deepEqual(initialRows.find(row => row.path === parentPath).subagents, [childSummary(childPath, 'child', 'completed'), expectedInterrupted]
+    .sort((a, b) => a.path.localeCompare(b.path)), 'disk returns only direct branch-owned children with correlated terminal statuses')
+
+  const sendChild = (expectedRunId, message, path = childPath, attachments = {}) =>
+    app.subagentAction({ childPath: path, expectedRunId, message, action: 'send', ...attachments })
+  assert.deepEqual((await app.peekSession(childPath)).subagentRun, { runId: 'initial', status: 'completed', seq: 0 })
   const managed = await app.buildSession(child, false); await managed.lifecyclePromise; sessions.push(managed.session)
   assert(managed.subagentChild)
   assert.equal(managed.jevWorkflow, undefined, 'mandatory Jev never wraps a subagent recursively')
@@ -338,33 +362,169 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
   await assert.rejects(app.forkFromMessage(0), /read-only/)
   managed.notifications.pause()
   const state = new SubagentParentState(parent.getSessionId())
-  state.apply({ ...currentDiskRun(child.getEntries(), child.getSessionId(), child.getSessionFile()), seq: state.nextSeq() })
+  state.apply({ ...currentDiskRun(child.getEntries(), child.getSessionId(), childPath), seq: state.nextSeq() })
+  const liveParent = { session: parentSession, subagents: state, cwd: temporary,
+    plan: { checkWorkAdmission() {}, snapshot: { blockers: { switch: [] } } } }
+  app.sessions.set(parentPath, liveParent)
   const beforeResume = parent.getLeafId()
   let file = join(temporary, 'first.txt'), round = 0
-  managed.session.agent.streamFunction = () => stream(assistant(++round % 2 ? [call(`write-${round}`, 'write', { path: file, content: file })] : text('done')))
-  await assert.rejects(app.subagentRuntime.resume(state, parentSession, child.getSessionId(), 'stale resume', { expectedRunId: 'older-run' }), /run changed/)
-  const first = app.subagentRuntime.resume(state, parentSession, child.getSessionId(), 'resume one', { expectedRunId: 'initial' })
-  await assert.rejects(app.subagentRuntime.resume(state, parentSession, child.getSessionId(), 'racing resume'), /already running/)
-  const firstResult = await (await first).completion
+  const releaseReply = deferred(), secondRound = deferred()
+  managed.session.agent.streamFunction = () => {
+    round++
+    const reply = stream(assistant(round === 1 || round === 4 ? [call(`write-${round}`, 'write', { path: file, content: file })] : text('done')))
+    if (round !== 2) return reply
+    return { ...reply, async *[Symbol.asyncIterator]() { secondRound.resolve(); await releaseReply.promise; yield* reply } }
+  }
+  await assert.rejects(sendChild('older-run', 'stale resume'), /run changed/)
+  await assert.rejects(sendChild('initial', '   '), /message is required/)
+  await assert.rejects(sendChild('wrong dispatch path', 'send to wrong child', wrongDispatch.getSessionFile()), /current conversation branch/)
+  await assert.rejects(sendChild('scheduled', 'send to scheduled child', scheduled.getSessionFile()), /unavailable/)
+
+  // Hold an already-read index refresh open across the new dispatch so the
+  // same in-flight list promise must re-read rather than return the old run.
+  const refresh = app.sessionIndex.refresh.bind(app.sessionIndex)
+  const indexRead = deferred(), releaseRefresh = deferred()
+  app.sessionIndex.refresh = async derive => {
+    await refresh(derive)
+    indexRead.resolve()
+    await releaseRefresh.promise
+  }
+  const listing = listChildren()
+  await indexRead.promise
+  const first = app.subagentRuntime.resume(state, parentSession, child.getSessionId(), 'resume one', { expectedRunId: 'initial', description: 'first resume' })
+  let started
+  try {
+    await assert.rejects(app.subagentRuntime.resume(state, parentSession, child.getSessionId(), 'racing resume'), /already running/)
+    started = await first
+    await Promise.race([secondRound.promise, started.completion.then(() => assert.fail('resume did not reach its second round'))])
+    assert.equal(rosterEvents[0].subagentListChanged, true, 'start invalidates the sidebar')
+    const progressEvents = rosterEvents.slice(1)
+    assert.ok(progressEvents.length > 0 && progressEvents.every(event => event.subagentListChanged === undefined), 'progress does not invalidate')
+    assert.ok(rosterEvents.every(event => event.eventSequence === undefined), 'roster events stay sequence-free')
+    app.sessionIndex.refresh = refresh
+    releaseRefresh.resolve()
+    assert.deepEqual((await listing).find(row => row.path === childPath), childSummary(childPath, 'first resume', 'running'),
+      'in-flight listing retries and overlays only the matching running run')
+    assert.equal((await app.peekSession(childPath)).subagentRun.runId, started.run.runId)
+    await assert.rejects(sendChild(started.run.runId, 'switch model', childPath, { model: imageChoice }), /running subagent keeps/)
+    const blockedImage = await sendChild(started.run.runId, '', childPath, { images: [image] })
+    assert.equal(blockedImage.accepted, false)
+    assert.equal(blockedImage.visionError.code, 'unavailable', 'a text-only child retains its frozen Vision tool ceiling')
+    await sendChild(started.run.runId, 'human steer', childPath, { files: [attachment] })
+    assert.deepEqual(managed.session.getSteeringMessages(), ['human steer\n\n<file path="instructions.txt">\nRead this fixture.\n</file>'])
+  } finally {
+    releaseRefresh.resolve()
+    releaseReply.resolve()
+  }
+  const firstResult = await started.completion
+  assert.deepEqual((await listChildren()).find(row => row.path === childPath), childSummary(childPath, 'first resume', 'completed'))
+  assert.deepEqual(rosterEvents.filter(event => event.subagentListChanged).map(event => event.subagents[0].status), ['running', 'completed'])
   assert.equal(managed.notifications.canStart, true, 'reuse reopens the child bash owner')
   assert.equal(firstResult.writtenFilesScope, 'run')
   assert.deepEqual(firstResult.writtenFiles.map(file => file.displayPath), ['first.txt'])
   const afterFirst = parent.getLeafId()
   await assert.rejects(app.subagentRuntime.resume(state, parentSession, child.getSessionId(), 'old dialog resume', { expectedRunId: 'initial' }), /run changed/)
   file = join(temporary, 'second.txt')
-  const secondResult = await (await app.subagentRuntime.resume(state, parentSession, child.getSessionId(), 'resume two', { expectedRunId: firstResult.runId })).completion
+  const secondResult = await (await app.subagentRuntime.resume(state, parentSession, child.getSessionId(), 'resume two', {
+    expectedRunId: firstResult.runId, description: 'second resume'
+  })).completion
   assert.deepEqual(secondResult.writtenFiles.map(file => file.displayPath), ['second.txt'], 'resume evidence excludes previous runs')
   assert.equal(await readFile(file, 'utf8'), file)
   const disk = SessionManager.open(child.getSessionFile())
   const users = disk.getBranch().filter(entry => entry.type === 'message' && entry.message.role === 'user').map(entry => entry.message.content)
-  assert.equal(users.length, 2, 'both resumes survive reload on the same selected branch')
+  assert.deepEqual(users.map(content => typeof content === 'string' ? content : content.map(part => part.text).join('')),
+    ['resume one', 'human steer\n\n<file path="instructions.txt">\nRead this fixture.\n</file>', 'resume two'],
+    'resume and file steering messages persist in the same child')
   assert.deepEqual(await app.subagentRuntime.collectSubagentWritePaths(parent, temporary, afterFirst, sessionsDir), [file])
   assert.equal((await app.subagentRuntime.collectSubagentWritePaths(parent, temporary, beforeResume, sessionsDir)).length, 2)
+  const afterSecond = parent.getLeafId()
   parent.branch(afterFirst)
+  await assert.rejects(sendChild(secondResult.runId, 'continue on an abandoned branch'), /current conversation branch/)
+  assert.deepEqual(await listChildren(), [expectedInterrupted], 'the live leaf hides the abandoned resume, even before writing a selection')
   assert.deepEqual(await app.subagentRuntime.collectSubagentWritePaths(parent, temporary, afterFirst, sessionsDir), [], 'abandoned dispatches do not contribute writes')
+  app.sessions.delete(parentPath)
+  assert.deepEqual((await listChildren()).find(row => row.path === childPath), childSummary(childPath, 'second resume', 'completed'),
+    'once closed, even at the same file stamp, a row follows the last persisted leaf')
+  parent.appendCustomEntry('pith_rewind_selection', { operationId: 'test-rewind', target: afterFirst, empty: false })
+  assert.deepEqual(await listChildren(), [expectedInterrupted], 'a persisted selection hides the abandoned resume on a disk-only listing too')
+  parent.branch(afterSecond)
+  parent.appendCustomEntry('pith_rewind_selection', { operationId: 'test-redo', target: afterSecond, empty: false })
+  assert.deepEqual((await listChildren()).find(row => row.path === childPath), childSummary(childPath, 'second resume', 'completed'),
+    'persisting a redo restores the latest run without access to the live parent roster')
   assert.equal(app.sessions.get(child.getSessionFile()), managed, 'resume retains the one managed instance')
-  managed.unsubscribe(); managed.notifications.dispose()
-  console.log('PASS: real SDK read-only admission, atomic stale-run rejection, serial resume, one SessionManager, stopped-owner recovery, per-run writes and branch coverage.')
+  const nativeStarted = deferred(), releaseNative = deferred()
+  let nativeRequests = 0
+  managed.session.agent.streamFunction = (selected) => {
+    assert.equal(selected.id, imageModel.id)
+    const reply = stream(assistant(text('native image reply')))
+    if (++nativeRequests !== 1) return reply
+    return { ...reply, async *[Symbol.asyncIterator]() { nativeStarted.resolve(); await releaseNative.promise; yield* reply } }
+  }
+  await sendChild(secondResult.runId, 'resume with a cold parent', childPath, { model: imageChoice, images: [image] })
+  const coldParent = app.sessions.get(parentPath)
+  sessions.push(coldParent.session)
+  assert.equal(app.activeSession, managed, 'loading the owner to send never navigates away from the child')
+  const resumed = app.subagentRuntime.liveRunOf(coldParent.subagents, child.getSessionId())
+  try {
+    await Promise.race([nativeStarted.promise, resumed.completion.then(() => assert.fail('the configured next model must start'))])
+    assert.equal((await sendChild(resumed.run.runId, '', childPath, { images: [image] })).accepted, true)
+  } finally {
+    releaseNative.resolve()
+  }
+  const coldResult = await resumed.completion
+  assert.equal(coldResult.status, 'completed')
+  assert.equal(coldResult.model, 'fixture/image-model')
+  assert.equal(coldParent.session.model.id, model.id, 'switching the child leaves the parent model alone')
+  assert.equal(readDiskSubagentRuns(child.getEntries()).at(-1).start.runId, coldResult.runId)
+  assert.ok(child.getBranch().some(entry => entry.type === 'message' && entry.message.role === 'user' &&
+    entry.message.content.some(part => part.type === 'text' && part.text === 'resume with a cold parent')))
+  assert.equal(child.getBranch().filter(entry => entry.type === 'message' && entry.message.role === 'user' &&
+    Array.isArray(entry.message.content) && entry.message.content.some(part => part.type === 'image' && part.data === image.data)).length,
+  2, 'native images persist in both resume and steer, including an image-only message')
+  await assert.rejects(sendChild(secondResult.runId, 'old send after continuation'), /run changed/)
+
+  // A rail stays open while each finished child is disposed. A resumed
+  // instance must reach the same store with a newer transcript sequence.
+  const railStore = new PiStore()
+  railStore.applySnapshot(await app.peekSession(childPath))
+  const originalEmit = app.emit, originalRoute = app.routeEvent, originalCreate = app.createSubagentChildSession
+  app.activeSession = coldParent
+  app.routeEvent = PiManager.prototype.routeEvent
+  app.emit = (channel, event) => {
+    originalEmit(channel, event)
+    if (channel === 'pi:event' && event.sessionPath === childPath) railStore.dispatch(event)
+  }
+  app.createSubagentChildSession = async options => {
+    const handle = await originalCreate.call(app, options)
+    handle.session.agent.streamFunction = selected => {
+      assert.equal(selected.id, imageModel.id, 'the next child opening reuses the new model')
+      return stream(assistant(text('sent from the rail')))
+    }
+    return handle
+  }
+  try {
+    let expectedRunId = coldResult.runId
+    for (const message of ['first rail message', 'second rail message']) {
+      await sendChild(expectedRunId, message)
+      const result = await app.subagentRuntime.liveRunOf(coldParent.subagents, child.getSessionId()).completion
+      assert.equal(result.status, 'completed')
+      assert.equal(app.sessions.has(childPath), false, 'the rail does not keep a managed child running between sends')
+      const coldSnapshot = await app.peekSession(childPath)
+      assert.equal(coldSnapshot.contextUsage.contextWindow, 64_000, 'cold statistics use the child model window')
+      assert.ok(coldSnapshot.contextUsage.tokens > 0, 'the cold ring can estimate the selected branch from disk')
+      assert.ok(railStore.getState().messages.some(row => row.role === 'user' &&
+        Array.isArray(row.content) && row.content.some(part => part.type === 'text' && part.text === message)),
+      'the same open rail receives both sends across managed child lifetimes')
+      expectedRunId = result.runId
+    }
+  } finally {
+    app.emit = originalEmit
+    app.routeEvent = originalRoute
+    app.createSubagentChildSession = originalCreate
+  }
+  await app.disposeManaged(coldParent)
+  console.log('PASS: sidebar lists only branch-owned latest runs and follows active status, persisted rewind and redo.')
+  console.log('PASS: pinned child input steers with files and native images, persists its next model and restores cold context usage.')
 
   // Exercise the real parent wake route, including the change scope announced
   // before the first reply and the user steer consumed during a later wake.
@@ -511,14 +671,24 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
     const bashProfile = { ...profile, name: 'bashworker', tools: ['bash'] }
     const drainRequest = { parentSession: { sessionId: drainParent.getSessionId(), sessionManager: drainParent, getActiveToolNames: () => ['bash'], getCallableToolNames: () => [], getAllTools: () => [], messages: [] },
       parentSessionPath: drainParent.getSessionFile(), parentToolCallId: 'drain-call', profile: bashProfile, description: 'drain', task: 'run bg', runInBackground: false }
-    let rounds = 0, woke = 0
-    drainSession.agent.streamFunction = () => stream(assistant((++rounds % 3) === 1
+    let rounds = 0
+    drainSession.agent.streamFunction = () => stream(assistant(++rounds === 1
       ? [call(`bash-${rounds}`, 'bash', { command: 'sleep 0.3; echo finished', mode: 'background' })]
-      : (woke++, text('done after background'))))
+      : text('done')))
+    const idleWhileDraining = deferred()
+    const offIdle = drainSession.subscribe(event => {
+      if (event.type === 'agent_settled') idleWhileDraining.resolve()
+    })
     const drained = await drainRuntime.start(drainState, drainRequest)
+    await idleWhileDraining.promise
+    offIdle()
+    assert.equal(drainState.roster.get(drained.run.sessionId).status, 'running')
+    await drainRuntime.steer(drainState, drained.run.sessionId, 'check the background work', drained.run.runId)
     const completion = await drained.completion
-    assert.equal(rounds, 3, 'background completion wakes the child for a final round')
-    assert.ok(woke >= 1)
+    assert.equal(rounds, 4, 'a human message reaches the child during drain before the background completion wakes it')
+    assert.ok(drainChild.getBranch().some(entry => entry.type === 'message' && entry.message.role === 'user' &&
+      entry.message.content.some(part => part.type === 'text' && part.text === 'check the background work')))
+    assert.equal(readDiskSubagentRuns(drainChild.getEntries()).length, 1, 'the human message belongs to the live delegation')
     assert.equal(completion.status, 'completed')
     assert.equal(tasks.list(drainChild.getSessionFile())[0].status, 'succeeded', 'the run waited for the real process to exit')
     unsubscribeDrain()
@@ -571,7 +741,7 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
     notifications2.dispose()
     await tasks2.dispose()
   }
-  console.log('PASS: real background bash drains through steering; Stop silences the wake path.')
+  console.log('PASS: steering reaches a child while it drains background work, and Stop silences the wake path.')
 
   // SDK error flags are set without throwing away a failed child's details.
   {
@@ -597,6 +767,8 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
   }
   console.log('PASS: real SDK failed delegation retains committed file details and extension error hooks.')
 } finally {
+  if (agentDirBefore === undefined) delete process.env.PI_CODING_AGENT_DIR
+  else process.env.PI_CODING_AGENT_DIR = agentDirBefore
   for (const session of sessions) session.dispose()
   await rm(temporary, { recursive: true, force: true })
 }

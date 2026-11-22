@@ -1,9 +1,8 @@
 /**
  * The composer's model picker keeps one trigger and opens a thinking-level
  * submenu from a reasoning model row. Exercise the real picker in isolated
- * Electron: SDK catalog names, row metadata, selection while a new snapshot
- * is in flight, and panel anchoring through layout moves. No model calls or
- * user data.
+ * Electron: provider browsing, row typography, selection while a new snapshot
+ * is in flight, and viewport fitting through layout moves. No model calls or user data.
  */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -30,7 +29,10 @@ window.changes=[];window.levelChanges=[];window.modelDelay=0;
 const models=[
  {providerId:'p1',providerName:'Provider One',id:'gpt-6.1-sol',name:'GPT-6.1 Sol',reasoning:true,available:true,contextWindow:128000,input:['text','image']},
  {providerId:'p1',providerName:'Provider One',id:'m2',name:'Model Two',reasoning:false,available:true,contextWindow:64000,input:['text']},
- {providerId:'p2',providerName:'Provider Two',id:'m3',name:'Model Three',reasoning:false,available:true,input:['text','image']}];
+ {providerId:'p2',providerName:'Provider Two',id:'m3',name:'Model Three',reasoning:false,available:true,input:['text','image']},
+ {providerId:'p2',providerName:'Provider Two',id:'hidden',name:'Unavailable',reasoning:false,available:false},
+ ...Array.from({length:12},(_,i)=>({providerId:'p3',providerName:'Provider Three',id:'m'+i,name:'Model '+i,reasoning:false,available:true,input:['text','image']})),
+ ...Array.from({length:8},(_,i)=>({providerId:'extra'+i,providerName:'Z Provider '+i,id:'m'+i,name:'Model '+i,reasoning:false,available:true}))];
 function Fixture(){
  const {setLocale}=useI18n();window.setLocale=setLocale;
  const [value,setValue]=React.useState('p1/gpt-6.1-sol');
@@ -93,10 +95,10 @@ try {
   await send('Runtime.enable')
   const waitFor = async (expression) => { for (let i = 0; i < 150; i++) { if (await evaluate(`Boolean(${expression})`)) return; await pause(100) } throw new Error('Timed out: ' + expression + '\n' + JSON.stringify(exceptions)) }
 
-  const MODEL = `document.querySelector('button[aria-haspopup=listbox][aria-label="Choose model"]')`
+  const MODEL = `document.querySelector('button[aria-haspopup=dialog][aria-label="Choose model"]')`
   const PANEL = `document.getElementById(${MODEL}.getAttribute('aria-controls'))`
   const MENU = `document.querySelector('[data-thinking-panel]')`
-  await waitFor('window.fixtureReady && document.querySelector("button[aria-haspopup=listbox]")')
+  await waitFor(`window.fixtureReady && ${MODEL}`)
   assert(await evaluate(`Boolean(${MODEL})`), 'the model trigger exists')
   assert.match(await evaluate(`${MODEL}.textContent`), /GPT-6.1 Sol/, 'the new SDK model is visible')
   assert.match(await evaluate(`${MODEL}.textContent`), /Off/, 'the current thinking level shares the trigger')
@@ -112,13 +114,23 @@ try {
     await pause(150)
   }
   const option = key => `document.querySelector('[data-model-option="${key}"]')`
+  const provider = id => `${PANEL}.querySelector('[data-model-provider="${id}"]')`
+  const chooseProvider = id => evaluate(`${provider(id)}.click()`)
+  const visibleModels = () => evaluate(`[...${PANEL}.querySelectorAll('[data-model-option]')].map(row=>row.dataset.modelOption)`)
   const menuLevels = () => evaluate(`Array.from(${MENU}.querySelectorAll('[data-thinking-option]')).map(row=>row.textContent.trim())`)
 
   await openPicker()
-  assert.equal(await evaluate(`${PANEL}.querySelectorAll('[data-model-option]').length`), 3, 'all available models are listed')
+  assert.deepEqual(await visibleModels(), ['p1/gpt-6.1-sol', 'p1/m2'], 'the current provider opens with just its available models')
+  assert.equal(await evaluate(`${provider('p1')}.getAttribute('aria-pressed')`), 'true')
+  const columns = await evaluate(`(()=>{
+    const icon=${provider('p1')}, list=${PANEL}.querySelector('[role=listbox]'), heading=${PANEL}.querySelector('h3');
+    return {label:icon.getAttribute('aria-label'), iconOnly:!!icon.querySelector('[aria-hidden=true]'),
+      left:icon.getBoundingClientRect().right<list.getBoundingClientRect().left, heading:heading.textContent};
+  })()`)
+  assert.deepEqual(columns, { label: 'Provider One', iconOnly: true, left: true, heading: 'Provider One' })
   assert.equal(await evaluate(`Boolean(${PANEL}.querySelector('input,textarea,[contenteditable]'))`), false, 'model selection has no text field')
   const rowFacts = await evaluate(`(()=>{
-    const facts=['p1/gpt-6.1-sol','p1/m2','p2/m3'].map(key=>{
+    const facts=['p1/gpt-6.1-sol','p1/m2'].map(key=>{
       const row=document.querySelector('[data-model-option="'+key+'"]');
       const group=row.querySelector('[role=group]');
       const rect=row.getBoundingClientRect();
@@ -136,9 +148,35 @@ try {
   assert(rowFacts.every(row => row.inside), 'input badges stay inside their rows')
   assert.equal(rowFacts[0].height, rowFacts[1].height, 'multi-input and text-only rows share a height')
 
+  await chooseProvider('p3')
+  assert.equal((await visibleModels()).length, 12)
+  const scrolling = await evaluate(`(()=>{
+    const rail=${provider('p3')}.parentElement.parentElement, list=${PANEL}.querySelector('[data-model-list]');
+    list.scrollTop=96;
+    const modelOffset=list.scrollTop;
+    rail.scrollTop=80;
+    return {modelOffset, independent:list.scrollTop===modelOffset, railOffset:rail.scrollTop};
+  })()`)
+  assert.ok(scrolling.modelOffset > 0 && scrolling.railOffset > 0 && scrolling.independent, 'both columns scroll independently')
+  await chooseProvider('p2')
+  assert.deepEqual(await visibleModels(), ['p2/m3'])
+  assert.equal(await evaluate(`${PANEL}.querySelector('h3').textContent`), 'Provider Two')
+  assert.equal(await evaluate(`${PANEL}.querySelector('[data-model-list]').scrollTop`), 0, 'switching providers reveals the new list from its start')
+  assert.deepEqual(await evaluate('window.changes'), [], 'changing provider tabs never changes the model')
+  await chooseProvider('p1')
   await evaluate(`${option('p1/gpt-6.1-sol')}.click()`)
   await waitFor(`Boolean(${MENU})`)
   assert.deepEqual(await menuLevels(), ['Off','High'], 'the selected model offers its supported thinking levels')
+  const fonts = await evaluate(`(()=>{
+    const panel=${PANEL}, size=el=>parseFloat(getComputedStyle(el).fontSize);
+    const text=panel.querySelectorAll('h3,[role=option],[role=option] span,[data-model-provider] span,[data-thinking-panel] button,[data-thinking-panel] div');
+    const chips=panel.querySelectorAll('[role=option] [role=group] > span');
+    return {text:[...new Set([...text].filter(el=>!el.closest('[role=option] [role=group]')).map(size))],
+      chips:[...new Set([...chips].map(size))],caption:parseFloat(getComputedStyle(panel).getPropertyValue('--app-text-ui-caption'))};
+  })()`)
+  assert.equal(fonts.text.length, 1, 'provider heading, model rows and thinking levels share one text size')
+  assert.deepEqual(fonts.chips, [fonts.caption], 'input chips use the caption size')
+  assert.ok(fonts.caption < fonts.text[0], 'input chips are one type step smaller than the other labels')
   await evaluate(`document.querySelector('[data-thinking-option="high"]').click()`)
   await waitFor(`${PANEL}.getAttribute('aria-hidden')==='true'`)
   assert.deepEqual(await evaluate('window.levelChanges'), ['high'])
@@ -148,6 +186,7 @@ try {
   // only after the session snapshot arrives; no stale level can be selected.
   await openPicker()
   await evaluate('window.modelDelay=400')
+  await chooseProvider('p2')
   await evaluate(`${option('p2/m3')}.click()`)
   await waitFor(`${PANEL}.getAttribute('aria-hidden')==='true'`)
   assert.deepEqual(await evaluate('window.changes'), ['m3'])
@@ -159,6 +198,8 @@ try {
   // Switching back to a reasoning model waits for its own level list before
   // opening the submenu, then the choice uses that list.
   await openPicker()
+  assert.deepEqual(await visibleModels(), ['p2/m3'], 'reopening starts from the newly selected model provider')
+  await chooseProvider('p1')
   await evaluate(`${option('p1/gpt-6.1-sol')}.click()`)
   await waitFor(`${MODEL}.textContent.includes('GPT-6.1 Sol') && Boolean(${MENU})`)
   assert.deepEqual(await menuLevels(), ['Off','High','Max'])
@@ -182,7 +223,7 @@ try {
   const atRest = await placement()
   assert.ok(Math.abs(atRest.dx) <= 1, JSON.stringify(atRest))
   assert.ok(atRest.dy >= 0 && atRest.dy <= 14, JSON.stringify(atRest))
-  assert.equal(atRest.width, 320)
+  assert.ok(atRest.width >= 352, 'the two columns have room at the default viewport width')
   assert.equal(atRest.position, 'absolute')
   await closePicker()
   await evaluate('window.setStageWidth(496)')
@@ -198,8 +239,28 @@ try {
   assert.ok(followed.dy >= 0 && followed.dy <= 14, JSON.stringify(followed))
   await closePicker()
 
+  await evaluate(`${MODEL}.focus()`)
+  await openPicker()
+  assert.equal(await evaluate(`document.activeElement===${PANEL}`), true, 'opening from the focused trigger moves focus into the popup')
+  await evaluate(`${provider('p1')}.focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))`)
+  assert.equal(await evaluate(`document.activeElement===${provider('p3')}`), true, 'the keyboard can navigate the provider rail')
+  await closePicker()
+  assert.equal(await evaluate(`document.activeElement===${MODEL}`), true, 'Escape restores the trigger focus')
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 340, height: 320, deviceScaleFactor: 1, mobile: false })
+  await openPicker()
+  await evaluate(`${option('p1/gpt-6.1-sol')}.click()`)
+  await waitFor(`Boolean(${MENU})`)
+  await pause(250)
+  const fitted = await evaluate(`[${PANEL},${MENU}].map(el=>{
+    const b=el.getBoundingClientRect();
+    return b.left>=7.5&&b.top>=7.5&&b.right<=innerWidth-7.5&&b.bottom<=innerHeight-7.5;
+  })`)
+  assert.deepEqual(fitted, [true, true], 'both panels fit inside a narrow, short viewport')
+  await closePicker()
+
   assert.deepEqual(exceptions, [], 'no uncaught renderer exceptions')
-  console.log('PASS: model picker — GPT-6.1 Sol, thinking submenu, model metadata and live panel anchoring')
+  console.log('PASS: model picker — provider rail, independent scrolling, typography, viewport fitting and SDK thinking levels')
 } finally {
   ws?.close()
   if (child && child.exitCode === null) { const exited = new Promise((r) => child.once('exit', r)); child.kill(); await exited }

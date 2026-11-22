@@ -45,6 +45,9 @@ export interface GoalEvidenceDTO {
   kind: 'change' | 'inspection' | 'check' | 'result'
   status: 'success' | 'failure' | 'pending' | 'stale'
   excerpt: string
+  /** A command may support a proof that also cites a file it observed. */
+  needsFileEvidence?: true
+  goalCheck?: string
   path?: string
   command?: string
 }

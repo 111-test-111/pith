@@ -8,6 +8,7 @@ import type { MessageKey } from '@/i18n/locales/en'
 import type { ContextBreakdownDTO, ContextCategoryDTO, ContextCategoryKind, ContextDetailDTO } from '../../../../shared/types'
 import type { PiStore } from '@/state/pi-store'
 import { FadeScroll } from './FadeScroll'
+import { SystemPromptSection } from './SystemPromptSection'
 
 /** The breakdown's four buckets, in bar order. Fixed tones (not theme tokens)
  * for the three sizes: an all-primary bar reads as one category, and the accent
@@ -57,7 +58,9 @@ function CategoryRow({ category, total }: { category: ContextCategoryDTO; total:
   return (
     <div data-context-category={category.kind} role="listitem" className="min-w-0 border-b border-border/50">
       {expandable ? (
-        <Button variant="ghost" size="sm" className={rowClass} aria-expanded={open} aria-controls={panelId}
+        // Square hover fill by design: a category row is a table line, not a
+        // control, so the rounded/squircle styles keep their radius off it.
+        <Button variant="ghost" size="sm" className={cn(rowClass, 'rounded-none')} aria-expanded={open} aria-controls={panelId}
           onClick={() => setOpen(value => !value)}>{cells}</Button>
       ) : <div className={rowClass}>{cells}</div>}
       {expandable ? (
@@ -107,9 +110,9 @@ function EstimateNotes({ request }: { request: boolean }) {
   const panelId = useId()
   return (
     <div className="mt-3">
-      <Button variant="ghost" size="sm" className="h-auto min-h-8 justify-start px-1 py-1.5 font-normal"
+      <Button variant="ghost" size="sm" className="group h-auto min-h-8 justify-start px-1 py-1.5 font-normal hover:bg-transparent"
         aria-expanded={open} aria-controls={panelId} data-context-estimate-toggle onClick={() => setOpen(value => !value)}>
-        <ChevronRight aria-hidden="true" className={cn('size-3 shrink-0', open && 'rotate-90')} />
+        <ChevronRight aria-hidden="true" className={cn('size-3 shrink-0 group-hover:text-foreground', open && 'rotate-90')} />
         {t('contextDetail.estimateDetails')}
       </Button>
       <AgentDisclosure id={panelId} open={open} data-context-estimate-notes>
@@ -172,8 +175,9 @@ function percentOf(value: number, total: number): number {
  * over the context), which is what makes following a 2s ping affordable.
  */
 export function ContextDetailPane({ store }: { store: PiStore }) {
-  const { t, locale } = useI18n()
+  const { t } = useI18n()
   const sessionPath = useSyncExternalStore(store.subscribe, () => store.getShell().sessionPath)
+  const sessionId = useSyncExternalStore(store.subscribe, () => store.getShell().sessionId)
   // Identity changes exactly when main emits a new readout, which is the signal
   // this pane refetches on (a turn in progress, or a turn boundary).
   const ringUsage = useSyncExternalStore(store.subscribe, () => store.getShell().contextUsage)
@@ -186,11 +190,11 @@ export function ContextDetailPane({ store }: { store: PiStore }) {
   const generation = useRef(0)
 
   const load = useCallback(async () => {
-    const path = store.getShell().sessionPath
-    if (!path) return
+    const { sessionPath: path, sessionId } = store.getShell()
     const id = ++generation.current
+    if (!path && !sessionId) return
     try {
-      const next = await window.pi.contextDetail(path)
+      const next = await window.pi.contextDetail(path ?? undefined)
       if (id !== generation.current) return
       setDetail(next)
       setFailed(false)
@@ -204,7 +208,7 @@ export function ContextDetailPane({ store }: { store: PiStore }) {
   // payload happens to be unchanged.
   useEffect(() => {
     void load()
-  }, [load, sessionPath, ringUsage, isStreaming])
+  }, [load, sessionPath, sessionId, ringUsage, isStreaming])
 
   const refresh = useCallback(async () => {
     setManualBusy(true)
@@ -215,28 +219,8 @@ export function ContextDetailPane({ store }: { store: PiStore }) {
     }
   }, [load])
 
-  if (!detail && failed) {
-    return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
-        <AlertCircle aria-hidden="true" className="size-6 text-muted-foreground/70" />
-        <p className="text-sm text-muted-foreground">{t('contextDetail.error')}</p>
-        <Button variant="secondary" size="sm" onClick={() => void refresh()}>
-          <RefreshCw aria-hidden="true" className="size-3.5" />
-          {t('contextDetail.retry')}
-        </Button>
-      </div>
-    )
-  }
-
-  // No loading state: the readout paints the pane in one step. The transitional
-  // centered "reading…" row is what the owner is testing against the diagonal
-  // reveal, so while `detail` is absent the pane stays empty.
-  if (!detail) return null
-
-  const usage = detail.usage
-  const breakdown = detail.breakdown
-  const used = usage.tokens
-  const reasoning = detail.tokens.reasoning
+  const sessionKey = sessionPath ?? sessionId
+  if (!sessionKey) return null
 
   return (
     <div data-context-pane data-context-session={sessionPath ?? undefined} className="sidebar-pane-container h-full min-h-0 min-w-0">
@@ -257,17 +241,37 @@ export function ContextDetailPane({ store }: { store: PiStore }) {
         </Button>
       </div>
 
+      <SystemPromptSection key={`prompt:${sessionKey}`} sessionPath={sessionPath ?? undefined} revision={ringUsage?.revision} />
+
       {/* A refresh that failed keeps the readout the user is looking at and says
           so above it, instead of blanking the pane or failing silently. */}
       {failed ? (
         <div role="alert" data-context-error className="mt-2 flex items-center justify-between gap-2 rounded-item border border-destructive/40 bg-destructive/5 px-2.5 py-1.5">
-          <span className="text-xs text-destructive">{t('contextDetail.error')}</span>
+          <span className="flex items-center gap-1.5 text-xs text-destructive">
+            <AlertCircle aria-hidden="true" className="size-3.5 shrink-0" />
+            {t('contextDetail.error')}
+          </span>
           <Button variant="ghost" size="sm" onClick={() => void refresh()}>
             {t('contextDetail.retry')}
           </Button>
         </div>
       ) : null}
 
+      {detail ? <ContextStatistics key={`stats:${sessionKey}`} detail={detail} /> : null}
+    </div>
+    </FadeScroll>
+    </div>
+  )
+}
+
+function ContextStatistics({ detail }: { detail: ContextDetailDTO }) {
+  const { t, locale } = useI18n()
+  const { usage, breakdown } = detail
+  const used = usage.tokens
+  const reasoning = detail.tokens.reasoning
+
+  return (
+    <>
       <section className="context-section" data-context-section="current">
         <h2 className="text-sm font-medium text-foreground">{t('contextDetail.current')}</h2>
         <div data-context-current className="pane-stat-grid context-primary-grid mt-3 rounded-item bg-muted/30 p-3">
@@ -315,8 +319,8 @@ export function ContextDetailPane({ store }: { store: PiStore }) {
             </li>
           ))}
         </ul>
-        <CompositionCategories key={`categories:${sessionPath}`} detail={detail} />
-        <EstimateNotes key={`notes:${sessionPath}`} request={!!detail.request} />
+        <CompositionCategories detail={detail} />
+        <EstimateNotes request={!!detail.request} />
       </section>
 
       {detail.request ? (
@@ -364,9 +368,7 @@ export function ContextDetailPane({ store }: { store: PiStore }) {
           </section>
         </div>
       </section>
-    </div>
-    </FadeScroll>
-    </div>
+    </>
   )
 }
 

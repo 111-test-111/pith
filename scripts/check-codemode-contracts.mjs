@@ -55,9 +55,29 @@ const requestTools = request => {
   return tools
 }
 
+function assertEscalationFields(request, declared) {
+  const tools = requestTools(request)
+  for (const name of ['edit', 'write', 'bash', 'debug']) {
+    const properties = tools.get(name).parameters.properties
+    for (const field of ['sandbox_permissions', 'justification']) {
+      assert.equal(Object.hasOwn(properties, field), declared, `${name} declaration for ${field}`)
+    }
+  }
+}
+
+async function runTool(fixture, name, args) {
+  const next = fixture.requests.length + 1, id = `contract-${next}`
+  fixture.setRespond(i => i === next ? [{ type: 'toolCall', id, name, arguments: args }]
+    : [{ type: 'text', text: 'Done' }])
+  await fixture.session.prompt('Run the offline contract check')
+  const result = fixture.session.messages.findLast(m => m.role === 'toolResult' && m.toolCallId === id)
+  assert(result && !result.isError, JSON.stringify(result?.content))
+  return result
+}
+
 // The app keeps the SDK's mode selection, including hidden direct declarations.
 let compactDefinition
-createAppCodemodeExtension()({
+createAppCodemodeExtension(() => false)({
   registerTool: definition => { compactDefinition = definition },
   getSettings: () => ({ codemode: { mode: 'only', inlineBudget: 100000 } }),
   getAllTools: () => [probe]
@@ -77,6 +97,70 @@ createCodemodeExtension()({
 assert(onlyLoadout.descriptions.codemode.includes(sdkDefinition.description),
   'the app retains the complete native compact runtime and model API reference')
 
+const onlyFixture = await createPlanFixture({
+  sdkSettings: { defaultTools: ['+codemode'], codemode: { mode: 'only' } }
+})
+try {
+  const { app, session, managed, project, requests } = onlyFixture
+  await managed.lifecyclePromise
+  const filename = 'plan-read.txt', contents = 'The Plan reader found this fixture.'
+  await writeFile(join(project, filename), contents)
+  const assertOnlyDeclarations = () => {
+    const tools = requestTools(requests.at(-1))
+    assert(tools.has('codemode'))
+    assert(!tools.has('read'), 'Normal mode should hide the direct read declaration')
+  }
+  const checkPlanRead = async fixture => {
+    const first = requests.length
+    const result = await runTool(fixture, 'read', { path: filename })
+    assert(result.content.some(block => block.type === 'text' && block.text.includes(contents)))
+    for (const request of requests.slice(first)) {
+      const tools = requestTools(request)
+      for (const name of ['read', 'grep', 'find', 'ls', 'submit_plan']) {
+        assert(tools.has(name), `Plan must declare ${name} with codemode.mode=only`)
+      }
+      for (const name of ['codemode', 'edit', 'write']) {
+        assert(!tools.has(name), `Plan must exclude ${name} with codemode.mode=only`)
+      }
+      const prompt = request.messages.find(message => message.role === 'system')?.content ?? ''
+      assert.match(prompt, /^- read:/m, 'Plan prompt advertises the direct reader')
+      assert.doesNotMatch(prompt, /^- (codemode|edit|write):/m, 'Plan prompt omits unavailable tools')
+    }
+  }
+  const reopen = async fixture => {
+    await app.disposeManaged(fixture.managed)
+    await app.openSession(managed.path)
+    const restored = app.activeSession
+    assert(restored && restored.path === managed.path && restored !== fixture.managed)
+    await restored.lifecyclePromise
+    return { ...fixture, managed: restored, session: restored.session }
+  }
+  const setMode = async mode => assert((await app.setSessionMode({ sessionPath: managed.path, mode })).ok)
+  await session.prompt('Check the Normal tool declarations')
+  assertOnlyDeclarations()
+  await setMode('plan')
+  await checkPlanRead(onlyFixture)
+  await app.reloadSession(managed.path)
+  await checkPlanRead(onlyFixture)
+  const reopened = await reopen(onlyFixture)
+  await checkPlanRead(reopened)
+  await setMode('normal')
+  const result = await runTool(reopened, 'codemode', { code: `text((await tools.read({path:${JSON.stringify(filename)}})).data.text);` })
+  assert(result.content.some(block => block.type === 'text' && block.text.includes(contents)))
+  assertOnlyDeclarations()
+
+  const runtime = reopened.managed.resourceLoader.getExtensions().runtime
+  runtime.setActiveTools(runtime.getActiveTools().filter(name => name !== 'codemode'))
+  await reopened.session.prompt('Record the explicit Normal tool selection')
+  assert(!requestTools(requests.at(-1)).has('codemode'))
+  await setMode('plan')
+  await checkPlanRead(reopened)
+  const optedOut = await reopen(reopened)
+  await setMode('normal')
+  await optedOut.session.prompt('Check that the recorded opt-out is restored')
+  assert(!requestTools(requests.at(-1)).has('codemode'))
+  console.log('PASS codemode-only preserves direct Plan tools across reload and reopen and restores Normal selection')
+} finally { await onlyFixture.close() }
 
 let fixture
 try {
@@ -85,8 +169,51 @@ try {
     api.registerTool(probe)
   }] })
   await fixture.managed.lifecyclePromise
-  fixture.app.setSessionSandboxMode(fixture.managed.path, 'danger-full-access')
   fixture.app.setBashMaxWaitMs(1000)
+  await fixture.app.setDebugEnabled(true)
+  const sessionPath = fixture.managed.path
+  const editPath = join(fixture.project, 'permission-edit.txt')
+  const writePath = join(fixture.project, 'permission-write.txt')
+  await writeFile(editPath, 'before')
+  const editArgs = { path: editPath, edits: [{ oldText: 'before', newText: 'after' }], sandbox_permissions: 'null', justification: null }
+  const permissionCalls = [
+    { name: 'edit', arguments: editArgs },
+    { name: 'write', arguments: { path: writePath, content: 'written', sandbox_permissions: 'workspace-write', justification: null } },
+    { name: 'bash', arguments: { command: 'printf full-access', sandbox_permissions: {}, justification: [] } },
+    { name: 'debug', arguments: { request: { action: 'sessions' }, sandbox_permissions: true, justification: 42 } }
+  ].map(call => ({ ...call, type: 'toolCall', id: `full-access-${call.name}` }))
+  fixture.app.setAllowMidRunChanges(true)
+  const first = fixture.requests.length + 1
+  fixture.setRespond(i => {
+    if (i !== first) return [{ type: 'text', text: 'Done' }]
+    fixture.app.setSessionSandboxMode(sessionPath, 'danger-full-access')
+    return permissionCalls
+  })
+  await fixture.session.prompt('Exercise tool calls across the permission switch.')
+  assertEscalationFields(fixture.requests[first - 1], true)
+  assertEscalationFields(fixture.requests.at(-1), false)
+  for (const call of permissionCalls) {
+    const result = fixture.session.messages.find(message => message.role === 'toolResult' && message.toolCallId === call.id)
+    assert(result && !result.isError, `${call.name}: ${JSON.stringify(result?.content)}`)
+  }
+  assert.equal(await readFile(editPath, 'utf8'), 'after')
+  assert.equal(await readFile(writePath, 'utf8'), 'written')
+  assert(!fixture.events.some(event => event.type === 'sandbox_escalation' && event.requests.length > 0))
+
+  fixture.app.setAllowMidRunChanges(false)
+  fixture.app.setSessionSandboxMode(sessionPath, 'read-only')
+  const confined = fixture.requests.length + 1
+  fixture.setRespond(i => i === confined
+    ? [{ type: 'toolCall', name: 'edit', id: 'confined-edit', arguments: { ...editArgs, edits: [{ oldText: 'after', newText: 'denied' }] } }]
+    : [{ type: 'text', text: 'Done' }])
+  await fixture.session.prompt('Check validation in read-only mode.')
+  assertEscalationFields(fixture.requests.at(-1), true)
+  const refused = fixture.session.messages.find(message => message.role === 'toolResult' && message.toolCallId === 'confined-edit')
+  assert(refused?.isError)
+  assert.match(refused.content[0].text, /sandbox_permissions/)
+  assert.equal(await readFile(editPath, 'utf8'), 'after')
+
+  fixture.app.setSessionSandboxMode(sessionPath, 'danger-full-access')
   fixture.session.setActiveToolsByName([...fixture.session.getActiveToolNames(), 'codemode', probe.name, ...browserTools.map(t => `fixture_${t.name}`)])
   assert(fixture.session.getActiveToolNames().includes('codemode'), 'the isolated fixture explicitly activates its real SDK codemode extension')
   const beforeAssignment = prepareCalls
@@ -94,15 +221,14 @@ try {
   fixture.session.agent.state.tools = currentTools
   assert.equal(prepareCalls, beforeAssignment, 'filtering an SDK state assignment never reruns prepareLoadout hooks')
   assert.notEqual(fixture.session.agent.state.tools, currentTools, 'the public tools accessor still copies its assigned array')
-  const run = async code => {
-    const next = fixture.requests.length + 1, id = `contract-${next}`
-    fixture.setRespond(i => i === next ? [{ type: 'toolCall', id, name: 'codemode', arguments: { code } }]
-      : [{ type: 'text', text: 'Done' }])
-    await fixture.session.prompt('Run the offline contract check')
-    const result = fixture.session.messages.findLast(m => m.role === 'toolResult' && m.toolCallId === id)
-    assert(result && !result.isError, JSON.stringify(result?.content))
-    return result
-  }
+  const run = code => runTool(fixture, 'codemode', { code })
+  const nested = await run(`
+text(await describeTool('write'));
+await tools.write({path:'permission-nested.txt',content:'nested',sandbox_permissions:'null',justification:[]});
+`)
+  assert.doesNotMatch(nested.content[0].text, /sandbox_permissions|justification/)
+  assert.equal(await readFile(join(fixture.project, 'permission-nested.txt'), 'utf8'), 'nested')
+
   const discovered = await run(`
 const matches = await searchTools('orchid fixture contract', {limit:2});
 if (!matches.some(t => t.name === 'fixture_contract_probe')) throw new Error('discovery failed');
@@ -237,11 +363,10 @@ do {page=await tools.bash_task({action:'log',taskId:launch.data.task.id,byteOffs
 if(!page.data.eof || page.data.truncated || !output.startsWith('1\\n') || !output.endsWith('200000\\n'))throw new Error('persisted log gap');
 text({exit:failure.data.task.exitCode,logBytes:cursor});
 `)
-  await fixture.app.setDebugEnabled(true)
   fixture.debugAdapterSpec(fixture.project,'lldb-dap').detect = async () => ({command:process.execPath,args:[resolve('scripts/debug-fixtures/protocol-adapter.mjs'),'identity']})
   await run(`
 async function checked(p){const r=await p;if(r.isError||r.ok===false)throw new Error(r.error?.message||'Tool failed');return r.data;}
-const started=await checked(tools.debug({request:{action:'start',adapter:'lldb-dap',program:'lines.txt'}}));
+const started=await checked(tools.debug({request:{action:'start',adapter:'lldb-dap',program:'lines.txt'},sandbox_permissions:'null',justification:[]}));
 const session=started.session;
 const ref={debugId:session.id,stopId:session.stopId};
 const stack=await checked(tools.debug({...ref,request:{action:'stack'}}));

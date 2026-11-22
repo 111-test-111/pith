@@ -18,7 +18,8 @@ try {
   await f.managed.lifecyclePromise
   const helpers = join(f.temporary, 'continuation-helpers.mjs')
   await build({ stdin: { contents: `export * from './src/shared/continuation'; export * from './src/main/pi/continuation'; export * from './src/renderer/src/lib/chat-turns';`, resolveDir: planRepoRoot }, outfile: helpers, bundle: true, format: 'esm', platform: 'node' })
-  const { continuationTarget, continuationContent, buildTurns, collectChangeScopes } = await import(pathToFileURL(helpers))
+  const { continuationTarget, continuationContent, readTurnStop, buildTurns, collectChangeScopes } = await import(pathToFileURL(helpers))
+  const { SessionManager } = await import('@earendil-works/pi-coding-agent')
   const model = f.session.model
   const originalStream = f.session.agent.streamFunction
   let time = Date.now(), calls = 0, waiting = false
@@ -51,6 +52,9 @@ try {
   const before = f.app.snapshot()
   const target = continuationTarget(before.messages)
   assert.equal(target.stopReason, 'aborted')
+  const stopped = { timestamp: target.timestamp, reason: 'stopped' }
+  assert.deepEqual(before.turnStop, stopped, 'the app distinguishes a manual stop from an SDK abort')
+  assert.deepEqual(readTurnStop(SessionManager.open(f.managed.path)), stopped, 'the stop reason is recoverable from the selected branch')
   assert.equal(await readFile(join(f.project, 'continued.txt'), 'utf8'), 'already saved\n')
   const userCount = before.messages.filter(message => message.role === 'user').length
   const branchIds = f.manager.getBranch().map(entry => entry.id)
@@ -73,13 +77,13 @@ try {
   assert.equal(collectChangeScopes(buildTurns(after.messages)).size, 1)
   assert.equal(new Set(after.messages.filter(message => message.role === 'assistant').map(message => message.changeScopeId)).size, 1)
   assert.equal(continuationTarget(after.messages), null)
+  assert.equal(after.turnStop, undefined, 'Continue removes the old stop from the response frontier')
   assert.deepEqual(await f.app.rewindList(f.managed.path), checkpoints, 'a continuation adds no rewind checkpoint')
   await assert.rejects(f.app.continueMessage(request), /continue-stale-turn/)
   console.log('PASS: Stop → Continue preserves provider-visible partial output, original request, tool results, branch, turn, change ownership and checkpoint count; duplicate/stale clicks are rejected.')
 
   const storedPath = f.managed.path
   await f.app.disposeManaged(f.managed)
-  const { SessionManager } = await import('@earendil-works/pi-coding-agent')
   const cold = await f.app.buildSession(SessionManager.open(storedPath))
   await cold.lifecyclePromise
   const restored = f.app.snapshot()
@@ -102,7 +106,14 @@ try {
   // Seed another interruption in the real restored branch, then Stop while
   // lifecycle readiness is pending. No queued wake or model run may escape.
   const interrupted = round([{ type: 'text', text: 'pending continuation' }], 'error')
-  cold.session.sessionManager.appendMessage(interrupted)
+  const errorEntry = cold.session.sessionManager.appendMessage(interrupted)
+  assert.equal(continuationTarget(f.app.snapshot().messages)?.omittedFromContext, undefined)
+  // The SDK persists this edit when it starts a retry. If Stop happens in
+  // backoff, the failed attempt stays in the raw transcript for Continue.
+  cold.session.sessionManager.appendContextEdit(errorEntry, null)
+  const omitted = continuationTarget(f.app.snapshot().messages)
+  assert.equal(omitted?.timestamp, interrupted.timestamp)
+  assert.equal(omitted?.omittedFromContext, true, 'a restored retry omission marks the old error as a recovery attempt')
   cold.session.agent.state.messages = cold.session.sessionManager.buildSessionContext().messages
   let ready
   cold.lifecyclePromise = new Promise(resolve => { ready = resolve })
