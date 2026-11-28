@@ -34,6 +34,7 @@ export type PreviewKind =
   | 'table'
   | 'spreadsheet'
   | 'pdf'
+  | 'office'
   /** A recognized medium this engine cannot decode (HEIC, AVI, …). */
   | 'unplayable'
   | 'diff'
@@ -51,6 +52,18 @@ const DIFF = new Set(['.diff', '.patch'])
 const NOTEBOOK = new Set(['.ipynb'])
 /** Strict JSON keeps its existing tree; other grammars own a parse worker. */
 const JSON_DOCUMENT = new Set(['.json'])
+const OFFICE_DOCUMENTS = new Set(['.doc', '.docx', '.odt', '.rtf', '.ppt', '.pptx'])
+const NATIVE_ATTACHMENT_THUMBNAILS = new Set([
+  '.odp', '.xls', '.ods', '.heic', '.heif', '.tif', '.tiff'
+])
+
+export const ATTACHMENT_THUMBNAIL_EDGE = 240
+
+/** Formats whose attachment cover can come from the system's thumbnail provider. */
+export function hasNativeAttachmentThumbnail(path: string): boolean {
+  return NATIVE_ATTACHMENT_THUMBNAILS.has(fileExtension(path))
+}
+
 export type SubtitleFormat = 'srt' | 'vtt' | 'lrc'
 const SUBTITLE: Readonly<Record<string, SubtitleFormat>> = { '.srt': 'srt', '.vtt': 'vtt', '.lrc': 'lrc' }
 
@@ -65,7 +78,7 @@ const TEXT_KINDS: ReadonlySet<PreviewKind> = new Set<PreviewKind>(['text', 'mark
 /** Kinds that own a rendered preview tab beside the source tab. */
 const PREVIEW_KINDS: ReadonlySet<PreviewKind> = new Set<PreviewKind>(['markdown', 'html', 'table', 'diff', 'notebook', 'json', 'subtitle', 'structured'])
 /** Kinds that take the whole pane: no view tabs, and never a document read. */
-const INLINE_KINDS: ReadonlySet<PreviewKind> = new Set<PreviewKind>(['image', 'video', 'audio', 'pdf', 'unplayable', 'spreadsheet', 'font', 'archive', 'data'])
+const INLINE_KINDS: ReadonlySet<PreviewKind> = new Set<PreviewKind>(['image', 'video', 'audio', 'pdf', 'office', 'unplayable', 'spreadsheet', 'font', 'archive', 'data'])
 
 /** Bytes of a text document the preview reads. */
 export const TEXT_READ_BYTES = 512 * 1024
@@ -93,6 +106,7 @@ export function previewKindOf(path: string): PreviewKind {
   if (dataFormatOf(path)) return 'data'
   if (structuredFormatOf(path)) return 'structured'
   const ext = fileExtension(path)
+  if (OFFICE_DOCUMENTS.has(ext)) return 'office'
   if (FONT.has(ext)) return 'font'
   if (MARKDOWN.has(ext)) return 'markdown'
   if (HTML.has(ext)) return 'html'

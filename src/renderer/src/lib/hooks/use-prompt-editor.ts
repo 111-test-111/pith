@@ -1,11 +1,22 @@
-import { useCallback, useImperativeHandle, useLayoutEffect, useRef, type MouseEvent, type Ref } from 'react'
+import { useCallback, useImperativeHandle, useLayoutEffect, useRef, type FormEvent, type MouseEvent, type Ref } from 'react'
+
+type UndoAction = (applied: boolean) => void
+
+interface EditorHistory {
+  mutations: MutationObserver
+  undo: UndoAction[]
+  redo: UndoAction[]
+}
 
 /** Plain-text offsets only: the mode chip is a sibling, never part of the draft. */
 export interface PromptEditorHandle {
   readonly value: string
   readonly selectionStart: number
+  readonly hasEmptyCaret: boolean
   focus: (options?: FocusOptions) => void
-  replaceRange: (start: number, end: number, text: string) => void
+  focusAtEnd: () => void
+  replaceRange: (start: number, end: number, text: string) => boolean
+  registerUndo: (action: UndoAction) => void
 }
 
 /** Chromium represents the final caret host as either BR or LF (notably
@@ -56,17 +67,25 @@ function selectOffsets(editor: HTMLElement, start: number, end: number) {
  * No app sentinel characters, synthetic indent, measurement mirror or
  * per-input DOM rebuild. readText omits only the browser's final caret host.
  */
-export function usePromptEditor({ value, onValueChange, inputRef, minRows, maxRows }: {
+export function usePromptEditor({ value, onValueChange, inputRef, editorKey, minRows, maxRows }: {
   value: string
   onValueChange: (value: string) => void
   inputRef?: Ref<PromptEditorHandle>
+  editorKey?: number
   minRows: number
   maxRows: number
 }) {
   const editorRef = useRef<HTMLSpanElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
+  const history = useRef<EditorHistory | null>(null)
+  const restoreFocus = useRef(false)
   const composing = useRef(false)
+
+  const setEditorRef = useCallback((editor: HTMLSpanElement | null) => {
+    if (!editor) restoreFocus.current = document.activeElement === editorRef.current
+    editorRef.current = editor
+  }, [])
 
   useImperativeHandle(inputRef, () => ({
     get value() { return editorRef.current ? readText(editorRef.current) : '' },
@@ -74,16 +93,58 @@ export function usePromptEditor({ value, onValueChange, inputRef, minRows, maxRo
       const editor = editorRef.current
       return editor ? Math.min(selectionOffsets(editor)?.[0] ?? readText(editor).length, readText(editor).length) : 0
     },
+    get hasEmptyCaret() {
+      const editor = editorRef.current
+      if (!editor?.isContentEditable || composing.current || document.activeElement !== editor || readText(editor)) return false
+      const range = selectionOffsets(editor)
+      return range?.[0] === 0 && range[1] === 0
+    },
     focus: options => editorRef.current?.focus(options),
-    replaceRange: (start, end, text) => {
+    focusAtEnd: () => {
       const editor = editorRef.current
       if (!editor?.isContentEditable) return
+      editor.focus({ preventScroll: true })
+      const end = readText(editor).length
+      selectOffsets(editor, end, end)
+      const viewport = viewportRef.current
+      if (viewport) viewport.scrollTop = viewport.scrollHeight
+    },
+    replaceRange: (start, end, text) => {
+      const editor = editorRef.current
+      if (!editor?.isContentEditable) return false
       editor.focus({ preventScroll: true })
       selectOffsets(editor, start, end)
       // Chromium's editing command commits text + selection + undo together
       // and emits the same input event as typing. A delayed React rewrite
       // followed by rAF selection would race the user's next keystroke.
-      document.execCommand('insertText', false, text)
+      return document.execCommand('insertText', false, text)
+    },
+    registerUndo: action => {
+      const editor = editorRef.current
+      if (!editor?.isContentEditable) return
+      editor.focus({ preventScroll: true })
+      const selection = window.getSelection()
+      if (!selection) return
+      if (!editor.contains(selection.anchorNode) || !editor.contains(selection.focusNode)) {
+        const end = readText(editor).length
+        selectOffsets(editor, end, end)
+      }
+      const { anchorNode, anchorOffset, focusNode, focusOffset, isCollapsed } = selection
+      if (!anchorNode || !focusNode) return
+
+      // In Chromium's plaintext host a comment registers a native undo step
+      // with no lasting DOM mutation. It also ends any preceding typing group.
+      if (!isCollapsed) selection.collapseToEnd()
+      const registered = document.execCommand('insertHTML', false, '<!-- -->')
+      if (!isCollapsed) selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
+      if (!registered) return
+
+      if (!history.current) {
+        const mutations = new MutationObserver(() => {})
+        mutations.observe(editor, { childList: true, characterData: true, subtree: true })
+        history.current = { mutations, undo: [], redo: [] }
+      }
+      history.current.undo.push(action)
     }
   }), [])
 
@@ -92,11 +153,19 @@ export function usePromptEditor({ value, onValueChange, inputRef, minRows, maxRo
   useLayoutEffect(() => {
     const editor = editorRef.current
     if (!editor || composing.current) return
-    if (editor.childNodes.length && readText(editor) === value) return
-    const selection = selectionOffsets(editor)
-    editor.replaceChildren(...(value ? [document.createTextNode(value)] : []), document.createElement('br'))
-    if (selection) selectOffsets(editor, Math.min(selection[0], value.length), Math.min(selection[1], value.length))
-  }, [value])
+    if (!editor.childNodes.length || readText(editor) !== value) {
+      const selection = selectionOffsets(editor)
+      editor.replaceChildren(...(value ? [document.createTextNode(value)] : []), document.createElement('br'))
+      if (selection) selectOffsets(editor, Math.min(selection[0], value.length), Math.min(selection[1], value.length))
+    }
+    if (restoreFocus.current) {
+      restoreFocus.current = false
+      if (editor.isContentEditable) {
+        editor.focus({ preventScroll: true })
+        selectOffsets(editor, value.length, value.length)
+      }
+    }
+  }, [value, editorKey])
 
   useLayoutEffect(() => {
     const editor = editorRef.current
@@ -112,8 +181,13 @@ export function usePromptEditor({ value, onValueChange, inputRef, minRows, maxRo
           (event.inputType.endsWith('Forward') && offsets[0] >= readText(editor).length)) event.preventDefault()
     }
     editor.addEventListener('beforeinput', beforeInput)
-    return () => editor.removeEventListener('beforeinput', beforeInput)
-  }, [])
+    return () => {
+      editor.removeEventListener('beforeinput', beforeInput)
+      history.current?.mutations.disconnect()
+      history.current = null
+      composing.current = false
+    }
+  }, [editorKey])
 
   const resize = useCallback(() => {
     const viewport = viewportRef.current
@@ -136,6 +210,28 @@ export function usePromptEditor({ value, onValueChange, inputRef, minRows, maxRo
   }, [resize])
 
   const publish = () => onValueChange(editorRef.current ? readText(editorRef.current) : '')
+  const onInput = (event: FormEvent<HTMLSpanElement>) => {
+    const timeline = history.current
+    if (timeline) {
+      const { inputType } = event.nativeEvent as InputEvent
+      const changed = timeline.mutations.takeRecords().length > 0
+      if (inputType === 'historyUndo' || inputType === 'historyRedo') {
+        // Typing and even same-text replacements mutate the editable DOM.
+        if (!changed) {
+          const isUndo = inputType === 'historyUndo'
+          const action = (isUndo ? timeline.undo : timeline.redo).pop()
+          if (action) {
+            (isUndo ? timeline.redo : timeline.undo).push(action)
+            action(!isUndo)
+            return
+          }
+        }
+      } else {
+        timeline.redo.length = 0
+      }
+    }
+    publish()
+  }
 
   // The whole field remains clickable, including the empty minRows area
   // and the end of a short line.
@@ -162,8 +258,7 @@ export function usePromptEditor({ value, onValueChange, inputRef, minRows, maxRo
   }
 
   return {
-    editorRef, viewportRef, contentRef, onMouseDown,
-    onInput: publish,
+    editorRef, setEditorRef, viewportRef, contentRef, onMouseDown, onInput,
     onCompositionStart: () => { composing.current = true },
     onCompositionEnd: () => { composing.current = false; publish() }
   }

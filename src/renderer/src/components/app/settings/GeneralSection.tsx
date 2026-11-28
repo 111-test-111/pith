@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { BASH_DEFAULT_MAX_WAIT_MS, BASH_MIN_WAIT_MS, BASH_MAX_WAIT_MS, DEFAULT_SANDBOX_MODE, type SandboxMode, type SandboxStatusDTO, type StartupSessionMode } from '../../../../../shared/types'
+import { BASH_DEFAULT_MAX_WAIT_MS, BASH_MIN_WAIT_MS, BASH_MAX_WAIT_MS, DEFAULT_SANDBOX_MODE, type AppInfoDTO, type SandboxMode, type SandboxStatusDTO, type StartupSessionMode } from '../../../../../shared/types'
 import { ASK_USER_DEFAULT_TIMEOUT_S, ASK_USER_MAX_TIMEOUT_S, ASK_USER_MIN_TIMEOUT_S, clampAskUserTimeoutSeconds } from '../../../../../shared/ask-user'
 import { RESPONSE_TIMEOUT_DEFAULT_S, RESPONSE_TIMEOUT_MAX_S, RESPONSE_TIMEOUT_MIN_S, clampResponseTimeoutSeconds } from '../../../../../shared/response-timeout'
 import { Button } from '@/components/motion/button'
@@ -7,7 +7,10 @@ import { Input } from '@/components/motion/input'
 import { Checkbox } from '@/components/motion/checkbox'
 import { RadioGroup, RadioGroupItem } from '@/components/motion/radio'
 import { useI18n } from '@/i18n'
+import { FileText, FolderOpen } from '@/lib/icons'
+import { setOfficePreviewEnabled, useOfficePreviewEnabled } from '@/lib/office-preview-setting'
 import { useStreamingBehavior, type StreamingBehavior } from '@/lib/streaming-behavior'
+import { useToast } from '../ToastProvider'
 import { SettingsGroup, SettingsRow } from './SettingsRow'
 
 /** One decimal place — the wait threshold's own resolution (step 0.1s). */
@@ -23,6 +26,15 @@ function sanitizeSeconds(raw: string) {
 /** App behavior and data: session behavior, timeouts, security, storage, about. */
 export function GeneralSection() {
   const { t } = useI18n()
+  const toast = useToast()
+  const [agentStoragePaths, setAgentStoragePaths] = useState<AppInfoDTO['agentStoragePaths']>()
+  const openStoragePath = async (path: string | undefined) => {
+    if (!path) return
+    try {
+      if (!await window.pi.openPath(path)) return
+    } catch { /* IPC errors use the same feedback as a failed system open. */ }
+    toast.error({ title: t('files.actionError') })
+  }
   const [waitSeconds, setWaitSeconds] = useState(formatSeconds(BASH_DEFAULT_MAX_WAIT_MS))
   const [savedWait, setSavedWait] = useState(BASH_DEFAULT_MAX_WAIT_MS)
   const [savingWait, setSavingWait] = useState(false)
@@ -119,6 +131,12 @@ export function GeneralSection() {
   const [autoNameSessions, setAutoNameSessions] = useState(true)
   const [savingAutoName, setSavingAutoName] = useState(false)
   const [autoNameError, setAutoNameError] = useState(false)
+  const [composerPredictions, setComposerPredictions] = useState(false)
+  const [savingComposerPredictions, setSavingComposerPredictions] = useState(false)
+  const [composerPredictionsError, setComposerPredictionsError] = useState(false)
+  const officePreviewEnabled = useOfficePreviewEnabled()
+  const [savingOfficePreview, setSavingOfficePreview] = useState(false)
+  const [officePreviewError, setOfficePreviewError] = useState(false)
   const [version, setVersion] = useState<string | null>(null)
   // DSH file sandbox: the mode is read from appInfo and applied through the
   // setter; the status below it says what this host can actually enforce.
@@ -151,7 +169,11 @@ export function GeneralSection() {
   useEffect(() => {
     void window.pi
       .appInfo()
-      .then((info) => { setVersion(info.version); setCheckpoints(info.checkpointsEnabled); setDebugEnabled(info.debugEnabled); setStartup(info.startup); setAutoNameSessions(info.autoNameSessions !== false); setWaitSeconds(formatSeconds(info.bashMaxWaitMs)); setSavedWait(info.bashMaxWaitMs); setSandboxMode(info.sandboxMode); setSandbox(info.sandbox); setAskTimeout(String(info.askUserTimeoutSeconds ?? ASK_USER_DEFAULT_TIMEOUT_S)); setSavedAskTimeout(info.askUserTimeoutSeconds ?? ASK_USER_DEFAULT_TIMEOUT_S); setResponseTimeout(String(info.responseTimeoutSeconds ?? RESPONSE_TIMEOUT_DEFAULT_S)); setSavedResponseTimeout(info.responseTimeoutSeconds ?? RESPONSE_TIMEOUT_DEFAULT_S); setAllowMidRunChanges(info.allowMidRunChanges === true) })
+      .then((info) => {
+        setAgentStoragePaths(info.agentStoragePaths)
+        setComposerPredictions(info.composerPredictions === true)
+        setVersion(info.version); setCheckpoints(info.checkpointsEnabled); setDebugEnabled(info.debugEnabled); setStartup(info.startup); setAutoNameSessions(info.autoNameSessions !== false); setWaitSeconds(formatSeconds(info.bashMaxWaitMs)); setSavedWait(info.bashMaxWaitMs); setSandboxMode(info.sandboxMode); setSandbox(info.sandbox); setAskTimeout(String(info.askUserTimeoutSeconds ?? ASK_USER_DEFAULT_TIMEOUT_S)); setSavedAskTimeout(info.askUserTimeoutSeconds ?? ASK_USER_DEFAULT_TIMEOUT_S); setResponseTimeout(String(info.responseTimeoutSeconds ?? RESPONSE_TIMEOUT_DEFAULT_S)); setSavedResponseTimeout(info.responseTimeoutSeconds ?? RESPONSE_TIMEOUT_DEFAULT_S); setAllowMidRunChanges(info.allowMidRunChanges === true)
+      })
       .catch(() => {})
   }, [])
 
@@ -201,6 +223,22 @@ export function GeneralSection() {
           />
         </SettingsRow>
         {autoNameError ? <p role="alert" className="px-4 text-xs text-destructive">{t('settings.autoNameSessionsFailed')}</p> : null}
+        <SettingsRow label={t('settings.composerPredictions')} description={t('settings.composerPredictionsDesc')}>
+          <Checkbox
+            mark="square"
+            checked={composerPredictions}
+            disabled={savingComposerPredictions}
+            aria-label={t('settings.composerPredictions')}
+            onCheckedChange={value => {
+              setSavingComposerPredictions(true)
+              setComposerPredictionsError(false)
+              void window.pi.setComposerPredictions(value === true)
+                .then(setComposerPredictions, () => setComposerPredictionsError(true))
+                .finally(() => setSavingComposerPredictions(false))
+            }}
+          />
+        </SettingsRow>
+        {composerPredictionsError ? <p role="alert" className="px-4 text-xs text-destructive">{t('settings.composerPredictionsFailed')}</p> : null}
         <SettingsRow label={t('settings.behavior')} description={t('settings.behaviorDesc')}>
           <RadioGroup
             orientation="horizontal"
@@ -332,6 +370,22 @@ export function GeneralSection() {
       </SettingsGroup>
 
       <SettingsGroup title={t('settings.storage')}>
+        <SettingsRow label={t('settings.officePreview')} description={t('settings.officePreviewDesc')}>
+          <Checkbox
+            mark="square"
+            checked={officePreviewEnabled === true}
+            disabled={officePreviewEnabled === undefined || savingOfficePreview}
+            aria-label={t('settings.officePreview')}
+            onCheckedChange={value => {
+              setSavingOfficePreview(true)
+              setOfficePreviewError(false)
+              void setOfficePreviewEnabled(value === true)
+                .catch(() => setOfficePreviewError(true))
+                .finally(() => setSavingOfficePreview(false))
+            }}
+          />
+        </SettingsRow>
+        {officePreviewError ? <p role="alert" className="px-4 text-xs text-destructive">{t('settings.officePreviewFailed')}</p> : null}
         <SettingsRow label={t('rewind.setting')} description={t('rewind.settingDescription')}>
           <Checkbox mark="square" checked={checkpoints} disabled={savingCheckpoints} aria-label={t('rewind.setting')} onCheckedChange={value => {
             setSavingCheckpoints(true); setCheckpointError(false)
@@ -339,8 +393,26 @@ export function GeneralSection() {
           }} />
         </SettingsRow>
         {checkpointError ? <p role="alert" className="px-4 text-xs text-destructive">{t('rewind.settingFailed')}</p> : null}
-        <SettingsRow label={t('settings.credentials')} description={t('settings.credentialsDesc')} />
-        <SettingsRow label={t('settings.sessions')} description={t('settings.sessionsDesc')} />
+        <SettingsRow label={t('settings.credentials')} description={<>
+          {t('settings.credentialsDesc')}
+          {agentStoragePaths && <code className="block [overflow-wrap:anywhere]">{agentStoragePaths.credentialsFile}</code>}
+        </>}>
+          <Button variant="outline" size="sm" className="whitespace-nowrap" disabled={!agentStoragePaths}
+            onClick={() => void openStoragePath(agentStoragePaths?.credentialsFile)}>
+            <FileText aria-hidden className="size-4 shrink-0" />
+            {t('settings.openCredentialsFile')}
+          </Button>
+        </SettingsRow>
+        <SettingsRow label={t('settings.sessions')} description={<>
+          {t('settings.sessionsDesc')}
+          {agentStoragePaths && <code className="block [overflow-wrap:anywhere]">{agentStoragePaths.sessionsDirectory}</code>}
+        </>}>
+          <Button variant="outline" size="sm" className="whitespace-nowrap" disabled={!agentStoragePaths}
+            onClick={() => void openStoragePath(agentStoragePaths?.sessionsDirectory)}>
+            <FolderOpen aria-hidden className="size-4 shrink-0" />
+            {t('settings.openSessionsFolder')}
+          </Button>
+        </SettingsRow>
       </SettingsGroup>
 
       <SettingsGroup title={t('settings.about')}>

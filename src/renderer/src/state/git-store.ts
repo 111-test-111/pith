@@ -57,7 +57,7 @@ export class GitStore {
   private branchVersion = 0
   private graphVersion = 0
   private branchReads = new Map<string, { version: number; promise: Promise<void> }>()
-  private graphReads = new Map<string, { version: number; promise: Promise<void> }>()
+  private graphReads = new Map<string, { version: number; promise: Promise<void>; more: boolean }>()
   private diffs = new Map<string, { cwd: string; diff: GitDiff; bytes: number }>()
   private pendingDiffs = new Map<string, Promise<GitResult<GitDiff>>>()
   private diffBytes = 0
@@ -216,11 +216,15 @@ export class GitStore {
   loadGraph(more = false): Promise<void> {
     const cwd = this.state.cwd; if (!cwd || !this.state.repository) return Promise.resolve()
     const pending = this.graphReads.get(cwd)
-    if (pending?.version === this.graphVersion) return pending.promise
+    // A pagination click must not be swallowed by a periodic background read.
+    if (pending?.version === this.graphVersion && (pending.more || !more)) return pending.promise
     const previous = this.state.graph, offset = more ? previous?.next : 0
     if (offset == null || (more && !previous)) return Promise.resolve()
     const version = ++this.graphVersion
-    this.publish(cwd, { graphLoading: true, graphError: null })
+    // Periodic status refreshes re-read the same graph. Don't flash the
+    // loading state (and disable "load more") when a usable graph is already on screen.
+    const silent = !more && !!previous
+    this.publish(cwd, { graphLoading: !silent, graphError: null })
     let restart = false
     const promise = (async () => {
       let result: GitResult<GitGraph>
@@ -237,7 +241,7 @@ export class GitStore {
       if (this.graphReads.get(cwd)?.version === version) this.graphReads.delete(cwd)
       if (restart && cwd === this.state.cwd && version === this.graphVersion) void this.loadGraph()
     })
-    this.graphReads.set(cwd, { version, promise }); return promise
+    this.graphReads.set(cwd, { version, promise, more }); return promise
   }
   async loadHistory(more = false): Promise<void> {
     const cwd = this.state.cwd; if (!cwd) return

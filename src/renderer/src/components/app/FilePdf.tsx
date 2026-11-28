@@ -6,10 +6,13 @@ import { ChevronLeft, ChevronRight, FileText, LoaderCircle, Maximize2, Minimize2
 import { useI18n } from '@/i18n'
 import { FileFindBar } from './FileFindBar'
 import { useFilePreviewActive } from '@/lib/file-preview-activity'
-import type { FileSearchOptions } from '@/lib/file-search'
+import { MAX_FILE_MATCHES, type FileSearchOptions } from '@/lib/file-search'
 import { cn } from '@/lib/utils'
+import { loadPdfEngine, openPdfDocument } from '@/lib/pdf-document'
+import { escapeFileWildcards, textWildcardMatcher, unescapeFileWildcards } from '../../../../shared/file-search'
 import { opensInFilePane } from '../../../../shared/preview'
 import type { FileTab } from '@/state/file-browser-store'
+import type { OfficePdf } from '../../../../shared/office-preview'
 import type { PdfStatDTO } from '../../../../shared/types'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
 import type { PDFViewer as PdfViewer } from 'pdfjs-dist/web/pdf_viewer.mjs'
@@ -18,7 +21,7 @@ import type { PDFViewer as PdfViewer } from 'pdfjs-dist/web/pdf_viewer.mjs'
  * PDF preview. pdf.js does the work — parsing in its own worker, laying pages
  * out, building the text layer — and it is loaded lazily, so a session that
  * never opens a PDF never pays for it. The bytes come from the main process one
- * range at a time (`files:pdfRange`); see `shared/pdf.ts` for the exclusive-end
+ * range at a time; see `shared/pdf.ts` for the exclusive-end
  * contract those ranges have to honour.
  *
  * Everything the user sees around the pages (prev/next, zoom, fit) is a beUI
@@ -26,8 +29,6 @@ import type { PDFViewer as PdfViewer } from 'pdfjs-dist/web/pdf_viewer.mjs'
  * owns the page containers.
  */
 
-/** pdf.js' own chunk size, and the first read we hand it eagerly. */
-const CHUNK_BYTES = 65536
 const ZOOM_MIN = 0.25
 const ZOOM_MAX = 8
 const ZOOM_STEP = 1.25
@@ -51,7 +52,7 @@ function PdfNotice({ children, loading = false }: { children: ReactNode; loading
   </div>
 }
 
-export function FilePdf({ tab, onOpenFile }: { tab: FileTab; /** Opens a linked workspace file in the app instead of leaving it. */ onOpenFile?: (path: string) => void }) {
+export function FilePdf({ tab, source, onOpenFile }: { tab: FileTab; source?: OfficePdf; /** Opens a linked workspace file in the app instead of leaving it. */ onOpenFile?: (path: string) => void }) {
   const { t } = useI18n()
   const active = useFilePreviewActive()
   const scrollerRef = useRef<HTMLDivElement>(null)
@@ -73,6 +74,7 @@ export function FilePdf({ tab, onOpenFile }: { tab: FileTab; /** Opens a linked 
   const [findOpen, setFindOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [findOptions, setFindOptions] = useState(DEFAULT_FIND_OPTIONS)
+  const dispatchedFindOptions = useRef(DEFAULT_FIND_OPTIONS)
   const [count, setCount] = useState(NO_MATCHES)
   const [searching, setSearching] = useState(false)
   const findTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -126,18 +128,16 @@ export function FilePdf({ tab, onOpenFile }: { tab: FileTab; /** Opens a linked 
         // `build/pdf.mjs` publishes the API on `globalThis.pdfjsLib` and
         // `web/pdf_viewer.mjs` destructures that global at module scope, so the
         // two have to load in order — importing them concurrently is a race.
-        const pdfjs = await import('pdfjs-dist')
+        const pdfjs = await loadPdfEngine()
         ;(globalThis as { pdfjsLib?: unknown }).pdfjsLib ??= pdfjs
         // The stylesheet rides along in the same lazy chunk as the viewer.
-        const [viewerModule, worker] = await Promise.all([
+        const [viewerModule] = await Promise.all([
           import('pdfjs-dist/web/pdf_viewer.mjs'),
-          import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
           import('./pdf-viewer.css')
         ])
         if (signal.aborted) return
-        pdfjs.GlobalWorkerOptions.workerSrc = worker.default
 
-        const stat = await window.pi.pdfStat(request)
+        const stat: Pick<PdfStatDTO, 'error' | 'size'> = source ?? await window.pi.pdfStat(request)
         if (signal.aborted) return
         if (stat.error || !stat.size) {
           setFileError(stat.error)
@@ -145,34 +145,16 @@ export function FilePdf({ tab, onOpenFile }: { tab: FileTab; /** Opens a linked 
           setStatus('error')
           return
         }
-        const initial = new Uint8Array(await window.pi.pdfRange(request, 0, Math.min(CHUNK_BYTES, stat.size)))
-        if (signal.aborted) return
-
-        // pdf.js asks for byte ranges; its own reader sends `bytes=begin-(end-1)`,
-        // so the end is EXCLUSIVE and the worker checks every answer against its
-        // chunk grid. Hand back exactly [begin, end) or the whole load breaks.
-        class RangeTransport extends pdfjs.PDFDataRangeTransport {
-          constructor() { super(stat.size, initial, false) }
-          requestDataRange(begin: number, end: number) {
-            if (signal.aborted) return
-            window.pi.pdfRange(request, begin, end)
-              .then(data => { if (!signal.aborted) this.onDataRange(begin, new Uint8Array(data)) })
-              // The type declares `abort()`, but the runtime forwards the reason
-              // so a failed read surfaces as a load error instead of a stall.
-              .catch(error => { if (!signal.aborted) (this.abort as (reason?: unknown) => void)(error) })
-          }
-        }
-        // `disableAutoFetch` keeps pdf.js from pulling the rest of the document in
-        // the background: a preview reads the pages that are actually shown, so
-        // opening a 500 MB scan does not read 500 MB.
-        loadingTask = pdfjs.getDocument({ range: new RangeTransport(), rangeChunkSize: CHUNK_BYTES, disableAutoFetch: true })
+        const { task, interrupted } = await openPdfDocument(pdfjs, source ?? request, stat.size, signal)
+        loadingTask = task
+        if (signal.aborted) { void task.destroy().catch(() => {}); return }
         loadingTask.onPassword = (updatePassword: (password: string) => void, reason: number) => {
           if (signal.aborted) return
           passwordRef.current = updatePassword
           setWrongPassword(reason === pdfjs.PasswordResponses.INCORRECT_PASSWORD)
           setStatus('password')
         }
-        const doc = await loadingTask.promise
+        const doc = await Promise.race([task.promise, interrupted])
         if (signal.aborted) return
 
         const eventBus = new viewerModule.EventBus()
@@ -181,6 +163,19 @@ export function FilePdf({ tab, onOpenFile }: { tab: FileTab; /** Opens a linked 
         // including on lazily painted pages. Its stock scrollIntoView scrolls
         // every ancestor, which can hide the rail chrome outside this PDF.
         class PreviewFindController extends viewerModule.PDFFindController {
+          override match(query: string | string[], pageContent: string, pageIndex: number) {
+            if (typeof query !== 'string') return super.match(query, pageContent, pageIndex)
+            const wildcard = textWildcardMatcher(query, dispatchedFindOptions.current)
+            if (!wildcard) return super.match(unescapeFileWildcards(query), pageContent, pageIndex)
+            // pdf.js maps offsets in its normalized page text back to the text layer.
+            const matches: { index: number; length: number }[] = []
+            for (const { start, end } of wildcard(pageContent)) {
+              if (matches.length === MAX_FILE_MATCHES) break
+              matches.push({ index: start, length: end - start })
+            }
+            return matches
+          }
+
           override scrollMatchIntoView({ element, pageIndex, matchIndex }: Parameters<InstanceType<typeof viewerModule.PDFFindController>['scrollMatchIntoView']>[0]) {
             if (!this._scrollMatches || this.selected?.pageIdx !== pageIndex || this.selected.matchIdx !== matchIndex) return
             this._scrollMatches = false
@@ -234,7 +229,11 @@ export function FilePdf({ tab, onOpenFile }: { tab: FileTab; /** Opens a linked 
         setPages(doc.numPages)
         setStatus('ready')
       } catch (error) {
-        if (!signal.aborted) { setFailure(String(error)); setStatus('error') }
+        if (!signal.aborted) {
+          setFailure(String(error)); setStatus('error')
+          void loadingTask?.destroy().catch(() => {})
+          loadingTask = undefined
+        }
       }
     })()
 
@@ -249,12 +248,13 @@ export function FilePdf({ tab, onOpenFile }: { tab: FileTab; /** Opens a linked 
       // A pending load, including a password prompt, owns a worker too.
       void loadingTask?.destroy().catch(() => { /* already destroyed */ })
     }
-  }, [tab.cwd, tab.path, resetFind, stopFind])
+  }, [tab.cwd, tab.path, source, resetFind, stopFind])
 
   const dispatchFind = (value: string, options: FileSearchOptions, type: 'querychange' | 'again', direction = 1) => {
     const bus = runtimeRef.current?.eventBus
     if (!bus) return
     finding.current = true
+    dispatchedFindOptions.current = options
     // An explicit change type processes immediately; the input debounce is
     // ours so closing or replacing a query cannot leave native typing timers.
     bus.dispatch('find', { source: null, type, query: value, caseSensitive: options.matchCase,
@@ -295,7 +295,8 @@ export function FilePdf({ tab, onOpenFile }: { tab: FileTab; /** Opens a linked 
     const selectedText = selection?.toString().trim()
     if (selectedText && selectedText.length <= FIND_QUERY_LIMIT && !/[\r\n]/.test(selectedText) &&
       scrollerRef.current?.contains(selection?.anchorNode ?? null) && scrollerRef.current.contains(selection?.focusNode ?? null)) {
-      updateFind(selectedText, findOptions)
+      const term = escapeFileWildcards(selectedText)
+      if (term.length <= FIND_QUERY_LIMIT) updateFind(term, findOptions)
     }
   }
 
@@ -406,7 +407,7 @@ export function FilePdf({ tab, onOpenFile }: { tab: FileTab; /** Opens a linked 
       <div ref={scrollerRef} data-pdf-scroller tabIndex={0} aria-label={t('files.pdf.viewerAria')} onKeyDown={onKeyDown} onClickCapture={onLinkClick} className={cn('absolute inset-0 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset')}>
         <div ref={viewerRef} className="pdfViewer" />
       </div>
-      {status === 'loading' ? <PdfNotice loading>{t('files.loading')}</PdfNotice> : null}
+      {status === 'loading' ? <PdfNotice loading>{t(source ? 'files.office.preparing' : 'files.loading')}</PdfNotice> : null}
       {status === 'error' ? <PdfNotice>{t(fileError === 'missing' ? 'files.error.missing' : fileError === 'unreadable' ? 'files.error.unreadable' : 'files.pdf.failed')}</PdfNotice> : null}
       {status === 'password' ? <div className="absolute inset-0 flex items-center justify-center bg-background/90 p-6">
         <form onSubmit={submitPassword} className="flex w-full max-w-xs flex-col gap-3 rounded-card border border-border bg-background p-4 shadow-overlay">

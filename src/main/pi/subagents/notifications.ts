@@ -49,6 +49,13 @@ export class SubagentNotifications {
   /** Undelivered completion notices still owed to the parent session. */
   get hasPendingDeliveries(): boolean { return this.pending.size > 0 }
 
+  heldByWait?: (id: string) => boolean
+  isEnqueued(id: string): boolean { return !!this.pending.get(id)?.queued }
+  pendingRun(id: string): SubagentRunDTO | undefined { return this.pending.get(id)?.run }
+  acknowledgeWait(id: string): void {
+    if (!this.isEnqueued(id) && this.pending.delete(id)) this.onPendingChanged?.()
+  }
+
   get continuesAtSettled(): boolean {
     return this.canStart && [...this.pending.values()].some((delivery) =>
       !delivery.drained && delivery.wakeAttempts < 3 && this.releasedCalls.has(delivery.run.parentToolCallId))
@@ -119,7 +126,7 @@ export class SubagentNotifications {
     if (!this.canStart || !this.pending.size) return
     if (!this.session.isStreaming && this.idleWakeHolds) return
     const ready = [...this.pending.values()].filter((delivery) =>
-      !delivery.queued && !delivery.drained && !delivery.barrier && this.releasedCalls.has(delivery.run.parentToolCallId))
+      !delivery.queued && !delivery.drained && !delivery.barrier && !this.heldByWait?.(delivery.run.runId) && this.releasedCalls.has(delivery.run.parentToolCallId))
     if (!ready.length) return
     if (!this.session.isStreaming && !this.session.isIdle) {
       this.retry ??= setTimeout(() => { this.retry = undefined; this.flush() }, 100)

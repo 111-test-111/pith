@@ -18,7 +18,7 @@ const sdk = fileURLToPath(import.meta.resolve('@earendil-works/pi-coding-agent')
  * The fake stream is installed inside the mocked createAgentSessionFromServices
  * so it exists before PiManager takes ownership of the session.
  */
-export async function createPlanFixture({ respond: initialRespond, extensionFactories = [], withRewind = false, keepRecentTokens = 20000, providerCallbacks = false, prepareAgentDir, loadDiscoveredExtensions = false, loadSkills = false, loadContextFiles = false, imageSkillPath, temporaryRoot, reuseBundle = false, sessionPath, keepFiles = false, autoNameSessions = false, modelInput = ['text'], sdkSettings = {} } = {}) {
+export async function createPlanFixture({ respond: initialRespond, extensionFactories = [], withRewind = false, keepRecentTokens = 20000, providerCallbacks = false, prepareAgentDir, loadDiscoveredExtensions = false, loadSkills = false, loadPromptTemplates = false, loadContextFiles = false, imageSkillPath, temporaryRoot, reuseBundle = false, sessionPath, keepFiles = false, autoNameSessions = false, modelInput = ['text'], sdkSettings = {} } = {}) {
   const temporary = temporaryRoot ?? await mkdtemp(join(tmpdir(), 'pith-plan-mode-'))
   const agentDir = join(temporary, 'agent')
   const project = join(temporary, 'project')
@@ -90,7 +90,7 @@ export function createAgentSessionServices(options){
       ...options.resourceLoaderOptions,
       noExtensions:${!loadDiscoveredExtensions},
       noSkills:${!loadSkills},
-      noPromptTemplates:true,
+      noPromptTemplates:${!loadPromptTemplates},
       noThemes:true,
       noContextFiles:${!loadContextFiles},
       extensionFactories:[...(options.resourceLoaderOptions.extensionFactories??[]), ...fixtureExtensionFactories]

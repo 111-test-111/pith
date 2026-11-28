@@ -90,6 +90,8 @@ export interface PiState {
    * `isStreaming`.
    */
   awaitingRun: boolean
+  composerPredictionTurn: string | null
+  composerPredictionText: string | null
   /** True while the visible session is itself a subagent child. */
   subagentChild: boolean
   /** The visible conversation belongs to a scheduled task (read-only). */
@@ -144,6 +146,9 @@ export interface PiShellState {
   /** Pending ask_user_question sets for this session, oldest first. */
   pendingAskUser: PendingAskUserDTO[]
   isStreaming: boolean
+  awaitingRun: boolean
+  composerPredictionTurn: string | null
+  composerPredictionText: string | null
   contextUsage: ContextUsageDTO | null
   /** Pending steering/follow-up messages (SDK queue state) for the composer. */
   queue: { steering: QueuedItemDTO[]; followUp: QueuedItemDTO[] }
@@ -261,6 +266,8 @@ const initialState: PiState = {
   pendingAskUser: [],
   isStreaming: false,
   awaitingRun: false,
+  composerPredictionTurn: null,
+  composerPredictionText: null,
   contextUsage: null,
   eventSequence: 0,
   messages: [],
@@ -291,6 +298,9 @@ function shellOf(state: PiState, availableThinkingLevels: ThinkingLevel[]): PiSh
     escalations: state.escalations,
     pendingAskUser: state.pendingAskUser,
     isStreaming: state.isStreaming,
+    awaitingRun: state.awaitingRun,
+    composerPredictionTurn: state.composerPredictionTurn,
+    composerPredictionText: state.composerPredictionText,
     contextUsage: state.contextUsage,
     queue: state.queue,
     compactionQueue: state.compactionQueue,
@@ -348,13 +358,19 @@ export class PiStore {
     if (!draft) this.composerDrafts.set(path, draft = new ComposerDraft())
     return draft
   }
-  moveComposerDraft(from: string | null, to: string): void {
-    const draft = this.composerDrafts.get(from)
-    if (!draft || from === to) return
-    this.composerDrafts.set(to, draft)
-    this.composerDrafts.delete(from)
+  private adoptStartupDraft(path: string): void {
+    const draft = this.composerDrafts.get(null)
+    if (!draft) return
+    const input = draft.getSnapshot()
+    if (!input.value && !input.images.length && !input.files.length && !draft.hasPendingAttachments()) return
+    this.forgetComposerDraft(path)
+    this.composerDrafts.set(path, draft)
+    this.composerDrafts.delete(null)
   }
-  forgetComposerDraft(path: string): void { this.composerDrafts.delete(path) }
+  forgetComposerDraft(path: string): void {
+    this.composerDrafts.get(path)?.detachPersistence()
+    this.composerDrafts.delete(path)
+  }
   /** Events may beat an openSession IPC response; retain them without
    * rendering and replay only those newer than the returned snapshot. */
   private planStates = new Map<string, PlanStateDTO>()
@@ -362,7 +378,7 @@ export class PiStore {
   private goalStates = new Map<string, { seq: number; goal: GoalSnapshotDTO | null }>()
   private goalUIStates = new Map<string, GoalUIState>()
   private goalPresentationKeys = new Map<string, string>()
-  private goalEchoes = new Map<string, { goalId: string | null; message: UserMsg }>()
+  private goalEchoes = new Map<string, { goalId: string | null; message: UserMsg; onDiscard?: () => void }>()
   private goalUIFor(path: string | null, goal?: GoalSnapshotDTO | null): GoalUIState {
     if (!path) return EMPTY_GOAL_UI
     let ui = this.goalUIStates.get(path)
@@ -397,7 +413,7 @@ export class PiStore {
     this.setGoalUI(path, { enabled: true, error: null })
   }
   /** IPC records the goal and admits its first user turn without awaiting that turn. */
-  async startGoal(input: GoalInput & { text: string }): Promise<boolean> {
+  async startGoal(input: GoalInput & { text: string }, onDiscard?: () => void): Promise<boolean> {
     const path = this.state.sessionPath
     if (!path) return false
     const ui = this.goalUIFor(path)
@@ -407,7 +423,7 @@ export class PiStore {
     }
     const identity = this.goalStates.get(path)
     const echo = this.appendOptimisticUser(optimisticEchoText(input.text, input.files ?? []), input.images ?? [])
-    this.goalEchoes.set(path, { goalId: null, message: echo })
+    this.goalEchoes.set(path, { goalId: null, message: echo, onDiscard })
     let accepted = false
     this.setGoalUI(path, { pending: true, error: null })
     try {
@@ -418,7 +434,7 @@ export class PiStore {
         if (result.visionError) this.setSessionError(path, result.visionError)
         return false
       }
-      this.goalEchoes.set(path, { goalId: result.goal?.id ?? null, message: echo })
+      this.goalEchoes.set(path, { goalId: result.goal?.id ?? null, message: echo, onDiscard })
       this.dispatch({ type: 'goal_update', sessionPath: path, goal: result.goal, goalSeq: result.seq })
       this.setGoalUI(path, { submitted: true })
       accepted = true
@@ -525,9 +541,17 @@ export class PiStore {
     this.shellState = shellOf(this.state, next)
   }
 
-  applySnapshot(snapshot: SessionSnapshotDTO): void {
+  applySnapshot(snapshot: SessionSnapshotDTO, draftOverride?: ComposerDraft): void {
     const sessionPath = snapshot.sessionPath ?? null
-    if (sessionPath && !this.state.ready) this.moveComposerDraft(null, sessionPath)
+    const { sessionId } = snapshot
+    if (sessionPath && !snapshot.scheduledTaskSession) {
+      if (!this.state.ready && !draftOverride) this.adoptStartupDraft(sessionPath)
+      // The rail and main chat share the child draft but have separate stores.
+      const draft = draftOverride ?? this.composerDraftFor(sessionPath)
+      draft.bindPersistence(`${sessionId}\0${sessionPath}`, update => {
+        globalThis.window?.pi?.saveComposerDraft?.({ sessionPath, sessionId, draft: update })
+      }, snapshot.composerDraft)
+    }
     const plan = this.mergePlanState(sessionPath, snapshot.plan)
     const jevWorkflow = this.mergeJevState(sessionPath, snapshot.jevWorkflow, snapshot.jevWorkflowSeq)
     const goal = this.mergeGoal(sessionPath, snapshot.goal, snapshot.goalSeq)
@@ -589,6 +613,8 @@ export class PiStore {
       // same session cannot disprove it (it was taken before the run started),
       // while another session's snapshot must not inherit it.
       awaitingRun: cached?.awaitingRun ?? (this.state.sessionPath === sessionPath ? this.state.awaitingRun : false),
+      composerPredictionTurn: snapshot.composerPredictionTurn ?? null,
+      composerPredictionText: snapshot.composerPredictionText ?? null,
       subagentChild: snapshot.subagentChild === true,
       scheduledTaskSession: snapshot.scheduledTaskSession === true,
       subagentParentPath: snapshot.subagentParentPath ?? null,
@@ -779,10 +805,21 @@ export class PiStore {
     if (branchChanged || unaccepted) {
       this.removeOptimisticUser(path, echo.message)
       this.goalEchoes.delete(path)
+      echo.onDiscard?.()
     }
   }
 
   dispatch(event: PiEvent): void {
+    if (event.type === 'composer_prediction_cleared' && event.sessionPath) {
+      const cached = this.sessionStates.get(event.sessionPath)
+      if (cached && cached.composerPredictionTurn === event.composerPredictionTurn) {
+        this.sessionStates.set(event.sessionPath, { ...cached, composerPredictionTurn: null, composerPredictionText: null })
+      }
+      if (event.sessionPath === this.state.sessionPath && this.state.composerPredictionTurn === event.composerPredictionTurn) {
+        this.set({ composerPredictionTurn: null, composerPredictionText: null })
+      }
+      return
+    }
     if (event.type === 'vision_update' && event.sessionPath && event.vision) {
       const vision = this.mergeVision(event.sessionPath, event.vision)
       const cached = this.sessionStates.get(event.sessionPath)
@@ -860,12 +897,15 @@ export class PiStore {
       case 'session_initialized':
         this.setAvailableThinkingLevels(event.availableThinkingLevels)
         this.set({ initializing: false, model: event.model, thinkingLevel: event.thinkingLevel,
-          contextUsage: event.contextUsage ?? null, awaitingRun: false })
+          contextUsage: event.contextUsage ?? null, awaitingRun: false,
+          ...(event.composerPredictionTurn !== undefined ? { composerPredictionTurn: event.composerPredictionTurn,
+            composerPredictionText: event.composerPredictionText ?? null } : {}) })
         break
 
       case 'agent_start':
         // The announced run owns the waiting row from here on (`isStreaming`).
-        this.set({ isStreaming: true, awaitingRun: false, activeChangeScopeId: event.changeScopeId ?? null, notice: null, error: null, turnStop: null })
+        this.set({ isStreaming: true, awaitingRun: false, composerPredictionTurn: null, composerPredictionText: null,
+          activeChangeScopeId: event.changeScopeId ?? null, notice: null, error: null, turnStop: null })
         break
 
       case 'message_start': {
@@ -1037,7 +1077,8 @@ export class PiStore {
         // A settled run (or one that never announced itself) releases the
         // echo's waiting row too, so a prompt main dropped cannot spin forever.
         const continuing = Boolean(event.continuing)
-        this.set({ isStreaming: continuing, streaming: null, awaitingRun: false, turnStop: event.turnStop ?? null })
+        this.set({ isStreaming: continuing, streaming: null, awaitingRun: false, turnStop: event.turnStop ?? null,
+          composerPredictionTurn: event.composerPredictionTurn ?? null, composerPredictionText: null })
         // The run is over: nothing can still be executing, so a run without an
         // end is one that never got to finish (Stop, provider error, a crash).
         this.settleToolRuns()

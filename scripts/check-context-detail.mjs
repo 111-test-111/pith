@@ -271,6 +271,33 @@ try {
   assert.equal(cold.thinkingLevel, 'high', 'abandoned branch metadata cannot replace selected branch settings')
   assert.deepEqual(cold.tokens, detail.tokens, 'billing still includes every branch')
 
+  // Exercise the post-compaction fallback with a single live SDK stats sample.
+  const liveSession = fixture.session
+  const liveManager = liveSession.sessionManager
+  const liveProjection = liveManager.buildSessionProjection()
+  const statsSample = {
+    ...liveSession.getSessionStats(),
+    contextUsage: { tokens: null, contextWindow: 20_000, percent: null }
+  }
+  let statsReads = 0, projectionReads = 0
+  liveSession.getSessionStats = () => {
+    statsReads++
+    return statsSample
+  }
+  liveManager.buildSessionProjection = () => {
+    projectionReads++
+    return { ...liveProjection, messages: canonical }
+  }
+  const liveRead = fixture.app.contextDetail(fixture.managed.path)
+  delete liveSession.getSessionStats
+  delete liveManager.buildSessionProjection
+  const live = await liveRead
+  assert.equal(statsReads, 1, 'live detail and ring share the SDK statistics sample')
+  assert.equal(projectionReads, 1, 'composition and the fallback ring share the selected projection')
+  assert.equal(live.usage.sessionCost, live.cost)
+  assert.ok(live.usage.tokens > 0, 'the ring estimates the remaining context after compaction')
+  assert.deepEqual(live.breakdown, cold.breakdown, 'live and disk composition use the same canonical messages')
+
   console.log(
     'PASS: context detail (SDK system replay, independent estimates, cache writes, reasoning incl. summary entries and a real 0,' +
       ' stats identical to a real AgentSession.getSessionStats(), no message bodies in the DTO)'

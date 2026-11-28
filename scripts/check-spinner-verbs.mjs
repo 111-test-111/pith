@@ -34,6 +34,7 @@ const fixture = `<!doctype html><html><body><div id="root"></div><script type="m
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import { I18nProvider } from '/src/i18n/index.tsx';
 import { TurnStatus } from '/src/components/app/TurnStatus.tsx';
 import * as V from '/src/lib/spinner-verbs.ts';
@@ -59,14 +60,22 @@ function Fixture({ initialStep }) {
     h(TurnStatus, { step, seedKey: window.__seed }));
 }
 
-window.__mount = (locale, step) => {
+function RailFixture({ initialStep }) {
+  const [loaded, setLoaded] = React.useState(false);
+  window.__loadRail = () => setLoaded(true);
+  return h(AnimatePresence, { initial: false }, h(motion.aside,
+    { initial: { opacity: 0 }, animate: { opacity: 1 } },
+    loaded ? h(Fixture, { initialStep }) : null));
+}
+
+window.__mount = (locale, step, inRail = false) => {
   if (root) { root.unmount(); root = null; }
   localStorage.setItem('pi-app:locale', locale);
   document.body.innerHTML = '<div id="root"></div>';
   root = createRoot(document.getElementById('root'));
   // The step is the mount-time prop (the latch is created then); __step() is for
   // changing it mid-slot, which deliberately must NOT swap the sentence.
-  flushSync(() => root.render(h(I18nProvider, null, h(Fixture, { initialStep: step }))));
+  flushSync(() => root.render(h(I18nProvider, null, h(inRail ? RailFixture : Fixture, { initialStep: step }))));
 };
 window.__setEnabled = (next) => setEnabled(next);
 
@@ -566,6 +575,25 @@ try {
   )
   assert.equal(narrow.textOverflow, 'ellipsis', 'an over-long sentence ellipsises')
   assert.ok(narrow.scrollWidth > narrow.clientWidth, 'the narrow pane actually truncated it: ' + json(narrow))
+
+  // The rail can skip its initial entrance before the child's snapshot loads.
+  // Its working indicator should still animate when the transcript appears.
+  await evaluate(`window.__mount('en', ${json(readCtx)}, true); window.__loadRail()`)
+  const railSpinner = await evaluate(`new Promise((resolve) => {
+    const sample = () => [...document.querySelectorAll('#column [role=status] .grid > span')]
+      .map(cell => getComputedStyle(cell).opacity);
+    const start = performance.now();
+    let first;
+    const tick = () => {
+      const current = sample();
+      if (current.length && !first) first = current;
+      if (first && current.some((opacity, index) => opacity !== first[index])) resolve(true);
+      else if (performance.now() - start >= 1500) resolve(false);
+      else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  })`)
+  assert.ok(railSpinner, 'the live dither pulses inside a rail whose entrance was skipped')
 
   // ── 8. Reduced motion: the sentence, painted outright ─────────────────────
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })

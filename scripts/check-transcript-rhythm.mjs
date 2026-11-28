@@ -238,8 +238,12 @@ const noticeTurn = [
     id: 'task-1', toolCallId: 'background-1', sessionPath: '/ui/rhythm', command: 'echo finished', cwd: '/ui', status: 'succeeded',
     background: true, startedAt: 0, endedAt: 1000, outputChars: 0, exitCode: 0, revision: 1
   } } },
-  round(20, [call('b1', 'bash')]),
-  result('b1', 'bash', 21)
+  round(20, [call('b1', 'bash'), call('message-1', 'message_parent', { message: 'The inspection is complete.' })]),
+  result('b1', 'bash', 21),
+  {
+    ...richResult('message-1', 'message_parent', 22, [{ type: 'text', text: 'Message delivered to the parent agent as a steering message.' }]),
+    details: { kind: 'pi-app-message-parent', delivered: true }
+  }
 ];
 // The Figure-2 shape: a group whose LAST row is expanded, followed by another
 // process row (the next group's header), plus an edit whose patch renders a
@@ -254,6 +258,12 @@ const groupOpenTurn = [
   patchResult('e1', 'edit', 21, PATCH),
   round(30, [call('b1', 'bash'), call('b2', 'bash')]),
   result('b1', 'bash', 31), result('b2', 'bash', 32)
+];
+const liveToolGroupTurn = [
+  { role: 'user', timestamp: 1, content: 'Read both files.' },
+  round(10, [call('first-read', 'read', { path: 'first.txt' })]),
+  result('first-read', 'read', 11),
+  round(20, [call('later-read', 'read', { path: 'later.txt' })])
 ];
 const boundaryTurn = [
   { role: 'user', timestamp: 1, content: 'go' },
@@ -277,7 +287,7 @@ const longFoldTurn = [
     ];
   }).flat()
 ];
-const turns = { longFold: longFoldTurn, boundary: boundaryTurn, leadingProse: [visibleTurn[0], round(5, [{ type: 'text', text: 'Starting with a plan.' }]), ...visibleTurn.slice(1)], invisible: invisibleTurn, visible: visibleTurn, reasoning: invisibleTurn, mixed: mixedTurn, images: imageTurn, failure: imageFailureTurn, long: longTurn, compact: compactTurn, compaction: compactTurn, notice: noticeTurn, groupOpen: groupOpenTurn };
+const turns = { longFold: longFoldTurn, boundary: boundaryTurn, leadingProse: [visibleTurn[0], round(5, [{ type: 'text', text: 'Starting with a plan.' }]), ...visibleTurn.slice(1)], invisible: invisibleTurn, visible: visibleTurn, reasoning: invisibleTurn, mixed: mixedTurn, images: imageTurn, failure: imageFailureTurn, long: longTurn, compact: compactTurn, compaction: compactTurn, notice: noticeTurn, groupOpen: groupOpenTurn, liveToolGroup: liveToolGroupTurn };
 const streamFadeTurn = [
   ...Array.from({length:6}, (_,index) => [
     {role:'user',timestamp:index*10,content:'Historical question '+index},
@@ -292,6 +302,9 @@ if (params.has('settled')) messages.push(round(60, [{ type: 'text', text: 'All d
 window.store = new PiStore();
 window.store.applySnapshot({ sessionId: 'rhythm', sessionPath: '/ui/rhythm', cwd: '/ui', projectless: false, messages, isStreaming: !params.has('settled'), activeChangeScopeId: 'scope-a', model: null, thinkingLevel: 'off', eventSequence: 1,
   ...(caseName==='streamFade'&&!params.has('settled')?{messages:messages.slice(0,-1),streaming:messages.at(-1)}:{}) });
+window.dispatchPiEvent = event => flushSync(() => window.store.dispatch({
+  ...event, sessionPath: '/ui/rhythm', eventSequence: window.store.getState().eventSequence + 1
+}));
 window.streamSequence=1;
 window.setStreamText=(source)=>{
   messages[messages.length-1]=round(101,[{type:'text',text:source}]);
@@ -863,6 +876,23 @@ app.on('window-all-closed',()=>app.quit());`
     })
   }
 
+  // The first round hosts both rows. A later round's completion and result
+  // have to reach that group while the model's turn is still live.
+  await load('?case=liveToolGroup&instant=1')
+  await evaluate(`window.dispatchPiEvent({type:'tool_execution_start',toolCallId:'later-read',toolName:'read',args:{path:'later.txt'}})`)
+  assert.equal(await evaluate(`window.openRow('Exploration')`), true)
+  assert.equal(await evaluate(`window.findRow('later.txt')?.getAttribute('aria-busy')`), 'true')
+  await evaluate(`window.dispatchPiEvent({type:'tool_execution_end',toolCallId:'later-read',toolName:'read',isError:false,durationMs:5,
+    result:{content:[{type:'text',text:'A fast read.'}]}})`)
+  assert.equal(await evaluate(`window.store.getState().toolRuns['later-read'].status`), 'success')
+  assert.equal(await evaluate(`window.findRow('later.txt')?.getAttribute('aria-busy')`), 'false',
+    'a later read clears its loader on tool_execution_end, before a result or new round arrives')
+  await evaluate(`window.dispatchPiEvent({type:'message_end',message:{role:'toolResult',toolCallId:'later-read',toolName:'read',timestamp:21,
+    isError:false,durationMs:5,content:[{type:'text',text:'A fast read.'}],details:{piAppRead:{offset:8,endLine:9,totalLines:15}}}})`)
+  assert.ok(await evaluate(`window.findRow('later.txt')?.querySelector('[data-tool-result-title]').textContent.includes(':8-9')`),
+    'the same group renders metadata from the committed result')
+  assert.equal(await evaluate(`window.store.getState().isStreaming`), true)
+
   // A closed long process must not create a scrollable blank tail. Opening a
   // saved session follows its real reply, and expanding/collapsing the process
   // or changing the motion preference must preserve that live edge.
@@ -1199,7 +1229,14 @@ app.on('window-all-closed',()=>app.quit());`
   assert.ok(shotFit.overflow <= 0, `the capture's row does not overflow: ${shotFit.overflow}`)
 
   // --- the tool's image IS the app-wide preview: one click opens the overlay,
-  //     which offers the file the tool read, and it closes again
+  //     which offers the file the tool read, and it closes again. Add high-frequency
+  //     contrast behind the real portal and scrim to test composited letterboxing.
+  await evaluate(`(() => {
+    const pattern = document.createElement('div');
+    pattern.id = 'preview-background-pattern';
+    pattern.style.cssText = 'position:fixed;inset:0;z-index:99;pointer-events:none;background:repeating-linear-gradient(90deg, #000 0 4px, #fff 4px 8px)';
+    document.body.append(pattern);
+  })()`)
   assert.equal(await evaluate(`window.clickThumb('shot.png', 0)`), true, 'the thumbnail is a real control')
   await pause(500)
   const dialog = await evaluate('window.imageDialog()')
@@ -1207,13 +1244,51 @@ app.on('window-all-closed',()=>app.quit());`
   assert.equal(dialog.openFile, true, 'the preview offers the file the tool read')
   assert.equal(dialog.close, true, 'the preview has its close control')
 
-  // The preview is an OPEN frame: neither its panel nor the image viewport
-  // paints a surface, so the blank area around the image is the dimmed page
-  // behind it. Only the caption and control bars carry the app surface.
+  // Computed backdrop-filter alone doesn't prove that Chromium can sample
+  // across the portal's compositing layers. Compare rendered pixels against the
+  // same frame with just the blur disabled, leaving the tint and scrim in place.
+  const sample = await evaluate(`(() => {
+    const viewport = document.querySelector('[role="dialog"] [role="group"]');
+    const view = viewport.getBoundingClientRect();
+    const image = viewport.querySelector('img').getBoundingClientRect();
+    const x = Math.round(view.x + view.width / 2 - 48);
+    const letterbox = Math.round((view.top + image.top) / 2);
+    const photo = Math.round(image.top + 24);
+    return { clip: { x, y: letterbox, width: 96, height: photo - letterbox + 1, scale: 1 },
+      gap: image.top - view.top, hit: document.elementFromPoint(x, letterbox) === viewport };
+  })()`)
+  assert.ok(sample.gap > 16, `the fixture has a top letterbox: ${sample.gap}px`)
+  assert.equal(sample.hit, true, 'the letterbox still belongs to the pan/zoom viewport for pointer input')
+  const samplePreview = async () => {
+    const { data } = await send('Page.captureScreenshot', { format: 'png', clip: sample.clip })
+    return evaluate(`(async () => {
+      const bitmap = new Image();
+      bitmap.src = 'data:image/png;base64,${data}';
+      await bitmap.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width; canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0);
+      const row = y => [...ctx.getImageData(0, y, canvas.width, 1).data];
+      const reds = row(0).filter((_, index) => index % 4 === 0);
+      return { contrast: Math.max(...reds) - Math.min(...reds), image: row(canvas.height - 1) };
+    })()`)
+  }
+  const blurred = await samplePreview()
+  await evaluate(`document.querySelector('[role="dialog"]').style.backdropFilter = 'none'`)
+  const unblurred = await samplePreview()
+  await evaluate(`document.querySelector('[role="dialog"]').style.removeProperty('backdrop-filter');
+    document.getElementById('preview-background-pattern').remove()`)
+  assert.ok(unblurred.contrast > 45, `the page pattern shows through the tint and scrim: ${unblurred.contrast}`)
+  assert.ok(blurred.contrast < unblurred.contrast / 3,
+    `the letterbox blurs the page, not just tints it: ${blurred.contrast} vs ${unblurred.contrast}`)
+  assert.deepEqual(blurred.image, unblurred.image, 'the preview image pixels are unaffected by the blur')
+  console.log('PASS: image preview blurs the letterbox without altering the picture or pointer targeting')
+
   const surfaces = await evaluate('window.previewSurfaces()')
-  assert.equal(surfaces.panel, 'rgba(0, 0, 0, 0)', `the preview panel paints no surface: ${surfaces.panel}`)
-  assert.equal(surfaces.viewport, 'rgba(0, 0, 0, 0)', `the image viewport paints no surface: ${surfaces.viewport}`)
-  assert.equal(surfaces.bars.length, 2, `the caption and control bars are the preview's only fills: ${surfaces.bars.length}`)
+  assert.notEqual(surfaces.panel, 'rgba(0, 0, 0, 0)', 'the letterbox has a theme tint')
+  assert.equal(surfaces.viewport, 'rgba(0, 0, 0, 0)', 'the viewport exposes the frosted panel behind the image')
+  assert.equal(surfaces.bars.length, 2, 'the preview retains its caption and control bars')
   for (const bar of surfaces.bars) {
     assert.notEqual(bar, 'rgba(0, 0, 0, 0)', `a preview bar carries the app surface: ${bar}`)
   }
@@ -1359,8 +1434,34 @@ app.on('window-all-closed',()=>app.quit());`
     frame = await evaluate(`window.innerBodyFrame('Exploration', 1)`)
     assert.equal(frame.insetTop, gap, 'last child header → card')
     assert.equal(frame.insetBottom, gap, 'last child card → next top-level row')
+    const headers = `(() => {
+      const trigger = name => window.findRow(name).firstElementChild;
+      const read = trigger('tool-runs.ts'), edit = trigger('edit'), group = trigger('Exploration');
+      const chrome = row => {
+        const ring = row.querySelector('[data-status-ring]');
+        return { right: ring.getBoundingClientRect().right, glyph: ring.dataset.appIcon, color: getComputedStyle(ring).color };
+      };
+      const chevronRight = row => Math.round(row.querySelector('[data-app-icon="ChevronDown"]').getBoundingClientRect().right);
+      const titleStyle = row => getComputedStyle(row.querySelector('[data-file-link]').closest('.transcript-label'));
+      const actions = Array.from(edit.parentElement.querySelectorAll('[data-diff-layout-toggle], button[aria-label="Wrap lines"]'));
+      const reachableActions = actions.filter(button => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      }).length;
+      return { read: chrome(read), edit: chrome(edit), readChevron: chevronRight(read), groupChevron: chevronRight(group),
+        matchingTitleColors: titleStyle(read).color === titleStyle(edit).color, reachableActions,
+        groupUsesUiFont: Array.from(group.querySelectorAll('.transcript-label')).every(label => getComputedStyle(label).fontFamily === titleStyle(read).fontFamily) };
+    })()`
+    const collapsedHeaders = await evaluate(headers)
+    assert.deepEqual(collapsedHeaders.edit, collapsedHeaders.read, 'read and edit share the same right-aligned success mark')
+    assert.equal(collapsedHeaders.groupChevron, collapsedHeaders.readChevron, 'a tool group chevron aligns with its children')
+    assert.ok(collapsedHeaders.matchingTitleColors, 'read and edit titles share the same foreground color')
+    assert.ok(collapsedHeaders.groupUsesUiFont, 'the grouped tool names use the same interface font as the row titles')
     await evaluate(`window.openRow('edit')`)
     await pause(300)
+    const expandedHeaders = await evaluate(headers)
+    assert.deepEqual(expandedHeaders.edit, collapsedHeaders.edit, 'showing the diff controls keeps the status mark in place')
+    assert.equal(expandedHeaders.reachableActions, 2, 'both expanded diff controls remain reachable by pointer')
     frame = await evaluate(`window.openBodyFrame('edit')`)
     assert.equal(frame.insetTop, gap, 'diff header → card')
     assert.equal(frame.insetBottom, gap, 'diff card → next group')
@@ -1401,6 +1502,20 @@ app.on('window-all-closed',()=>app.quit());`
     await assertInstantToggle('Reasoning')
     await load('?case=notice' + query)
     await pause(250)
+    const messaging = await evaluate(`(() => {
+      const incoming = document.querySelector('[data-subagent-message="sub-1"] [data-agent-trigger]');
+      const outgoing = window.findRow('Message parent agent')?.firstElementChild;
+      const describe = (trigger) => ({
+        title: trigger?.querySelector('[data-tool-result-title]')?.textContent,
+        icon: trigger?.firstElementChild?.querySelector('svg[data-app-icon]')?.getAttribute('data-app-icon')
+      });
+      const notices = [incoming, outgoing, ...document.querySelectorAll('[data-subagent-completion] [data-agent-trigger], [data-bash-task-id] [data-agent-trigger]')];
+      return { incoming: describe(incoming), outgoing: describe(outgoing),
+        statusEdges: notices.map(trigger => trigger.querySelector('[data-status-ring]').getBoundingClientRect().right) };
+    })()`)
+    assert.deepEqual(messaging.incoming, { title: 'Subagent message · explore', icon: 'MessageIncoming' }, 'incoming subagent message trigger')
+    assert.deepEqual(messaging.outgoing, { title: 'Message parent agent', icon: 'MessageOutgoing' }, 'outgoing message_parent trigger')
+    assert.deepEqual(messaging.statusEdges, Array(4).fill(messaging.statusEdges[0]), 'subagent and bash notices align with the full-width tool rows')
     await assertInstantToggle('Subagent message')
     await assertInstantToggle('Subagent message')
     for (const needle of ['Subagent completed', 'Task finished']) {

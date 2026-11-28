@@ -57,7 +57,7 @@ export interface BashLaunch {
 /** Owns processes, bounded output and durable task records; never owns a model run. */
 export class BashTaskManager {
   private tasks = new Map<string, Task>()
-  private retained = new Set<string>()
+  private retained = new Map<string, number>()
   private closing = false
 
   constructor(
@@ -314,8 +314,12 @@ export class BashTaskManager {
   wait(sessionPath: string, id: string): Promise<void> { return this.owned(sessionPath, id).done }
 
   /** Undelivered completions must outlive the history retention window. */
-  retain(id: string): void { this.retained.add(id) }
-  release(id: string): void { this.retained.delete(id); this.prune() }
+  retain(id: string): void { this.retained.set(id, (this.retained.get(id) ?? 0) + 1) }
+  release(id: string): void {
+    const count = this.retained.get(id) ?? 0
+    if (count > 1) this.retained.set(id, count - 1)
+    else { this.retained.delete(id); this.prune() }
+  }
 
   async stop(sessionPath: string, id: string, reason: 'cancelled' | 'timed_out' = 'cancelled'): Promise<BashTaskDTO> {
     const task = this.owned(sessionPath, id)

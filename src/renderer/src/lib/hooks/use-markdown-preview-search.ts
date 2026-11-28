@@ -21,7 +21,7 @@ export function useMarkdownPreviewSearch(root: RefObject<HTMLDivElement | null>,
   const onResult = find?.onResult
   const [snapshot, setSnapshot] = useState<{ source: string; index: ReturnType<typeof indexMarkdownPreview> }>()
   const index = enabled && snapshot?.source === source ? snapshot.index : undefined
-  const { result, searching } = useFileSearch(index?.text ?? '', query, find?.options ?? defaultOptions, enabled && !!index)
+  const { result, searching } = useFileSearch(index?.text ?? '', query, find?.options ?? defaultOptions, enabled && !!index, { wildcards: true })
   const pending = searching || (enabled && !!query && !index)
   const ranges = useRef<Range[]>([])
 

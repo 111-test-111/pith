@@ -26,6 +26,12 @@ interface ToolFileOutputProps {
 }
 
 const FILE_ROW = 'flex h-auto min-h-[var(--app-line-code)] w-full items-center justify-start gap-2 rounded-inner px-1 py-0 font-mono text-code text-left font-normal'
+// local patch (pi-app): a listed file keeps the deeper neutral fill that sets
+// it apart from the frame; grep's file heading instead names the hovered row
+// by tinting the file name, like a path link in the prose.
+const FILE_ROW_FILL = 'hover:bg-foreground/[0.08]'
+const FILE_ROW_NAME = 'group hover:bg-transparent'
+const FILE_NAME_HOVER = 'group-hover:opacity-80'
 const LINE_NUMBER = 'h-[var(--app-line-code)] shrink-0 justify-end rounded-inner px-1 py-0 font-mono text-code font-normal tabular-nums text-muted-foreground/60'
 
 /** Paging stays inside the existing beUI output frame. Neither parsing nor
@@ -51,20 +57,22 @@ function OutputNote({ children }: { children: string }) {
 }
 
 /** File names use the same artwork and navigation as the tree and rail tabs.
- * Directory rows remain labels, since the file-preview action reads files. */
-function FileResultLabel({ displayPath, path, cwd, directory = false, annotation }: { displayPath: string; path?: string; cwd?: string | null; directory?: boolean; annotation?: string }) {
+ * Directory rows remain labels, since the file-preview action reads files.
+ * `hover="name"` is grep's file heading; find/ls rows keep the list fill. */
+function FileResultLabel({ displayPath, path, cwd, directory = false, annotation, hover = 'fill' }: { displayPath: string; path?: string; cwd?: string | null; directory?: boolean; annotation?: string; hover?: 'fill' | 'name' }) {
   const { t } = useI18n()
   const navigation = useFileNavigation()
   const dir = displayToolDir(displayPath.replace(/\/$/, ''), '.')
+  const interactive = !directory && path
   const contents = <>
     {directory ? <Folder className="size-4 shrink-0 text-muted-foreground" /> : <FileTypeIcon path={displayPath} className="size-4 shrink-0" />}
     <span className="min-w-0 [overflow-wrap:anywhere]">
-      <span className={cn('text-foreground', !directory && path && 'text-primary')}>{basename(displayPath.replace(/\/$/, ''))}{directory ? '/' : ''}</span>
+      <span data-tool-search-name className={cn('text-foreground', interactive && 'text-primary', hover === 'name' && interactive && FILE_NAME_HOVER)}>{basename(displayPath.replace(/\/$/, ''))}{directory ? '/' : ''}</span>
       {dir && <span className="text-muted-foreground/60"> — {dir}</span>}
       {annotation && <span data-tool-search-annotation className="text-muted-foreground/60"> {annotation}</span>}
     </span>
   </>
-  return !directory && path ? <Button variant="ghost" size="sm" className={FILE_ROW}
+  return interactive ? <Button variant="ghost" size="sm" className={cn(FILE_ROW, hover === 'name' ? FILE_ROW_NAME : FILE_ROW_FILL)}
     data-file-link title={displayPath} aria-label={t('tool.openFile', { path: displayPath })}
     onClick={() => navigation.openPath(resolveFromCwd(path, cwd))}>{contents}</Button>
     : <div className={FILE_ROW}>{contents}</div>
@@ -78,7 +86,7 @@ function MatchText({ text, matches }: { text: string; matches?: FileMatch[] }) {
     const start = match.column, end = start + match.end - match.start
     if (start < offset || end > text.length) continue
     if (start > offset) parts.push(text.slice(offset, start))
-    parts.push(<mark key={start} data-tool-match className="rounded-detail bg-primary/20 text-foreground ring-1 ring-primary/40">{text.slice(start, end)}</mark>)
+    parts.push(<mark key={start} data-tool-match className="rounded-[calc(var(--app-radius-detail)*1.5)] bg-primary/20 text-foreground">{text.slice(start, end)}</mark>)
     offset = end
   }
   parts.push(text.slice(offset))
@@ -117,17 +125,25 @@ function GrepOutput({ text, args, cwd, root }: ToolFileOutputProps) {
       const path = grepResultPath(block, args, cwd, root)
       const width = `${String(Math.max(...block.rows.map(row => row.line))).length + 1}ch`
       return <div key={index} data-tool-search-file={block.path} className={index > 0 ? 'mt-[var(--app-line-code)]' : undefined}>
-        <FileResultLabel displayPath={block.path} path={path} cwd={cwd} annotation={block.annotation} />
-        {block.rows.map((row, rowIndex) => <div key={rowIndex} data-tool-search-line={row.line} data-tool-search-match={row.match}
-          className={cn('grid min-h-[var(--app-line-code)] grid-cols-[max-content_minmax(0,1fr)] rounded-none', row.match ? 'bg-primary/5 text-foreground/90' : 'text-muted-foreground/65')}>
-          {path ? <Button variant="ghost" size="sm" className={LINE_NUMBER} style={{ minWidth: width }}
-            aria-label={t('tool.openMatch', { path: block.path, line: row.line })} title={`${block.path}:${row.line}`}
-            onClick={() => navigation.openPath(path, row.line)}>{row.line}</Button>
-            : <span className={LINE_NUMBER} style={{ minWidth: width }}>{row.line}</span>}
-          <pre className="m-0 min-w-0 whitespace-pre-wrap pr-1 font-mono text-code [overflow-wrap:anywhere]"><code>
-            <MatchText text={row.text} matches={row.match ? byRow.get(row) : undefined} />
-          </code></pre>
-        </div>)}
+        <FileResultLabel displayPath={block.path} path={path} cwd={cwd} annotation={block.annotation} hover="name" />
+        {block.rows.map((row, rowIndex) => {
+          // A tinted run follows the frame's own corner token at its two ends;
+          // alone, the row rounds on all four. Context rows stay square.
+          const previousMatch = block.rows[rowIndex - 1]?.match
+          const nextMatch = block.rows[rowIndex + 1]?.match
+          const matchRadius = !row.match ? undefined : previousMatch && nextMatch ? 'rounded-none'
+            : !previousMatch && !nextMatch ? 'rounded-xl' : !previousMatch ? 'rounded-t-xl' : 'rounded-b-xl'
+          return <div key={rowIndex} data-tool-search-line={row.line} data-tool-search-match={row.match}
+            className={cn('grid min-h-[var(--app-line-code)] grid-cols-[max-content_minmax(0,1fr)]', row.match ? 'bg-primary/5 text-foreground/90' : 'text-muted-foreground/65', matchRadius)}>
+            {path ? <Button variant="ghost" size="sm" className={LINE_NUMBER} style={{ minWidth: width }}
+              aria-label={t('tool.openMatch', { path: block.path, line: row.line })} title={`${block.path}:${row.line}`}
+              onClick={() => navigation.openPath(path, row.line)}>{row.line}</Button>
+              : <span className={LINE_NUMBER} style={{ minWidth: width }}>{row.line}</span>}
+            <pre className="m-0 min-w-0 whitespace-pre-wrap pr-1 font-mono text-code [overflow-wrap:anywhere]"><code>
+              <MatchText text={row.text} matches={row.match ? byRow.get(row) : undefined} />
+            </code></pre>
+          </div>
+        })}
       </div>
     })}
     <OutputContinuation {...preview} showMore={() => setLineLimit(limit => limit + 100)} />

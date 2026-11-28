@@ -92,9 +92,11 @@ function Fixture(){
    h('section',null,h('div',{className:'lab-label'},'Controls'),
     h('div',{className:'lab-row'},h(Button,{id:'primary',ripple:true},'Continue'),h(Button,{variant:'secondary'},'Cancel'),h(Button,{variant:'ghost',size:'icon','aria-label':'Icon control'},'+')),
     h(Input,{label:'Project name',defaultValue:'Pith',classNames:{field:'lab-field'}}),
-    h('div',{className:'lab-row'},h(Checkbox,{id:'point-checkbox',mark:'square',checked,onCheckedChange:setChecked,'aria-label':'Enable feature'}),
-     h(Checkbox,{id:'check-mark-box',checked,onCheckedChange:setChecked,'aria-label':'Search filter'}),
-     h(RadioGroup,{defaultValue:'on',orientation:'horizontal'},h(RadioGroupItem,{value:'on',label:'Enabled'})),
+    h('div',{className:'lab-row'},h(Checkbox,{id:'toggle-checkbox',mark:'square',checked,onCheckedChange:setChecked,'aria-label':'Enable feature'}),
+     h(Checkbox,{id:'check-mark-box',checked,onCheckedChange:setChecked,'aria-label':'Select item'}),
+     h(Checkbox,{id:'point-checkbox',mark:'point',checked,onCheckedChange:setChecked,'aria-label':'Select tool'}),
+     h(RadioGroup,{defaultValue:'on',orientation:'horizontal'},
+      h(RadioGroupItem,{value:'on',label:'Enabled'}),h(RadioGroupItem,{value:'off',label:'Disabled'})),
      h('span',{id:'status-dot',className:'size-1.5 rounded-full bg-primary'}),
      h('span',{id:'pseudo','data-drop':'before',className:'data-[drop=before]:before:rounded-full'}),h(Loader,{variant:'dots',size:16})),
     h('div',{id:'segment'},h(Tabs,{variant:'segment',value:tab,onValueChange:setTab},h(TabsList,null,h(TabsTrigger,{value:'one'},'Terminal'),h(TabsTrigger,{value:'two'},'Review')))),
@@ -267,7 +269,7 @@ app.on('window-all-closed',()=>app.quit());`)
     for (const dark of [false, true]) {
       const theme = dark ? 'dark' : 'light'
       await evaluate(`window.setUiStyle('square');document.documentElement.classList.toggle('dark',${dark})`)
-      for (const selector of ['#primary', '.lab-field', '#segment [aria-selected="true"]', '[data-slot="message-bubble"] .rounded-inherit']) {
+      for (const selector of ['#primary', '#segment [aria-selected="true"]', '[data-slot="message-bubble"] .rounded-inherit']) {
         assert.equal(await style(selector, 'corner-shape'), 'superellipse(2)', selector + ': continuous corners')
       }
       assert.equal(await style('#status-dot', 'corner-shape'), 'superellipse(1)', '#status-dot: true circles stay circular')
@@ -322,11 +324,12 @@ app.on('window-all-closed',()=>app.quit());`)
         await pause(400)
         const shape = shapeOf(preset)
         for (const [selector, radius] of [
-          ['#primary', expected.item], ['.lab-field', expected.item],
+          ['#primary', expected.item],
           ['#inherit-probe', expected.item], ['#inherit-child', expected.item],
           ['#md-case [data-slot="message-bubble"] code', expected.inner], ['#md-plain code', expected.inner],
           ['#segment .absolute', expected.inner], ['#underline [role="tab"][aria-selected="false"]', expected.inner]
         ]) await assertCorners(selector, radius, shape, preset + ': ' + selector)
+        assert.equal(await style('.lab-field', 'border-radius'), '0px', preset + ': the input underline stays straight')
         // Change the parent's shape without remounting: inherit must follow
         // runtime changes, not capture the previous preset's superellipse.
         await evaluate('document.querySelector("#inherit-probe").classList.add("corner-round")')
@@ -418,92 +421,53 @@ app.on('window-all-closed',()=>app.quit());`)
           `${preset}: the compact tab fill keeps small rounded corners rather than clamping into a capsule (radius ${underline.radius} on a ${underline.height}px row)`
         )
         assert.equal(underline.shape, shape, `${preset}: the underline tab fill follows the preset curve`)
-        // Selection controls, pinned per preset. Both frames take the CONTROL
-        // step: hard-edged in the square style, a full circle in the squircle
-        // style (the control step is 14px on this 14px box). The MARK is what
-        // keeps the two controls tellable apart there — the checkbox draws the
-        // check glyph, the radio keeps its dot. `#point-checkbox` is the
-        // fixture's point-select control (`mark="square"`), targeted by id so a
-        // `mark="check"` box could never satisfy the assertion silently.
-        const boxOf = selector => evaluate('(()=>{const r=document.querySelector(' + JSON.stringify(selector) + ').getBoundingClientRect();return Math.min(r.width,r.height)})()')
-        const radiusOf = selector => style(selector, 'border-top-left-radius').then(parseFloat)
-        const checkboxBox = await boxOf('#point-checkbox')
-        const checkboxFrameRadius = await radiusOf('#point-checkbox')
-        assert.equal(checkboxBox, 14, preset + ': the point-select checkbox keeps its text-sized 14px frame')
-        // `corner-round` on the frame is what makes it a TRUE circle: the
-        // presets turn on `corner-shape: squircle`, so the semantic radius alone
-        // would render a squarish circle on this square box.
-        assert.equal(await style('#point-checkbox', 'corner-shape'), 'superellipse(1)', preset + ': the checkbox frame is a true circle, not a superellipse-clamped one')
-        assert.ok(
-          preset === 'square' ? checkboxFrameRadius === 0 : checkboxFrameRadius >= checkboxBox / 2,
-          preset + ': the checkbox frame is ' + (preset === 'square' ? 'a right angle' : 'a circle') + ' (radius ' + checkboxFrameRadius + ', box ' + checkboxBox + ')'
-        )
-        const radioBox = await boxOf('[role="radio"]')
-        const radioFrameRadius = await radiusOf('[role="radio"]')
-        // Same `corner-round` rule as the checkbox frame above.
-        assert.equal(await style('[role="radio"]', 'corner-shape'), 'superellipse(1)', preset + ': the radio frame is a true circle, not a superellipse-clamped one')
-        assert.ok(
-          preset === 'square' ? radioFrameRadius === 0 : radioFrameRadius >= radioBox / 2,
-          preset + ': the radio frame is a circle in the squircle style (radius ' + radioFrameRadius + ', box ' + radioBox + ')'
-        )
-        // The two marks: the radio's dot is a `<span>` in both styles; the
-        // checkbox's mark is the point (`<span>`) in the square style and the
-        // check glyph (`<svg>` carrying a drawn `<path>`) in the squircle style.
-        const checkboxMark = await evaluate('(()=>{const m=document.querySelector("[data-checkbox-mark]"),r=m.getBoundingClientRect();return {tag:m.tagName.toLowerCase(),radius:parseFloat(getComputedStyle(m).borderTopLeftRadius),box:Math.min(r.width,r.height),paths:m.tagName.toLowerCase()==="svg"?[...m.querySelectorAll("path")].filter(p=>(p.getAttribute("d")||"").trim()).length:0}})()')
-        const radioMarkSelector = '[role="radio"] > span'
-        const radioMark = await evaluate('(()=>{const m=document.querySelector(' + JSON.stringify(radioMarkSelector) + '),r=m.getBoundingClientRect();return {tag:m.tagName.toLowerCase(),radius:parseFloat(getComputedStyle(m).borderTopLeftRadius),box:Math.min(r.width,r.height)}})()')
-        assert.equal(radioMark.tag, 'span', preset + ': the radio mark is its dot')
-        assert.equal(await style('[role="radio"] > span', 'corner-shape'), 'superellipse(1)', preset + ': the radio mark carries the round corner shape')
-        assert.ok(
-          preset === 'square' ? radioMark.radius === 0 : radioMark.radius >= radioMark.box / 2,
-          preset + ': the radio mark is ' + (preset === 'square' ? 'a square point' : 'a fully circular point') + ' (radius ' + radioMark.radius + ', box ' + radioMark.box + ')'
-        )
-        // The square style is unchanged: the checkbox mark is still the point.
-        if (preset === 'square') {
-          assert.equal(checkboxMark.tag, 'span', 'square: the point-select checkbox draws the point')
-          assert.equal(checkboxMark.radius, 0, 'square: the point stays a right angle')
+        const [toggle, choice, point, radio] = await evaluate(`
+          ['#toggle-checkbox', '#check-mark-box', '#point-checkbox', '[role="radio"][aria-checked="true"]'].map(selector => {
+            const control = document.querySelector(selector)
+            const frame = getComputedStyle(control)
+            const mark = control.querySelector('[data-checkbox-mark], :scope > span')
+            const markStyle = getComputedStyle(mark)
+            const path = mark.querySelector('path[d]')
+            return {
+              size: control.getBoundingClientRect().width,
+              radius: parseFloat(frame.borderTopLeftRadius),
+              shape: frame.cornerShape,
+              fill: frame.backgroundColor,
+              ink: frame.color,
+              tag: mark.localName,
+              glyph: mark.dataset.appIcon,
+              hasPath: !!path?.getAttribute('d')?.trim(),
+              markSize: mark.getBoundingClientRect().width,
+              markRadius: parseFloat(markStyle.borderTopLeftRadius),
+              markShape: markStyle.cornerShape,
+              strokeWidth: path ? parseFloat(getComputedStyle(path).strokeWidth) : 0
+            }
+          })
+        `)
+        const square = preset === 'square'
+        for (const [name, control] of [['checkbox', toggle], ['radio', radio]]) {
+          assert.equal(control.size, 14, `${preset}: the ${name} keeps its text-sized frame`)
+          assert.equal(control.shape, 'superellipse(1)', `${preset}: the ${name} uses circular corners`)
+          assert.ok(square ? control.radius === 0 : control.radius >= control.size / 2, `${preset}: the ${name} frame follows the preset`)
         }
-        // Change 1, pinned per preset: the squircle on-state is ONE look — the
-        // filled accent box with the white check — whatever the `mark` prop
-        // says, so the search panel's `mark="check"` control and a Settings
-        // row's `mark="square"` control are visually identical. The square style
-        // keeps two distinct treatments: `pointMark === square` there, so the
-        // point-mark control is the outlined box while the check-mark one is
-        // filled. Both fixture boxes are checked and targeted by id.
-        const frameFill = selector => style(selector, 'background-color')
-        const frameInk = selector => style(selector, 'color')
-        const markArt = selector => evaluate('(()=>{const m=document.querySelector(' + JSON.stringify(selector + ' [data-checkbox-mark]') + ');if(!m)return null;return {tag:m.tagName.toLowerCase(),paths:[...m.querySelectorAll("path")].filter(p=>(p.getAttribute("d")||"").trim()).length}})()')
-        const pointFill = await frameFill('#point-checkbox')
-        const checkFill = await frameFill('#check-mark-box')
-        if (preset !== 'square') {
-          assert.equal(
-            pointFill, checkFill,
-            preset + ': the squircle on-state must look the same for both `mark` variants (filled accent + white check); got point-mark ' + pointFill + ' vs check-mark ' + checkFill
-          )
-          const pointInk = await frameInk('#point-checkbox')
-          const checkInk = await frameInk('#check-mark-box')
-          assert.equal(
-            pointInk, checkInk,
-            preset + ': both squircle mark variants must share one on-state text colour (the white check); got point-mark ' + pointInk + ' vs check-mark ' + checkInk
-          )
-          const pointArt = await markArt('#point-checkbox')
-          const checkArt = await markArt('#check-mark-box')
-          assert.ok(
-            pointArt && checkArt && pointArt.tag === 'svg' && pointArt.paths >= 1 && checkArt.tag === 'svg' && checkArt.paths >= 1,
-            preset + ': in the squircle style both mark variants must draw the check glyph (an <svg> with a drawn <path>); got point-mark ' + JSON.stringify(pointArt) + ' and check-mark ' + JSON.stringify(checkArt)
-          )
+        assert.equal(toggle.fill, choice.fill, preset + ': the on toggle uses the filled check option background')
+        assert.equal(toggle.ink, choice.ink, preset + ': the on toggle uses the same contrasting check color')
+        assert.equal(toggle.glyph, 'check', preset + ': the on toggle is marked with a check')
+        assert.ok(toggle.hasPath, preset + ': the check has visible artwork')
+        assert.equal(radio.tag, 'span', preset + ': the selected radio uses a point')
+        assert.equal(radio.markShape, 'superellipse(1)', preset + ': the radio point uses circular corners')
+        assert.ok(square ? radio.markRadius === 0 : radio.markRadius >= radio.markSize / 2, preset + ': the radio point follows the preset')
+        if (square) {
+          assert.ok(toggle.markSize > choice.markSize, 'square: the filled toggle check gains weight at its larger rendered size')
+          assert.equal(point.tag, 'span', 'square: the grouped choice draws its point')
+          assert.equal(point.markRadius, 0, 'square: the grouped choice point keeps its straight edges')
+          assert.equal(point.fill, radio.fill, 'square: the grouped choice shares the outlined radio fill')
         } else {
-          assert.notEqual(
-            pointFill, checkFill,
-            preset + ': the point-mark control must stay the outlined box while the check-mark control stays filled; got point-mark ' + pointFill + ' and check-mark ' + checkFill
-          )
+          assert.ok(toggle.strokeWidth > choice.strokeWidth, preset + ': the toggle check has a stronger stroke')
+          assert.equal(point.glyph, 'check', preset + ': the grouped choice draws its rounded check')
+          assert.equal(point.fill, choice.fill, preset + ': both grouped choice controls use the filled check background')
+          assert.equal(point.strokeWidth, choice.strokeWidth, preset + ': grouped choice checks share the standard stroke')
         }
-        // The invariant this change exists to protect, in ONE assertion: the
-        // checkbox and the radio must stay tellable apart by the mark they draw.
-        assert.ok(
-          preset === 'square' || (checkboxMark.tag === 'svg' && checkboxMark.paths >= 1 && radioMark.tag === 'span'),
-          preset + ': the checkbox and the radio must stay distinguishable by their mark — in the squircle style the checkbox mark must be the check glyph (svg + non-empty path) while the radio mark must stay the dot (span); got checkbox <' + checkboxMark.tag + '> with ' + checkboxMark.paths + ' drawn path(s) and radio <' + radioMark.tag + '>'
-        )
         await screenshot(`${theme}-${reduced ? 'reduced' : 'motion'}-${preset}-gallery`)
 
       // The dialog is portalled outside #root. Check entry frames, focus trap,
@@ -535,6 +499,16 @@ app.on('window-all-closed',()=>app.quit());`)
         await pause(80)
         assert.ok((await endFrames()).some(f => f.inside.some(inside => !inside)), 'hit testing detects the old circular-mask regression')
         await evaluate(`document.querySelector(${JSON.stringify(dialog)}).style.removeProperty('clip-path')`)
+
+        const close = `${dialog} button[aria-label="Close dialog"]`
+        const transparent = 'rgba(0, 0, 0, 0)'
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 })
+        assert.equal(await style(close, 'background-color'), transparent, 'the close icon has no resting fill')
+        const target = await evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(close)}).getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`)
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...target }); await pause(180)
+        assert.notEqual(await style(close, 'background-color'), transparent, 'the close button gains a fill on hover')
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }); await pause(180)
+        assert.equal(await style(close, 'background-color'), transparent, 'the close button clears the fill after hover')
       }
       assert.equal(await evaluate('document.activeElement.id'), 'dialog-input', 'dialog initially focuses its field')
       await key('Tab', 'Tab', 9, 8)
@@ -585,9 +559,10 @@ app.on('window-all-closed',()=>app.quit());`)
     await evaluate('window.controls.setSelect(true);window.controls.setModal(true)')
     await pause(750)
     await evaluate('document.documentElement.style.setProperty("--app-radius-control","23px");document.documentElement.style.setProperty("--app-radius-window","34px");document.documentElement.style.setProperty("--app-radius-inner","7px")')
-    for (const selector of ['#primary', '.lab-field', '.lab-select button[aria-haspopup="listbox"]', '.lab-select [role="listbox"]']) {
+    for (const selector of ['#primary', '.lab-select button[aria-haspopup="listbox"]', '.lab-select [role="listbox"]']) {
       for (const corner of ['top-left', 'top-right', 'bottom-left', 'bottom-right']) assert.equal(await style(selector, 'border-' + corner + '-radius'), '23px', selector + ': live token on ' + corner)
     }
+    assert.equal(await style('.lab-field', 'border-radius'), '0px', 'the input underline stays straight through a live corner token change')
     assert.equal(await style('[aria-modal="true"]', 'border-top-left-radius'), '34px')
     assert.equal(await style('#segment .absolute', 'border-top-left-radius'), '7px')
     assert.equal(await style('#underline [role="tab"][aria-selected="false"]', 'border-top-left-radius'), '7px', 'the underline tab fill carries the inner token live')

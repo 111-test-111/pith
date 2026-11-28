@@ -21,6 +21,8 @@ const fixturePath = '/__diff_preview_check.html'
 const fixture = `<!doctype html><html><body><div id="root"></div><script type="module">
 import React from 'react';
 import {createRoot} from 'react-dom/client';
+import {ChatView} from '/src/components/app/ChatView.tsx';
+import {AppearanceSection} from '/src/components/app/settings/AppearanceSection.tsx';
 import {TurnWrittenFiles} from '/src/components/app/TurnWrittenFiles.tsx';
 import {FileNavigationProvider} from '/src/lib/file-navigation.tsx';
 import {ToolCallView} from '/src/components/app/ToolCallView.tsx';
@@ -31,8 +33,10 @@ import {setDiffStyle} from '/src/lib/diff-style.ts';
 import {setUiStyle} from '/src/lib/ui-style.ts';
 import {Markdown} from '/src/lib/markdown.tsx';
 import {setCodeThemes} from '/src/lib/code-theme-settings.ts';
+import {PiStore} from '/src/state/pi-store.ts';
 import '/src/styles.css';
 localStorage.setItem('pi-app:locale','en');
+const checkPreference = new URLSearchParams(location.search).has('preference');
 const sizes = [8, 3000, 220, 7000, 3, 380, 10000, 20];
 const files = sizes.map((size,i)=>({filePath:'/fixture/file-'+i+'.ts', displayPath:'src/file-'+i+'.ts', added:size,
  patch:synthesizeWritePatch('file-'+i+'.ts', Array.from({length:size},(_,n)=>
@@ -56,7 +60,7 @@ window.checkRoot = createRoot(document.getElementById('root'));
 const render = (items) => window.checkRoot.render(React.createElement(I18nProvider,null,React.createElement('div',
  {id:'fixture',style:{width:760,margin:'400px auto 0'}},railed(items),
  React.createElement('div',{style:{marginTop:20}},railed(items.slice(0,2))))));
-render(files);
+if (!checkPreference) render(files);
 window.refreshFixture=()=>render(files.map(file=>({...file})));
 window.resetCheckRoot=()=>{window.checkRoot=createRoot(document.getElementById('root'))};
 // Exercise the actual transcript and review consumers, including their wrappers.
@@ -121,6 +125,28 @@ window.renderBulkReview = () => {
   React.createElement('div',{id:'bulk-review',style:{width:410,height:650}},
    React.createElement(ReviewPane,{store,focusTurnId:100,wrapLines:true,onWrapLinesChange:()=>{},savedCollapsed:collapsed}))));
 };
+if (checkPreference) {
+  window.pi = {onBashTask:()=>()=>{},listBashTasks:async()=>[]};
+  const store = new PiStore();
+  const delivery = {type:'toolCall',id:'deliver-report',name:'present',arguments:{}};
+  const messages = [
+    {role:'user',timestamp:1,content:'Update the file and deliver the report.'},
+    {role:'assistant',timestamp:2,stopReason:'toolUse',content:[calls[0],delivery]},
+    {...results[0],timestamp:3},
+    {role:'toolResult',timestamp:4,toolCallId:delivery.id,toolName:'present',isError:false,content:[],
+      details:{kind:'pith-present-v1',files:[{path:'/fixture/report.txt',size:42}]}},
+    {role:'assistant',timestamp:5,stopReason:'stop',content:[{type:'text',text:'The update is complete.'}]},
+    {role:'user',timestamp:6,content:'What should I check next?'},
+    {role:'assistant',timestamp:7,stopReason:'stop',content:[{type:'text',text:'The next step is to confirm the configuration.\\n\\n'.repeat(36)}]}
+  ];
+  store.applySnapshot({sessionId:'changes',sessionPath:'/fixture/changes.jsonl',cwd:'/fixture',messages,isStreaming:false,model:null,thinkingLevel:'off'});
+  const h = React.createElement;
+  window.checkRoot.render(h(I18nProvider,null,
+    h('div',{style:{display:'grid',gridTemplateColumns:'2fr 2fr 1fr',height:'100vh'}},
+      h('div',{style:{overflow:'auto'}},h(AppearanceSection,{accent:'blue',uiStyle:'square',onAccentChange:()=>{},onUiStyleChange:()=>{}})),
+      h('div',{id:'preference-chat',className:'chat-layout',style:{display:'flex',flexDirection:'column',minHeight:0}},h(ChatView,{store})),
+      h(ReviewPane,{store,focusTurnId:2,wrapLines:true,onWrapLinesChange:()=>{}}))));
+}
 window.fixtureReady=true;
 </script></body></html>`
 let child, ws, server
@@ -133,7 +159,7 @@ try {
     plugins: [react({ exclude: /(?:node_modules|\/vite\/deps\/)/ }), tailwindcss(), {
       name: 'diff-preview-fixture', configureServer(server) {
         server.middlewares.use(async (req,res,next) => {
-          if (req.url !== fixturePath) return next()
+          if (req.url?.split('?')[0] !== fixturePath) return next()
           try {
             res.setHeader('Content-Type','text/html')
             res.end(await server.transformIndexHtml(fixturePath, fixture))
@@ -476,6 +502,51 @@ app.on('window-all-closed',()=>app.quit());`)
   assert(Math.max(bulk.disclosureMs,bulk.visibleMs,bulk.foldMs)<1000,'bulk Review responds within one second')
   console.log(`PASS: 64-file Review disclosure ${Math.round(bulk.disclosureMs)} ms, first visible diff ${Math.round(bulk.visibleMs)} ms, collapse ${Math.round(bulk.foldMs)} ms`)
   await evaluate('window.checkRoot.unmount()')
+
+  await send('Page.navigate', { url: url + '?preference' })
+  const waitFor = async (expression, message) => {
+    for (let attempt = 0; attempt < 200; attempt++) {
+      if (await evaluate(expression)) return
+      await pause(50)
+    }
+    assert.fail(message)
+  }
+  const checkbox = `document.querySelector('[role="checkbox"][aria-label="Show file changes list"]')`
+  const navCheckbox = `document.querySelector('[role="checkbox"][aria-label="Show turn navigation"]')`
+  const list = `document.querySelector('#preference-chat [data-row="text"] [data-written-files]')`
+  const rail = `document.querySelector('#preference-chat nav[aria-label="Turn navigation"] button')`
+  const transcript = `document.querySelector('#preference-chat [role="log"]')`
+  const checked = value => `${checkbox}?.getAttribute('aria-checked') === '${value}'`
+  const navChecked = value => `${navCheckbox}?.getAttribute('aria-checked') === '${value}'`
+  await waitFor(`${checked(true)} && !!${list}`, 'the file changes preference starts on and lists the committed write beneath the reply')
+  await waitFor(`${navChecked(true)} && !!${rail}`, 'turn navigation starts on in a scrollable conversation')
+  const widthWithRail = await evaluate(`${transcript}.getBoundingClientRect().width`)
+  await evaluate(`window.preferenceTranscript = ${transcript}; ${navCheckbox}.click()`)
+  await waitFor(`${navChecked(false)} && !${rail}`, 'turn navigation disappears immediately when switched off')
+  assert.equal(await evaluate(`${transcript} === window.preferenceTranscript`), true, 'hiding navigation preserves the mounted transcript')
+  assert.ok(await evaluate(`${transcript}.getBoundingClientRect().width`) > widthWithRail, 'hiding navigation gives its gutter back to the transcript')
+  const content = `({
+    reply: document.querySelector('#preference-chat [data-row="text"] [data-markdown]')?.textContent,
+    delivered: document.querySelector('#preference-chat [data-presented-file]')?.dataset.presentedFile,
+    review: document.querySelector('[data-review-file-header]')?.textContent
+  })`
+  const before = await evaluate(content)
+  assert.match(before.reply, /The update is complete/)
+  assert.equal(before.delivered, '/fixture/report.txt', 'the footer includes the delivered report')
+  assert.match(before.review, /surface-0\.ts/)
+  await evaluate(`${checkbox}.click()`)
+  await waitFor(`${checked(false)} && !${list}`, 'turning the preference off hides the mounted list')
+  assert.deepEqual(await evaluate(content), before, 'the reply, delivered file, and Review stay available')
+  const priorDocument = await evaluate('performance.timeOrigin')
+  await send('Page.reload')
+  await waitFor(`performance.timeOrigin !== ${priorDocument} && ${checked(false)} && ${navChecked(false)}`, 'reloading restores both off preferences')
+  assert.equal(await evaluate(`!!${list}`), false, 'the reloaded chat starts with the list hidden')
+  assert.equal(await evaluate(`!!${rail}`), false, 'the reloaded chat starts with turn navigation hidden')
+  await evaluate(`${checkbox}.click(); ${navCheckbox}.click()`)
+  await waitFor(`${checked(true)} && !!${list}`, 're-enabling the preference brings back the same list')
+  await waitFor(`${navChecked(true)} && !!${rail}`, 're-enabling turn navigation brings back the rail')
+  console.log('PASS: file changes and turn navigation visibility update live and persist across reloads.')
+
   console.log('Transcript and review diffs preserve hunk headings, correctly color changed words and switch to the original simple layout.')
   console.log(`Large write/edit diffs populate on first paint in ${largeOpenMs.toFixed(1)}ms, keep a bounded DOM, and skip whole-patch highlighting.`)
   console.log('Passed inert hover, click navigation, diff geometry, scroll, keyboard and cleanup checks.')

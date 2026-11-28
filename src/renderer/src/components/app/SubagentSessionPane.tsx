@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Subagent } from '@/lib/icons'
+import { ArrowLeft } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
 import { Tooltip } from '@/components/motion/tooltip'
 import { cn } from '@/lib/utils'
@@ -9,6 +9,7 @@ import type { ChildComposerDraft } from '@/state/composer-draft'
 import { useI18n } from '@/i18n'
 import { ChatView } from './ChatView'
 import { ReviewPane } from './ReviewPane'
+import { SubagentAvatar } from './SubagentAvatar'
 import { SubagentComposer } from './SubagentComposer'
 import type { ModelDTO, SubagentRunDTO } from '../../../../shared/types'
 
@@ -69,7 +70,7 @@ export const SubagentSessionPane = memo(function SubagentSessionPane({
     void window.pi.peekSession(sessionPath).then(
       (snapshot) => {
         if (cancelled) return
-        store.applySnapshot(snapshot)
+        store.applySnapshot(snapshot, draft?.input)
         setLoaded(true)
       },
       (cause: unknown) => {
@@ -86,7 +87,7 @@ export const SubagentSessionPane = memo(function SubagentSessionPane({
       cancelled = true
       off()
     }
-  }, [sessionPath, store])
+  }, [sessionPath, store, draft])
 
   const meta = run
     ? [
@@ -109,7 +110,7 @@ export const SubagentSessionPane = memo(function SubagentSessionPane({
             </Button>
           </Tooltip>
         ) : null}
-        <Subagent aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+        <SubagentAvatar path={sessionPath} className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1">
           <p className="truncate text-xs font-medium text-foreground" title={run?.description}>
             {run?.description ?? t('subagent.sessionTab')}

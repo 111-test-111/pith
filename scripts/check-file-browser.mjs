@@ -174,10 +174,10 @@ import React from 'react';import {createRoot} from 'react-dom/client';import {Th
 import {Workspace} from '/src/components/app/Workspace.tsx';import {ImagePreviewProvider} from '/src/components/app/ImagePreview.tsx';import {ToastProvider} from '/src/components/app/ToastProvider.tsx';
 import {I18nProvider,useI18n} from '/src/i18n/index.tsx';import {PiStore} from '/src/state/pi-store.ts';
 import {FileBrowserStore} from '/src/state/file-browser-store.ts';import {localFileTarget} from '/src/lib/file-navigation.tsx';
-import {initFonts} from '/src/lib/fonts.ts';import {setUiStyle} from '/src/lib/ui-style.ts';import '/src/styles.css';
+import {initFonts} from '/src/lib/fonts.ts';import {setUiStyle} from '/src/lib/ui-style.ts';import {setReduceMotion} from '/src/lib/reduce-motion.ts';import '/src/styles.css';
 localStorage.setItem('pi-app:locale','en');localStorage.setItem('pi-app:panel-layout',JSON.stringify({left:200,right:650}));initFonts();
 const LocaleBridge=()=>{window.setLocale=useI18n().setLocale;return null};
-window.resolveFile=localFileTarget;window.setFixtureUiStyle=setUiStyle;window.store=new PiStore();
+window.resolveFile=localFileTarget;window.setFixtureUiStyle=setUiStyle;window.setFixtureReduceMotion=setReduceMotion;window.store=new PiStore();
 // Most assertions exercise the foreground preview. Retained layers are
 // intentionally still in the DOM, and a collapsed rail can still host them.
 window.shownAll=selector=>Array.from(document.querySelectorAll(selector)).filter(node=>!node.closest('[data-sidebar-file-preview=retained], [data-panel=right][aria-hidden=true]'));
@@ -193,6 +193,7 @@ window.fixtureReady=true;</script></body></html>`
   await symlink(join(repo,'node_modules'),join(temporary,'node_modules'))
   const main=join(temporary,'main.cjs')
   await build({stdin:{contents:`import {app,BrowserWindow,ipcMain} from 'electron';import {listFileDirectory,readFileDocument,readFileGitDiff} from ${JSON.stringify(join(repo,'src/main/file-browser.ts'))};
+import {registerFileTreeSearchIpc} from ${JSON.stringify(join(repo,'src/main/file-tree-search.ts'))};
 import {resolveFilePath} from ${JSON.stringify(join(repo,'src/main/file-path.ts'))};
 import {registerRecentFilesIpc} from ${JSON.stringify(join(repo,'src/main/recent-files.ts'))};
 import {registerGitIpc} from ${JSON.stringify(join(repo,'src/main/git/ipc.ts'))};import {CheckoutCoordinator} from ${JSON.stringify(join(repo,'src/main/rewind/coordinator.ts'))};
@@ -200,6 +201,7 @@ app.setPath('userData',${JSON.stringify(join(temporary,'profile'))});app.command
 const io={directories:[],documents:[],diffs:[],gitTrees:[],opened:[],saved:[],revealed:[],escalationAnswers:[]};let diffGate,releaseDiff,active,git;app.whenReady().then(async()=>{ipcMain.handle('app:info',()=>({fileIo:io,cwd:${JSON.stringify(project)},folders:[${JSON.stringify(project)}],contextFiles:true,version:'test'}));ipcMain.handle('pi:models',()=>[]);ipcMain.handle('pi:listSessions',()=>[]);
 ipcMain.handle('pi:init',(_,cwd)=>{active=cwd});git=registerGitIpc({checkoutCoordinator:new CheckoutCoordinator(),gitWorkspace:()=>({cwd:active,writable:true})});const treeStatus=git.treeStatus.bind(git);git.treeStatus=request=>{io.gitTrees.push(request.cwd);return treeStatus(request)};
 ipcMain.handle('files:directory',async(_,r,offset)=>{io.directories.push({path:r.path,offset,time:Date.now()});if(${perfOnly})await new Promise(r=>setTimeout(r,30));return listFileDirectory(r,offset)});ipcMain.handle('files:document',(_,r)=>{io.documents.push({path:r.path,time:Date.now()});return readFileDocument(r)});
+registerFileTreeSearchIpc(${JSON.stringify(join(repo,'out/main/file-tree-search-worker.mjs'))});
 ipcMain.handle('files:gitDiff',async(_,r)=>{if(r.path==='__hold_diff__'){diffGate=new Promise(resolve=>releaseDiff=resolve);return {gitRoot:null,patch:'',binary:false}}if(r.path==='__release_diff__'){releaseDiff?.();diffGate=null;return {gitRoot:null,patch:'',binary:false}}io.diffs.push(r);if(diffGate)await diffGate;return readFileGitDiff(r)});
 ipcMain.handle('files:resolvePath',(_,request)=>resolveFilePath(request));
 ipcMain.handle('files:defaultApp',()=>null);
@@ -233,7 +235,9 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   // Observe every frame while real Git IPC is deliberately pending. Warm
   // switches must paint rows immediately, including a restored virtual window.
   const diffFrames=action=>evaluate(`new Promise(resolve=>{const samples=[];const tick=()=>{const viewport=shown('[data-file-diff]'),bounds=viewport?.getBoundingClientRect();samples.push({present:!!viewport,top:viewport?.scrollTop,rows:viewport?[...viewport.querySelectorAll('[data-slot="file-diff-viewport"] .grid')].filter(row=>{const r=row.getBoundingClientRect();return r.bottom>bounds.top&&r.top<bounds.bottom}).length:0});if(samples.length<12)requestAnimationFrame(tick);else resolve(samples)};${action};requestAnimationFrame(tick)})`)
-  const press=async(key,code)=>{await send('Input.dispatchKeyEvent',{type:'keyDown',key,code:key,windowsVirtualKeyCode:code,...(key==='Enter'?{text:'\r'}:{})});await send('Input.dispatchKeyEvent',{type:'keyUp',key,code:key,windowsVirtualKeyCode:code});await pause(80)}
+  const dispatchKey=async(key,code)=>{await send('Input.dispatchKeyEvent',{type:'keyDown',key,code:key,windowsVirtualKeyCode:code,...(key==='Enter'?{text:'\r'}:{})});await send('Input.dispatchKeyEvent',{type:'keyUp',key,code:key,windowsVirtualKeyCode:code})}
+  const press=async(key,code)=>{await dispatchKey(key,code);await pause(80)}
+  const treeRow = path => `shown(${JSON.stringify(`[data-file-tree] [data-tree-value=${JSON.stringify(join(project,path))}]`)})`
   const selectedTreeVisible=`(()=>{const tree=shown('[data-file-tree]'),row=tree?.querySelector('[aria-selected=true]');if(!tree||!row)return false;const viewport=tree.getBoundingClientRect(),bounds=row.getBoundingClientRect();return bounds.top>=viewport.top&&bounds.bottom<=viewport.bottom})()`
   await send('Runtime.enable');await send('Emulation.setFocusEmulationEnabled',{enabled:true});await waitFor('window.shown?.("a[href=\\"README.md\\"]")','workspace')
   if(perfOnly) {
@@ -651,6 +655,130 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   await evaluate(`(()=>{const portals=[...shownAll('[data-context-menu-portal]')];const portal=portals.find(p=>p.getAttribute('aria-hidden')!=='true'&&!p.hasAttribute('inert'));if(!portal)return;const item=portal.querySelector('[role=menuitem]:not([disabled])');const target=item??portal;target.focus();target.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))})()`)
   await settleMenu(false, 'Escape')
 
+  {
+    // Use an unrelated, one-child branch to leave the selected src file alone.
+    // Measuring the next sibling relative to docs cancels any scroll anchoring
+    // and tests the layout the user sees without depending on transition markup.
+    const folder = treeRow('docs')
+    const child = treeRow('docs/guide.md')
+    const sibling = treeRow('many')
+    const branchState = `() => {
+      const folder = ${folder}, child = ${child}, sibling = ${sibling};
+      return {
+        expanded: folder.getAttribute('aria-expanded') === 'true',
+        gap: sibling.getBoundingClientRect().top - folder.getBoundingClientRect().bottom,
+        childHeight: child?.getBoundingClientRect().height ?? 0,
+        childActive: !!child && !child.closest('[inert]')
+      };
+    }`
+    const setDocsExpanded = expanded => `(() => {
+      const path = ${JSON.stringify(join(project, 'docs'))};
+      const other = files.getSnapshot().expanded.filter(id => id !== path);
+      files.setExpanded(${expanded} ? [...other, path] : other);
+    })()`
+    const emulateMotion = value => send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] })
+    const afterPaint = () => evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))')
+    const clickFolder = () => evaluate(`${folder}.click()`)
+    await waitFor(`${folder}?.getAttribute('aria-expanded') === 'false' && ${sibling}`, 'closed docs branch and following sibling')
+    const closed = (await evaluate(`(${branchState})()`)).gap
+
+    try {
+      await emulateMotion('no-preference')
+      // Warm the real directory so loading placeholders/IPC cannot be mistaken
+      // for intermediate heights. Measure endpoints from the actual row size.
+      await evaluate(setDocsExpanded(true))
+      await waitFor(`(() => {
+        const frame = (${branchState})();
+        return frame.expanded && frame.childActive && frame.childHeight > 0 && Math.abs(frame.gap - ${closed} - frame.childHeight) < 1;
+      })()`, 'warmed docs rows reach their final position')
+      const opened = closed + (await evaluate(`(${branchState})()`)).childHeight
+      assert.ok(opened > closed + 2, 'the open branch measurably displaces the next sibling')
+      const checkBranch = async (label, action, expanded, animate) => {
+        const start = expanded ? closed : opened
+        const end = expanded ? opened : closed
+        // Start before dispatching input. Wait for the destination on two
+        // frames (including exit removal) so the next action doesn't interrupt it.
+        await evaluate(`(() => {
+          const read = ${branchState};
+          const frames = [read()];
+          const deadline = performance.now() + 1500;
+          let settled = 0;
+          window.fileTreeBranchFrames = new Promise((resolve, reject) => {
+            function tick(now) {
+              try {
+                const frame = read();
+                frames.push(frame);
+                const atEnd = frame.expanded === ${expanded} && frame.childActive === ${expanded}
+                  && (${expanded} || frame.childHeight === 0) && Math.abs(frame.gap - ${end}) < 1;
+                settled = atEnd ? settled + 1 : 0;
+                if (settled === 2 || now >= deadline) resolve(frames);
+                else requestAnimationFrame(tick);
+              } catch (error) { reject(error); }
+            }
+            requestAnimationFrame(tick);
+          });
+        })()`)
+        await action()
+        const frames = await evaluate('window.fileTreeBranchFrames')
+        const first = frames[0], last = frames.at(-1)
+        const trace = label + ': ' + JSON.stringify(frames.map(({ gap, expanded }) => [gap, expanded]))
+        assert.ok(first.expanded !== expanded && Math.abs(first.gap - start) < 1, 'starts at the opposite endpoint: ' + trace)
+        assert.ok(last.expanded === expanded && last.childActive === expanded && (expanded || last.childHeight === 0) && Math.abs(last.gap - end) < 1, 'reaches the destination endpoint: ' + trace)
+        assert.ok(frames.every(frame => frame.expanded || !frame.childActive), 'a collapsed branch never leaves interactive children: ' + trace)
+        const intermediate = frames.some(({ gap }) => gap > closed + 1 && gap < opened - 1)
+        assert.equal(intermediate, animate, 'interpolates only for manual input with motion enabled: ' + trace)
+        if (!animate) {
+          assert.ok(frames.every(frame => Math.abs(frame.gap - (frame.expanded ? opened : closed)) < 1), 'the first committed frame has its final geometry: ' + trace)
+        }
+      }
+
+      await checkBranch('external close', () => evaluate(setDocsExpanded(false)), false, false)
+      const exercise = async (label, animate) => {
+        await checkBranch(label + ' click open', clickFolder, true, animate)
+        await checkBranch(label + ' click close', clickFolder, false, animate)
+        await evaluate(`${folder}.focus({ preventScroll: true })`)
+        await checkBranch(label + ' ArrowRight', () => dispatchKey('ArrowRight', 39), true, animate)
+        await checkBranch(label + ' ArrowLeft', () => dispatchKey('ArrowLeft', 37), false, animate)
+      }
+      await exercise('motion enabled', true)
+      // A prior manual toggle of this folder must not animate a later restore.
+      await checkBranch('external open (restored expansion state)', () => evaluate(setDocsExpanded(true)), true, false)
+      // Restore in the same rAF that observes a mid-exit gap, so the close
+      // cannot finish while a separate CDP command is on its way.
+      const interrupted = await evaluate(`new Promise(resolve => {
+        const read = ${branchState};
+        const deadline = performance.now() + 1500;
+        let duringExit = null;
+        function tick(now) {
+          const frame = read();
+          if (duringExit && frame.expanded) return resolve({ duringExit, reopened: frame });
+          if (now >= deadline) return resolve({ duringExit, reopened: null });
+          if (!duringExit && !frame.expanded && frame.gap > ${closed + 1} && frame.gap < ${opened - 1}) {
+            duringExit = frame;
+            ${setDocsExpanded(true)};
+          }
+          requestAnimationFrame(tick);
+        }
+        ${folder}.click();
+        requestAnimationFrame(tick);
+      })`)
+      assert.ok(interrupted.reopened?.childActive && Math.abs(interrupted.reopened.gap - opened) < 1,
+        'external restore during a manual exit lays out immediately: ' + JSON.stringify(interrupted))
+      await checkBranch('external reset', () => evaluate(setDocsExpanded(false)), false, false)
+      await evaluate('setFixtureReduceMotion(true)')
+      await afterPaint()
+      await exercise('app reduced motion', false)
+      await evaluate('setFixtureReduceMotion(false)')
+      await emulateMotion('reduce')
+      await afterPaint()
+      await exercise('OS reduced motion', false)
+    } finally {
+      await evaluate('delete window.fileTreeBranchFrames; setFixtureReduceMotion(false)')
+      await send('Emulation.setEmulatedMedia', { features: [] })
+    }
+    console.log('PASS: filesystem branches animate only on manual click and keyboard input with motion enabled')
+  }
+
   await click('[aria-label="Hide file tree"]');assert.equal(await evaluate('!!shown("[data-file-tree]")'),false)
   await click('[aria-label="Show file tree"]');await waitFor('shown("[role=treeitem][aria-selected=true]")','selection')
   assert.ok(await evaluate('shown("[role=treeitem][aria-selected=true]").querySelector("[data-file-icon]").dataset.fileIcon.endsWith("App.tsx")'))
@@ -749,6 +877,8 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   const setQuery=async query=>evaluate(`(()=>{const input=shown('[data-file-find] input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(query)});input.dispatchEvent(new Event('input',{bubbles:true}))})()`)
   const findCount=async count=>waitFor(`shown('[data-file-find-count]').textContent===${JSON.stringify(count)}`,'occurrence count '+count)
   const activeMatch=()=>evaluate(`(()=>{const r=[...(CSS.highlights.get('file-search-active')??[])][0];return r?{text:r.toString(),offset:r.startOffset,left:r.getBoundingClientRect().left}:null})()`)
+  await setQuery('SDK?sh'); await findCount('1 / 1')
+  assert.equal((await activeMatch()).text,'SDKish','source find highlights a wildcard match')
   await setQuery('SDK');await findCount('1 / 8')
   const countSlot=await evaluate(`shown('[data-file-find-count]').getBoundingClientRect().width`)
   const findInputWidth=async()=>evaluate(`shown('[data-file-find] input').getBoundingClientRect().width`)
@@ -823,7 +953,7 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   await setQuery('src/new.ts'); await findCount('0 / 0')
   // Give the worker time to prove source-only link destinations never enter its index.
   await pause(150); await findCount('0 / 0')
-  await setQuery('needle phrase 中文'); await findCount('1 / 2')
+  await setQuery('needle*中文'); await findCount('1 / 2')
   assert.deepEqual(await highlightColors('file-markdown-search-matches', 'file-markdown-search-active'), [['rgb(255, 219, 89)', 'rgb(39, 23, 9)'], ['rgb(255, 158, 97)', 'rgb(39, 23, 9)']], 'rendered Markdown shares the source palette')
   const markdownMatch = () => evaluate(`(() => {
     const ranges = [...CSS.highlights.get('file-markdown-search-active')];
@@ -879,7 +1009,6 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   await selectTab('App.tsx')
   await waitFor('shown("[data-file-source]")?.textContent.includes("secondLine")','return original source')
   await waitFor(selectedTreeVisible,'selected source visible before screenshots')
-  const treeRow = path => `shown(${JSON.stringify(`[data-file-tree] [data-tree-value=${JSON.stringify(join(project,path))}]`)})`
   const gitMark = path => `${treeRow(path)}?.querySelector('[data-file-tree-git]')`
   const gitToggle = '[aria-label="Show Git changes in file tree"]'
   await waitFor(`${gitMark('src/App.tsx')}`, 'modified file decoration')
@@ -1010,9 +1139,82 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   await evaluate(`Array.from(shownAll('[data-panel=right] button')).find(button=>button.textContent.startsWith('Files')).click()`)
   await waitFor('shown("[data-file-tree] [data-file-icon$=\\"/README.md\\"]")','native file chooser')
   assert.ok(await evaluate(`!!shown('[aria-label="Hide file tree"]')`),'the Files tab is born with its tree expanded')
-  await evaluate(`shown('[data-file-tree] [data-file-icon$="/README.md"]').closest('[role=treeitem]').click()`)
+  const treeSearchButton = '[data-file-toolbar] button[aria-label="Search files"]'
+  const treeSearchInput = '[data-file-tree-search] input'
+  const treeMode = label => `[data-file-tree-search] button[aria-label="${label}"]`
+  const treeStatus = `shown('[data-file-tree] [role=status]')?.textContent`
+  const treeNoMatches = `${treeStatus} === 'No matching files.'`
+  const manyFolder = treeRow('many')
+  const match = treeRow('many/304.txt')
+  const setTreeQuery = async query => {
+    await evaluate(`(() => { const input = shown(${JSON.stringify(treeSearchInput)}); input.focus(); input.select() })()`)
+    if (query) await send('Input.insertText', { text: query })
+    else await dispatchKey('Backspace', 8)
+  }
+  assert.equal(await evaluate(`!!shown(${JSON.stringify(treeSearchInput)})`),false,'tree search starts closed')
+  assert.ok(await evaluate(`shown(${JSON.stringify(treeSearchButton)}).getBoundingClientRect().left >= shown('[data-file-toolbar] [aria-label="Refresh files"]').getBoundingClientRect().right`),'search belongs to the right side of the toolbar')
+  await evaluate(`if (${manyFolder}.getAttribute('aria-expanded') === 'true') ${manyFolder}.click()`)
+  await waitFor(`${manyFolder}.getAttribute('aria-expanded') === 'false' && !${match}`, 'browse folder collapsed')
+  await click(treeSearchButton)
+  await waitFor(`document.activeElement.matches(${JSON.stringify(treeSearchInput)})`,'tree search focuses its input')
+  await mkdir(join(project,'docs/drafts'))
+  for (const path of ['docs/run1.ipynb', 'docs/drafts/run2.IPYNB', 'docs/drafts/run2.ipynb.bak']) await writeFile(join(project,path),'{}')
+  const notebook = treeRow('docs/drafts/run2.IPYNB')
+  await setTreeQuery('*.ipynb')
+  await waitFor(`${notebook} && ${treeRow('docs/run1.ipynb')}`, 'typing a wildcard directly finds notebooks at multiple depths')
+  assert.equal(await evaluate(`${notebook}.getAttribute('aria-level')`),'4','wildcard results retain nested folders')
+  assert.equal(await evaluate(`!!${treeRow('docs/drafts/run2.ipynb.bak')}`),false,'a wildcard extension matches the end of the filename')
+  await setTreeQuery('docs/run?.ipynb')
+  await waitFor(`${treeRow('docs/run1.ipynb')} && !${notebook}`, 'single-level path patterns stay in the named directory')
+  await setTreeQuery('docs/**/run?.ipynb')
+  await waitFor(`${notebook} && ${treeRow('docs/run1.ipynb')}`, 'recursive path patterns include zero or more levels')
+  await setTreeQuery('MANY/304.TXT')
+  await waitFor(match,'tree search reaches past the loaded directory page')
+  assert.equal(await evaluate(`${match}.getAttribute('aria-level')`),'3','the matching leaf retains its directory hierarchy')
+  assert.equal(await evaluate(`${manyFolder}.getAttribute('aria-expanded')`),'true','search auto-expands matching ancestors')
+  assert.equal(await evaluate(`!!(${treeRow('README.md')} || ${treeRow('many/303.txt')})`),false,'unrelated files are filtered out')
+  await evaluate(`${manyFolder}.click()`)
+  await waitFor(`!${match}`,'matching branches can be collapsed')
+  await setTreeQuery('app')
+  await waitFor(treeRow('src/App.tsx'),'tree search defaults to case-insensitive matching')
+  await click(treeMode('Match case'))
+  await waitFor(treeNoMatches,'tree search honors case sensitivity')
+  await click(treeMode('Match case'))
+  await setTreeQuery('auth')
+  await waitFor(treeRow('src/AuthenticationProviderWithAVeryLongName.tsx'),'partial filename matches by default')
+  await click(treeMode('Match whole word'))
+  await waitFor(treeNoMatches,'whole-word matching rejects substrings')
+  await setTreeQuery('App')
+  await waitFor(treeRow('src/App.tsx'),'whole-word matching sees the extension boundary')
+  await click(treeMode('Match whole word'))
+  await click(treeMode('Use regular expression'))
+  await setTreeQuery('^App\\.(ts|tsx)$')
+  await waitFor(treeRow('src/App.tsx'),'anchored regex matches a basename inside a directory')
+  await setTreeQuery('^many/304\\.txt$')
+  await waitFor(match,'regex also matches the relative path')
+  await setTreeQuery('[')
+  await waitFor(`${treeStatus} === 'Invalid regular expression' && shown(${JSON.stringify(treeSearchInput)}).getAttribute('aria-invalid') === 'true'`,'invalid pattern is reported in the search row and tree')
+  const backtrackingPath = join(project, 'many', 'a'.repeat(92) + '!')
+  await writeFile(backtrackingPath,'')
+  await setTreeQuery('(a+)+$')
+  await waitFor(`${treeStatus}?.includes('taking too long')`,'pathological filename regex times out in the worker')
+  await rm(backtrackingPath)
+  await click(treeMode('Use regular expression'))
+  await setTreeQuery('.txt')
+  await waitFor(`${treeStatus} === 'Showing the first 300 matches.'`,'broad queries report the result limit')
+  await setTreeQuery('')
+  await waitFor(`${treeRow('README.md')} && ${manyFolder}.getAttribute('aria-expanded') === 'false'`,'clearing the search restores the browsing tree')
+  await press('Escape',27)
+  await waitFor(`!shown(${JSON.stringify(treeSearchInput)}) && document.activeElement.matches(${JSON.stringify(treeSearchButton)})`,'closing search returns focus to the toolbar')
+  await click(treeSearchButton)
+  await setTreeQuery('README.md')
+  await waitFor(`${treeRow('README.md')} && !${manyFolder}`,'filename search')
+  await evaluate(`${treeRow('README.md')}.click()`)
   await waitFor('shown("[data-file-markdown]")','first chooser file opens preview')
   assert.deepEqual(await evaluate('Array.from(shownAll("[data-sidebar-tabs] [role=tab]")).map(tab=>tab.textContent)'),['README.md'],'chosen file replaces Files chooser without nesting')
+  assert.equal(await evaluate(`shown(${JSON.stringify(treeSearchInput)})?.value`),'README.md','search stays open in the new preview')
+  await click(treeSearchButton)
+  console.log('PASS: right-toolbar file tree search, unloaded and paged paths, preserved ancestors, case/word/regex/wildcards, worker timeout and result navigation')
   await evaluate(`files.open(${JSON.stringify(project)},{path:${JSON.stringify(join(project,'SKILL.md'))}})`)
   await waitFor('shown("[data-file-frontmatter]") && shown("[data-file-tag-block]")','SKILL.md preview formatting')
   assert.equal(await evaluate('shown("[data-file-frontmatter]").textContent'),skillFrontmatter,'frontmatter is a literal metadata block without delimiters')
@@ -1107,7 +1309,7 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   const cardIcons = await evaluate(`shownAll(${JSON.stringify(paneCards)}).map(card => [card.getAttribute('aria-label'), card.firstElementChild?.dataset.appIcon])`)
   assert.deepEqual(Object.fromEntries(cardIcons), {
     Git: 'GitFork', Review: 'CheckSquareOffset', Context: 'Chart',
-    Terminal: 'SquareTerminal', Debug: 'Bug', Browser: 'Globe', Files: 'Folder', 'Side chat': 'ChatAdd'
+    Terminal: 'SquareTerminal', Debug: 'Bug', Browser: 'Globe', Files: 'Folder', 'Side chat': 'SideChat'
   }, 'each visible pane choice has its own tab icon and the trajectory card is hidden')
   for (const [selector, label] of [[paneCards + '[aria-label="Git"]', 'Git'], [recentFile(source), source]]) {
     const row = `shown(${JSON.stringify(selector)})`

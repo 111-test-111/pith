@@ -12,6 +12,7 @@ export interface PlanCardProps {
   /** Open the review pane on the turn that executed this plan. Present only
    *  while that turn exists and actually changed files. */
   onReviewExecution?: () => void
+  onDocumentLoad?: (document: PlanDocumentDTO, sessionPath: string) => void
 }
 
 /** Footer controls are deliberately shorter than beUI's `sm` (h-8): the plan
@@ -33,7 +34,7 @@ export function SubmissionCard({ reference }: { reference: PlanSubmissionRef }) 
 }
 const sameRef = (a: PlanSubmissionRef | null, b: PlanSubmissionRef) => a?.submissionEntryId === b.submissionEntryId &&
   a.planId === b.planId && a.revision === b.revision && a.hash === b.hash && a.planningTurnEntryId === b.planningTurnEntryId
-export function PlanCard({ sessionPath, reference, state, onRefine, onReviewExecution }: PlanCardProps) {
+export function PlanCard({ sessionPath, reference, state, onRefine, onReviewExecution, onDocumentLoad }: PlanCardProps) {
   const { t } = useI18n()
   const key = `${sessionPath}:${reference.submissionEntryId}:${reference.hash}`
   const activeKey = useRef(key)
@@ -49,10 +50,13 @@ export function PlanCard({ sessionPath, reference, state, onRefine, onReviewExec
       if (!result.ok) throw new Error(result.code)
       const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(result.value.markdown)))].map(n => n.toString(16).padStart(2, '0')).join('')
       if (hash !== reference.hash || !sameRef(result.value.ref, reference)) throw new Error('stale-submission')
-      if (!disposed) setLoaded({ key, document: result.value })
+      if (!disposed) {
+        setLoaded({ key, document: result.value })
+        onDocumentLoad?.(result.value, sessionPath)
+      }
     }).catch(error => { if (!disposed) setFailure({ key, code: error instanceof Error ? error.message : 'unknown' }) })
     return () => { disposed = true }
-  }, [key])
+  }, [key, onDocumentLoad])
   const document = loaded?.key === key ? loaded.document : null
   const error = failure?.key === key ? failure.code : null
   const latest = sameRef(state.latest, reference)
@@ -70,7 +74,8 @@ export function PlanCard({ sessionPath, reference, state, onRefine, onReviewExec
     } catch { setFailure({ key, code: 'unknown' }) }
     finally { if (activeKey.current === key) setPending(false) }
   }
-  return <section data-plan-card={reference.submissionEntryId} data-transcript-gap-before="roomy" className={cn('w-full min-w-0 rounded-card border border-border bg-card', CARD_BOX)}>
+  return <section data-plan-card={reference.submissionEntryId} data-transcript-gap-before="roomy" data-transcript-gap-after="roomy"
+    className={cn('w-full min-w-0 rounded-card border border-border bg-card', CARD_BOX)}>
     <div className="mb-3 flex items-center justify-between gap-3">
       <span className="text-sm font-medium">{t('plan.cardTitle', { revision: reference.revision })}</span>
       <span className="text-xs text-muted-foreground">{t(interrupted ? 'plan.interrupted' : approval?.status === 'started' ? 'plan.started' : revising ? 'plan.revising' : current ? 'plan.awaiting' : 'plan.historical')}</span>

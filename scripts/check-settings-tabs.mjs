@@ -37,6 +37,11 @@ const fixturePath = '/__settings_tabs_check.html'
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const WAIT_LABEL = 'Maximum blocking time in seconds'
+const agentDirectory = '/fixture/Pi data/自定义/' + 'profile'.repeat(36)
+const agentStoragePaths = {
+  credentialsFile: agentDirectory + '/auth.json',
+  sessionsDirectory: agentDirectory + '/sessions'
+}
 
 const fixture = `<!doctype html><html><head><style>
 body { margin: 0; background: var(--background); }
@@ -55,19 +60,23 @@ import zh from '/src/i18n/locales/zh-CN.ts';
 window.en = en; window.zh = zh;
 import '/src/styles.css';
 import {setUiStyle} from '/src/lib/ui-style.ts';
+import {DEFAULT_FONT_SIZES, FONT_SIZE_LIMITS, setFontSizes} from '/src/lib/typography.ts';
 window.setUiStyle = setUiStyle;
+window.scaleInterface = large => setFontSizes({ ui: large ? FONT_SIZE_LIMITS.ui.max : DEFAULT_FONT_SIZES.ui });
 document.documentElement.dataset.corners = 'square';
 
 // The whole window.pi surface Settings can reach in this pass, with call
 // counts so the assertions can prove what fired and what did not.
 window.calls = [];
+window.openedPaths = [];
 const count = (name, value) => { window.calls.push(name); return Promise.resolve(value) };
 window.promptFixture = { builtIn: 'Fixture base role, built-in rules and documentation.', append: 'Fixture global instructions.' };
 const appInfo = {
   version: '9.9.9', checkpointsEnabled: true, startup: 'resume', contextFiles: true,
   subagentsEnabled: true, subagentMaxConcurrent: 4, bashMaxWaitMs: 10000,
   sandboxMode: 'workspace-write', sandbox: { support: 'ready', backend: 'seatbelt' },
-  browserConsent: true, browserAgentToolsEnabled: false, browserSearchEngine: 'google'
+  browserConsent: true, browserAgentToolsEnabled: false, browserSearchEngine: 'google',
+  agentStoragePaths: ${JSON.stringify(agentStoragePaths)}
 };
 const catalog = {
   tools: [
@@ -221,7 +230,7 @@ window.pi = {
   }),
   testModel: (id, model) => count('testModel', { ok: true, latencyMs: 12, status: 200, model }),
   readSkill: () => count('readSkill', { path: '/skills/github/SKILL.md', text: '# github — Skill body.', truncated: false }),
-  openPath: () => count('openPath', undefined),
+  openPath: path => { window.openedPaths.push(path); return count('openPath', '') },
   showInFolder: () => count('showInFolder', undefined),
   setSkillModelInvocation: (path, disabled) => count('setSkillModelInvocation', { ...catalog }),
   setDefaultModel: (providerId, modelId) => {
@@ -234,20 +243,13 @@ window.pi = {
 };
 if (!localStorage.getItem('pi-app:locale')) localStorage.setItem('pi-app:locale', 'en');
 
-// Panels = the Tabs wrapper's children minus its tablist; the wrapper is the
-// only element with the SettingsPage Tabs classes in this fixture.
-window.panels = () => {
-  const tabs = document.querySelector('.flex.min-h-0.flex-1');
-  return [...tabs.children].filter((c) => c.getAttribute('role') !== 'tablist').map((p) => ({
-    hidden: p.hasAttribute('hidden'),
-    elements: p.querySelectorAll('*').length,
-    inputs: p.querySelectorAll('input[aria-label]').length,
-    tools: p.querySelectorAll('[data-tool]').length,
-    // Anything section-specific beyond the header scaffold (h2/p/wrappers).
-    content: p.querySelectorAll('input,button,canvas,table,[data-slot],[data-tool],[role=switch]').length,
-    text: p.innerText.slice(0, 40)
-  }));
-};
+window.panels = () => [...document.querySelectorAll('[data-settings-scrollport]')].map((p) => ({
+  hidden: Boolean(p.closest('[hidden]')),
+  inputs: p.querySelectorAll('input[aria-label]').length,
+  tools: p.querySelectorAll('[data-tool]').length,
+  // Anything section-specific beyond the header scaffold.
+  content: p.querySelectorAll('input,button,canvas,table,[data-slot],[data-tool],[role=switch]').length
+}));
 // Trailing rail tag (e.g. Beta) is part of the trigger's text; tab lookup
 // compares the label without it so the registry stays addressable by name.
 window.tab = (label) => [...document.querySelectorAll('[role=tab]')].find((b) => {
@@ -385,6 +387,46 @@ app.on('window-all-closed',()=>app.quit());`
     console.log('WAIT STATE', await evaluate('JSON.stringify({dialogs:[...document.querySelectorAll("[role=dialog]")].map(dialog=>({name:dialog.getAttribute("aria-label"),text:dialog.innerText})),saveButton:[...document.querySelectorAll("button")].filter(button=>button.textContent.trim()===window.en["settings.saveModel"]).map(button=>({disabled:button.disabled,inert:!!button.closest("[inert]")})),writes:window.savedModelsConfigs.length,calls:window.calls.slice(-12),exceptions:document.querySelectorAll("[role=alert]").length})'))
     assert.fail(message)
   }
+  const checkFieldLine = async (input, side) => {
+    const state = () => evaluate(`(async () => {
+      const field = ${input}.parentElement;
+      await Promise.all(field.getAnimations().map(animation => animation.finished));
+      const style = getComputedStyle(field);
+      const line = style.getPropertyValue('border-${side}-color');
+      const { width, height } = field.getBoundingClientRect();
+      const borders = ['top', 'right', 'bottom', 'left'].map(side => style.getPropertyValue('border-' + side + '-width'));
+      const paintsOutline = parseFloat(style.outlineWidth) > 0 && !['none', 'hidden'].includes(style.outlineStyle) && !['transparent', 'rgba(0, 0, 0, 0)'].includes(style.outlineColor);
+      return { line, chrome: { width, height, borders, radius: style.borderRadius, fill: style.backgroundColor, shadow: style.boxShadow, outline: paintsOutline ? style.outline : 'none' } };
+    })()`)
+    const moveAway = () => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 })
+    const point = await evaluate(`(() => {
+      const input = ${input};
+      input.blur();
+      input.scrollIntoView({ block: 'center', behavior: 'instant' });
+      const bounds = input.getBoundingClientRect();
+      return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+    })()`)
+    await moveAway()
+    const idle = await state()
+    assert.deepEqual(idle.chrome.borders, side === 'bottom' ? ['0px', '0px', '1px', '0px'] : ['0px', '0px', '0px', '1px'])
+    assert.equal(idle.chrome.radius, '0px')
+    assert.notEqual(idle.line, 'rgba(0, 0, 0, 0)', `the ${side} line is visible at rest`)
+    assert.equal(idle.chrome.fill, 'rgba(0, 0, 0, 0)')
+    assert.equal(idle.chrome.shadow, 'none')
+    assert.equal(idle.chrome.outline, 'none')
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+    const hovered = await state()
+    assert.notEqual(hovered.line, idle.line, `hover highlights the ${side} line`)
+    assert.deepEqual(hovered.chrome, idle.chrome, 'hover preserves the field geometry and chrome')
+    await moveAway()
+    assert.deepEqual(await state(), idle, `leaving the field restores the ${side} line`)
+    await evaluate(`${input}.focus({ preventScroll: true })`)
+    const focused = await state()
+    assert.notEqual(focused.line, idle.line, `focus highlights the ${side} line`)
+    assert.deepEqual(focused.chrome, idle.chrome, 'focus preserves the field geometry and chrome')
+    await evaluate(`${input}.blur()`)
+    assert.deepEqual(await state(), idle, `blur restores the ${side} line`)
+  }
   for (let i = 0; i < 200; i++) {
     if (await evaluate(`!!window.fixtureReady && !!document.querySelector('[role=tablist]')`)) break
     await pause(50)
@@ -406,10 +448,36 @@ app.on('window-all-closed',()=>app.quit());`
   assert.equal(await evaluate('window.callsOf("toolsCatalog")'), 0, 'no catalog read on open')
   assert.equal(await evaluate('window.callsOf("subagentProfiles")'), 0, 'no subagent profile read on open')
   assert.equal(await evaluate('window.callsOf("usageStats")'), 1, 'one cached snapshot read at shell startup, not a Settings read')
+  await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 560, deviceScaleFactor: 1, mobile: false })
+  await evaluate('window.scaleInterface(true); new Promise(requestAnimationFrame)')
+  const storageRows = await evaluate(`(() => {
+    const group = [...document.querySelectorAll('section')].find(section =>
+      section.querySelector('h3')?.textContent === window.en['settings.storage']);
+    return ['settings.openCredentialsFile', 'settings.openSessionsFolder'].map(key => {
+      const button = [...group.querySelectorAll('button')].find(item => item.textContent.trim() === window.en[key]);
+      const row = button.parentElement.parentElement;
+      const description = row.firstElementChild;
+      const path = description.querySelector('code');
+      const rowBounds = row.getBoundingClientRect(), textBounds = description.getBoundingClientRect();
+      const buttonBounds = button.getBoundingClientRect();
+      button.click();
+      return {
+        path: path.textContent,
+        fits: textBounds.right < buttonBounds.left && buttonBounds.right <= rowBounds.right
+          && path.scrollWidth <= path.clientWidth + 1
+      };
+    });
+  })()`)
+  assert.deepEqual(storageRows, Object.values(agentStoragePaths).map(path => ({ path, fits: true })),
+    'storage paths and their buttons fit the smallest window at maximum UI text size')
+  assert.deepEqual(await evaluate('window.openedPaths'), Object.values(agentStoragePaths), 'each action opens its own configured path')
+  await evaluate('window.scaleInterface(false)')
+  await send('Emulation.clearDeviceMetricsOverride')
   // A worker push may overtake the startup cache reply. Render the newer one
   // on first visit even if the older reply subsequently arrives.
   await evaluate('window.pushUsage(72); window.resolveUsageBootstrap()')
   assert.equal(await evaluate('window.callsOf("providers")'), 0, 'no providers read on open')
+  await checkFieldLine(`document.querySelector('input[aria-label="${WAIT_LABEL}"]')`, 'bottom')
 
   // Automatic naming is opt-in by default for existing settings, persists
   // through its own bridge, and retains the last value after a failed save.
@@ -552,14 +620,31 @@ app.on('window-all-closed',()=>app.quit());`
   assert.equal(await evaluate(`${appendPrompt}.readOnly`), false, 'the global append prompt is editable')
   assert.equal(await evaluate(`${appendPrompt}.value`), await evaluate('window.promptFixture.append'))
   assert(await evaluate(`Boolean(${builtInPrompt}.compareDocumentPosition(${appendPrompt}) & Node.DOCUMENT_POSITION_FOLLOWING)`), 'the built-in preview precedes the append editor')
+  await checkFieldLine(appendPrompt, 'left')
   await evaluate(`${builtInPrompt}.focus()`)
   await send('Input.insertText', { text: 'An attempted edit.' })
   assert.equal(await evaluate(`${builtInPrompt}.value`), await evaluate('window.promptFixture.builtIn'), 'typing cannot change the built-in text')
 
   // Jev uses native controls, never reads a secret back, and retains only an unsaved draft.
   assert.equal(await evaluate('window.callsOf("jevSettings")'), 0)
-  await evaluate(`window.openTab('Jev')`)
-  assert.equal(await evaluate('window.callsOf("jevSettings")'), 1)
+  // The last section remains reachable by mouse when the settings rail is taller than the window.
+  await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 560, deviceScaleFactor: 1, mobile: false })
+  const tabCenter = label => `(() => {
+    const box = window.tab(${JSON.stringify(label)}).getBoundingClientRect();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  })()`
+  await send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...await evaluate(tabCenter('General')), deltaX: 0, deltaY: 900 })
+  await waitFor(`(() => {
+    const { x, y } = ${tabCenter('Jev')};
+    return window.tab('Jev').contains(document.elementFromPoint(x, y));
+  })()`, 'the last settings tab becomes visible after scrolling the rail')
+  const jevTabCenter = await evaluate(tabCenter('Jev'))
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...jevTabCenter, button: 'left', clickCount: 1 })
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...jevTabCenter, button: 'left', clickCount: 1 })
+  await waitFor('window.callsOf("jevSettings") === 1', 'the final tab opens from a short window')
+  await send('Emulation.clearDeviceMetricsOverride')
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
+  await pause(350)
   // The Jev rail row carries a trailing Beta tag: it sits inside the tab, after
   // the label, and stays on the row's own line box instead of inflating it.
   const jevBadge = await evaluate(`(() => { const tab = window.tab('Jev'); const badge = tab.querySelector('[data-tab-badge]'); const box = badge.getBoundingClientRect(); const row = tab.getBoundingClientRect(); const heights = (label) => Math.round(window.tab(label).getBoundingClientRect().height); return { text: badge.textContent, inside: box.left > window.tab('Jev').querySelector('svg').getBoundingClientRect().right, top: Math.round(box.top), bottom: Math.round(box.bottom), rowTop: Math.round(row.top), rowBottom: Math.round(row.bottom), jevHeight: heights('Jev'), generalHeight: heights('General') } })()`)
@@ -828,6 +913,25 @@ app.on('window-all-closed',()=>app.quit());`
   assert.deepEqual(await evaluate('window.savedDefaultModels'), [], 'placeholder controls never update the effective default')
   await evaluate('document.querySelector("[data-default-model-slot=main] button").click()')
   await waitFor('!!document.querySelector("#default-model-picker-main[aria-hidden=false] [data-model-option]")', 'main session default uses the shared model picker')
+  const settingSizes = await evaluate(`(() => {
+    const fontSize = element => getComputedStyle(element).fontSize;
+    const general = [...document.querySelectorAll('[data-settings-scrollport]')].find(panel => panel.querySelector('h2')?.textContent === window.en['settings.general']);
+    const generalLabel = [...general.querySelectorAll('p')].find(label => label.textContent === window.en['settings.startupSession']);
+    const providers = document.querySelector('[data-provider-settings]');
+    const row = providers.querySelector('[data-default-model-slot=main]');
+    return {
+      generalTitle: fontSize(general.querySelector('h2')),
+      providerTitle: fontSize(providers.querySelector('h2')),
+      generalLabel: fontSize(generalLabel),
+      providerLabel: fontSize(row.querySelector('p')),
+      providerName: fontSize(providers.querySelector('[data-provider-connection] .truncate')),
+      trigger: fontSize(row.querySelector('button')),
+      option: fontSize(document.querySelector('#default-model-picker-main [data-model-option] span[title]'))
+    };
+  })()`)
+  assert.equal(settingSizes.providerTitle, settingSizes.generalTitle, 'page headings share one type scale')
+  assert.deepEqual([settingSizes.providerLabel, settingSizes.providerName, settingSizes.trigger, settingSizes.option],
+    Array(4).fill(settingSizes.generalLabel), 'provider names, setting labels and model choices match the General row label size')
   await providerShot('default-model-picker')
   await evaluate(`document.querySelector('#default-model-picker-main [data-model-option="openai/gpt-6.1-sol"]').click()`)
   await waitFor('document.querySelector("[data-default-model-slot=main] button").textContent.includes("GPT-6.1 Sol")', 'the saved main session default is displayed')
@@ -902,7 +1006,7 @@ app.on('window-all-closed',()=>app.quit());`
   // Model editing uses a separate draft. Copy is a nested, keyboard-dismissable dialog.
   await clickProviderText('settings.addModel')
   await waitFor('!!document.querySelector("[role=dialog]")', 'model editor opens')
-  await evaluate("window.editProviderField('settings.modelId', 'fixture-new'); window.editProviderField('settings.modelName', 'New fixture model')")
+  await evaluate("window.editProviderField('settings.modelId', 'fixture-new'); window.editProviderField('settings.modelName', 'Local vision model with a long display name')")
   await providerShot('model-editor')
   await clickProviderText('settings.copyFromModel')
   await waitFor('!!document.querySelector("[data-copy-model]")', 'copy sources load')
@@ -955,6 +1059,37 @@ app.on('window-all-closed',()=>app.quit());`
   await evaluate('window.changeLocale("zh-TW"); document.documentElement.classList.add("dark"); window.setUiStyle("squircle")')
   await pause(200)
   await providerShot('provider-detail-dark-tw')
+  await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 560, deviceScaleFactor: 1, mobile: false })
+  await evaluate('window.scaleInterface(true); new Promise(requestAnimationFrame)')
+  assert.ok(await evaluate(`(() => {
+    const row = document.querySelector('[data-provider-model]');
+    const port = row.closest('[data-settings-scrollport]');
+    return row.scrollWidth <= row.clientWidth + 1 && port.scrollWidth <= port.clientWidth + 1;
+  })()`), 'the provider detail and long model rows fit the smallest window at maximum UI text size')
+  await providerShot('provider-detail-max-type')
+  const apiMenu = `(() => {
+    const trigger = document.querySelector('[data-provider-detail] button[aria-haspopup=listbox]');
+    return document.getElementById(trigger.getAttribute('aria-controls'));
+  })()`
+  await evaluate(`(() => {
+    const trigger = document.querySelector('[data-provider-detail] button[aria-haspopup=listbox]');
+    trigger.scrollIntoView({block:'center',behavior:'instant'});
+    trigger.click();
+  })()`)
+  await waitFor(`${apiMenu}.getAttribute('aria-hidden') === 'false'`, 'the API picker opens at maximum UI text size')
+  await waitFor(`${apiMenu}.contains(document.activeElement)`, 'opening the API picker moves focus to its choices')
+  const apiBounds = await evaluate(`(() => {
+    const menu = ${apiMenu};
+    const { top, bottom, left, right } = menu.getBoundingClientRect();
+    return { top, bottom, left, right, width: innerWidth, height: innerHeight };
+  })()`)
+  assert.ok(apiBounds.top >= 0 && apiBounds.bottom <= apiBounds.height && apiBounds.left >= 0 && apiBounds.right <= apiBounds.width,
+    'the API choices fit within the short viewport: ' + JSON.stringify(apiBounds))
+  await evaluate('window.dispatchEvent(new KeyboardEvent("keydown", { key:"Escape", bubbles:true }))')
+  await waitFor(`${apiMenu}.getAttribute('aria-hidden') === 'true'`, 'the API picker closes by keyboard')
+  assert.equal(await evaluate(`document.activeElement.getAttribute('aria-controls') === ${apiMenu}.id`), true, 'closing the API picker restores its trigger focus')
+  await evaluate('window.scaleInterface(false)')
+  await send('Emulation.clearDeviceMetricsOverride')
   // On a short window, the modal footer remains in reach while the body scrolls.
   await evaluate('document.querySelector("[data-provider-detail] button").click()')
   await waitFor('!document.querySelector("[data-provider-detail]")', 'overview returns in Traditional Chinese')
@@ -971,6 +1106,15 @@ app.on('window-all-closed',()=>app.quit());`
   await evaluate('window.dispatchEvent(new KeyboardEvent("keydown", { key:"Escape", bubbles:true }))')
   await waitFor('!document.querySelector("[role=dialog]")', 'model editor dismisses by keyboard')
   assert.equal(await evaluate('document.body.style.overflow'), '', 'closing model windows releases scroll ownership')
+
+  await evaluate(`window.openTab('Skills')`)
+  const skillHeading = `[...document.querySelectorAll('[data-markdown] h1')].find(heading => heading.textContent === 'github — Skill body.')`
+  await waitFor(`!!(${skillHeading})`, 'skill content renders as Markdown')
+  const skillEdge = await evaluate(`(() => {
+    const style = getComputedStyle((${skillHeading}).closest('[data-markdown]').parentElement);
+    return [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth, style.borderRadius];
+  })()`)
+  assert.deepEqual(skillEdge, ['0px', '0px', '0px', '1px', '0px'], 'the skills preview shares the straight left line')
 
   assert.deepEqual(exceptions, [], 'no renderer exceptions')
   console.log('PASS: settings tabs — lazy sections, persistent drafts, stable provider settings and immediate visibility under delayed responses')

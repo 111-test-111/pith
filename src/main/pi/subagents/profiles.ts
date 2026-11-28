@@ -69,14 +69,14 @@ const DEFAULT_PROFILES: Array<Pick<SubagentProfile, 'name' | 'displayName' | 'de
     displayName: 'Implementer',
     description: 'Focused coding subagent that edits and writes files to implement a well-specified change.',
     systemPrompt: 'You are an implementation subagent. Implement exactly the specified change: minimal diffs, matching surrounding style, no unrelated refactoring. Verify your work by reading back what you wrote and running cheap checks where possible. Report the files you changed and anything left open.',
-    tools: ['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls']
+    tools: ['read', 'bash', 'wait', 'edit', 'write', 'grep', 'find', 'ls']
   },
   {
     name: 'reviewer',
     displayName: 'Reviewer',
     description: 'Reviews diffs and changes for correctness, regressions and style; proposes concrete fixes.',
     systemPrompt: 'You are a code-review subagent. Review the given changes for correctness, edge cases, regressions and consistency with the surrounding code. Verify claims by reading the actual files. Report issues ordered by severity with concrete suggestions; say clearly when the change looks good.',
-    tools: ['read', 'bash', 'grep', 'find', 'ls']
+    tools: ['read', 'bash', 'wait', 'grep', 'find', 'ls']
   }
 ]
 

@@ -1,7 +1,7 @@
 import { registerTrajectoryIpc } from './pi/trajectory/ipc'
 import { registerGitIpc } from './git/ipc'
 import { app, ipcMain, dialog, session, shell, webContents, BrowserWindow } from 'electron'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
@@ -10,6 +10,8 @@ import type { ImageReplayRequest } from '../shared/image-replay'
 import type { GoalActionRequest } from '../shared/goal'
 import type { VisionModelSelection } from '../shared/vision'
 import type { SessionNamingModelSelection } from '../shared/session-naming'
+import type { ComposerPredictionRequest } from '../shared/composer-prediction'
+import type { ComposerDraftUpdate } from '../shared/composer-draft'
 import { registerPlanIpc } from './pi/plan-ipc'
 import { PiManager } from './pi/manager'
 import { registerResourceIpc } from './resources/service'
@@ -25,6 +27,7 @@ import { loadSettings, saveSettings, updatePictureInPicturePreferences } from '.
 import { getBrowserService, initBrowserService } from './browser/service'
 import { setAppShortcutIdentities } from './browser/wiring.ts'
 import { registerBrowserFindIpc } from './browser/page-find'
+import { registerBrowserFaviconIpc } from './browser/favicon'
 import { getCdpPort } from './browser/cdp-port'
 import {
   browserImportRecordPath,
@@ -37,14 +40,18 @@ import {
 import { BROWSER_PARTITION, humanBrowserOwner, isBrowserSearchEngine } from '../shared/browser'
 import type { BrowserFocusGuestPayload, BrowserSeenPayload } from '../shared/browser'
 import { sandboxStatus } from './sandbox/broker'
-import { setWindowTheme } from './window-chrome'
+import { registerDockUnreadCountIpc, setWindowTheme } from './window-chrome'
 import { listFileDirectory, readFileDocument, readFileGitDiff } from './file-browser'
+import { readAttachmentPreview } from './attachment-preview'
+import { registerFileTreeSearchIpc } from './file-tree-search'
 import { registerRecentFilesIpc } from './recent-files'
 import { readPdfRange, readPdfStat } from './pdf'
 import { readFontData } from './font'
 import { htmlPreviews } from './html-preview'
 import { readTableRange, readTableSlice, readTableStat } from './table'
 import { filePreviews } from './file-preview/service'
+import { officePreviews } from './office-preview'
+import { registerOfficePreviewPreferences } from './office-preview-wiring'
 import type { BinaryPreviewRequest } from '../shared/file-preview'
 import { saveFileCopy } from './file-actions'
 import { fileDefaultApp } from './file-default-app'
@@ -69,6 +76,9 @@ import type {
   DebugTerminalRequest,
   DebugTerminalResult,
   ModelsConfigDTO,
+  McpConfigScope,
+  McpConfigWriteBase,
+  McpSignInRequest,
   McpUpsertServerPayload,
   PromptPayload,
   QueueActionPayload,
@@ -105,6 +115,7 @@ export function registerIpc(
   mainWindow: () => BrowserWindow | null,
   onPictureInPicturePreferencesChanged: (preferences: PictureInPicturePreferencesDTO) => void
 ): () => boolean {
+  registerOfficePreviewPreferences(broadcast)
   ipcMain.handle('files:saveCopy', (event, path: string) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     try {
@@ -115,6 +126,7 @@ export function registerIpc(
     const win = BrowserWindow.fromWebContents(event.sender)
     if (win && !win.isDestroyed()) setWindowTheme(win, theme)
   })
+  registerDockUnreadCountIpc(mainWindow)
   ipcMain.handle('window:setAlwaysOnTop', (event, flag: boolean) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win || win.isDestroyed()) return false
@@ -194,7 +206,7 @@ export function registerIpc(
     } satisfies DebugTerminalRequest)
   })
   const closeRecentFiles = registerRecentFilesIpc(() => broadcast('files:recentChanged', undefined))
-  const isQuitting = registerQuitHandler(app, [async () => { pi.stopScheduledTasks() }, () => resources.dispose(), () => git.dispose(), () => terminals.dispose(), () => pi.dispose(), async () => getBrowserService()?.dispose(), () => htmlPreviews.dispose(), () => filePreviews.dispose(), closeRecentFiles])
+  const isQuitting = registerQuitHandler(app, [async () => { pi.stopScheduledTasks() }, () => resources.dispose(), () => git.dispose(), () => terminals.dispose(), () => pi.dispose(), async () => getBrowserService()?.dispose(), () => htmlPreviews.dispose(), () => filePreviews.dispose(), () => officePreviews.dispose(), closeRecentFiles])
 
   // Embedded browser singleton: one per app, owned here and by the quit
   // cleanup above (runs before the window exists — registerIpc is called from
@@ -266,6 +278,7 @@ export function registerIpc(
   })
   // ---- Embedded browser: the renderer's only control surface for the service ----
   registerBrowserFindIpc()
+  registerBrowserFaviconIpc()
   ipcMain.handle('browser:status', (): BrowserStatusDTO => browser.getStatus())
   // The renderer's shortcut catalogue (lib/shortcuts) pushes its current
   // binding identities here; a focused guest's matching keydown is relayed
@@ -357,7 +370,12 @@ export function registerIpc(
 
   ipcMain.handle('app:info', (): AppInfoDTO => {
     const settings = loadSettings()
+    const agentDir = resolve(getAgentDir())
     return {
+      agentStoragePaths: {
+        credentialsFile: join(agentDir, 'auth.json'),
+        sessionsDirectory: join(agentDir, 'sessions')
+      },
       cwd: settings.cwd && !isDefaultWorkspace(settings.cwd) ? settings.cwd : null,
       folders: settings.folders.filter((f) => typeof f === 'string' && !isDefaultWorkspace(f)),
       contextFiles: settings.contextFiles !== false,
@@ -367,6 +385,7 @@ export function registerIpc(
       checkpointsEnabled: settings.checkpointsEnabled !== false,
       startup: settings.startup,
       autoNameSessions: settings.autoNameSessions,
+      composerPredictions: settings.composerPredictions,
       subagentsEnabled: settings.subagentsEnabled !== false,
       subagentMaxConcurrent: settings.subagentMaxConcurrent ?? MAX_CONCURRENT_SUBAGENTS_DEFAULT,
       subagentReuseEnabled: settings.subagentReuseEnabled === true,
@@ -412,7 +431,8 @@ export function registerIpc(
   ipcMain.handle('scheduled:delete', (_event, id: string, revision?: number) => scheduledCall(() => pi.scheduledTasks.delete(id, revision)))
   ipcMain.handle('scheduled:runNow', (_event, id: string, revision?: number) => scheduledCall(() => pi.scheduledTasks.runNow(id, revision)))
   ipcMain.handle('scheduled:cancelRun', (_event, runId: string) => scheduledCall(() => pi.scheduledTasks.cancelRun(runId)))
-  ipcMain.handle('scheduled:markRead', (_event, runId: string) => scheduledCall(() => pi.scheduledTasks.markRead(runId)))
+  ipcMain.handle('scheduled:markRead', (_event, runId: string) => scheduledCall(() => pi.scheduledTasks.setRunRead(runId, true)))
+  ipcMain.handle('scheduled:markUnread', (_event, runId: string) => scheduledCall(() => pi.scheduledTasks.setRunRead(runId, false)))
   ipcMain.handle('scheduled:deleteRuns', (_event, ids: unknown) => scheduledCall(() => pi.scheduledTasks.deleteRuns(ids)))
   // A folder chosen for a scheduled task is only a value in the editor, so this
   // is the dialog alone: unlike app:pickDirectory it must not move the app's
@@ -431,6 +451,7 @@ export function registerIpc(
   ipcMain.handle('app:setResponseTimeoutSeconds', (_event, value: number) => pi.setResponseTimeoutSeconds(value))
   ipcMain.handle('app:setAllowMidRunChanges', (_event, enabled: boolean) => pi.setAllowMidRunChanges(enabled))
   ipcMain.handle('app:setAutoNameSessions', (_event, enabled: boolean) => pi.setAutoNameSessions(enabled))
+  ipcMain.handle('app:setComposerPredictions', (_event, enabled: boolean) => pi.setComposerPredictions(enabled))
   ipcMain.handle('app:setSandboxMode', (_event, mode: SandboxMode) => pi.setSandboxMode(mode))
   // The preference is persisted here like the other app:set* switches; the
   // manager applies the flag to sessions (build-time registration + live reload).
@@ -545,6 +566,9 @@ export function registerIpc(
     return 'accepted' in result ? result : { accepted: result.ok }
   })
   ipcMain.handle('pi:sideChatAsk', (_event, payload: SideChatAskPayload) => pi.sideChatAsk(payload))
+  ipcMain.handle('pi:composerPrediction', (_event, request: ComposerPredictionRequest) => pi.composerPrediction(request))
+  ipcMain.handle('pi:cancelComposerPrediction', (_event, request: ComposerPredictionRequest) => pi.cancelComposerPrediction(request))
+  ipcMain.on('pi:updateComposerDraft', (_event, update: ComposerDraftUpdate) => pi.saveComposerDraft(update))
   ipcMain.handle('pi:sideChatAbort', (_event, exchangeId: string) => {
     pi.sideChatAbort(exchangeId)
     return { accepted: true }
@@ -608,13 +632,32 @@ export function registerIpc(
 
   ipcMain.handle('pi:toolsCatalog', () => pi.catalog())
   ipcMain.handle('pi:mcpState', () => pi.mcpState())
-  ipcMain.handle('pi:mcpWriteConfig', (_event, scope: 'global' | 'project', content: string) =>
-    pi.writeMcpConfig(scope, content)
+  ipcMain.handle('pi:mcpWriteConfig', (_event, scope: McpConfigScope, content: string, base?: McpConfigWriteBase) =>
+    pi.writeMcpConfig(scope, content, base)
   )
   ipcMain.handle('pi:mcpSetServerDisabled', (_event, name: string, disabled: boolean) =>
     pi.setMcpServerDisabled(name, disabled)
   )
   ipcMain.handle('pi:mcpServerDetail', (_event, name: string) => pi.mcpServerDetail(name))
+  ipcMain.handle('pi:mcpSignIn', async (event, request: McpSignInRequest) => {
+    const sender = event.sender
+    const window = BrowserWindow.fromWebContents(sender)
+    if (!window || window.webContents !== sender || event.senderFrame !== sender.mainFrame) return 'unavailable'
+    const owner = new AbortController()
+    const abort = () => owner.abort()
+    sender.once('destroyed', abort)
+    sender.once('render-process-gone', abort)
+    try {
+      return await pi.mcpSignIn(request, url => shell.openExternal(url), owner.signal)
+    } finally {
+      sender.removeListener('destroyed', abort)
+      sender.removeListener('render-process-gone', abort)
+    }
+  })
+  ipcMain.handle('pi:mcpCancelSignIn', (event, requestId: string) =>
+    event.senderFrame === event.sender.mainFrame && pi.cancelMcpSignIn(requestId))
+  ipcMain.handle('pi:mcpUpsertServer', (_event, payload: McpUpsertServerPayload) => pi.mcpUpsertServer(payload))
+  ipcMain.handle('pi:mcpDeleteServer', (_event, path: string, name: string) => pi.mcpDeleteServer(path, name))
   ipcMain.handle('pi:setExtensionEnabled', (_event, id: string, enabled: boolean) =>
     pi.setExtensionEnabled(id, enabled)
   )
@@ -630,9 +673,11 @@ export function registerIpc(
 
   ipcMain.handle('files:search', (_event, query: string) => pi.searchFiles(query))
   ipcMain.handle('files:resolvePath', (_event, request: FileBrowserRequest) => resolveFilePath(request))
-  ipcMain.handle('files:read', (_event, path: string) => pi.readFile(path))
+  ipcMain.handle('files:read', (_event, path: string, mode?: 'metadata') => pi.readFile(path, mode))
   ipcMain.handle('files:directory', (_event, request: FileBrowserRequest, offset?: number) => listFileDirectory(request, offset))
+  registerFileTreeSearchIpc(new URL('./file-tree-search-worker.mjs', import.meta.url))
   ipcMain.handle('files:document', (_event, request: FileBrowserRequest) => readFileDocument(request))
+  ipcMain.handle('files:attachmentPreview', (_event, request: FileBrowserRequest) => readAttachmentPreview(request))
   ipcMain.handle('files:defaultApp', (_event, request: FileBrowserRequest) => fileDefaultApp(request))
   ipcMain.handle('files:htmlPreview', (event, request: FileBrowserRequest) => {
     // Only our top-level shell can mint a filesystem grant, never a guest/frame.

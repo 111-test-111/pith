@@ -87,10 +87,21 @@ function object(value: unknown, label: string): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
-function text(value: unknown, label: string, max: number): string {
+function checkedText(value: unknown, label: string, max: number): string {
   if (typeof value !== 'string' || !value.trim() || value.length > max || value.includes('\0'))
     throw new Error(`${label} must be non-empty and at most ${max} characters`)
-  return value.trim()
+  return value
+}
+
+function text(value: unknown, label: string, max: number): string {
+  return checkedText(value, label, max).trim()
+}
+
+export const SCHEDULED_TASK_PROMPT_LIMIT = 50_000
+
+export function validateScheduledTaskPrompt(value: unknown): string {
+  // Leading indentation and trailing spaces can be significant Markdown source.
+  return checkedText(value, 'prompt', SCHEDULED_TASK_PROMPT_LIMIT)
 }
 
 export function normalizeScheduledTaskSchedule(value: unknown): ScheduledTaskSchedule {
@@ -158,7 +169,7 @@ export function normalizeScheduledTaskInput(value: unknown): ScheduledTaskInput 
     throw new Error("Existing-session tasks use that conversation's model, thinking level, tools, and permissions")
   return {
     name: text(input.name, 'name', 120),
-    prompt: text(input.prompt, 'prompt', 50_000),
+    prompt: validateScheduledTaskPrompt(input.prompt),
     target,
     schedule: normalizeScheduledTaskSchedule(input.schedule),
     ...(model ? { model } : {}),

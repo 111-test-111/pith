@@ -167,11 +167,15 @@ const MIME_BY_EXT: Record<string, string> = {
   '.svg': 'image/svg+xml'
 }
 
-export async function readAttachment(index: FileIndex, path: string): Promise<FilePreviewDTO> {
+export async function readAttachment(index: FileIndex, path: string, mode?: 'metadata'): Promise<FilePreviewDTO> {
   const abs = index.resolve(path)
   const kind = fileKindOf(abs)
   const info = await stat(abs)
   const relPath = relative(index.resolve('.'), abs)
+  if (mode === 'metadata') {
+    if (!info.isFile()) throw new Error(`Not a file: ${path}`)
+    return { path: abs, relPath, kind, size: info.size, truncated: false }
+  }
 
   if (kind === 'image' && info.size <= MAX_IMAGE_BYTES) {
     const buffer = await readFile(abs)

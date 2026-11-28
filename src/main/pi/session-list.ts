@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { getAgentDir } from '@earendil-works/pi-coding-agent'
 import type { SessionManager } from '@earendil-works/pi-coding-agent'
 import type { SessionSidebarSubagentDTO, SubagentRunStatus } from '../../shared/types'
+import { contentPassages } from './session-search-passages'
 import {
   parseSubagentResultIdentity,
   parseSubagentRunStart,
@@ -27,8 +28,8 @@ import {
  *
  * This module keeps the same rows keyed by file path and re-reads a file only
  * when its (mtime, size) changed, or when it is new. The row derivation
- * mirrors the SDK's `buildSessionInfo` exactly (see RowBuilder), so membership
- * and labels stay byte-compatible with the previous SDK-driven list. The
+ * follows the SDK's `buildSessionInfo` (see RowBuilder). The first user text
+ * supplies a title without attachment bodies or the SDK's empty sentinel. The
  * app-side facts are folded into the same single pass instead of the
  * extra per-file head/tail reads the old path performed:
  * - `subagentChild`: the persisted `pith_subagent_run` marker (the same test
@@ -45,7 +46,7 @@ import {
  * changed since the app last ran.
  */
 
-/** Mirrors the SDK `SessionInfo` fields the sidebar actually reads. */
+/** Fields the sidebar reads from the cached session index. */
 export interface SessionRow {
   path: string
   id: string | undefined
@@ -58,8 +59,8 @@ export interface SessionRow {
   modified: number
   /** Counts every `message` entry in the file, all branches included. */
   messageCount: number
-  /** First user message text; the SDK's `"(no messages)"` sentinel when none. */
-  firstMessage: string
+  /** First user message text available for the title. */
+  firstMessage: string | null
   subagentChild: boolean
   /** Persisted `pith_scheduled_task` marker: the file belongs to a scheduled
    * run and is reachable only from the scheduled tasks view. */
@@ -89,9 +90,6 @@ interface CachedRow extends SessionRow {
   /** A live leaf can differ from the last persisted leaf at the same stamp. */
   live?: true
 }
-
-/** The SDK's own fallback string for sessions with no qualifying first user message. */
-const NO_MESSAGES = '(no messages)'
 
 /** Same shape check as the SDK's isMessageWithContent — throws on a missing message, like the SDK's call sites do. */
 function isMessageWithContent(message: unknown): message is { role: string; content?: unknown; timestamp?: unknown } {
@@ -208,9 +206,10 @@ class RowBuilder {
     }
     if (entry?.type === 'message') {
       this.messageCount++
-      // selectedBranchHasMessages: any message entry decides the branch.
-      this.branchDecision = true
       const message = entry.message as { role?: unknown; timestamp?: unknown } | undefined
+      // Match selectedBranchHasMessages: system prompt patches can precede the
+      // first user message, and do not make an empty conversation visible.
+      if (message?.role !== 'system') this.branchDecision = true
       if (!isMessageWithContent(message)) return
       const role = message.role
       if (role !== 'user' && role !== 'assistant') return
@@ -221,8 +220,10 @@ class RowBuilder {
           : new Date((entry.timestamp ?? Number.NaN) as string | number).getTime()
       if (!Number.isNaN(activity)) this.lastActivity = Math.max(this.lastActivity ?? 0, activity)
       const textContent = extractTextContent(message as { content?: unknown })
-      if (!textContent) return
-      if (!this.firstUserText && role === 'user') this.firstUserText = textContent.slice(0, 200)
+      if (!this.firstUserText && role === 'user' && textContent) {
+        this.firstUserText = contentPassages(textContent, 'user')
+          .filter((passage) => passage.source === 'user').map((passage) => passage.text).join('').trim().slice(0, 200)
+      }
       return
     }
     // The rewind selection decides only while no later message exists; the
@@ -261,7 +262,7 @@ class RowBuilder {
       created: Number.isFinite(headerTime) ? headerTime : mtimeMs,
       modified,
       messageCount: this.messageCount,
-      firstMessage: this.firstUserText || NO_MESSAGES,
+      firstMessage: this.firstUserText || null,
       subagentChild: this.subagentStart,
       scheduledTask: this.scheduledStart,
       ...(this.latestRun && !this.scheduledStart ? { latestSubagentRun: this.latestRun } : {}),
@@ -366,7 +367,7 @@ export function sidebarSubagents(
   return summaries
 }
 
-const CACHE_VERSION = 3
+const CACHE_VERSION = 4
 /** Session-file reads run concurrently, bounded like the SDK's own list scan. */
 const MAX_CONCURRENT_READS = 10
 

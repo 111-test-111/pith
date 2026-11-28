@@ -6,7 +6,7 @@ import { useI18n } from '@/i18n'
 import type { ModelConfigSourceDTO } from '../../../../../../shared/types'
 import { ProviderIcon } from '../../ProviderIcon'
 import { ModelInputBadges } from '../../ModelInputBadges'
-import { ProviderDialog, ProviderNotice, PROVIDER_INPUT_CLASS_NAMES } from './ProviderUi'
+import { ProviderDialog, ProviderNotice } from './ProviderUi'
 
 const SHOWN_LIMIT = 300
 
@@ -56,7 +56,6 @@ export function CopyConfigDialog({
     <ProviderDialog open={open} onClose={onClose}
       title={t('settings.copyFromModel')} description={t('settings.copyFromModelHint')} initialFocusRef={searchRef}
       toolbar={<Input ref={searchRef} value={query} onChange={setQuery} leftIcon={<Search />}
-        classNames={PROVIDER_INPUT_CLASS_NAMES}
         placeholder={t('settings.copySearchPlaceholder', { count: models.length })} aria-label={t('settings.copyFromModel')} />}
       footer={<div className="flex items-center justify-between gap-3">
         <span className="text-xs text-muted-foreground">{t('settings.providerModelCount', { count: matched.length })}</span>
@@ -64,7 +63,7 @@ export function CopyConfigDialog({
       </div>}
     >
       {loading ? (
-        <div className="flex items-center justify-center gap-2 py-10 text-xs text-muted-foreground"><Loader2 className="size-4 animate-spin" />{t('settings.loadingModels')}</div>
+        <div className="flex items-center justify-center gap-2 py-10 text-muted-foreground"><Loader2 className="size-4 animate-spin" />{t('settings.loadingModels')}</div>
       ) : error ? (
         <div className="mt-3"><ProviderNotice tone="error" action={
           <Button variant="ghost" size="sm" onClick={() => setRetry(value => value + 1)}>{t('settings.providerRetry')}</Button>
@@ -72,21 +71,21 @@ export function CopyConfigDialog({
           {t('settings.copyLoadFailed')} · {error}
         </ProviderNotice></div>
       ) : shown.length === 0 ? (
-        <p className="py-10 text-center text-xs text-muted-foreground">{t('settings.copyNoMatches')}</p>
+        <p className="py-10 text-center text-muted-foreground">{t('settings.copyNoMatches')}</p>
       ) : (
         <div className="space-y-1">
           {shown.map((model, index) => (
             <div key={model.providerId + '/' + model.id}>
               {index === 0 || shown[index - 1].providerId !== model.providerId ? (
-                <div className="flex items-center gap-2 px-2 pb-1 pt-3 text-xs font-medium text-muted-foreground">
+                <div className="flex items-center gap-2 px-2 pb-1 pt-3 font-semibold text-foreground">
                   <ProviderIcon providerId={model.providerId} name={model.providerName} size={16} /><span className="truncate">{model.providerName}</span>
                 </div>
               ) : null}
               <Button variant="ghost" data-copy-model={model.id}
-                className="h-auto w-full min-w-0 justify-between gap-3 px-3 py-2.5 text-left text-xs" onClick={() => onPick(model)}>
+                className="h-auto w-full min-w-0 justify-between gap-3 px-3 py-2.5 text-left" onClick={() => onPick(model)}>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-xs text-foreground">{model.name || model.id}</span>
-                  <span className="mt-0.5 block truncate font-mono text-caption font-normal text-muted-foreground">{model.id}</span>
+                  <span className="block truncate text-foreground">{model.name || model.id}</span>
+                  <span className="mt-0.5 block truncate font-mono text-xs font-normal text-muted-foreground">{model.id}</span>
                   <span className="mt-1 flex flex-wrap items-center gap-2 text-caption font-normal text-muted-foreground">
                     {model.contextWindow ? <span>{t('model.contextK', { k: Math.round(model.contextWindow / 1000) })}</span> : null}
                     {model.reasoning ? <span>{t('settings.reasoning')}</span> : null}<ModelInputBadges input={model.input} />

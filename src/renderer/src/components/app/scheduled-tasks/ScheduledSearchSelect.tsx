@@ -34,8 +34,8 @@ export const ScheduledSearchSelect = memo(function ScheduledSearchSelect({
 
   return (
     <Combobox value={value} onValueChange={onChange} query={query} onQueryChange={setQuery}>
-      <ComboboxTrigger className={`min-w-0 ${invalid ? 'text-destructive hover:bg-destructive/10' : ''}`}>
-        <ComboboxInput aria-label={label} placeholder={label}  />
+      <ComboboxTrigger className="min-w-0">
+        <ComboboxInput aria-label={label} aria-invalid={invalid || undefined} placeholder={label} />
       </ComboboxTrigger>
       <ComboboxContent>
         <ComboboxList ariaLabel={label}>

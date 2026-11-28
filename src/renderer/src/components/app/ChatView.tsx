@@ -4,7 +4,7 @@ import { BashTasksProvider } from '@/lib/bash-tasks'
 import { ImageReplaysProvider } from '@/lib/image-replays'
 import { SessionTasks } from './SessionTasks'
 import { AskUserRecordsContext } from './AskUserRecordList'
-import { memo, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useSyncExternalStore } from 'react'
+import { memo, useCallback, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useSyncExternalStore } from 'react'
 import { RefreshCw, X } from '@/lib/icons'
 import { MessageGroup } from '@/components/agents/message'
 import { MessageScroller } from '@/components/agents/message-scroller'
@@ -13,13 +13,14 @@ import type { PreviewRailItem } from '@/components/motion/preview-rail'
 import {
   JEV_ERROR_CODES,
   type AssistantMsg,
+  type PlanDocumentDTO,
   type ToolResultMsg,
   type TurnStopReason,
   type UserMsg
 } from '../../../../shared/types'
 import type { PiStore, PiState } from '@/state/pi-store'
 import { useI18n } from '@/i18n'
-import { buildTurns, collectChangeScopes, isTurnSteer, type ChatTurn } from '@/lib/chat-turns'
+import { buildTurns, collectChangeScopes, isTurnSteer, mergePlanTurns, type ChatTurn } from '@/lib/chat-turns'
 import { extractReviewTurns } from '@/lib/turn-written-files'
 import { extractUserDisplay } from '@/lib/user-message'
 import { AssistantGroup, BashItem, CustomItem, SummaryItem, TurnInterruptionBlock, UserItem, type TurnInterruption } from './MessageItems'
@@ -28,6 +29,8 @@ import { RowReveal } from './RowReveal'
 import { SummaryDisclosureContext, SummaryRow } from './SummaryRow'
 import { TurnStatus, TurnStatusLabelContext } from './TurnStatus'
 import { TRANSCRIPT_ROW_WIDTH } from '@/lib/transcript-rhythm'
+import { useShowTurnNavigation } from '@/lib/show-turn-navigation'
+import { groupContent, textBlockRenders } from '@/lib/tool-runs'
 import { continuationTarget } from '../../../../shared/continuation'
 
 /** Final answer text of a turn: the last round that produced prose. */
@@ -35,12 +38,18 @@ function finalReplyText(assistants: AssistantMsg[]): string {
   for (let i = assistants.length - 1; i >= 0; i--) {
     const text = assistants[i].content
       .filter((part) => part.type === 'text')
-      .map((part) => (part as any).text as string)
+      .map((part) => part.text)
       .join('\n\n')
       .trim()
     if (text) return text
   }
   return ''
+}
+
+function completedReplyText(round: AssistantMsg): string {
+  if (continuationTarget([round])) return ''
+  const reply = groupContent(round.content).findLast(block => block.kind === 'text' && textBlockRenders(block))
+  return reply?.kind === 'text' ? reply.parts.map(part => part.text).join('\n\n') : ''
 }
 
 /** Markdown syntax off a reply so the rail excerpt reads as prose. Code fence
@@ -96,7 +105,7 @@ function transcriptMenuRow(element: HTMLElement): TranscriptMenuRow | null {
 
 /** The user message that opened a turn: retry/fork targets. Scanning stops at a
  * summary, whose user message may have been compacted away. */
-function retryFromFor(displayTurns: ChatTurn[], turn: ChatTurn): UserMsg | undefined {
+function openingPromptFor(displayTurns: ChatTurn[], turn: ChatTurn): UserMsg | undefined {
   for (let i = displayTurns.indexOf(turn) - 1; i >= 0; i--) {
     const candidate = displayTurns[i]
     if (candidate.role === 'user') return candidate.user
@@ -130,10 +139,11 @@ function resolveTranscriptMenu(
       ) === row.stamp
   )
   if (turn?.role !== 'assistant') return null
+  const replyStart = Math.max(turn.planExecution?.firstRound ?? 0, turn.insertions?.findLast(isTurnSteer)?.beforeRound ?? 0)
   return {
     kind: 'assistant',
-    copyText: finalReplyText(turn.assistants.slice(turn.insertions?.findLast(isTurnSteer)?.beforeRound)),
-    retryFrom: retryFromFor(displayTurns, turn),
+    copyText: finalReplyText(turn.assistants.slice(replyStart)),
+    retryFrom: turn.planExecution?.opening ?? openingPromptFor(displayTurns, turn),
     forkAt: turn.assistants[turn.assistants.length - 1]
   }
 }
@@ -228,6 +238,7 @@ export const ChatView = memo(function ChatView({
   onOpenSession?: (path: string, cwd?: string) => void
 }) {
   const { t } = useI18n()
+  const [showTurnNavigation] = useShowTurnNavigation()
   // One menu for the whole transcript. The target row is resolved in a capture
   // handler (the vendored trigger opens on the bubble pass), so every message
   // row shares it and no row needs its own wrapper.
@@ -281,21 +292,16 @@ export const ChatView = memo(function ChatView({
   const spinnerSeed = state.sessionPath ?? 'live'
   const turns = useMemo(() => buildTurns(state.messages), [state.messages])
   const changeScopes = useMemo(() => collectChangeScopes(turns), [turns])
-  /**
-   * Approving a plan asks the model by writing a synthetic user message that
-   * carries the plan body. Nobody typed it: while it is the started approval's
-   * opening entry, the transcript hides that row (and its rail tick) so the plan
-   * card and the execution read as one continuous exchange.
-   */
-  const approvalOpeningEntryId =
-    state.plan?.approval?.status === 'started' ? state.plan.approval.executionEntryId ?? null : null
-  const hiddenUserKey = useMemo(() => {
-    if (!approvalOpeningEntryId) return null
-    const opening = turns.find(
-      (turn) => turn.role === 'user' && turn.user.sessionEntryId === approvalOpeningEntryId
-    )
-    return opening?.role === 'user' ? opening.key : null
-  }, [turns, approvalOpeningEntryId])
+  const approvals = useMemo(() => new Map(
+    state.plan?.executionOpenings?.map(({ executionEntryId, ref }) => [executionEntryId, ref])
+  ), [state.plan?.executionOpenings])
+  const transcriptTurns = useMemo(() => mergePlanTurns(turns, approvals, toolResults), [turns, approvals, toolResults])
+  const visiblePlans = useMemo(() => visibleSubmissionIds(state.messages), [state.messages])
+  const missingPlan = state.plan?.latest && !visiblePlans.has(state.plan.latest.submissionEntryId) ? state.plan.latest : null
+  const [recoveredPlan, setRecoveredPlan] = useState<{ sessionPath: string; document: PlanDocumentDTO } | null>(null)
+  const onRecoverPlan = useCallback((document: PlanDocumentDTO, sessionPath: string) => {
+    setRecoveredPlan({ document, sessionPath })
+  }, [])
   /**
    * The Plan card's Review action opens the review pane on the turn that
    * executed the approved plan — the same pane and the same turn identity the
@@ -311,40 +317,59 @@ export const ChatView = memo(function ChatView({
   const reviewExecution = reviewExecutionId !== undefined && onReview
     ? () => onReview(reviewExecutionId)
     : undefined
-  /**
-   * Navigation rail: one tick per user turn. The hover preview pairs the
-   * user's message with the turn's final assistant reply — both excerpted
-   * from the message data, so UI chrome (tool cards, copy buttons, usage
-   * footers) never leaks into the rail the way DOM-derived previews did.
-   */
+  /** The original prompt anchors both phases in the rail. While execution is
+   * live or ends without a completed reply, the submitted plan is the preview. */
   const railItems = useMemo<PreviewRailItem[]>(() => {
-    // buildTurns keeps assistant rounds in their own turns; pair each user
-    // turn with the assistant turns that follow it, up to the next user turn.
-    const userTurns: { turn: Extract<ChatTurn, { role: 'user' }>; assistants: AssistantMsg[] }[] = []
+    if (!showTurnNavigation) return []
+    const plans = new Map<string, string>()
+    for (const result of toolResults.values()) {
+      const ref = submittedPlanRef(result)
+      if (ref && typeof result.details.plan === 'string') plans.set(ref.planningTurnEntryId, result.details.plan)
+    }
+    const recovered = recoveredPlan?.sessionPath === state.sessionPath ? recoveredPlan?.document : undefined
+    if (missingPlan && recovered?.ref.submissionEntryId === missingPlan.submissionEntryId && recovered.ref.hash === missingPlan.hash) {
+      plans.set(missingPlan.planningTurnEntryId, recovered.markdown)
+    }
+    const items: PreviewRailItem[] = []
+    const byUserEntry = new Map<string, PreviewRailItem>()
+    const lastPrompt = turns.findLast(turn => turn.role === 'user')
     for (let index = 0; index < turns.length; index++) {
       const turn = turns[index]
       if (turn.role !== 'user') continue
-      // The plan-approval opening is protocol input, not a user prompt: it has
-      // no tick of its own in the rail either.
-      if (turn.key === hiddenUserKey) continue
+      const entry = turn.user.sessionEntryId
+      const approval = entry ? approvals.get(entry) : undefined
+      if (approval) {
+        const item = byUserEntry.get(approval.planningTurnEntryId)
+        const execution = turns[index + 1]
+        if (!item || execution?.role !== 'assistant') continue
+        const scope = execution.assistants[0]?.changeScopeId
+        const executing = (running || continuing) && turn === lastPrompt &&
+          (!state.activeChangeScopeId || !scope || state.activeChangeScopeId === scope)
+        const afterSteer = execution.insertions?.findLast(isTurnSteer)?.beforeRound ?? 0
+        const lastRound = execution.assistants.length > afterSteer ? execution.assistants.at(-1) : undefined
+        if (!executing && lastRound) {
+          const reply = excerpt(plainMarkdown(completedReplyText(lastRound)), RAIL_DESCRIPTION_LIMIT)
+          if (reply) item.description = reply
+        }
+        continue
+      }
       const assistants: AssistantMsg[] = []
       for (let next = index + 1; next < turns.length; next++) {
         const candidate = turns[next]
         if (candidate.role !== 'assistant') break
         assistants.push(...candidate.assistants.slice(candidate.insertions?.findLast(isTurnSteer)?.beforeRound))
       }
-      userTurns.push({ turn, assistants })
-    }
-    return userTurns.map(({ turn, assistants }, index) => {
-      const reply = finalReplyText(assistants)
-      return {
+      const reply = (entry && plans.get(entry)) || finalReplyText(assistants)
+      const item = {
         id: turn.key,
         label: excerpt(extractUserDisplay(turn.user.content).text, RAIL_TITLE_LIMIT),
-        description: reply ? excerpt(plainMarkdown(reply), RAIL_DESCRIPTION_LIMIT) : undefined,
-        ariaLabel: t('chat.navGoTo', { index: index + 1, count: userTurns.length })
+        description: reply ? excerpt(plainMarkdown(reply), RAIL_DESCRIPTION_LIMIT) : undefined
       }
-    })
-  }, [turns, hiddenUserKey, t])
+      items.push(item)
+      if (entry) byUserEntry.set(entry, item)
+    }
+    return items.map((item, index) => ({ ...item, ariaLabel: t('chat.navGoTo', { index: index + 1, count: items.length }) }))
+  }, [showTurnNavigation, turns, approvals, toolResults, running, continuing, recoveredPlan, missingPlan, state.sessionPath, state.activeChangeScopeId, t])
   const streaming = state.streaming
   const lastTurn = turns[turns.length - 1]
   /** Retry target when the run could not produce a response. */
@@ -370,12 +395,15 @@ export const ChatView = memo(function ChatView({
   const dismissInterruption = state.error ? onDismissError : undefined
   // A fresh streaming round either joins the trailing assistant turn or
   // (first round of a new turn) opens one.
-  const lastScopeId = lastTurn?.role === 'assistant' ? lastTurn.assistants[0]?.changeScopeId : undefined
+  const trailingTurn = transcriptTurns.at(-1)
+  const joinsAssistantTurn = trailingTurn?.role === 'assistant'
+  const lastScopeId = joinsAssistantTurn
+    ? trailingTurn.assistants[trailingTurn.planExecution?.firstRound ?? 0]?.changeScopeId : undefined
   const continuesLastScope = !state.activeChangeScopeId || !lastScopeId || state.activeChangeScopeId === lastScopeId
-  const streamingJoinsLastTurn = Boolean(streaming && lastTurn?.role === 'assistant' && continuesLastScope)
+  const streamingJoinsLastTurn = Boolean(streaming && joinsAssistantTurn && continuesLastScope)
   // Between rounds (tools running, no partial message yet) the spinner sits
   // inside the trailing turn instead of a separate row.
-  const waitingInLastTurn = state.isStreaming && !streaming && lastTurn?.role === 'assistant' && continuesLastScope
+  const waitingInLastTurn = state.isStreaming && !streaming && joinsAssistantTurn && continuesLastScope
   // The first round of a turn streams before it exists as a message. Render it
   // as a synthetic turn keyed exactly the way `buildTurns` will key the
   // persisted message (`a<timestamp>-<index>`), and splice it into the same
@@ -392,15 +420,15 @@ export const ChatView = memo(function ChatView({
           live: true
         }
       : null
-  const displayTurns = liveTurn ? [...turns, liveTurn] : turns
-  const missingPlan = state.plan?.latest && !visibleSubmissionIds(state.messages).has(state.plan.latest.submissionEntryId) ? state.plan.latest : null
+  const displayTurns = liveTurn ? [...transcriptTurns, liveTurn] : transcriptTurns
   const recoveredIndex = missingPlan ? displayTurns.findIndex(turn => {
     const time = turn.role === 'user' ? turn.user.timestamp : turn.role === 'assistant'
       ? (turn.assistants[0]?.timestamp ?? turn.insertions?.[0]?.message.timestamp ?? 0) : turn.message.timestamp
     return time > missingPlan.submittedAt
   }) : -1
   const recoveryCard = missingPlan && state.sessionPath && state.plan
-    ? <PlanCard key={`plan:${missingPlan.submissionEntryId}`} sessionPath={state.sessionPath} reference={missingPlan} state={state.plan} onRefine={onRefinePlan} /> : null
+    ? <PlanCard key={`plan:${missingPlan.submissionEntryId}`} sessionPath={state.sessionPath} reference={missingPlan} state={state.plan}
+        onRefine={onRefinePlan} onDocumentLoad={onRecoverPlan} /> : null
   const lastDisplayTurn = displayTurns[displayTurns.length - 1]
   const compactionProcess = state.compactionProcess.process
   const compactionInterrupted = compactionProcess?.status === 'error' || compactionProcess?.status === 'cancelled'
@@ -460,8 +488,8 @@ export const ChatView = memo(function ChatView({
 
   /** Every message boundary participates in the same transcript stack. */
   const renderTurn = (turn: ChatTurn) => {
-    if (turn.key === hiddenUserKey) return null
-    if (turn.role === 'user')
+    if (turn.role === 'user') {
+      if (turn.user.sessionEntryId && approvals.has(turn.user.sessionEntryId)) return null
       return (
         <UserItem
           key={turn.key}
@@ -475,6 +503,7 @@ export const ChatView = memo(function ChatView({
           onRewind={state.subagentChild ? undefined : onRewindMessage}
         />
       )
+    }
     if (turn.role === 'info')
       return (
         <RowReveal key={turn.key} animate={busy} rowKind="process" className={TRANSCRIPT_ROW_WIDTH}>
@@ -502,7 +531,8 @@ export const ChatView = memo(function ChatView({
       : isLast && streamingJoinsLastTurn
         ? [...turn.assistants, streaming!]
         : turn.assistants
-    const scopeId = turn.assistants[0]?.changeScopeId ?? turn.key
+    const scopeTurn = turn.planExecution?.turn ?? turn
+    const scopeId = scopeTurn.assistants[0]?.changeScopeId ?? scopeTurn.key
     const changes = changeScopes.get(scopeId)
     // The scope's opening prompt anchors the checkpoint that covers every file
     // in the cumulative list (a steer reuses the same scope); `prompt` is null
@@ -511,20 +541,22 @@ export const ChatView = memo(function ChatView({
     // Retry rewinds to the user message that opened this turn's exchange;
     // scanning stops at a summary (its user message may be compacted away).
     // Fork keeps everything up to the turn's last round.
-    const retryFrom = retryFromFor(displayTurns, turn)
+    const openedBy = openingPromptFor(displayTurns, turn)
     return (
       <AssistantGroup
         key={turn.key}
         messages={messages}
         insertions={turn.insertions}
+        planExecution={turn.planExecution}
+        planningPrompt={turn.planExecution ? openedBy : undefined}
         writtenMessages={changes?.assistants}
         writtenCompletions={changes?.completions}
         writtenReviewId={changes?.reviewId}
-        showWrittenFiles={changes?.ownerKey === turn.key && scopeId !== unsettledChangeScopeId}
+        showWrittenFiles={changes?.ownerKey === scopeTurn.key && scopeId !== unsettledChangeScopeId}
         streamingIndex={live ? 0 : isLast && streamingJoinsLastTurn ? turn.assistants.length : -1}
         pending={!live && ((isLast && waitingInLastTurn) || (continuing && ownsInterruption))}
         liveProcess={isLast && compactionHosted ? compactionRow : null}
-        retryFrom={retryFrom}
+        retryFrom={turn.planExecution?.opening ?? openedBy}
         continueFrom={ownsInterruption ? continueFrom ?? undefined : undefined}
         onContinue={onContinue}
         forkAt={turn.assistants[turn.assistants.length - 1]}
@@ -562,7 +594,8 @@ export const ChatView = memo(function ChatView({
       busy={busy}
       onContextMenuCapture={captureMenuRow}
       onPointerDownCapture={trackMenuRow}
-      navigation="rail"
+      navigation="scrubber"
+      navigationLabel={t('chat.navLabel')}
       railItems={railItems}
       // local patch (pi-app): bumping the reset key on resend/retry re-runs the
       // scroller's live-edge reset (following = true + scroll to bottom), which

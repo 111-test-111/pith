@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, Chat01, ChevronLeft, ChevronRight, Folder, Info, LoaderCircle, MessageSquare, Search, SearchX, X } from '@/lib/icons'
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft, ChevronRight, Folder, Info, LoaderCircle, MessageMultiple, MessageSquare, Search, SearchX, X } from '@/lib/icons'
 import { Input } from '@/components/motion/input'
 import { Button } from '@/components/motion/button'
 import { AgentDisclosure } from '@/components/agents/agent-disclosure'
@@ -286,7 +286,6 @@ export function SessionSearch({ sessions, activePath, runningPaths, onOpen, open
         closeButtonLabel={t('sessionSearch.close')}
         shortcutPassthrough="sessionSearch"
         className="max-w-3xl"
-        backdropClassName="bg-background/40 backdrop-blur-sm"
       >
         <div className="flex max-h-[min(760px,calc(100dvh-96px))] min-h-[min(320px,calc(100dvh-96px))] flex-col" onKeyDown={(event) => {
           // The IME consumes Escape before beUI's window-level dismiss handler.
@@ -350,7 +349,7 @@ export function SessionSearch({ sessions, activePath, runningPaths, onOpen, open
               <label htmlFor={detailsCheckboxId} className="cursor-pointer text-xs text-muted-foreground">
                 {t('sessionSearch.excludeDetails')}
               </label>
-              <Checkbox id={detailsCheckboxId} checked={excludeDetails} aria-label={t('sessionSearch.excludeDetails')}
+              <Checkbox mark="square" id={detailsCheckboxId} checked={excludeDetails} aria-label={t('sessionSearch.excludeDetails')}
                 onCheckedChange={(checked) => {
                   setExcludeDetails(checked)
                   setOffset(0)
@@ -407,7 +406,7 @@ export function SessionSearch({ sessions, activePath, runningPaths, onOpen, open
                       className={cn('group h-auto min-h-9 w-full items-start justify-start gap-2 rounded-lg px-2 py-2 text-left font-normal focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset [content-visibility:auto] [contain-intrinsic-size:auto_20px]', active && '[contain-intrinsic-size:auto_62px]', current && 'bg-primary/5')}
                     >
                       <span className={cn('mt-0.5 grid size-4 shrink-0 place-items-center text-muted-foreground/70', current && 'text-primary')}>
-                        {pending || runningPaths.has(hit.path) ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <Chat01 aria-hidden="true" className="size-3.5" />}
+                        {pending || runningPaths.has(hit.path) ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <MessageMultiple aria-hidden="true" className="size-3.5" />}
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-2">

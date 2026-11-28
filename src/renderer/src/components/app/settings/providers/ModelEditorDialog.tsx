@@ -4,6 +4,7 @@ import { Button } from '@/components/motion/button'
 import { Input } from '@/components/motion/input'
 import { Checkbox } from '@/components/motion/checkbox'
 import { useI18n } from '@/i18n'
+import { FORM_CHOICE_TEXT, FORM_FIELD_HEADING, FORM_INPUT_LABEL } from '@/lib/form-standard'
 import type {
   CatalogRecommendationDTO,
   CustomModelDTO,
@@ -17,10 +18,7 @@ import type {
 import type { ModelsConfigMutate } from './use-models-config'
 import { applyCatalogFill, applyConfigCopy, type CopyExtras, type FormSnapshot } from './model-editor-form'
 import { CopyConfigDialog } from './CopyConfigDialog'
-import {
-  ProviderDialog, ProviderNotice,
-  PROVIDER_CHOICE_TEXT, PROVIDER_FIELD_HEADING, PROVIDER_INPUT_CLASS_NAMES
-} from './ProviderUi'
+import { ProviderDialog, ProviderNotice } from './ProviderUi'
 
 export type EditingTarget =
   | { kind: 'new' }
@@ -46,6 +44,9 @@ const COST_FIELDS = [
 
 type CostKey = (typeof COST_FIELDS)[number]['key']
 type CostForm = Record<CostKey, string>
+
+/** A catalog fill that answers within this window paints no busy state at all. */
+const CATALOG_BUSY_DELAY_MS = 200
 
 /** Positive integer or undefined (blank); NaN flags an invalid entry. */
 function parsePositiveInt(value: string): number {
@@ -106,6 +107,10 @@ export function ModelEditorDialog({
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<TestModelResultDTO | null>(null)
   const [catalogLoading, setCatalogLoading] = useState(false)
+  /** Painted busy state, one delay behind `catalogLoading`: a cached models.dev
+   * answer arrives in a few frames, and a spinner that appears and vanishes
+   * inside two frames reads as a flicker rather than as progress. */
+  const [catalogBusy, setCatalogBusy] = useState(false)
   const [copyOpen, setCopyOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -185,6 +190,17 @@ export function ModelEditorDialog({
     extrasRef.current = seedExtras(model)
   }, [target])
 
+  // The action stays visually idle until the request proves slow, so a cached
+  // catalog answers without any busy paint at all.
+  useEffect(() => {
+    if (!catalogLoading) {
+      setCatalogBusy(false)
+      return
+    }
+    const timer = setTimeout(() => setCatalogBusy(true), CATALOG_BUSY_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [catalogLoading])
+
   if (!target) return null
 
   const costParsed = parseCost(cost)
@@ -252,7 +268,8 @@ export function ModelEditorDialog({
     if (!idTrimmed || catalogLoading) return
     const epoch = targetEpoch.current
     setCatalogLoading(true)
-    setFillStatus(null)
+    // The previous result stays readable until the new one lands: blanking it
+    // here made a repeat fill blink before anything had changed.
     try {
       const snapshot = formSnapshot()
       const recommendation = await window.pi.catalogPreset(providerId, idTrimmed)
@@ -540,55 +557,68 @@ export function ModelEditorDialog({
             <Input label={t('settings.modelId')} value={modelId}
               onChange={value => { setModelId(value); setFormError(null) }}
               disabled={target.kind === 'override' || saving} placeholder={t('settings.modelIdPlaceholder')}
-              classNames={{ ...PROVIDER_INPUT_CLASS_NAMES, input: 'font-mono' }} />
+              classNames={{ ...FORM_INPUT_LABEL, input: 'font-mono' }} />
             <Input label={t('settings.modelName')} value={name} onChange={setName}
               disabled={saving} placeholder={target.kind === 'override' ? base?.name ?? '' : t('settings.modelNamePlaceholder')}
-              classNames={PROVIDER_INPUT_CLASS_NAMES} />
+              classNames={FORM_INPUT_LABEL} />
           </div>
           <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button variant="outline" size="sm" disabled={!idTrimmed || catalogLoading || saving} onClick={() => void handleCatalogFill()}>
-                {catalogLoading ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
-                {t(catalogLoading ? 'settings.catalogFilling' : 'settings.fillFromCatalog')}
-              </Button>
-              <Button variant="outline" size="sm" disabled={saving} onClick={() => setCopyOpen(true)}>
-                <Copy className="size-3.5" />{t('settings.copyFromModel')}
-              </Button>
-            </div>
-            {fillStatus ? (
-              <div role="status" className={'mt-2 flex items-start justify-between gap-2 text-xs leading-ui ' + (fillStatus.error ? 'text-destructive' : 'text-muted-foreground')}>
-                <span className="min-w-0 break-words">{fillStatus.text}</span>
-                {fillStatus.undo ? <Button variant="ghost" size="sm" className="shrink-0 text-primary" onClick={undoFill}>{t('settings.undo')}</Button> : null}
+            {/* The fill result shares the actions' line and sits on its
+             * trailing edge: a row of its own under the buttons read as a
+             * second control row. It keeps that line while it fits; only a
+             * genuinely narrow window drops it to a full-width line of its
+             * own, where its contents stay right-aligned. */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {/* The label never changes: a shorter busy label resized the
+                 * button and nudged the copy action beside it. The spinner and
+                 * the status line carry the progress instead. */}
+                <Button variant="outline" size="sm" disabled={!idTrimmed || catalogBusy || saving} onClick={() => void handleCatalogFill()}>
+                  {catalogBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+                  {t('settings.fillFromCatalog')}
+                </Button>
+                <Button variant="outline" size="sm" disabled={saving} onClick={() => setCopyOpen(true)}>
+                  <Copy className="size-3.5" />{t('settings.copyFromModel')}
+                </Button>
               </div>
-            ) : null}
+              {fillStatus || catalogBusy ? (
+                <div role="status" className={'flex min-w-40 flex-1 items-center justify-end gap-x-1 text-xs leading-ui ' + (fillStatus?.error ? 'text-destructive' : 'text-muted-foreground')}>
+                  <span className="min-w-0 break-words">{catalogBusy ? t('settings.catalogFilling') : fillStatus?.text}</span>
+                  {/* Shares the 32px action line: `items-center` on this row
+                   * keeps the label's center on the status text's center. A
+                   * fill still in flight has no result to undo yet. */}
+                  {!catalogBusy && fillStatus?.undo ? <Button variant="ghost" size="sm" className="shrink-0 text-primary" onClick={undoFill}>{t('settings.undo')}</Button> : null}
+                </div>
+              ) : null}
+            </div>
           </div>
 
           <div data-form-items className="grid gap-5 md:grid-cols-2">
             <div className="md:col-span-2">
-              <p className={PROVIDER_FIELD_HEADING}>{t('settings.modelCapabilities')}</p>
+              <p className={FORM_FIELD_HEADING}>{t('settings.modelCapabilities')}</p>
               <div className="flex flex-wrap gap-x-5 gap-y-3">
-                <Checkbox mark="square" checked={reasoning} onCheckedChange={setReasoning} disabled={saving} label={t('settings.reasoning')} className={PROVIDER_CHOICE_TEXT} />
-                <Checkbox mark="square" checked={image} onCheckedChange={setImage} disabled={saving} label={t('settings.imageInput')} className={PROVIDER_CHOICE_TEXT} />
+                <Checkbox mark="square" checked={reasoning} onCheckedChange={setReasoning} disabled={saving} label={t('settings.reasoning')} className={FORM_CHOICE_TEXT} />
+                <Checkbox mark="square" checked={image} onCheckedChange={setImage} disabled={saving} label={t('settings.imageInput')} className={FORM_CHOICE_TEXT} />
               </div>
             </div>
               <Input label={t('settings.contextWindow')} value={contextWindow}
                 onChange={value => { setContextWindow(value); setFormError(null) }}
                 disabled={saving} inputMode="numeric"
-                placeholder={target.kind === 'override' ? placeholder(base?.contextWindow ?? 0, '—') : '131072'} classNames={PROVIDER_INPUT_CLASS_NAMES} />
+                placeholder={target.kind === 'override' ? placeholder(base?.contextWindow ?? 0, '—') : '131072'} classNames={FORM_INPUT_LABEL} />
               <Input label={t('settings.maxTokens')} value={maxTokens}
                 onChange={value => { setMaxTokens(value); setFormError(null) }}
                 disabled={saving} inputMode="numeric"
-                placeholder={target.kind === 'override' ? placeholder(base?.maxTokens ?? 0, '—') : '16384'} classNames={PROVIDER_INPUT_CLASS_NAMES} />
+                placeholder={target.kind === 'override' ? placeholder(base?.maxTokens ?? 0, '—') : '16384'} classNames={FORM_INPUT_LABEL} />
           </div>
 
           <div className="border-t border-border/60 pt-4">
-            <p className="mb-3 text-sm font-medium text-foreground">{t('settings.pricing')}</p>
+            <p className={FORM_FIELD_HEADING}>{t('settings.pricing')}</p>
             <div data-form-items className="grid grid-cols-2 gap-5">
               {COST_FIELDS.map(({ key, labelKey }) => (
                 <Input key={key} label={t(labelKey)} value={cost[key]}
                   onChange={value => { setCost(previous => ({ ...previous, [key]: value })); setFormError(null) }}
                   disabled={saving} inputMode="decimal"
-                  placeholder={target.kind === 'override' && base?.cost ? String(base.cost[key]) : '0'} classNames={PROVIDER_INPUT_CLASS_NAMES} />
+                  placeholder={target.kind === 'override' && base?.cost ? String(base.cost[key]) : '0'} classNames={FORM_INPUT_LABEL} />
               ))}
             </div>
           </div>
@@ -613,7 +643,7 @@ export function ModelEditorDialog({
           <Button variant="destructive" size="sm" disabled={saving} onClick={() => void removeCarrier()}>{t('common.delete')}</Button>
         </div>}
       >
-        <p className="text-xs leading-ui text-muted-foreground">{t('settings.confirmDeleteModelHint', { name: existing?.name || existing?.id || '' })}</p>
+        <p className="leading-ui text-muted-foreground">{t('settings.confirmDeleteModelHint', { name: existing?.name || existing?.id || '' })}</p>
         {formError ? <div className="mt-3"><ProviderNotice tone="error">{formError}</ProviderNotice></div> : null}
       </ProviderDialog>
     </>

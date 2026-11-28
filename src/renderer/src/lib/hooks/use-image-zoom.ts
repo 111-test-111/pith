@@ -47,6 +47,11 @@ export interface ImageZoomView {
 
 const REST: ImageZoomView = { scale: 1, x: 0, y: 0 }
 
+/** Chrome inside the viewport must keep its own clicks and never start a pan. */
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && !!target.closest('button, a, input, textarea, select, [role="button"], [role="slider"]')
+}
+
 function clampNumber(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max)
 }
@@ -233,7 +238,7 @@ export function useImageZoom({ viewportRef, imageRef, getFitSize, keyboard = 'wi
   }, [keyboard, onNavigate, panBy, reset, viewportRef, zoomAt])
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!pannable) return
+    if (!pannable || isInteractiveTarget(event.target)) return
     dragRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -265,6 +270,7 @@ export function useImageZoom({ viewportRef, imageRef, getFitSize, keyboard = 'wi
   }
 
   const onDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (isInteractiveTarget(event.target)) return
     // Any view away from fit returns to it; only a fitted image is the
     // shortcut into the image (a shrunk one must not jump straight past fit).
     if (zoomed) {

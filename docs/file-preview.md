@@ -10,11 +10,27 @@ On macOS the default-open toolbar button uses the associated application's origi
 
 PDF initialization, zoom and internal destinations must scroll only the PDF viewport. When a short document fits completely, pdf.js otherwise walks through non-overflowing ancestors and can scroll the clipped workspace, moving the rail tab strip and toolbars offscreen. The app override in `components/app/pdf-viewer.css` retains a minimal local scroll range so that traversal stops at the PDF viewport. `pdf-preview` exercises this with the real rail, an overflowing workspace sibling, docked/fullscreen layouts and Markdown tab switches.
 
+## Word and PowerPoint
+
+Office file previews are off by default. Enable them under Settings → General → Files and storage to open DOC, DOCX, RTF, ODT, PPT and PPTX. A visible composer attachment starts a full LibreOffice export. DOCX, PPTX and ODT cards can display a saved PNG or JPEG thumbnail while the export runs. If the thumbnail is missing, blank or unreadable, the card uses page one of the exported PDF. Clicking the card joins the same export. The sidebar shows a loading indicator until the complete searchable PDF is ready. When LibreOffice is missing, the pane offers the [official LibreOffice download](https://www.libreoffice.org/download/). Refresh files checks again after installation.
+
+When Office previews are enabled, app startup starts a private headless LibreOffice engine in the background. Enabling the preference in a running app also starts it immediately. The engine exports a bundled one-page DOCX and one-slide PPTX to PDF, removes those temporary files and stays ready between requests. A request arriving during warmup or another export can use an independent process and profile. A stopped engine is replaced after cancellation or an idle crash. Disabling Office previews or quitting releases the engine and its private files.
+
+Main searches the executable path and standard installation directories. Installing LibreOffice while the app is open takes effect on the next preview request. Installations that cannot keep a background engine use the same PDF export in a fresh process. Each job reads a bounded scratch copy, with macros and active content disabled. macOS jobs share a background-only launcher. Parallelism follows available CPU and memory, and switching tabs lets an export finish.
+
+Main caches the latest successful PDF for each opened source throughout the app session and bounds the extra exports created by attachments. Opening an Office preview or choosing Refresh files checks the source revision and reuses the export when it matches. A retained preview keeps its current PDF across tab switches, window focus changes and completed agent turns. Concurrent requests for the same file revision share the PDF export and thumbnail read. Thumbnail reads have separate capacity, bounded ZIP and image reads, and a small revision-keyed memory cache. Renderers read PDFs by range through window-scoped handles, which expire on tab close or renderer reload. A replaced PDF stays readable until its last viewer releases it, and quitting removes the cached exports.
+
+The PDF viewer provides text selection, search, page navigation, zoom, and fit controls. LibreOffice determines fonts and page layout during export. Open in Default App, Show in Folder and Save As continue to use the original Office file.
+
 ## Find in files
 
 The Find button and Cmd/Ctrl+F search source, rendered Markdown or PDF text. Other text previews still open Source for search. Source and rendered Markdown share match-case, whole-word and regular-expression options. Markdown indexes rendered text (including adjacent inline formatting), not link destinations or the underlying markup. Matches use the same gold/orange palette as browser find. Enter and Shift+Enter wrap in opposite directions and reveal the active result in the file's scrollport.
 
 PDF find uses the document's native text layer, with match-case and whole-word options. It searches across pages and can bring a matching page into view before it has rendered. Image-only scans without embedded text have no matches; the preview does not run OCR. Closing find or leaving a retained preview releases its highlights.
+
+With regular-expression mode off, `*` matches zero or more characters and `?` matches one character. Use `\*` and `\?` to find the symbols themselves. Source and rendered Markdown wildcards stay within a line. PDF wildcards search each page's normalized text layer.
+
+In filesystem and archive trees, `*.ipynb` matches basenames at every depth. A slash anchors the pattern to the relative path, and a complete `**` segment spans zero or more folders. For example, `notes/**/lesson?.ipynb` includes notebooks directly in `notes` as well as its subfolders.
 
 ## Archives and data
 
@@ -53,7 +69,7 @@ A single layout button switches between stacked and side-by-side text diffs. In 
 After `npm run typecheck && npm run build`, run:
 
 ```bash
-npm test -- --no-prepare --suite file-preview-data,file-preview-ui,file-browser-cache,file-browser,preview-routing,table-preview,pdf-preview,media-preview,html-preview --strict-skips
+npm test -- --no-prepare --suite file-preview-data,file-preview-ui,file-browser-cache,file-browser,preview-routing,table-preview,pdf-preview,office-preview,office-converter,media-preview,html-preview --strict-skips
 ```
 
 The data suite creates real archives, Parquet row groups and SQLite/WAL databases; it checks legacy ZIP names, Unicode metadata/CRC, limits, corruption, parser failures, cancellation, encoding recovery and original-byte fidelity. The UI suite uses the production preload and main worker with real Chromium interactions. It samples painted hover-exit frames for archive/sidebar rows and ordinary/context menu actions, including transfers between rows, and checks stable geometry and cleared fills. It also covers archive tree/keyboard/search behavior, fixed toolbar geometry, 4,800-entry windowing, grid paging, localization and resize/revisit behavior. `PI_FILE_PREVIEW_SCREENSHOT_DIR` retains its screenshot gallery outside the repository.

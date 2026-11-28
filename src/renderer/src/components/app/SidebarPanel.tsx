@@ -4,16 +4,15 @@ import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/
 import {
   CalendarCheck,
   Chart,
-  ChatAdd,
   CheckSquareOffset,
   Folder,
-  Subagent,
   Globe,
   Plus,
   SquareTerminal,
   Bug,
   Waypoints,
   GitFork,
+  SideChat,
   X
 } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
@@ -40,6 +39,7 @@ import { TerminalPane } from './TerminalPane'
 import { DebugPane } from './DebugPane'
 import { FilesPane } from './FilesPane'
 import { BrowserPane } from './BrowserPane'
+import { SubagentAvatar } from './SubagentAvatar'
 import { SubagentSessionPane } from './SubagentSessionPane'
 import { ScheduledSessionPane } from './ScheduledSessionPane'
 import { SidebarTabPicker, type SidebarPaneChoice } from './SidebarTabPicker'
@@ -158,7 +158,7 @@ export const SIDEBAR_TABS: SidebarTabSpec[] = [
     id: 'chat',
     labelKey: 'sidebar.chat',
     shortcutId: 'openSideChat',
-    icon: ChatAdd,
+    icon: SideChat,
     render: (props) => props.sideChat ? <SideChatPane store={props.sideChat} owner={props.store} models={props.models} /> : null
   }
 ]
@@ -251,7 +251,7 @@ function SidebarTabStrip({
               return (
                 <div key={kind} data-sidebar-tab={kind} className="group/tab relative flex items-center">
                   <LabelTooltip content={path ?? (agentPath ?? scheduledPath ? label : '')}><TabsTrigger value={kind} className="h-9 min-h-0 gap-2 pl-2.5 pr-8">
-                    {agentPath ? <Subagent aria-hidden="true" className="size-4 shrink-0" /> : scheduledPath ? <CalendarCheck aria-hidden="true" className="size-4 shrink-0" /> : path ? <FileTypeIcon path={path} variant="tab" className="size-4 shrink-0" /> : TabIcon ? <TabIcon aria-hidden="true" className="size-4 shrink-0" /> : null}
+                    {agentPath ? <SubagentAvatar path={agentPath} className="size-4 shrink-0" /> : scheduledPath ? <CalendarCheck aria-hidden="true" className="size-4 shrink-0" /> : path ? <FileTypeIcon path={path} variant="tab" className="size-4 shrink-0" /> : TabIcon ? <TabIcon aria-hidden="true" className="size-4 shrink-0" /> : null}
                     <MiddleEllipsis name={label} className="max-w-32 text-xs" />
                   </TabsTrigger></LabelTooltip>
                   <Tooltip

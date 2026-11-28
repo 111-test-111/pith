@@ -104,14 +104,12 @@ export function PromptSection() {
             aria-label={t('settings.promptBuiltIn')}
             aria-busy={builtInPrompt === null}
             placeholder={t('systemPrompt.loading')}
-            classNames={{ field: 'bg-muted/40', input: 'font-mono text-code' }}
+            classNames={{ input: 'font-mono text-code' }}
           />
         )}
       </section>
 
       <div className="space-y-3">
-        {/* No SettingsGroup card here: the editor is the surface, so an extra
-            bordered wrapper around it just double-boxes the field. */}
         <div className="px-1">
           <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
             {t('settings.promptGroup')}

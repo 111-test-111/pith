@@ -44,7 +44,8 @@ export async function checkCompactionUi(evaluate, pause, click, capture = async 
   assert.match(state.process, /48 messages.*12 recent messages/)
   assert.deepEqual(state.steps, ['success', 'running', 'pending'])
   assert.equal(state.requestRegion, false, 'request statistics are absent even while summarization is running')
-  assert.equal(state.bar.filled, false, 'the original-context track has no invented remaining estimate')
+  assert.match(state.process, /120\.0k tokens/, 'the pre-summary context size is still stated')
+  assert.equal(state.bar, null, 'no empty ratio track is drawn while the summary is still running')
   assert.match(state.summary, /final summary will appear/)
   await capture('compaction-process-running')
 
@@ -89,7 +90,7 @@ export async function checkCompactionUi(evaluate, pause, click, capture = async 
   assert.doesNotMatch(state.summary, /Summary provider unavailable/, 'provider errors belong to the process region')
   assert.match(state.summary, /No final summary/)
   assert.deepEqual(state.steps, ['success', 'error', 'pending'])
-  assert.equal(state.bar.filled, false)
+  assert.equal(state.bar, null, 'failed or cancelled compactions draw no ratio track')
 
   await evaluate(`window.visualProcess={...window.visualProcess,id:'cancelled-visual-compaction',status:'cancelled',errorMessage:undefined};
     window.turnStore.applySnapshot({...window.turnSnapshot([{role:'user',timestamp:10,content:'original request'}],false),
@@ -101,7 +102,7 @@ export async function checkCompactionUi(evaluate, pause, click, capture = async 
   assert.equal(state.meta, 'Before 120.0k tokens')
   assert.equal(state.comparison, false)
   assert.deepEqual(state.steps, ['success', 'cancelled', 'pending'])
-  assert.equal(state.bar.filled, false)
+  assert.equal(state.bar, null, 'failed or cancelled compactions draw no ratio track')
   assert.match(state.summary, /No summary was applied/)
 
   for (const [locale, labels] of [['zh-CN',['总结过程','最终总结','估算','总结前','总结后']],['zh-TW',['總結過程','最終總結','估算','總結前','總結後']]]) {

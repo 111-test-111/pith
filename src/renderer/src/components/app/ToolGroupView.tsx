@@ -1,5 +1,5 @@
 import { useBashTasks, bashTaskStatus } from '@/lib/bash-tasks'
-import { memo, useMemo, useState } from 'react'
+import { memo, useId, useMemo, useState } from 'react'
 import { AgentActivity } from '@/components/agents/agent-activity'
 import { AgentDisclosure } from '@/components/agents/agent-disclosure'
 import { useI18n } from '@/i18n'
@@ -37,6 +37,7 @@ export const ToolGroupView = memo(function ToolGroupView({
 }: ToolGroupViewProps) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
+  const contentId = useId()
   const Icon = category.icon
 
   const names = useMemo(() => {
@@ -57,49 +58,36 @@ export const ToolGroupView = memo(function ToolGroupView({
   const failed = statuses.filter((status) => status === 'error').length
   const cancelled = statuses.filter((status) => status === 'cancelled').length
   const unavailable = statuses.filter((status) => status === 'unavailable').length
+  const details = [t('tool.groupCount', { count: calls.length }), names]
+  if (settled) details.push(t('tool.groupStats', { completed, failed }))
+  if (settled && cancelled) details.push(t('tool.groupCancelled', { count: cancelled }))
+  if (settled && unavailable) details.push(t('bashTask.groupUnavailable', { count: unavailable }))
 
   const summary = (
     <span className="inline-flex min-w-0 items-center gap-2">
-      <Icon aria-hidden="true" className="size-4 shrink-0" />
-      {/* The label, counts and mono tool names differ in size, so their line
-          boxes differ too: centring each box independently (items-center) left
-          the smaller mono names floating above the label's baseline. The text
-          run shares one baseline instead, and the icon alone stays centred. */}
+      <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
       <span className="inline-flex min-w-0 items-baseline gap-2">
         <span className="transcript-label shrink-0 font-medium text-foreground">{t(category.labelKey)}</span>
-        <span className="transcript-label shrink-0 text-xs text-muted-foreground/60">
-          {t('tool.groupCount', { count: calls.length })}
+        <span className="transcript-label min-w-0 truncate text-xs font-normal tabular-nums text-muted-foreground/60">
+          {details.join(' · ')}
         </span>
-        <span className="transcript-label min-w-0 truncate font-mono text-caption text-muted-foreground/55">
-          {names}
-        </span>
-        {settled ? (
-          <span className="transcript-label shrink-0 text-xs text-muted-foreground/60">
-            · {t('tool.groupStats', { completed, failed })}
-            {cancelled ? ` · ${t('tool.groupCancelled', { count: cancelled })}` : ''}
-            {unavailable ? ` · ${t('bashTask.groupUnavailable', { count: unavailable })}` : ''}
-          </span>
-        ) : null}
       </span>
     </span>
   )
 
   return (
     <div className="w-full">
-      {/* Same fold chrome as the turn's "show earlier" disclosure, so a folded
-          run reads as one more collapsible section rather than a bespoke row.
-          The body lives in the sibling disclosure below, not in AgentActivity's
-          own empty item list. */}
       <AgentActivity
         status="complete"
         summary={summary}
         open={open}
         onOpenChange={setOpen}
+        externalContentIds={contentId}
         collapseOnComplete={false}
         items={[]}
-        contentClassName="py-0"
+        className="[&>[data-agent-trigger]]:w-full [&>[data-agent-trigger]]:justify-between [&>[data-agent-trigger]]:rounded-control [&>[data-agent-trigger]>:last-child]:text-muted-foreground/50"
       />
-      <AgentDisclosure open={open} data-agent-body>
+      <AgentDisclosure id={contentId} open={open} data-agent-body>
         {/* Group children share the transcript stack, including its gap. */}
         <div className="pl-6" data-transcript-rows data-transcript-tool-rows>
           {calls.map((call) => (

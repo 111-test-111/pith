@@ -6,11 +6,12 @@ import { installBrowserWiring } from './browser/wiring.ts'
 import { broadcast, createPiManager, registerIpc } from './ipc'
 import { installMediaProtocol, registerMediaScheme } from './media-protocol'
 import { installHtmlPreviewWiring } from './html-preview-wiring'
+import { installOfficePreviewWiring } from './office-preview-wiring'
 import { guardExternalNavigation } from './navigation'
 import { loadSettings, saveSettings, type WindowBounds } from './settings'
 import { registerPictureInPictureIpc } from './picture-in-picture'
 import { registerQuitShortcut } from './shutdown'
-import { windowChromeOptions } from './window-chrome'
+import { installWindowFocusWiring, windowChromeOptions } from './window-chrome'
 import { acquireRuntimeLock } from './runtime-lock'
 
 // A privileged scheme has to be declared before the app is ready.
@@ -93,6 +94,7 @@ function createWindow(): BrowserWindow {
     }
   })
 
+  installWindowFocusWiring(win)
   registerQuitShortcut(win.webContents, () => app.quit())
 
   // Embedded browser wiring: per-contents window-open routing (this replaces the
@@ -103,6 +105,7 @@ function createWindow(): BrowserWindow {
   // the service initializes in ipc.ts (registerIpc).
   installBrowserWiring(win, broadcast)
   installHtmlPreviewWiring(win)
+  installOfficePreviewWiring(win)
 
   // Restore the maximized state the window was closed in. Reading bounds while
   // maximized or full screen yields the maximized rect, so persistence always

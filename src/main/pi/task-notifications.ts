@@ -3,6 +3,7 @@ import type { BashTaskDTO, ChatMessage } from '../../shared/types'
 import type { BashTaskManager } from '../bash/manager'
 import { escalationHintMarker, sandboxDenialMarker } from '../sandbox/escalation'
 import { admitWakeRequest, type WakeAdmission } from './wake-admission.ts'
+import { nestedBashReceipts } from './tool-call-boundary.ts'
 
 export const BASH_COMPLETION_TYPE = 'bash_task_completion'
 
@@ -22,7 +23,8 @@ interface Delivery {
  */
 export class TaskNotifications {
   private pending = new Map<string, Delivery>()
-  private releasedCalls = new Set<string>()
+  private releasedTasks = new Set<string>()
+  private legacyCalls = new Set<string>()
   private phase: 'idle' | 'boundary' | 'generating' | 'tools' = 'idle'
   private paused = false
   private disposed = false
@@ -35,14 +37,28 @@ export class TaskNotifications {
 
   get canStart(): boolean { return !this.paused && !this.disposed }
 
+  private launchCommitted(task: BashTaskDTO): boolean {
+    return this.releasedTasks.has(task.id) || this.legacyCalls.has(task.toolCallId)
+  }
+
   get hasPendingCompletions(): boolean { return this.canStart && this.pending.size > 0 }
+
+  heldByWait?: (id: string) => boolean
+  onPause?: () => void
+  isEnqueued(id: string): boolean { return !!this.pending.get(id)?.queued }
+  acknowledgeWait(id: string): void {
+    if (!this.isEnqueued(id) && this.pending.delete(id)) {
+      this.tasks.release(id)
+      this.onPendingChanged?.()
+    }
+  }
 
   /** A queued end-hook continuation must not publish a transient idle frame. */
   get continuesAtSettled(): boolean {
     // prompt() releases its idle-wake hold only after agent_settled returns.
     // Keep that handoff visually active as well; the hold does not discard work.
     return this.canStart && [...this.pending.values()].some((delivery) =>
-      !delivery.drained && delivery.wakeAttempts < 3 && this.releasedCalls.has(delivery.task.toolCallId))
+      !delivery.drained && delivery.wakeAttempts < 3 && this.launchCommitted(delivery.task))
   }
   onWake?: () => void
   /** Pending-set changes: the app's Plan metadata reads them as live facts. */
@@ -71,28 +87,33 @@ export class TaskNotifications {
     const message = 'message' in event ? event.message as ChatMessage : undefined
     if (event.type === 'turn_end' || event.type === 'agent_end' || event.type === 'turn_start') this.phase = 'boundary'
     if (event.type === 'message_start' && message?.role === 'assistant') this.phase = 'generating'
-    if (event.type === 'tool_execution_start') this.phase = 'tools'
+    if (event.type === 'tool_execution_start') {
+      this.phase = 'tools'
+      if (event.toolName === 'bash') this.legacyCalls.delete(event.toolCallId)
+    }
     if (message?.role === 'custom' && message.customType === BASH_COMPLETION_TYPE) {
       const id = (message.details as { taskId?: string } | undefined)?.taskId
       const delivery = id ? this.pending.get(id) : undefined
       if (delivery && event.type === 'message_start') delivery.drained = true
-      if (id && event.type === 'message_end') {
+      if (id && delivery && event.type === 'message_end') {
         this.pending.delete(id)
         this.tasks.release(id)
         this.onPendingChanged?.()
       }
     }
     if (event.type === 'message_end' && message?.role === 'toolResult') {
-      if (message.toolName === 'bash') this.releasedCalls.add(message.toolCallId)
+      if (message.toolName === 'bash') {
+        const task = (message.details as { bashTask?: BashTaskDTO } | undefined)?.bashTask
+        if (task?.id) this.releasedTasks.add(task.id)
+        else this.legacyCalls.add(message.toolCallId)
+      }
       // Nested bash calls have no independent toolResult. The boundary stamps
       // their IDs onto the enclosing result before persistence. Only this
       // committed message_end releases completion delivery, even when the
       // enclosing codemode/script tool itself failed after launching bash.
-      const nested = (message.details as { piAppNestedBashCalls?: { version?: unknown; ids?: unknown } } | undefined)?.piAppNestedBashCalls
-      if (nested?.version === 1 && Array.isArray(nested.ids)) {
-        for (const id of nested.ids) {
-          if (typeof id === 'string' && id.startsWith(`${message.toolCallId}/`)) this.releasedCalls.add(id)
-        }
+      for (const { taskId, callId } of nestedBashReceipts(message.toolCallId, message.details)) {
+        if (taskId) this.releasedTasks.add(taskId)
+        else this.legacyCalls.add(callId)
       }
     }
     if (event.type === 'agent_settled') {
@@ -138,7 +159,7 @@ export class TaskNotifications {
     // SDK reports idle. Never race those operations with an automatic run.
     if (!this.session.isStreaming && this.idleWakeHolds) return
     const ready = [...this.pending.values()].filter((delivery) =>
-      !delivery.queued && !delivery.drained && !delivery.barrier && this.releasedCalls.has(delivery.task.toolCallId))
+      !delivery.queued && !delivery.drained && !delivery.barrier && !this.heldByWait?.(delivery.task.id) && this.launchCommitted(delivery.task))
     if (!ready.length) return
     if (!this.session.isStreaming && !this.session.isIdle) {
       this.retry ??= setTimeout(() => { this.retry = undefined; this.flush() }, 100)
@@ -194,6 +215,7 @@ export class TaskNotifications {
 
   pause(): void {
     this.paused = true
+    this.onPause?.()
     for (const task of this.tasks.list(this.session.sessionFile ?? '')) {
       if (task.status === 'running' || task.status === 'stopping') this.ignoredTasks.add(task.id)
     }

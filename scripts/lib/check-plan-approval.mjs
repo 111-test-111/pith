@@ -38,9 +38,15 @@ export async function checkPlanApproval() {
     const executionAssistant = branch.slice(openingIndex + 1).find(e => e.type === 'message' && e.message.role === 'assistant')
     assert(executionAssistant, 'the approved execution produced an assistant message')
     assert.equal(state.executionTurnId, executionAssistant.message.timestamp, 'a started approval maps to its execution turn')
+    assert.deepEqual(state.executionOpenings, [{ executionEntryId, ref }], 'the transcript links the exact approved entry to the submission')
+    assert((await f.app.setSessionMode({ sessionPath: f.managed.path, mode: 'plan' })).ok)
+    const nextCycle = f.app.getPlanState(f.managed.path)
+    assert.equal(nextCycle.approval, null)
+    assert.deepEqual(nextCycle.executionOpenings, state.executionOpenings, 'a new planning cycle preserves the earlier link')
     f.manager.branch(branch[openingIndex - 1].id)
     f.managed.plan.restore()
     assert.equal(f.app.getPlanState(f.managed.path).executionTurnId, null, 'a rewound-away opening has no execution turn')
+    assert.deepEqual(f.app.getPlanState(f.managed.path).executionOpenings, [], 'a rewound-away approval contributes no transcript link')
   } finally { await f.close() }
   for (const mode of ['workspace-write', 'read-only']) {
     const f = await createPlanFixture()

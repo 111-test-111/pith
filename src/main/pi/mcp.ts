@@ -4,13 +4,14 @@ import { dirname, join } from 'node:path'
 import type {
   McpConfigFileDTO,
   McpConfigIssueDTO,
+  McpConfigWriteBase,
   McpRuntimeStatus,
   McpServerDTO,
   McpServerDetailDTO,
   McpToolDTO
 } from '../../shared/types'
 
-import { MCP_SERVER_NAME, isMcpOverride, collidingMcpServerNames, mcpServerIssues, mcpServerKey, normalizeMcpExposure, parseMcpConfigJson, type McpServerEntry, type McpConfigDocument } from '../../shared/mcp'
+import { MCP_SERVER_NAME, isMcpOverride, isSecureMcpUrl, collidingMcpServerNames, mcpServerIssues, mcpServerKey, normalizeMcpExposure, parseMcpConfigJson, type McpServerEntry, type McpConfigDocument } from '../../shared/mcp'
 export { parseMcpConfigJson }
 export type { McpServerEntry, McpConfigDocument } from '../../shared/mcp'
 
@@ -153,9 +154,17 @@ export function writeMcpConfigFile(
   content: string,
   cwd: string | null,
   agentDir: string,
-  projectTrusted = false
+  projectTrusted = false,
+  base?: McpConfigWriteBase
 ): McpConfigFileDTO | null {
   const path = configPath(scope, cwd, agentDir)
+  if (base) {
+    if (base.path !== path) throw new Error('The MCP configuration path changed while editing')
+    const current = readMcpConfigFile(scope, cwd, agentDir)
+    if (!current || current.content !== base.content || (!current.content && current.parseError)) {
+      throw new Error('The MCP configuration changed while editing')
+    }
+  }
   if (!path) return null
   if (content.length > MAX_MCP_CONFIG_LENGTH) throw new Error(`MCP config must be at most ${MAX_MCP_CONFIG_LENGTH} characters`)
   const parsed = parseMcpConfigJson(content)
@@ -181,6 +190,18 @@ function inferTransport(entry: McpServerEntry): McpServerDTO['transport'] {
   return typeof entry.url === 'string' ? 'http' : 'stdio'
 }
 
+function serverAuth(entry: McpServerEntry): McpServerDTO['auth'] {
+  if (typeof entry.url !== 'string') return null
+  if (entry.auth !== undefined) {
+    // Invalid provider settings should not appear eligible for native OAuth.
+    const providerId = entry.auth?.provider
+    return typeof providerId === 'string' && providerId.trim() ? { kind: 'provider', providerId } : null
+  }
+  return Object.keys(entry.headers ?? {}).some(header => header.toLowerCase() === 'authorization')
+    ? { kind: 'authorization-header' }
+    : { kind: 'oauth' }
+}
+
 function serverSummary(entry: McpServerEntry): string {
   if (typeof entry.url === 'string') {
     try {
@@ -190,7 +211,7 @@ function serverSummary(entry: McpServerEntry): string {
       return '—'
     }
   }
-  return [entry.command ?? '', ...(Array.isArray(entry.args) ? entry.args : [])].join(' ').trim() || '—'
+  return typeof entry.command === 'string' && entry.command.trim() ? entry.command : '—'
 }
 
 export interface McpLiveServer {
@@ -208,9 +229,8 @@ export interface McpRosterOptions {
 }
 
 /** Trusted projects can replace a global server or override its exposure and enabled state. */
-export function buildMcpRoster(options: McpRosterOptions): McpServerDTO[] {
-  const { cwd, agentDir, projectTrusted, live } = options
-  const merged = new Map<string, { entry: McpServerEntry; effective: McpServerEntry; scope: 'global' | 'project'; path: string }>()
+function readMergedMcpServers({ cwd, agentDir, projectTrusted }: Omit<McpRosterOptions, 'live'>) {
+  const merged = new Map<string, { entry: McpServerEntry; effective: McpServerEntry; scope: 'global' | 'project'; path: string; transportPath: string }>()
   for (const scope of ['global', 'project'] as const) {
     if (scope === 'project' && !projectTrusted) continue
     const file = readMcpConfigFile(scope, cwd, agentDir)
@@ -220,20 +240,45 @@ export function buildMcpRoster(options: McpRosterOptions): McpServerDTO[] {
     for (const [name, entry] of Object.entries(parsed.config.mcpServers)) {
       if (!MCP_SERVER_NAME.test(name) || !isRecord(entry)) continue
       let effective = entry
+      let transportPath = file.path
       if (scope === 'project' && isMcpOverride(entry)) {
         const base = merged.get(name)
         if (!base || mcpServerIssues(name, entry, scope).length) continue
         effective = { ...base.entry, ...entry }
+        transportPath = base.transportPath
       }
-      merged.set(name, { entry, effective, scope, path: file.path })
+      merged.set(name, { entry, effective, scope, path: file.path, transportPath })
     }
   }
+  return merged
+}
+
+/** Main-only endpoint identity; an override's raw DTO need not reveal the base URL. */
+export function mcpOAuthTarget(name: string, options: Omit<McpRosterOptions, 'live'>) {
+  const server = readMergedMcpServers(options).get(name)
+  if (!server || server.effective.enabled === false || typeof server.effective.url !== 'string' ||
+    serverAuth(server.effective)?.kind !== 'oauth') return null
+  return { sourcePath: server.transportPath, url: server.effective.url }
+}
+
+/** Enforce the same global creation boundary both before and after browser authorization. */
+export function canInstallMcpOAuthPreset(name: string, sourcePath: string, entry: McpServerEntry, options: McpRosterOptions): boolean {
+  if (mcpServerIssues(name, entry, 'global').length || typeof entry.url !== 'string' ||
+      !isSecureMcpUrl(entry.url) || entry.enabled === false || serverAuth(entry)?.kind !== 'oauth') return false
+  const file = readMcpConfigFile('global', options.cwd, options.agentDir)
+  return !!file && file.path === sourcePath && !file.parseError &&
+    !buildMcpRoster(options).some(server => mcpServerKey(server.name) === mcpServerKey(name))
+}
+
+export function buildMcpRoster({ live, ...options }: McpRosterOptions): McpServerDTO[] {
+  const merged = readMergedMcpServers(options)
   const rows: McpServerDTO[] = [...merged].map(([name, { entry, effective, scope, path }]) => {
     const available = live?.get(mcpServerKey(name))
     const disabled = effective.enabled === false
     return {
       name,
       transport: inferTransport(effective),
+      auth: serverAuth(effective),
       summary: serverSummary(effective),
       disabled,
       scope,
@@ -252,6 +297,7 @@ export function buildMcpRoster(options: McpRosterOptions): McpServerDTO[] {
     rows.push({
       name: available.name ?? name,
       transport: 'registered',
+      auth: null,
       summary: '—',
       disabled: available.status === 'disabled',
       scope: 'external',
@@ -321,8 +367,16 @@ export function upsertMcpServerEntry(payload: McpUpsertPayload, options: McpWrit
   const name = payload.name.trim()
   if (!MCP_SERVER_NAME.test(name)) throw new Error('Invalid MCP server name')
   const config = readConfigDocument(path)
+  if (payload.originalName !== undefined) {
+    if (payload.originalName !== name && Object.hasOwn(config.mcpServers, name)) {
+      throw new Error(`MCP server "${name}" already exists in this configuration`)
+    }
+    if (payload.originalName !== null && !Object.hasOwn(config.mcpServers, payload.originalName)) {
+      throw new Error(`MCP server "${payload.originalName}" no longer exists in this configuration`)
+    }
+  }
   if (payload.originalName && payload.originalName !== name) delete config.mcpServers[payload.originalName]
-  config.mcpServers[name] = payload.entry
+  config.mcpServers = { ...config.mcpServers, [name]: payload.entry }
   writeConfigDocument(path, config, options)
 }
 

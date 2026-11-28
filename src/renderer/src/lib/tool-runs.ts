@@ -171,18 +171,20 @@ export function planRowCount(rows: ToolBlockRows): number {
   return count
 }
 
-/** Value comparison so a recomputed plan does not break AssistantParts' memo. */
+/** Compare hosted rows, including live state if the tool maps changed. */
 function samePlanRows(
   prev: ToolBlockRows | null | undefined,
-  next: ToolBlockRows | null | undefined
+  next: ToolBlockRows | null | undefined,
+  sameCallState?: (callId: string) => boolean
 ): boolean {
-  if (prev === next) return true
+  if (prev === next && (!prev || !sameCallState)) return true
   if (!prev || !next || prev.length !== next.length) return false
   for (let index = 0; index < prev.length; index++) {
     if (prev[index].category !== next[index].category) return false
     if (prev[index].items.length !== next[index].items.length) return false
     for (let item = 0; item < prev[index].items.length; item++) {
-      if (prev[index].items[item] !== next[index].items[item]) return false
+      const call = prev[index].items[item]
+      if (call !== next[index].items[item] || (sameCallState && !sameCallState(call.id))) return false
     }
   }
   return true
@@ -193,13 +195,14 @@ export function sameToolPlan(
   plan: ToolPlan,
   other: ToolPlan,
   message: AssistantMsg,
-  messageIndex: number
+  messageIndex: number,
+  sameCallState?: (callId: string) => boolean
 ): boolean {
   let blockIndex = 0
   for (const block of groupContent(message.content)) {
     if (block.kind === 'tool') {
       const key = toolPlanKey(messageIndex, blockIndex)
-      if (!samePlanRows(plan.get(key), other.get(key))) return false
+      if (!samePlanRows(plan.get(key), other.get(key), sameCallState)) return false
     }
     blockIndex++
   }

@@ -287,6 +287,31 @@ try {
   await run(background,[()=>[update(background,'verify',[proof(background,goal(background).criteria[0].id,[late.id])])]])
   assert.equal(lastResult(background).isError,true)
 
+  // Each awaited command inherits its own launch proof, even though both
+  // outcomes share a single committed source entry.
+  for (const modified of [false, true]) {
+    const gate = modified ? 'changed-gate' : 'stable-gate'
+    const commands = ['first', 'second'].map(label => ({
+      command: `while [ ! -f ${gate} ]; do sleep 0.04; done; echo ${label}`,
+      mode: 'background', goalCheck: label
+    }))
+    let targets
+    const joined = run(background, [[tool('read', { path: background.a })], commands.map(args => tool('bash', args)), () => {
+      targets = background.session.messages.filter(m => m.role === 'toolResult' && m.toolName === 'bash' &&
+        commands.some(args => args.command === m.details?.bashTask?.command)).map(m => ({ kind: 'bash', taskId: m.details.bashTask.id }))
+      return [tool('wait', { targets, mode: 'all' })]
+    }])
+    await until(() => targets?.length === 2 && targets.every(t => background.managed.notifications.heldByWait(t.taskId)), 'collect both goal checks')
+    if (modified) await writeFile(background.a, 'Changed while both checks were running\n')
+    await writeFile(join(background.project, gate), 'ready')
+    await joined
+    const results = goal(background).evidenceResults.filter(item => item.tool === 'wait' && commands.some(args => args.command === item.command))
+    assert.equal(results.length, 2)
+    assert.equal(new Set(results.map(item => item.id)).size, 2)
+    assert.deepEqual(results.map(item => item.goalCheck).sort(), ['first', 'second'])
+    assert(results.every(item => item.status === (modified ? 'stale' : 'success')), 'each result keeps its original file version')
+  }
+
   // Stop wins during asynchronous final hash validation, before completion.
   const gate=deferred(),inspect=checked.managed.goals.inspect.bind(checked.managed.goals)
   let validating=false

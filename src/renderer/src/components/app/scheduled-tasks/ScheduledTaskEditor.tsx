@@ -10,7 +10,7 @@ import { DateTimeField } from './DateTimeField'
 import { TimeOfDayField } from './TimePicker'
 import { TimeZoneField, isValidTimeZone } from './TimeZoneField'
 import { ScheduledSearchSelect } from './ScheduledSearchSelect'
-import { refreshScheduledTasks, scheduledErrorStatus } from '@/state/scheduled-tasks-store'
+import { scheduledErrorStatus, scheduledTaskActions } from '@/state/scheduled-tasks-store'
 import { ModelPicker } from '../ModelPicker'
 import { SandboxModePicker } from '../SandboxModePicker'
 import { FadeScroll } from '../FadeScroll'
@@ -162,7 +162,7 @@ export const ScheduledTaskEditor = memo(function ScheduledTaskEditor({
         : { type: 'new_session', cwd: project, environment: project === dedicatedRoot ? 'local' : environment }
     const input: ScheduledTaskInput = {
       name: name.trim(),
-      prompt: prompt.trim(),
+      prompt,
       target,
       schedule,
       status,
@@ -175,7 +175,7 @@ export const ScheduledTaskEditor = memo(function ScheduledTaskEditor({
       // Both IPC calls return the durable record; the store then refreshes so
       // the list/detail read the authoritative snapshot.
       const saved = editing
-        ? await window.pi.scheduledUpdate(task.id, {
+        ? await scheduledTaskActions.update(task.id, {
             ...input,
             // Updates merge with the saved record before normalization. Nulls
             // explicitly clear overrides when the target or picker changes.
@@ -183,8 +183,7 @@ export const ScheduledTaskEditor = memo(function ScheduledTaskEditor({
             thinkingLevel: input.thinkingLevel ?? null,
             permissionMode: input.permissionMode ?? null
           }, task.revision)
-        : await window.pi.scheduledCreate(input)
-      await refreshScheduledTasks()
+        : await scheduledTaskActions.create(input)
       onSaved(saved)
       onOpenChange(false)
     } catch (error) {
@@ -313,7 +312,10 @@ export const ScheduledTaskEditor = memo(function ScheduledTaskEditor({
 
                 {scheduleKind === 'interval'
                   ? field(t('scheduledTasks.editor.minutes'), errors.minutes, (
-                      <Input value={minutes} onChange={setMinutes} inputMode="numeric" aria-invalid={!!errors.minutes || undefined}  />
+                      // The time and date triggers set the row's 36px floor; sharing it
+                      // (rather than a fixed height) keeps the shared editor row from
+                      // resizing when the schedule kind changes, at every text size.
+                      <Input value={minutes} onChange={setMinutes} inputMode="numeric" aria-invalid={!!errors.minutes || undefined} classNames={{ field: 'flex min-h-9 items-center' }} />
                     ))
                   : null}
 
@@ -365,6 +367,7 @@ export const ScheduledTaskEditor = memo(function ScheduledTaskEditor({
                           portal
                           panelId="scheduled-model-picker-panel"
                           textClassName="text-sm"
+                          fluidLabels
                           disabled={saving}
                         />
                       </div>

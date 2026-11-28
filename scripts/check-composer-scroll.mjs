@@ -4,7 +4,8 @@
  * transcript viewport above it must keep a reader who is at the live edge
  * pinned to the bottom — instantly — and leave a reader who scrolled away
  * exactly where they were. Covers both directions for the image tray and the
- * file card. Also checks first-frame transcript layout when sending a draft.
+ * file card. Also checks first-frame transcript layout when sending a draft
+ * and preserves the live edge when toggling Mermaid previews or code wrapping.
  */
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
@@ -53,6 +54,10 @@ window.store=new PiStore();
 const turns=[];
 const params=new URLSearchParams(location.search);
 const withFiles=params.has('files');
+const fence=(language,source)=>'\x60\x60\x60'+language+'\n'+source+'\n\x60\x60\x60';
+const lastReply=params.has('mermaid')
+ ? fence('mermaid','flowchart TD\n'+Array.from({length:4},(_,i)=>'  N'+i+' --> N'+(i+1)).join('\n'))
+ : params.has('code') ? fence('javascript','const message = "'+'long line of code '.repeat(120)+'";') : null;
 for(let i=params.has('short')?27:0;i<28;i++){
  const timestamp=1000+i*100;
  const changeScopeId='scope-'+i;
@@ -64,7 +69,7 @@ for(let i=params.has('short')?27:0;i<28;i++){
    turns.push({role:'toolResult',toolCallId:write.id,toolName:'write',timestamp:timestamp+20+n,content:[],isError:false});
   }
  }
- turns.push({role:'assistant',timestamp:timestamp+50,stopReason:'stop',changeScopeId,content:[{type:'text',text:'Answer '+i+'. The transcript needs enough rows to overflow the viewport so the scroll-following behavior is observable. Padding sentence for turn '+i+'.'}]});
+ turns.push({role:'assistant',timestamp:timestamp+50,stopReason:'stop',changeScopeId,content:[{type:'text',text:(i===27 && lastReply) || 'Answer '+i+'. The transcript needs enough rows to overflow the viewport so the scroll-following behavior is observable. Padding sentence for turn '+i+'.'}]});
 }
 // A settled snapshot retains the previous change scope, just like a store
 // that has observed agent_start and agent_settled for the preceding turn.
@@ -129,18 +134,33 @@ try {
   // Sample the first painted frame, after that delivery (no smooth-scroll wait).
   const afterPaint = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0))))
 
-  // Focusing the borderless surface must keep its geometry and fill stable,
-  // while the native editor and selection retain their identity in both themes.
+  // The conversation editor and its wrappers stay borderless during hover
+  // and focus, while the composer retains its geometry and fill in both themes.
   const surface = () => page.evaluate(() => {
     const editor=document.querySelector('[data-prompt-editor]')
     const form=editor.closest('form'), style=getComputedStyle(form)
     const bounds=form.getBoundingClientRect()
+    const editorEdges = []
+    for (let node = editor; node !== form; node = node.parentElement) {
+      const style = getComputedStyle(node)
+      const painted = []
+      for (const edge of ['border-top', 'border-right', 'border-bottom', 'border-left', 'outline']) {
+        const [width, kind, color] = ['width', 'style', 'color'].map(part => style.getPropertyValue(`${edge}-${part}`))
+        if (parseFloat(width) > 0 && !['none', 'hidden'].includes(kind) && !['transparent', 'rgba(0, 0, 0, 0)'].includes(color)) {
+          painted.push(`${edge}: ${width} ${kind} ${color}`)
+        }
+      }
+      if (style.boxShadow !== 'none') painted.push(`box-shadow: ${style.boxShadow}`)
+      if (painted.length) editorEdges.push({ node: node.tagName, className: node.className, painted })
+    }
     return {fill:style.backgroundColor,pageFill:getComputedStyle(form.closest('.chat-gutter')).backgroundColor,
       borders:[style.borderTopWidth,style.borderRightWidth,style.borderBottomWidth,style.borderLeftWidth],
       shadow:style.boxShadow,transition:style.transitionDuration,transform:style.transform,
+      editorEdges,
       bounds:[bounds.x,bounds.y,bounds.width,bounds.height]}
   })
   for (const dark of [false,true]) {
+    await page.mouse.move(0, 0)
     await page.evaluate(dark => {
       document.documentElement.classList.toggle('dark',dark)
       document.querySelector('[data-prompt-editor]').blur()
@@ -151,6 +171,11 @@ try {
     assert.deepEqual(before.borders,['0px','0px','0px','0px'])
     assert.equal(before.shadow,'none')
     assert.equal(before.transition,'0s')
+    assert.deepEqual(before.editorEdges, [], 'the editor and its wrappers carry no painted lines at rest')
+    await page.locator('[data-prompt-viewport]').hover()
+    await afterPaint()
+    assert.deepEqual(await surface(), before, 'hover keeps the borderless surface unchanged')
+    await page.mouse.move(0, 0)
     await page.evaluate(() => {
       const editor=document.querySelector('[data-prompt-editor]')
       window.surfaceEditor=editor
@@ -247,8 +272,10 @@ try {
     const v = document.querySelector('[data-slot="message-scroller"] section')
     return v.scrollHeight - v.scrollTop - v.clientHeight <= 1
   })
-  await page.getByRole('button', { name: 'Remove attach-a.png' }).click()
-  await page.getByRole('button', { name: 'Remove attach-b.png' }).click()
+  for (const name of ['attach-a.png', 'attach-b.png']) {
+    await page.getByRole('button', { name: `Preview image ${name}` }).hover()
+    await page.getByRole('button', { name: `Remove ${name}` }).click()
+  }
   await page.waitForFunction(() => document.querySelectorAll('form img').length === 0)
   await afterPaint()
   const shrunk = await state()
@@ -261,6 +288,7 @@ try {
   await afterPaint()
   const fileGrown = await state()
   assert.equal(fileGrown.top, fileTop, 'scrolled away, an attached file card never moves the scrollbar: ' + JSON.stringify(fileGrown))
+  await page.getByRole('button', { name: 'Open notes.txt', exact: true }).hover()
   await page.getByRole('button', { name: 'Remove src/notes.txt' }).click()
   await page.waitForFunction(() => document.querySelectorAll('[data-attachment-card]').length === 0)
   await afterPaint()
@@ -287,6 +315,7 @@ try {
   await afterPaint()
   const wheelAway = await state()
   assert.ok(wheelAway.distance > 56, 'the wheel gesture moved the reader away from the live edge')
+  await page.getByRole('button', { name: 'Preview image attach-a.png' }).hover()
   await page.getByRole('button', { name: 'Remove attach-a.png' }).click()
   await page.waitForFunction(() => document.querySelectorAll('form img').length === 0)
   await afterPaint()
@@ -416,6 +445,83 @@ try {
     await page.locator('[data-written-files]').waitFor()
     await checkSend({ withFiles: true, overflowing })
   }
+
+  const clickVisible = async control => {
+    // locator.click() can scroll the transcript before clicking a control. Use
+    // real pointer coordinates to exercise the existing scroll position.
+    const bounds = await control.boundingBox()
+    const viewBounds = await viewport.boundingBox()
+    assert.ok(bounds && viewBounds && bounds.y >= viewBounds.y && bounds.y + bounds.height <= viewBounds.y + viewBounds.height,
+      'the control is already visible: ' + JSON.stringify({ bounds, viewBounds }))
+    await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+  }
+  const wheelAwayFromBottom = async (delta = -200) => {
+    await page.mouse.wheel(0, delta)
+    await page.waitForFunction(() => {
+      const v = document.querySelector('[data-slot="message-scroller"] section')
+      return v.scrollHeight - v.scrollTop - v.clientHeight > 100
+    })
+    return state()
+  }
+
+  await page.goto(url + '?mermaid')
+  const diagram = viewport.locator('[data-mermaid-block]')
+  const artwork = diagram.locator('img')
+  await artwork.waitFor()
+  await artwork.evaluate(image => image.decode())
+  await afterPaint()
+  const preview = await state()
+  assert.ok(preview.distance <= 1, 'the Mermaid fixture starts at the bottom')
+  const sourceTab = diagram.getByRole('tab', { name: 'Source', exact: true })
+  const previewTab = diagram.getByRole('tab', { name: 'Preview', exact: true })
+  const code = diagram.locator('[data-code-block-pre]')
+  await clickVisible(sourceTab)
+  await code.waitFor()
+  await afterPaint()
+  const source = await state()
+  assert.ok(preview.height - source.height > 56, 'the two views have a meaningful height difference')
+  assert.ok(source.distance <= 1, 'at the bottom, switching to Mermaid source stays pinned: ' + JSON.stringify({ preview, source }))
+  await clickVisible(previewTab)
+  await artwork.waitFor()
+  await artwork.evaluate(image => image.decode())
+  await afterPaint()
+  const restored = await state()
+  assert.ok(restored.distance <= 1, 'at the bottom, switching back to Mermaid preview stays pinned: ' + JSON.stringify(restored))
+  await clickVisible(sourceTab)
+  await code.waitFor()
+  await afterPaint()
+  const away = await wheelAwayFromBottom()
+  await clickVisible(previewTab)
+  await artwork.waitFor()
+  await artwork.evaluate(image => image.decode())
+  await afterPaint()
+  assert.equal((await state()).top, away.top, 'switching to Mermaid preview while reading above the bottom does not snap to the end')
+  console.log('PASS: Mermaid source/preview switches pin readers at the bottom without moving readers above it')
+
+  // Ordinary code fences have no Source/Preview tabs. Their Wrap lines
+  // toggle can still grow or shrink the transcript as much as a preview.
+  await page.goto(url + '?code')
+  const wrap = viewport.getByRole('button', { name: 'Wrap lines', exact: true })
+  await wrap.waitFor()
+  await afterPaint()
+  const codeState = async () => ({ ...await state(), bodyHeight: await viewport.locator('[data-code-block-pre]').evaluate(pre => pre.parentElement.clientHeight) })
+  const unwrapped = await codeState()
+  assert.ok(unwrapped.distance <= 1, 'the ordinary code fixture starts at the bottom')
+  const toggleWrap = async pressed => {
+    await clickVisible(wrap)
+    await afterPaint()
+    assert.equal(await wrap.getAttribute('aria-pressed'), String(pressed))
+    return codeState()
+  }
+  const wrapped = await toggleWrap(true)
+  assert.ok(wrapped.bodyHeight - unwrapped.bodyHeight > 56, 'wrapping a long code line meaningfully grows the code block: ' + JSON.stringify({ unwrapped, wrapped }))
+  assert.ok(wrapped.distance <= 1, 'wrapping an ordinary code fence keeps readers at the bottom: ' + JSON.stringify(wrapped))
+  const unwrappedAgain = await toggleWrap(false)
+  assert.ok(wrapped.bodyHeight - unwrappedAgain.bodyHeight > 56 && unwrappedAgain.distance <= 1,
+    'unwrapping shrinks the code block and keeps readers at the bottom: ' + JSON.stringify(unwrappedAgain))
+  const codeAway = await wheelAwayFromBottom(-120)
+  assert.equal((await toggleWrap(true)).top, codeAway.top, 'wrapping code does not move readers above the bottom')
+  console.log('PASS: ordinary Markdown code wrapping and unwrapping preserve bottom follow and reading position')
 
   assert.deepEqual(errors, [])
   console.log('PASS: composer resizing preserves scroll; sent bubbles and preceding replies/cards stay in place from first paint through acknowledgement (28 turns plain, 28 turns with files, 1 turn with files)')

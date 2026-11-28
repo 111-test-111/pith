@@ -50,6 +50,9 @@ export interface WindowBounds {
 export interface AppSettings {
   /** Name regular conversations after a settled turn; default on. */
   autoNameSessions: boolean
+  /** Offer one model-generated follow-up in the empty composer. */
+  composerPredictions: boolean
+  officePreviewEnabled: boolean
   /** Null uses the conversation's model without changing its selection. */
   sessionNamingModel: SessionNamingModelSelection | null
   /** Image analysis fallback for text-only sessions; null disables the bridge. */
@@ -78,6 +81,8 @@ export interface AppSettings {
    * it. Kept apart from `cwd` because the newest file on disk is not always
    * the session the user was in. */
   startupSession: string | null
+  /** Unsubmitted landing session associated with each workspace. */
+  pendingNewChats?: Record<string, string>
   /** Extensions the user switched off in Settings. Identified by the
    * extension's resolved path so the preference survives a package update.
    * Kept app-local — the pi CLI's own package config is left untouched. */
@@ -129,6 +134,8 @@ export interface AppSettings {
 
 const defaults: AppSettings = {
   autoNameSessions: true,
+  composerPredictions: false,
+  officePreviewEnabled: false,
   sessionNamingModel: null,
   visionModel: null,
   library: DEFAULT_LIBRARY_PREFERENCES,
@@ -196,6 +203,8 @@ export function loadSettings(): AppSettings {
       Number.isFinite(pictureInPictureLast.scale) && pictureInPictureLast.scale > 0 && pictureInPictureLast.scale <= 6
       ? { x: pictureInPictureLast.x, y: pictureInPictureLast.y, scale: pictureInPictureLast.scale } : null
     return { ...defaults, ...raw, autoNameSessions: raw.autoNameSessions !== false, sessionNamingModel: normalizeSessionNamingModel(raw.sessionNamingModel), visionModel: normalizeVisionModel(raw.visionModel), library: normalizeLibraryPreferences(raw.library), jev, bashMaxWaitMs, startup, startupSession, subagentMaxConcurrent, askUserTimeoutSeconds,
+      composerPredictions: raw.composerPredictions === true,
+      officePreviewEnabled: raw.officePreviewEnabled === true,
       subagentTurnLimitOverrideEnabled: raw.subagentTurnLimitOverrideEnabled === true, subagentMaxTurns,
       responseTimeoutSeconds,
       allowMidRunChanges: raw.allowMidRunChanges === true,

@@ -5,9 +5,10 @@
  * PI_CODING_AGENT_DIR. Pins three properties:
  *
  * 1. Row parity with the SDK's SessionManager.listAll() — the index replaced
- *    that full-store scan as the sidebar's source, so membership, labels
- *    (name / firstMessage), messageCount, modified, and parentSessionPath
- *    must stay byte-compatible, including the SDK's exclusion quirks (files
+ *    that full-store scan as the sidebar's source. Membership, saved names,
+ *    message counts, timestamps and parent pointers match the SDK. First
+ *    message titles omit attachment bodies and represent absent text as null.
+ *    File parsing retains the SDK's exclusion quirks (files
  *    without a leading session header; a null-content user message throws
  *    inside buildSessionInfo and excludes the whole file).
  * 2. The two app-side derivations folded into the same pass: the persisted
@@ -99,6 +100,21 @@ try {
     info('')
   ])
   const fresh = await writeSession(dirA, 'fresh.jsonl', [header('s-fresh', '/tmp/project-a')])
+  const systemOnly = await writeSession(dirA, 'system-only.jsonl', [
+    header('s-system', '/tmp/project-a'),
+    entry({ type: 'message', message: { role: 'system', content: '' } })
+  ])
+  const attached = await writeSession(dirA, 'attached.jsonl', [
+    header('s-attached', '/tmp/project-a'),
+    user('Review the settings\n\n<file path="settings.txt">attachment body</file>', '2026-09-01T10:07:00.000Z')
+  ])
+  const imageOnly = await writeSession(dirA, 'image-only.jsonl', [
+    header('s-image', '/tmp/project-a'),
+    user([{ type: 'image', data: 'YQ==', mimeType: 'image/png' }], '2026-09-01T10:07:30.000Z')
+  ])
+  const literalTitle = await writeSession(dirA, 'literal-title.jsonl', [
+    header('s-literal', '/tmp/project-a'), user('(no messages)', '2026-09-01T10:08:00.000Z')
+  ])
   const subagentChild = await writeSession(dirA, 'child.jsonl', [
     header('s-child', '/tmp/project-a', { parentSession: '/somewhere/parent.jsonl' }),
     subagentRun(),
@@ -155,19 +171,20 @@ try {
   // Membership: the SDK excludes no-header and null-content files; so must the index.
   assert.deepEqual(
     [...rows.keys()].sort(),
-    [normal, named, clearedName, fresh, subagentChild, fork, scheduled, restoredEmpty, restoredContinued, malformed, other].sort(),
+    [normal, named, clearedName, fresh, systemOnly, attached, imageOnly, literalTitle, subagentChild, fork, scheduled, restoredEmpty, restoredContinued, malformed, other].sort(),
     'index membership matches the listable fixtures'
   )
   assert(!sdk.has(noHeader) && !sdk.has(nullContent), 'SDK excludes the two pathological fixtures')
   assert(!rows.has(noHeader) && !rows.has(nullContent), 'index excludes them too')
 
+  const firstTexts = new Map([[fresh, null], [systemOnly, null], [imageOnly, null], [attached, 'Review the settings']])
   for (const [path, info] of sdk) {
     const row = rows.get(path)
     assert(row, `index has a row for ${path}`)
     assert.equal(row.name, info.name, `name parity for ${path}`)
     assert.equal(row.cwd, info.cwd, `cwd parity for ${path}`)
     assert.equal(row.messageCount, info.messageCount, `messageCount parity for ${path}`)
-    assert.equal(row.firstMessage, info.firstMessage, `firstMessage parity for ${path}`)
+    assert.equal(row.firstMessage, firstTexts.has(path) ? firstTexts.get(path) : info.firstMessage, `first message title for ${path}`)
     assert.equal(row.modified, info.modified.getTime(), `modified parity for ${path}`)
     assert.equal(row.created, info.created.getTime(), `created parity for ${path}`)
     assert.equal(row.parentSessionPath ?? undefined, info.parentSessionPath ?? undefined, `parentSessionPath parity for ${path}`)
@@ -178,7 +195,9 @@ try {
   assert.equal(normalRow.modified, Date.parse('2026-09-01T10:05:00.000Z'), 'activity ignores the contentless toolResult')
   assert.equal(normalRow.created, Date.parse('2026-09-01T10:00:00.000Z'), 'creation uses the header rather than last activity or filesystem time')
   assert.equal(rows.get(fresh).messageCount, 0)
-  assert.equal(rows.get(fresh).firstMessage, '(no messages)')
+  assert.equal(rows.get(systemOnly).branchHasMessages, false, 'a system patch can persist ahead of the first visible message')
+  assert.equal(rows.get(imageOnly).branchHasMessages, true, 'an image-only conversation still appears in the sidebar')
+  assert.equal(rows.get(literalTitle).firstMessage, '(no messages)', 'the literal phrase in user text remains a valid title')
   assert.equal(rows.get(named).name, 'A kept name')
   assert.equal(rows.get(clearedName).name, undefined, 'an explicit clear wins as the latest session_info')
   assert.equal(rows.get(subagentChild).subagentChild, true, 'the persisted run marker marks a child')
@@ -190,7 +209,7 @@ try {
   assert.equal(rows.get(restoredContinued).branchHasMessages, true, 'a message after the selection re-shows the branch')
 
   // ---- 2. Live derivation parity ------------------------------------------
-  for (const path of [normal, subagentChild, fork, scheduled, restoredEmpty, restoredContinued, named, fresh]) {
+  for (const path of [normal, subagentChild, fork, scheduled, restoredEmpty, restoredContinued, named, fresh, systemOnly, attached, imageOnly, literalTitle]) {
     const manager = SessionManager.open(path)
     const live = rowFromSessionManager(manager)
     const disk = await readSessionRow(path, await stampOf(path))

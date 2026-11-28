@@ -48,7 +48,7 @@ SDK 1.0.0's outer continuation loop can drain queues after `finishTurn`; while s
 
 `plan_state_update` uses its own monotonic per-path `seq`, never transcript `eventSequence`. Main stamps committed results; compaction recovery adds only a missing current card. Loading verifies entry/hash and rejects late responses from another chat; Copy uses the verified body.
 
-`executionTurnId` derives from the live selected branch and the exact approved user entry, so it becomes null when branch movement or compaction removes the reviewable turn. Review opens only a turn listed by `extractReviewTurns`. While the approval is started, its synthetic user entry renders no transcript row/rail tick, matched by exact entry ID; the durable message remains in JSONL. The card stays outside thinking/tool folds. Revise focuses the composer; sending feedback invalidates approval eligibility.
+`executionTurnId` derives from the live selected branch and the exact approved user entry. Review opens only a turn listed by `extractReviewTurns`. The selected branch also supplies the durable approval openings for earlier plans. The transcript uses the approved entry ID and the submission reference to display planning and execution as one turn. The card remains visible between the two parts of a single process fold, with a roomy boundary on both sides. The card footer carries plan actions, and the final reply carries completion actions. The original prompt anchors navigation, which previews the plan until execution settles with a final reply. Review, changed-file ownership and Rewind continue to use the persisted execution turn. Revise focuses the composer, and sending feedback invalidates approval eligibility.
 
 ## Verification
 

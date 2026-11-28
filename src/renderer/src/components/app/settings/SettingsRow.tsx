@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ComponentPropsWithoutRef, ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
 /**
@@ -10,22 +10,33 @@ export function SettingsRow({
   label,
   description,
   children,
-  className
-}: {
+  className,
+  controlClassName,
+  ...props
+}: Omit<ComponentPropsWithoutRef<'div'>, 'children'> & {
   label: ReactNode
   description?: ReactNode
   children?: ReactNode
-  className?: string
+  controlClassName?: string
 }) {
   return (
-    <div className={cn('flex items-center justify-between gap-4 px-4 py-3', className)}>
+    <div {...props} className={cn('flex items-center justify-between gap-4 px-4 py-3', className)}>
       <div className="min-w-0">
         <p className="text-sm font-medium text-foreground">{label}</p>
         {description ? (
           <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
         ) : null}
       </div>
-      {children ? <div className="flex shrink-0 items-center gap-1.5">{children}</div> : null}
+      {children ? <div className={cn('flex shrink-0 items-center gap-1.5', controlClassName)}>{children}</div> : null}
+    </div>
+  )
+}
+
+export function SettingsCard({ children }: { children: ReactNode }) {
+  // Inline pickers need to extend beyond the card when open.
+  return (
+    <div className="min-w-0 divide-y divide-border/60 rounded-control border border-border/70 bg-card">
+      {children}
     </div>
   )
 }
@@ -35,26 +46,23 @@ export function SettingsGroup({
   title,
   children,
   description,
-  titleClassName
+  actions
 }: {
   title: ReactNode
   children: ReactNode
   description?: ReactNode
-  /** Optional override for the group heading, e.g. a report page's own scale. */
-  titleClassName?: string
+  actions?: ReactNode
 }) {
   return (
-    <section>
-      <div className="px-1 pb-2">
-        <p className={cn('text-xs font-medium uppercase tracking-wide text-muted-foreground', titleClassName)}>{title}</p>
-        {description ? <p className="mt-1 text-xs text-muted-foreground/70">{description}</p> : null}
+    <section className="min-w-0">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold text-foreground">{title}</h3>
+          {description ? <p className="mt-1 text-xs leading-ui-tight text-muted-foreground">{description}</p> : null}
+        </div>
+        {actions ? <div className="flex flex-wrap items-center gap-1.5">{actions}</div> : null}
       </div>
-      {/* no overflow-hidden: beUI Select renders its dropdown panel inside the
-          trigger, and clipping here would cut it off. Rows with full-bleed
-          hover backgrounds round their own end corners instead. */}
-      <div className="divide-y divide-border/60 rounded-xl border border-border/70 bg-card">
-        {children}
-      </div>
+      <SettingsCard>{children}</SettingsCard>
     </section>
   )
 }

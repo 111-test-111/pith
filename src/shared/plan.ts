@@ -28,6 +28,11 @@ export interface PlanApprovalDTO {
   errorCode?: string
 }
 
+export interface PlanExecutionOpening {
+  executionEntryId: string
+  ref: PlanSubmissionRef
+}
+
 export interface PlanStateDTO {
   seq: number
   mode: SessionMode
@@ -36,6 +41,8 @@ export interface PlanStateDTO {
   /** A newer planning user turn exists but has not submitted its replacement. */
   revisionPending: boolean
   approval: PlanApprovalDTO | null
+  /** Durable approval openings on the selected branch, including earlier plans. */
+  executionOpenings: readonly PlanExecutionOpening[]
   /**
    * The transcript turn that executes an approved plan, identified the way the
    * review pane groups turns (its first assistant message timestamp). Main

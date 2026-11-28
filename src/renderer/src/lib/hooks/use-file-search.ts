@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { EMPTY_FILE_SEARCH, type FileSearchOptions, type FileSearchResult } from '../file-search'
 
-export function useFileSearch(text: string, query: string, options: FileSearchOptions, enabled: boolean) {
-  const request = useMemo(() => ({ text, query: enabled ? query : '', options }), [text, query, options, enabled])
+export function useFileSearch(text: string, query: string, options: FileSearchOptions, enabled: boolean, { wildcards = false } = {}) {
+  const request = useMemo(() => ({ text, query: enabled ? query : '', options, wildcards }), [text, query, options, enabled, wildcards])
   const [value, setValue] = useState<{ request: typeof request; result: FileSearchResult }>()
   useEffect(() => {
     if (!request.query) return

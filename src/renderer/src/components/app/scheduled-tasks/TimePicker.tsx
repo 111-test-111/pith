@@ -56,8 +56,8 @@ export function TimeGrid({
             aria-label={`${t(phase === 'hour' ? 'scheduledTasks.editor.hour' : 'scheduledTasks.editor.minute')} ${padTimePart(value_)}`}
             aria-pressed={selected === value_}
             className={cn(
-              'h-7 w-full rounded-detail text-caption font-normal tabular-nums',
-              selected === value_ ? 'bg-primary/15 text-foreground hover:bg-primary/25 hover:text-foreground' : 'text-foreground'
+              'group relative h-7 w-full rounded-detail text-caption font-normal tabular-nums text-foreground',
+              selected === value_ && 'hover:bg-transparent'
             )}
             onClick={() => {
               onChange(phase === 'hour' ? `${padTimePart(value_)}:${padTimePart(minute)}` : `${padTimePart(hour)}:${padTimePart(value_)}`)
@@ -65,7 +65,12 @@ export function TimeGrid({
               else onComplete?.()
             }}
           >
-            {padTimePart(value_)}
+            {/* The pressed fill is its own layer, so it mounts on the selected
+                number instead of cross-fading out of the other phase's cell. */}
+            {selected === value_ ? (
+              <span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-inherit bg-primary/15 transition-colors group-hover:bg-primary/25" />
+            ) : null}
+            <span className="relative">{padTimePart(value_)}</span>
           </Button>
         ))}
       </div>

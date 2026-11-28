@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from 'react'
 import type {
+  McpConfigFileDTO,
   McpConfigScope,
+  McpConfigWriteBase,
   McpServerDetailDTO,
   McpStateDTO,
   McpStatusPushDTO,
@@ -24,6 +26,7 @@ export interface McpStoreState {
 
 let state: McpStoreState = { status: 'idle', data: null, error: null, busy: null, actionError: null }
 let inflight: Promise<void> | null = null
+let action: Promise<boolean> | null = null
 let statusSubscription: (() => void) | null = null
 let latestStatus: McpStatusPushDTO | null = null
 const listeners = new Set<() => void>()
@@ -97,7 +100,7 @@ function applyLiveStatus(push: McpStatusPushDTO): void {
 /** Reload from the main process; concurrent callers share one request. */
 export function refreshMcpState(): Promise<void> {
   if (inflight) return inflight
-  setState({ status: state.data ? state.status : 'loading', error: null })
+  setState({ status: 'loading', error: null })
   inflight = (async () => {
     try {
       const data = await readCurrentState(() => window.pi.mcpState())
@@ -114,21 +117,32 @@ export function refreshMcpState(): Promise<void> {
 
 /** Run one mutating action behind a busy flag; the fresh state comes back. */
 async function runAction(key: string, call: () => Promise<McpStateDTO>): Promise<boolean> {
+  if (action) return false
   setState({ busy: key, actionError: null })
-  try {
-    const data = await readCurrentState(call)
-    detailCache.clear()
-    setState({ status: 'ready', data, error: null, busy: null })
-    return true
-  } catch (error) {
-    setState({ busy: null, actionError: messageOf(error) })
-    return false
-  }
+  action = (async () => {
+    try {
+      const data = await readCurrentState(call)
+      detailCache.clear()
+      setState({ status: 'ready', data, error: null, busy: null })
+      return true
+    } catch (error) {
+      setState({ busy: null, actionError: messageOf(error) })
+      return false
+    }
+  })()
+  try { return await action } finally { action = null }
 }
 
-/** Save a config file's raw text (JSON editor or a visual form upsert). */
-export function writeMcpConfig(scope: McpConfigScope, content: string): Promise<boolean> {
-  return runAction(`save:${scope}`, () => window.pi.mcpWriteConfig(scope, content))
+/** Save a JSON draft after any row action, still checking its original file and contents. */
+export async function writeMcpConfig(scope: McpConfigScope, content: string, base: McpConfigWriteBase): Promise<McpConfigFileDTO | null> {
+  while (action) await action
+  const ok = await runAction(`save:${scope}`, () => window.pi.mcpWriteConfig(scope, content, base))
+  if (!ok) {
+    void refreshMcpState()
+    return null
+  }
+  const saved = state.data?.[scope]
+  return saved?.path === base.path ? saved : null
 }
 
 /** Toggle one server's enabled state. */

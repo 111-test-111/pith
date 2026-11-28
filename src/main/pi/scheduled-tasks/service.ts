@@ -20,6 +20,7 @@ import {
   isScheduledTaskRunActive,
   nextScheduledTaskRun,
   normalizeScheduledTaskInput,
+  validateScheduledTaskPrompt,
   type ScheduledTask,
   type ScheduledTaskInput,
   type ScheduledTaskRun,
@@ -200,8 +201,21 @@ export class ScheduledTaskService {
 
   async update(id: string, patch: Record<string, unknown>, revision?: number): Promise<ScheduledTask> {
     this.assertOpen()
-    for (const key of Object.keys(patch)) if (!CONFIG_FIELDS.has(key)) throw new ScheduledTaskError(`Cannot update ${key}`)
+    const fields = Object.keys(patch)
+    for (const key of fields) if (!CONFIG_FIELDS.has(key)) throw new ScheduledTaskError(`Cannot update ${key}`)
     const previous = (await this.get(id)).task
+    const expectedRevision = revision ?? (patch.revision as number | undefined) ?? previous.revision
+    if (Object.hasOwn(patch, 'prompt') && fields.every(key => key === 'prompt' || key === 'revision')) {
+      const prompt = validateScheduledTaskPrompt(patch.prompt)
+      const next = await this.store.transaction((data) => {
+        const task = this.requireTask(data, id, expectedRevision)
+        const next = { ...task, prompt, updatedAt: this.iso(), revision: task.revision + 1 }
+        data.tasks[data.tasks.indexOf(task)] = next
+        return next
+      })
+      this.emit()
+      return next
+    }
     const input = normalizeScheduledTaskInput({
       ...previous,
       status: previous.status === 'completed' ? 'paused' : previous.status,
@@ -210,7 +224,7 @@ export class ScheduledTaskService {
     if (input.target.type === 'new_session' && !input.permissionMode) input.permissionMode = this.permissionDefault()
     await (await this.runtime()).validate(input)
     const next = await this.store.transaction((data) => {
-      const task = this.requireTask(data, id, revision ?? (patch.revision as number | undefined) ?? previous.revision)
+      const task = this.requireTask(data, id, expectedRevision)
       const scheduleChanged = JSON.stringify(input.schedule) !== JSON.stringify(task.schedule)
       const nextStatus = patch.status === undefined ? task.status : input.status!
       let nextRunAt = task.nextRunAt
@@ -284,10 +298,14 @@ export class ScheduledTaskService {
     return result
   }
 
-  async markRead(id: string): Promise<ScheduledTaskRun> {
+  async setRunRead(id: string, read: boolean): Promise<ScheduledTaskRun> {
+    this.assertOpen()
     const run = await this.store.transaction((data) => {
       const run = this.requireRun(data, id)
-      run.readAt = this.iso()
+      if (!isScheduledTaskRunActive(run)) {
+        if (read) run.readAt ??= this.iso()
+        else delete run.readAt
+      }
       return scheduledTaskRunForClient(run)
     })
     this.emit()

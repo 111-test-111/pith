@@ -1,61 +1,26 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type ClipboardEvent as ReactClipboardEvent,
-  type KeyboardEvent as ReactKeyboardEvent
-} from 'react'
-import { ImagePlus, LinkSimple, X } from '@/lib/icons'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { MorphingModal } from '@/components/motion/morphing-modal'
 import { Button } from '@/components/motion/button'
-import { Tooltip } from '@/components/motion/tooltip'
-import { Input } from '@/components/motion/input'
 import { extractUserDisplay } from '@/lib/user-message'
-import { readImageAttachment, resolveAttachmentFile } from '@/lib/attachments'
+import {
+  intakeComposerAttachments, nextAttachmentId, updateComposerAttachments,
+  type AttachmentIntakeMode, type ComposerAttachmentList, type RegisterAttachmentUndo
+} from '@/lib/attachments'
+import type { PromptEditorHandle } from '@/lib/hooks/use-prompt-editor'
+import { X } from '@/lib/icons'
 import { useI18n } from '@/i18n'
-import type {
-  ImageContent,
-  ModelDTO,
-  ThinkingLevel,
-  UserMsg
-} from '../../../../shared/types'
+import type { ImageContent, ModelDTO, ThinkingLevel, UserMsg } from '../../../../shared/types'
+import { ComposerInput } from './ComposerInput'
 import { ModelPicker } from './ModelPicker'
-import { ImagePreviewGroup, PreviewThumb } from './ImagePreview'
-import { FileAttachmentCard } from './FileAttachmentCard'
 
-/** What the dialog hands back to the resend path: the user's edit, with file
- * references as paths so the main process can re-inline current contents. */
+/** The resend path re-inlines files by path, not by their displayed label. */
 export interface EditMessagePayload {
   text: string
   images: ImageContent[]
   files: string[]
 }
 
-interface EditImage {
-  id: string
-  name: string
-  dataUrl: string
-  image: ImageContent
-}
-
-interface EditFile {
-  id: string
-  /** Workspace-relative or absolute path passed back to the main process. */
-  path: string
-  /** The path as shown/mentioned — also what removing the chip strips from the text. */
-  label: string
-}
-
-let editSeq = 0
-const nextId = () => `edit-${Date.now()}-${editSeq++}`
-
-/**
- * "Edit and resend" for one user message: a full-fidelity editor — text plus
- * the message's image attachments and file references, each removable, with
- * new ones attachable — and the session's model/thinking picker. Resend rewinds
- * the session to the message and re-prompts with the edited payload; Cancel
- * leaves the transcript untouched.
- */
+/** Use the chat's editor and attachments over an isolated, non-persisted draft. */
 export function EditMessageDialog({
   open,
   message,
@@ -69,206 +34,143 @@ export function EditMessageDialog({
   onCancel
 }: {
   open: boolean
-  /** The message being edited; the dialog seeds itself from it on open. */
   message: UserMsg | null
-  models: ModelDTO[]
+  models: readonly ModelDTO[]
   model: ModelDTO | null
   thinkingLevel: ThinkingLevel
   availableThinkingLevels: ThinkingLevel[]
   onModelChange: (model: ModelDTO) => void
   onThinkingLevelChange: (level: ThinkingLevel) => void
-  onResend: (payload: EditMessagePayload) => void
-  /** Dismiss without resending (backdrop, Esc, or Cancel). */
+  onResend: (payload: EditMessagePayload) => void | Promise<void>
   onCancel: () => void
 }) {
   const { t } = useI18n()
   const [text, setText] = useState('')
-  const [images, setImages] = useState<EditImage[]>([])
-  const [files, setFiles] = useState<EditFile[]>([])
-  const imageInputRef = useRef<HTMLInputElement>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
-  const targetTimestamp = message?.timestamp
+  const [{ images, files }, setAttachments] = useState<ComposerAttachmentList>({ images: [], files: [] })
+  const [editorKey, setEditorKey] = useState(0)
+  const [pendingAttachments, setPendingAttachments] = useState(false)
+  const [resending, setResending] = useState(false)
+  const draftScope = useRef<{ pending: number; resending: boolean } | null>(null)
+  const editorRef = useRef<PromptEditorHandle>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
 
-  // Seed from the target message each time the dialog opens. `open` (not the
-  // message identity) drives this, so re-renders while editing never clobber
-  // the draft.
-  useEffect(() => {
-    if (!open || !message) return
+  const seedDraft = useEffectEvent((message: UserMsg) => {
     const display = extractUserDisplay(message.content)
     setText(display.text)
-    setImages(
-      display.images.map((image, index) => ({
-        id: nextId(),
+    setAttachments({
+      images: display.images.map((image, index) => ({
+        id: nextAttachmentId(),
         name: t('imagePreview.attachment', { index: index + 1 }),
         dataUrl: `data:${image.mimeType};base64,${image.data}`,
         image
-      }))
-    )
-    // Stored file references are `<file path>` values — workspace-relative
-    // paths (or absolute for outside-cwd picks) that the main process resolves.
-    setFiles(display.files.map((path) => ({ id: nextId(), path, label: path })))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, targetTimestamp, t])
+      })),
+      files: display.files.map(path => ({ id: nextAttachmentId(), path, relPath: path }))
+    })
+    setEditorKey(current => current + 1)
+    setPendingAttachments(false)
+    setResending(false)
+  })
+  useLayoutEffect(() => {
+    if (!open || !message) return
+    // Focus and seed on open, not on a model/thinking update or locale change.
+    const trigger = document.activeElement
+    draftScope.current = { pending: 0, resending: false }
+    seedDraft(message)
+    const frame = requestAnimationFrame(() => editorRef.current?.focusAtEnd())
+    return () => {
+      cancelAnimationFrame(frame)
+      draftScope.current = null
+      if (trigger instanceof HTMLElement && trigger.isConnected && dialogRef.current?.contains(document.activeElement)) {
+        trigger.focus({ preventScroll: true })
+      }
+    }
+  }, [open, message])
 
-  const addImage = (file: File) => {
-    void readImageAttachment(file).then((read) => {
-      if (read) setImages((current) => [...current, { id: nextId(), ...read }])
+  const attachFiles = (picked: File[], mode: AttachmentIntakeMode, registerUndo?: RegisterAttachmentUndo) => {
+    const scope = draftScope.current
+    if (!scope || scope.resending) return
+    intakeComposerAttachments(picked, mode, {
+      begin: () => {
+        if (++scope.pending === 1) setPendingAttachments(true)
+        return () => { if (--scope.pending === 0 && draftScope.current === scope) setPendingAttachments(false) }
+      },
+      update: (batch, applied) => {
+        // A slow file lookup never appends to a reopened or different draft.
+        if (draftScope.current === scope) setAttachments(current => updateComposerAttachments(current, batch, applied))
+      },
+      registerUndo
     })
   }
 
-  const addFile = async (file: File) => {
-    // Same intake as the composer: the picked/pasted File's own path first, the
-    // workspace index only as the fallback for a File with no local backing.
-    const target = await resolveAttachmentFile(file)
-    if (!target) return
-    setFiles((current) =>
-      current.some((entry) => entry.path === target.path)
-        ? current
-        : [...current, { id: nextId(), path: target.path, label: target.relPath }]
-    )
-  }
-
-  /**
-   * Paste files into the editor, exactly as the composer does. An image on the
-   * clipboard has bytes but no path, a copied file has one — the shared intake
-   * resolves both. Text-only pastes are left to the textarea.
-   */
-  const handlePaste = (event: ReactClipboardEvent<HTMLInputElement>) => {
-    const pasted = Array.from(event.clipboardData.files)
-    if (!pasted.length) return
-    // A clipboard holding files must not also paste their names as text.
-    event.preventDefault()
-    for (const file of pasted) {
-      if (file.type.startsWith('image/')) addImage(file)
-      else void addFile(file)
-    }
-  }
-
-  const removeImage = (id: string) => setImages((current) => current.filter((entry) => entry.id !== id))
-
-  /** Removing a reference also strips its `@mention` from the draft, mirroring
-   * the composer's chip removal. */
   const removeFile = (id: string) => {
-    const target = files.find((entry) => entry.id === id)
-    setFiles((current) => current.filter((entry) => entry.id !== id))
-    if (target) {
-      setText((value) => value.replace(`@${target.label}`, '').replace(/ {2,}/g, ' ').trimStart())
+    const target = files.find(entry => entry.id === id)
+    setAttachments(current => ({ ...current, files: current.files.filter(entry => entry.id !== id) }))
+    // Older messages may still carry an inline mention beside their file block.
+    if (target) setText(value => value.replace(`@${target.relPath}`, '').replace(/ {2,}/g, ' ').trimStart())
+  }
+
+  const submit = async (text: string) => {
+    const scope = draftScope.current
+    if (!scope || scope.pending || scope.resending) return
+    scope.resending = true
+    setResending(true)
+    try {
+      await onResend({ text, images: images.map(entry => entry.image), files: files.map(entry => entry.path) })
+    } finally {
+      scope.resending = false
+      if (draftScope.current === scope) setResending(false)
     }
   }
 
-  const canSubmit = text.trim().length > 0 || images.length > 0 || files.length > 0
-
-  const submit = () => {
-    if (!canSubmit) return
-    onResend({
-      text: text.trim(),
-      images: images.map((entry) => entry.image),
-      files: files.map((entry) => entry.path)
-    })
-  }
-
-  // Cmd/Ctrl+Enter resends; plain Enter keeps inserting newlines (this is a
-  // multi-line message editor, not the composer).
-  const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault()
-      submit()
-    }
-  }
-
-  // The model picker handles Escape in capture before it reaches the dialog.
+  const cancel = useCallback(() => {
+    if (!draftScope.current?.resending) onCancel()
+  }, [onCancel])
   useEffect(() => {
     if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+      // The model picker consumes Escape in capture; the portalled image viewer
+      // and attachment menu must also be able to close without losing this draft.
+      const owningDialog = event.target instanceof Element ? event.target.closest('[role="dialog"]') : null
+      const topModal = [...document.querySelectorAll('[aria-modal="true"]')]
+        .filter(modal => !modal.closest('[inert], [aria-hidden="true"]')).at(-1)
+      if ((owningDialog && owningDialog !== dialogRef.current) || topModal !== dialogRef.current) return
       event.preventDefault()
-      onCancel()
+      cancel()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, onCancel])
+  }, [open, cancel])
 
   return (
-    <MorphingModal
-      viewId={open ? 'edit-message' : null}
-      onClose={onCancel}
-      placement="center"
-      className="max-w-xl"
-    >
-      <div role="dialog" aria-modal="true" aria-label={t('chat.editMessageTitle')}>
-        <h2 className="text-sm font-semibold text-foreground">
-          {t('chat.editMessageTitle')}
-        </h2>
-
-        <div className="mt-3 max-h-[55vh] overflow-y-auto p-1">
-          <Input
-            multiline
-            rows={6}
-            value={text}
-            onChange={setText}
-            onKeyDown={handleKeyDown}
-            onPaste={handlePaste}
-            aria-label={t('chat.editMessageBodyAria')}
-            placeholder={t('composer.placeholder')}
-            classNames={{ input: 'text-content leading-content' }}
-            attachments={
-              images.length || files.length ? (
-                <ImagePreviewGroup>
-                  {images.map((image) => (
-                    <span key={image.id} className="group relative">
-                      <PreviewThumb
-                        src={image.dataUrl}
-                        alt={image.name}
-                        framed
-                        className="h-14 w-14 rounded-xl"
-                        imageClassName="h-full w-full object-cover"
-                      />
-                      <button
-                        type="button"
-                        aria-label={t('workspace.removeAttachment', { name: image.name })}
-                        onClick={() => removeImage(image.id)}
-                        className="absolute -right-1.5 -top-1.5 grid size-5 place-items-center rounded-icon text-destructive opacity-0 transition-[opacity,color,background-color] group-hover:opacity-100 hover:bg-destructive/10 focus-visible:opacity-100"
-                      >
-                        <X className="size-3" />
-                      </button>
-                    </span>
-                  ))}
-                  {files.map((file) => (
-                    <FileAttachmentCard
-                      key={file.id}
-                      path={file.path}
-                      label={file.label}
-                      onRemove={() => removeFile(file.id)}
-                    />
-                  ))}
-                </ImagePreviewGroup>
-              ) : undefined
-            }
-          />
-        </div>
-
-        <div className="mt-3 flex items-center gap-1">
-          <Tooltip content={t('composer.attachImage')}>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={t('composer.attachImage')}
-              onClick={() => imageInputRef.current?.click()}
-            >
-              <ImagePlus className="size-4" />
+    <MorphingModal viewId={open && message ? 'edit-message' : null} onClose={cancel} placement="center" bare className="max-w-(--chat-column-width)">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={t('chat.editMessageTitle')}
+        className="max-h-[55dvh] overflow-y-auto p-1">
+        <ComposerInput
+          aria-label={t('chat.editMessageBodyAria')}
+          placeholder={t('composer.placeholder')}
+          mainComposer={false}
+          submitShortcut="mod-enter"
+          submitLabel={t('chat.editMessageResend')}
+          value={text}
+          inputRef={editorRef}
+          editorKey={editorKey}
+          onValueChange={setText}
+          onSubmit={submit}
+          submitDisabled={pendingAttachments || resending}
+          actionsDisabled={resending}
+          images={images}
+          files={files}
+          onAttach={attachFiles}
+          onRemoveImage={id => setAttachments(current => ({ ...current, images: current.images.filter(entry => entry.id !== id) }))}
+          onRemoveFile={removeFile}
+          beforeSubmit={
+            <Button type="button" variant="ghost" size="icon" className="shrink-0" aria-label={t('common.cancel')}
+              disabled={resending} onClick={cancel}>
+              <X aria-hidden="true" className="size-4" />
             </Button>
-          </Tooltip>
-          <Tooltip content={t('composer.attachFile')}>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={t('composer.attachFile')}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <LinkSimple className="size-4" />
-            </Button>
-          </Tooltip>
-          <div className="ml-auto">
+          }
+          leadingAction={
             <ModelPicker
               models={models}
               value={model ? `${model.providerId}/${model.id}` : null}
@@ -277,40 +179,10 @@ export function EditMessageDialog({
               onChange={onModelChange}
               onThinkingLevelChange={onThinkingLevelChange}
               panelId="edit-message-model-picker-panel"
+              disabled={resending}
               portal
             />
-          </div>
-        </div>
-
-        <div className="mt-4 flex justify-end gap-2">
-          <Button variant="outline" size="sm" onClick={onCancel}>
-            {t('common.cancel')}
-          </Button>
-          <Button size="sm" disabled={!canSubmit} onClick={submit}>
-            {t('chat.editMessageResend')}
-          </Button>
-        </div>
-
-        <input
-          ref={imageInputRef}
-          type="file"
-          accept="image/*"
-          multiple
-          hidden
-          onChange={(event) => {
-            Array.from(event.target.files ?? []).forEach(addImage)
-            event.target.value = ''
-          }}
-        />
-        <input
-          ref={fileInputRef}
-          type="file"
-          hidden
-          onChange={async (event) => {
-            const picked = Array.from(event.target.files ?? [])
-            for (const file of picked) await addFile(file)
-            event.target.value = ''
-          }}
+          }
         />
       </div>
     </MorphingModal>

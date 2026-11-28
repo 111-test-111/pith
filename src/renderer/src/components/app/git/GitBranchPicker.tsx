@@ -42,7 +42,12 @@ export function GitBranchPicker({ state, store, disabled }: { state: GitState; s
     <MorphPopoverContent side="bottom" align="start" className="w-72 max-w-[calc(100vw-2rem)] overflow-hidden">
       <div data-git-branches>
         <Combobox open value={repo.branch ?? ''} onValueChange={select}>
-          <div className={`flex items-center border-b border-border/60 ${SINGLE_LINE_INPUT_PADDING_X} ${SINGLE_LINE_INPUT_PADDING_Y}`}><ComboboxInput ref={search} aria-label={t('git.searchBranches')} placeholder={t('git.searchBranches')} /></div>
+          <ComboboxInput
+            ref={search}
+            aria-label={t('git.searchBranches')}
+            placeholder={t('git.searchBranches')}
+            wrapperClassName={`app-input-line ${SINGLE_LINE_INPUT_PADDING_X} ${SINGLE_LINE_INPUT_PADDING_Y}`}
+          />
           <ComboboxList ariaLabel={t('git.branchName')} className="max-h-[min(16rem,50vh)]">
             {state.branches.map(item => <ComboboxItem key={item.name} value={item.name} textValue={item.name} className="text-xs" disabled={disabled || item.current || item.name === repo.branch || !!item.worktree}>
               <span className="flex min-w-0 items-center gap-2"><span className="min-w-0 flex-1 truncate" title={item.name}>{item.name}</span>{item.current || item.name === repo.branch ? <span className="shrink-0 text-xs text-muted-foreground">{t('git.currentBranch')}</span> : item.worktree ? <span className="shrink-0 text-xs text-muted-foreground">{t('git.otherWorktree')}</span> : null}</span>

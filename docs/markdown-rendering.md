@@ -75,6 +75,23 @@ Footnotes appear below a divider at the annotation text scale. The localized
 footnote heading stays available to assistive technology and is visually
 hidden. Reference/return links preserve focus and scroll only their file pane.
 
+## Tables
+
+Chat, file and notebook Markdown share native GFM tables with transparent
+cells. The table text is 1px smaller than the surrounding prose. Cells align
+on their first text baseline, including rows with inline formulas, and retain
+the source column alignment. The header separator matches the Markdown rule
+in width and color. Body rows use the same single-pixel stroke at half opacity.
+
+Tables fill the reader width. As the column count grows, CSS reduces the
+preferred width of long cells to preserve room for short labels and numbers.
+Long prose wraps at natural break points, and unbroken identifiers can wrap
+within a cell. Very dense tables preserve the natural width of compact values
+and reserve a readable minimum for longer content. When the columns need more
+space, the table scrolls within its own viewport, with keyboard access and fades
+at the obscured horizontal edges. Vertical wheel motion continues through the
+enclosing reader.
+
 ## Local file paths
 
 `shared/file-links.ts`, used by `lib/file-navigation.tsx` and the native runtime,
@@ -166,8 +183,9 @@ After typecheck/build, run `markdown-math`, `markdown-links`, `markdown-mermaid`
 through the unified runner with `--no-prepare --strict-skips`. The first suite
 uses the packaged `file://` renderer and exercises inline tags, alerts, file
 line breaks, footnote accessibility/keyboard navigation, repeated references,
-multiple Markdown regions, streaming and formula isolation. Set
-`PI_MATH_SCREENSHOT_DIR` to retain light/dark galleries for visual review.
+multiple Markdown regions, streaming and formula isolation. Its table fixtures
+cover narrow panes, font sizing, baseline alignment, separators and overflow.
+Set `PI_MATH_SCREENSHOT_DIR` to retain light/dark galleries for visual review.
 Home-path changes also require `file-browser-cache` and `pdf-preview`: they
 exercise URL decoding, literal tildes, navigation races, production preload
 resolution and rendering a home path whose filename contains spaces.

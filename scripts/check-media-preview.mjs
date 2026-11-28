@@ -214,6 +214,12 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   const waitFor = async (expression, label) => { const end = Date.now() + 20000; while (Date.now() < end) { if (await evaluate(`Boolean(${expression})`)) return; await pause(50) } await shot('failure'); throw new Error('Timeout: ' + label + ' :: ' + await evaluate(`JSON.stringify({text:document.body.innerText,media:Array.from(document.querySelectorAll('audio,video')).map(m=>({time:m.currentTime,volume:m.volume,paused:m.paused,error:m.error?.message})),controls:Array.from(document.querySelectorAll('[data-media-controls] [role="slider"]')).map(s=>{const r=s.parentElement.getBoundingClientRect();return {label:s.getAttribute('aria-label'),value:s.getAttribute('aria-valuenow'),rect:{x:r.x,y:r.y,w:r.width,h:r.height},hit:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.outerHTML.slice(0,300)}})})`) + ' ' + JSON.stringify(exceptions)) }
   const open = async (name) => { await evaluate(`window.openFile(${JSON.stringify(name)})`); await pause(150) }
   const click = async (selector) => { await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`, true); await pause(120) }
+  const pointerClick = async (selector) => {
+    const at = await evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...at })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, ...at })
+    await pause(120)
+  }
   const sliderKey = async (label, key, code) => {
     await evaluate(`document.querySelector('[data-media-controls] [role="slider"][aria-label=${JSON.stringify(label)}]').focus()`)
     await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode: code })
@@ -262,12 +268,21 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   assert.equal(image.tabs, 0, 'a media tab has no source/preview/diff row')
   assert.ok(!docPaths.includes(join(project, 'still.png')), 'media is never read as a text document')
   const zoomed = async () => evaluate(`(()=>{const box=document.querySelector('[data-file-media=image]');return {percent:box.querySelector('[aria-label="Reset zoom"]').textContent,scale:new DOMMatrixReadOnly(getComputedStyle(box.querySelector('img')).transform).a,cursor:getComputedStyle(box).cursor}})()`)
-  await click('[data-file-media=image] [aria-label="Zoom in"]')
+  await pointerClick('[data-file-media=image] [aria-label="Zoom in"]')
   await pause(600)
   const afterZoom = await zoomed()
   assert.equal(afterZoom.percent, '160%', 'zoom-in steps the zoom')
   assert.ok(afterZoom.scale > 1.5, 'the image is really scaled: ' + afterZoom.scale)
   assert.equal(afterZoom.cursor, 'grab', 'a zoomed image is pannable')
+  const wideScale = await evaluate(`document.querySelector('[data-file-media=image] [aria-label="Reset zoom"]').getBoundingClientRect().width`)
+  // A real pointer click must reach the floating zoom chrome even while the
+  // viewport is pannable; the pan handler used to capture it as a drag.
+  await pointerClick('[data-file-media=image] [aria-label="Zoom in"]')
+  await pause(600)
+  const afterPointerZoom = await zoomed()
+  assert.equal(afterPointerZoom.percent, '256%', 'a real click on the zoom control is not swallowed by the pan handler')
+  assert.ok(afterPointerZoom.scale > 2.4, 'the pointer click really zooms: ' + afterPointerZoom.scale)
+  assert.equal(afterPointerZoom.cursor, 'grab', 'the zoom control click does not leave the viewport dragging')
   await shot('image-zoomed')
   await click('[data-file-media=image] [aria-label="Reset zoom"]')
   await pause(600)
@@ -284,6 +299,8 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   const shrunk = await zoomed()
   assert.equal(shrunk.percent, '50%', 'zoom-out reaches half the fit size')
   assert.ok(Math.abs(shrunk.scale - 0.5) < 0.02, 'the image is really shrunk: ' + shrunk.scale)
+  const narrowScale = await evaluate(`document.querySelector('[data-file-media=image] [aria-label="Reset zoom"]').getBoundingClientRect().width`)
+  assert.ok(narrowScale < wideScale - 2, 'the percentage label fits its digits instead of reserving three-digit width: ' + JSON.stringify({ wideScale, narrowScale }))
   assert.equal(shrunk.cursor, 'zoom-in', 'a shrunk image offers no pan')
   assert.equal(await evaluate(`document.querySelector('[data-file-media=image] [aria-label="Zoom out"]').disabled`), true, 'the floor disables further zoom-out')
   assert.equal(await evaluate(`document.querySelector('[data-file-media=image] [aria-label="Reset zoom"]').disabled`), false, 'a shrunk image can still reset')

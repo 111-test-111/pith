@@ -156,8 +156,8 @@ export function AuthBridge(props: AuthBridgeProps) {
   if (!prompt && !deviceCode && !latestUrl) return null
 
   return (
-    <div className="fixed inset-0 z-[90] grid place-items-center bg-background/60 p-6 [backdrop-filter:blur(8px)]">
-      <div className="w-full max-w-sm rounded-window border border-border bg-card p-5 shadow-overlay">
+    <div className="fixed inset-0 z-[90] grid place-items-center bg-modal-scrim p-6">
+      <div className="w-full max-w-sm rounded-window bg-card p-5 shadow-overlay">
         <AuthBridgeContent {...props} />
       </div>
     </div>

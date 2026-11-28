@@ -7,11 +7,17 @@ plain text. Parsing, search and syntax workers mount only while the row is open.
 
 | Tool | Expanded output |
 | --- | --- |
-| `grep` | Consecutive results grouped by file, file artwork, clickable line numbers, muted context, tinted match rows and marked matching substrings |
-| `find` / `ls` | File artwork and preview links; directory entries use the shared Folder glyph |
+| `grep` | Consecutive results grouped by file, file artwork whose heading dims on hover, clickable line numbers, muted context, tinted match runs whose ends share the frame's corner token and fill-only marked substrings |
+| `find` / `ls` | File artwork and preview links whose hover fill stays distinct from the muted frame; directory entries use the shared Folder glyph |
 | `read` | File-language syntax tokens, with clickable actual line numbers when `details.piAppRead` is available |
 | `edit` / `write` | Existing committed diff view; failed and pending writes never render intent as applied changes |
 | Image reads / browser screenshots / `image` | Existing shared image preview and generation views |
+
+A result that combines text with images places the gallery on the output's own
+line rhythm: the text's leading (`--app-line-code` minus `--app-text-code`)
+separates the first image from the text, and the same gap separates image rows.
+Trailing newlines paint no extra blank code line above the gallery; image-only
+results keep the compact gallery gap.
 | Background `bash` | Existing managed task view, command header and logs |
 
 ## Result fidelity and navigation

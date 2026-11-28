@@ -1,4 +1,4 @@
-import { Columns3Cog, Diff, Globe, Plug, Safari, SquareTerminal, type IconComponent } from '@/lib/icons'
+import { Columns3Cog, CommandLine, DiffPlusMinus, Globe, Plug, Safari, type IconComponent } from '@/lib/icons'
 import type { MessageKey } from '@/i18n/locales/en'
 
 /**
@@ -45,13 +45,13 @@ export const TOOL_CATEGORIES: readonly ToolCategory[] = [
   {
     id: 'terminal',
     labelKey: 'tool.categoryTerminal',
-    icon: SquareTerminal,
+    icon: CommandLine,
     tools: ['bash', 'bash_task', 'ssh_connect', 'ssh_session', 'powershell']
   },
   {
     id: 'changes',
     labelKey: 'tool.categoryChanges',
-    icon: Diff,
+    icon: DiffPlusMinus,
     tools: ['edit', 'write']
   },
   {

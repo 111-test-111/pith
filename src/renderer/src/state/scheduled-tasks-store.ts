@@ -21,6 +21,7 @@ let snapshot: ScheduledTasksSnapshotDTO | null = null
 let loadError: string | null = null
 let eventWired = false
 let statusByRunId = new Map<string, ScheduledTaskRun['status']>()
+const runReadWrites = new Map<string, { read: boolean; work: Promise<ScheduledTaskRun> }>()
 
 const listeners = new Set<() => void>()
 const transitionListeners = new Set<(runs: ScheduledTaskRun[]) => void>()
@@ -91,7 +92,7 @@ export function subscribeScheduledTransitions(listener: (runs: ScheduledTaskRun[
   }
 }
 
-/** The status an error carries through the preload unwrap (409 = conflict). */
+/** Status attached to a scheduled action error (409 means a revision conflict). */
 export function scheduledErrorStatus(error: unknown): number | null {
   const status = (error as { status?: unknown } | null)?.status
   return typeof status === 'number' ? status : null
@@ -99,9 +100,9 @@ export function scheduledErrorStatus(error: unknown): number | null {
 
 /** Every write refreshes afterwards: the push is authoritative, and this is
  * the belt-and-suspenders path for a window that missed it. */
-async function act(work: Promise<unknown>): Promise<void> {
+async function act<T>(work: Promise<T>): Promise<T> {
   try {
-    await work
+    return await work
   } finally {
     await refreshScheduledTasks()
   }
@@ -109,11 +110,28 @@ async function act(work: Promise<unknown>): Promise<void> {
 
 export const scheduledTaskActions = {
   create: (input: ScheduledTaskInput) => act(window.pi.scheduledCreate(input)),
-  update: (id: string, patch: Record<string, unknown>, revision?: number) => act(window.pi.scheduledUpdate(id, patch, revision)),
+  async update(id: string, patch: Record<string, unknown>, revision?: number): Promise<ScheduledTask> {
+    const result = await act(window.pi.scheduledUpdate(id, patch, revision))
+    if (!result.ok) throw Object.assign(new Error(result.error), { status: result.status })
+    return result.value
+  },
   delete: (id: string, revision?: number) => act(window.pi.scheduledDelete(id, revision)),
   runNow: (id: string, revision?: number) => act(window.pi.scheduledRunNow(id, revision)),
   cancelRun: (runId: string) => act(window.pi.scheduledCancelRun(runId)),
-  markRead: (runId: string) => act(window.pi.scheduledMarkRead(runId)),
+  async setRunRead(run: ScheduledTaskRun, read: boolean): Promise<void> {
+    const pending = runReadWrites.get(run.id)
+    if (isScheduledTaskRunActive(run) || (pending?.read ?? Boolean(run.readAt)) === read) return
+    // A row click can follow "mark unread" before its snapshot arrives.
+    const work = Promise.resolve(pending?.work).catch(() => {}).then(() => act(
+      read ? window.pi.scheduledMarkRead(run.id) : window.pi.scheduledMarkUnread(run.id)
+    ))
+    runReadWrites.set(run.id, { read, work })
+    try {
+      await work
+    } finally {
+      if (runReadWrites.get(run.id)?.work === work) runReadWrites.delete(run.id)
+    }
+  },
   deleteRuns: (ids: string[]) => act(window.pi.scheduledDeleteRuns(ids))
 }
 

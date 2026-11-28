@@ -26,8 +26,8 @@ export function RewindActions({ mode, action, actionLabel, confirming, executing
     const Icon = action === 'undo' ? LinkBackward : action === 'redo' ? LinkForward : restoreIcons[target]
     const label = actionLabel ?? t(`rewind.restoreMode.${target}`)
     return <Tooltip key={target} content={executing ? t('rewind.executing') : label} disabled={confirming} wrapperClassName="shrink-0">
-      <Button data-rewind-restore={target} data-rewind-history-action={action} variant={target === mode ? 'primary' : 'ghost'} size="icon"
-        disabled={isDisabled(target)} aria-label={label} onClick={event => onRestore(target, event.currentTarget)}>
+      <Button data-rewind-restore={target} data-rewind-history-action={action} variant="ghost" size="icon"
+        disabled={isDisabled(target)} aria-label={label} aria-pressed={action ? undefined : target === mode} onClick={event => onRestore(target, event.currentTarget)}>
         <Icon size={action ? UI_ICON_SIZE.primary : UI_ICON_SIZE.normal} aria-hidden="true" />
       </Button>
     </Tooltip>

@@ -10,13 +10,13 @@
  *   `mcpUpsertServer` (targetPath + originalName); adding goes through scope;
  *   validation blocks an empty name without any IPC write.
  * - Tools viewer: `mcpServerDetail` feeds live SDK-registered tools.
- * - JSON editors: valid edits save after a debounce via `mcpWriteConfig`;
+ * - Global JSON editor: valid edits save after a debounce via `mcpWriteConfig`;
  *   invalid JSON shows the parse error and never saves.
- * - Both locales; no renderer exceptions.
+ * - Built-in catalog: grouped search, configuration details and direct OAuth sign-in.
+ * - All three locales, narrow reflow, and no renderer exceptions.
  *
  * Real `SettingsPage` in isolated Electron against a mocked `window.pi`; no
- * SDK, no network. Run after building is NOT required (vite serves the
- * source): `node scripts/check-mcp-settings.mjs`.
+ * external network. A second window verifies the built app's real preload routes.
  * `PI_MCP_SETTINGS_SCREENSHOT_DIR` retains screenshots.
  */
 import assert from 'node:assert/strict'
@@ -29,6 +29,7 @@ import { createServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import electron from 'electron'
+import { checkMcpIpc } from './lib/check-mcp-ipc.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const temporary = await mkdtemp(join(tmpdir(), 'pith-mcp-settings-'))
@@ -41,11 +42,14 @@ body { margin: 0; background: var(--background); }
 </style></head><body><div id="root"></div><script type="module">
 import React from 'react';
 import {createRoot} from 'react-dom/client';
+import {flushSync} from 'react-dom';
 import {SettingsPage} from '/src/components/app/settings/SettingsPage.tsx';
 import {I18nProvider, useI18n} from '/src/i18n/index.tsx';
+import {setUiStyle} from '/src/lib/ui-style.ts';
 import '/src/styles.css';
 
 window.calls = [];
+window.setUiStyle = setUiStyle;
 localStorage.setItem('pi-app:locale', 'en');
 const count = (name, value) => { window.calls.push([name, value]); return Promise.resolve(value) };
 
@@ -62,15 +66,17 @@ let globalContent = JSON.stringify({ mcpServers: {
 let projectContent = JSON.stringify({ mcpServers: {
   'local-server': { command: 'npx', args: ['-y', 'local-mcp'] }
 } }, null, 2) + '\\n';
+const addedPresets = new Map();
+const presetStatuses = new Map();
 
 const roster = () => [
-  { name: 'beui', transport: 'http', summary: 'https://mcp.beui.dev/mcp', disabled: state.beuiDisabled,
+  { name: 'beui', transport: 'http', auth: { kind: 'oauth' }, summary: 'https://mcp.beui.dev/mcp', disabled: state.beuiDisabled,
     scope: 'global', sourcePath: '/agent/mcp.json', editable: true,
     status: state.beuiStatus, toolCount: 4, exposure: 'codemode',
     entry: { url: 'https://mcp.beui.dev/mcp', ...(state.beuiDisabled ? { enabled: false } : {}) } },
-  { name: 'context7', transport: 'http', summary: 'https://mcp.context7.com/mcp', disabled: false,
+  { name: 'context7', transport: 'http', auth: { kind: 'provider', providerId: 'anthropic' }, summary: 'https://mcp.context7.com/mcp', disabled: false,
     scope: 'global', sourcePath: '/agent/mcp.json', editable: true,
-    status: 'configured', toolCount: 2, exposure: 'direct',
+    status: state.context7Status, toolCount: 2, exposure: 'direct',
     entry: { url: 'https://mcp.context7.com/mcp', headers: { CONTEXT7_API_KEY: 'x' }, description: 'Context documentation', auth: { provider: 'anthropic' }, oauth: { clientId: 'existing-id', clientSecret: 'existing-secret', clientName: 'Pith', scope: 'read', authServerMetadataUrl: 'https://auth.example/metadata' } } },
   { name: 'local-server', transport: 'stdio', summary: 'npx -y local-mcp', disabled: false,
     scope: 'project', sourcePath: '/proj/.pi/mcp.json', editable: true,
@@ -80,11 +86,17 @@ const roster = () => [
     scope: 'external', editable: false,
     status: 'failed', toolCount: 1, exposure: 'codemode',
     entry: {} },
+  ...Array.from(addedPresets, ([name, entry]) => ({
+    name, transport: entry.url ? 'http' : 'stdio', summary: entry.url ?? entry.command, disabled: false,
+    auth: entry.url ? { kind: entry.headers?.Authorization ? 'authorization-header' : 'oauth' } : null,
+    scope: 'global', sourcePath: '/agent/mcp.json', editable: true,
+    status: presetStatuses.get(name) ?? 'configured', toolCount: null, exposure: 'codemode', entry
+  })),
   ...(state.extra ? [{ name: 'empty-external', transport: 'registered', summary: '—', disabled: false,
     scope: 'external', editable: false, status: 'connected', toolCount: 0, exposure: 'codemode', entry: {} }] : [])
 ];
 const state = { sessionPath: '/sessions/first.jsonl', extra: false,
-  beuiDisabled: false, beuiStatus: 'connected', localStatus: 'connecting', localTools: 0 };
+  beuiDisabled: false, beuiStatus: 'connected', context7Status: 'configured', localStatus: 'connecting', localTools: 0 };
 const stateDTO = () => ({
   projectCwd: '/proj', sessionPath: state.sessionPath, projectTrusted: true,
   global: { path: '/agent/mcp.json', exists: true, content: globalContent, parseError: null },
@@ -103,10 +115,22 @@ const detail = {
   cachedAt: null
 };
 
+const installPreset = (name, entry) => {
+  addedPresets.set(name, entry);
+  const config = JSON.parse(globalContent);
+  config.mcpServers[name] = entry;
+  globalContent = JSON.stringify(config, null, 2) + '\\n';
+};
 window.pi = {
   appInfo: () => count('appInfo', appInfo),
   openExternal: (url) => count('openExternal', url),
   showInFolder: (path) => count('showInFolder', path),
+  providers: () => Promise.resolve([{ id: 'anthropic', name: 'Anthropic', authTypes: ['api_key'], authenticated: false, canLogin: true, builtin: true, custom: false, modelCount: 1 }]),
+  models: () => Promise.resolve([]),
+  modelsConfig: () => Promise.resolve({ providers: {} }),
+  defaultModel: () => Promise.resolve(null),
+  visionModel: () => Promise.resolve(null),
+  sessionNamingModel: () => Promise.resolve(null),
   mcpState: () => {
     const snapshot = stateDTO();
     window.calls.push(['mcpState', snapshot]);
@@ -114,8 +138,10 @@ window.pi = {
     window.holdMcpRead = false;
     return new Promise(resolve => { window.finishMcpRead = () => { resolve(snapshot); window.finishMcpRead = null; }; });
   },
-  mcpWriteConfig: (scope, content) => {
-    window.calls.push(['mcpWriteConfig', scope, content]);
+  mcpWriteConfig: (scope, content, base) => {
+    window.calls.push(['mcpWriteConfig', scope, content, base]);
+    const saved = stateDTO()[scope];
+    if (saved.content !== base.content || saved.path !== base.path) return Promise.reject(new Error('The MCP configuration changed while editing'));
     if (scope === 'global') globalContent = content; else projectContent = content;
     return Promise.resolve(stateDTO());
   },
@@ -127,11 +153,42 @@ window.pi = {
     window.holdMcpAction = false;
     return new Promise(resolve => { window.finishMcpAction = () => { resolve(snapshot); window.finishMcpAction = null; }; });
   },
-  mcpUpsertServer: (payload) => { window.calls.push(['mcpUpsertServer', payload]); return Promise.resolve(stateDTO()); },
+  mcpUpsertServer: (payload) => {
+    window.calls.push(['mcpUpsertServer', payload]);
+    if (payload.targetPath === '/agent/mcp.json' && payload.originalName === null) {
+      installPreset(payload.name, payload.entry);
+    }
+    return Promise.resolve(stateDTO());
+  },
   mcpDeleteServer: (path, name) => { window.calls.push(['mcpDeleteServer', path, name]); return Promise.resolve(stateDTO()); },
   mcpServerDetail: (name) => count('mcpServerDetail', { ...detail, name,
     tools: detail.tools.map(tool => ({ ...tool, description: tool.description + ' ' + state.sessionPath })) }),
+  mcpSignIn: request => {
+    window.calls.push(['mcpSignIn', request]);
+    return new Promise(resolve => {
+      window.pendingMcpSignIn = { request, resolve };
+    });
+  },
+  mcpCancelSignIn: requestId => {
+    window.calls.push(['mcpCancelSignIn', requestId]);
+    if (window.pendingMcpSignIn?.request.requestId !== requestId) return Promise.resolve(false);
+    window.finishMcpSignIn('cancelled');
+    return Promise.resolve(true);
+  },
   onMcpStatus: (listener) => { window.mcpStatusListener = listener; return () => { window.mcpStatusListener = null; } }
+};
+window.replaceGlobalMcpFile = content => { globalContent = content; };
+window.setPresetStatus = (name, status) => {
+  presetStatuses.set(name, status);
+  window.emitMcpStatus({});
+};
+window.finishMcpSignIn = result => {
+  const attempt = window.pendingMcpSignIn;
+  window.pendingMcpSignIn = null;
+  const { name, preset } = attempt.request;
+  if (result === 'added') installPreset(name, preset.entry);
+  if (result === 'added' || result === 'connected') window.setPresetStatus(name, 'connected');
+  attempt.resolve(result);
 };
 window.emitMcpStatus = patch => {
   Object.assign(state, patch);
@@ -148,13 +205,16 @@ window.fieldByLabel = (label) => {
 
 const h = React.createElement;
 const LocaleBridge = () => { const { setLocale } = useI18n(); window.setLocale = setLocale; return null; };
-createRoot(document.getElementById('root')).render(
-  h(I18nProvider, null, h(LocaleBridge), h(SettingsPage, { open: true, onBack: () => {}, accent: 'violet', onAccentChange: () => {}, uiStyle: 'square', onUiStyleChange: () => {} }))
-);
+function FixtureSettings() {
+  const [open, setOpen] = React.useState(true);
+  window.setSettingsOpen = value => flushSync(() => setOpen(value));
+  return h(SettingsPage, { open, onBack: () => setOpen(false), accent: 'violet', onAccentChange: () => {}, uiStyle: 'square', onUiStyleChange: () => {} });
+}
+createRoot(document.getElementById('root')).render(h(I18nProvider, null, h(LocaleBridge), h(FixtureSettings)));
 window.fixtureReady = true;
 </script></body></html>`
 
-let child, ws, server
+let child, ws, server, workIqEntry
 try {
   server = await createServer({
     configFile: false,
@@ -259,6 +319,29 @@ app.on('window-all-closed',()=>app.quit());`
     await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`)
     await pause(120)
   }
+  const hoverStyles = async (selector) => {
+    const select = `document.querySelector(${JSON.stringify(selector)})`
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
+    const point = await evaluate(`(() => {
+      const target = ${select};
+      target.scrollIntoView({ block: 'nearest' });
+      const bounds = target.getBoundingClientRect();
+      return { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 };
+    })()`)
+    const sample = () => evaluate(`(() => {
+      const target = ${select};
+      const style = getComputedStyle(target);
+      return { background: style.backgroundColor, color: style.color, hovered: target.matches(':hover') };
+    })()`)
+    await pause(160)
+    const idle = await sample()
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+    await pause(160)
+    const hovered = await sample()
+    assert.equal(hovered.hovered, true)
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
+    return { idle, hovered }
+  }
   const typeInto = async (selector, value) => {
     await evaluate(`(()=>{
       const el = document.querySelector(${JSON.stringify(selector)});
@@ -346,7 +429,46 @@ app.on('window-all-closed',()=>app.quit());`
     'extension-registered server has no config toggle'
   )
   assert.ok((await evaluate(`document.querySelector(${JSON.stringify(rowSelector('shared-server'))}).textContent`)).includes('Extension'), 'registered transport is accurate')
+  assert.equal(await evaluate(`document.querySelector('[data-mcp-preset="context7"]')`), null, 'configured integrations stay in the roster')
+  assert.equal(await evaluate(`document.querySelectorAll('[data-mcp-preset]').length`), 25, 'unconfigured integrations appear together')
+  assert.ok(await evaluate(`!!document.querySelector('[data-mcp-server="context7"] [data-mcp-brand="context7"]')`), 'configured services retain their brand mark')
+  assert.equal(await evaluate(`document.getElementById('mcp-json-config').hidden`), true, 'whole-file editors start collapsed')
+  const toolbarLayout = await evaluate(`(() => {
+    const json = document.querySelector('button[aria-controls="mcp-json-config"]');
+    const docs = [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Pi MCP documentation');
+    const add = [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Add server');
+    const roster = document.querySelector('[data-mcp-roster]');
+    return {
+      docsLeftOfAdd: docs.getBoundingClientRect().right < add.getBoundingClientRect().left,
+      disclosureBelowRoster: json.getBoundingClientRect().top > roster.getBoundingClientRect().bottom,
+      collapsed: json.getAttribute('aria-expanded') === 'false'
+    };
+  })()`)
+  assert.deepEqual(toolbarLayout, { docsLeftOfAdd: true, disclosureBelowRoster: true, collapsed: true })
+  const jsonStyle = await hoverStyles('button[aria-controls="mcp-json-config"]')
+  assert.equal(jsonStyle.hovered.background, jsonStyle.idle.background, 'hovering the JSON disclosure leaves its background transparent')
+  assert.notEqual(jsonStyle.hovered.color, jsonStyle.idle.color, 'hovering the JSON disclosure emphasizes its text')
+  await pause(350)
   await screenshot('roster')
+
+  await evaluate(`window.setLocale('zh-CN')`)
+  await pause(160)
+  const statusPosition = await evaluate(`(() => {
+    const row = document.querySelector('[data-mcp-server="beui"]');
+    const dot = row.querySelector('[data-mcp-status]');
+    const label = dot.nextElementSibling;
+    const center = (element) => {
+      const bounds = element.getBoundingClientRect();
+      return bounds.top + bounds.height / 2;
+    };
+    return { label: label.textContent, title: center(row.querySelector('h4')), dot: center(dot), status: center(label) };
+  })()`)
+  assert.equal(statusPosition.label, '已连接')
+  assert.ok(Math.abs(statusPosition.title - statusPosition.status) < 1 && Math.abs(statusPosition.title - statusPosition.dot) < 1,
+    `the name, connection dot and Chinese status share a vertical center: ${JSON.stringify(statusPosition)}`)
+  await screenshot('status-alignment-zh-CN')
+  await evaluate(`window.setLocale('en')`)
+  await pause(120)
 
   // 3. Toggle: the checkbox writes through and the roster re-renders.
   await evaluate(`document.querySelector(${JSON.stringify(rowSelector('beui'))} + ' [role=checkbox]').click()`)
@@ -389,7 +511,7 @@ app.on('window-all-closed',()=>app.quit());`
   const switchedTools = await evaluate(`document.querySelector('[role=dialog]').textContent`)
   assert.ok(switchedTools.includes(secondOwner) && !switchedTools.includes(firstOwner),
     'an open dialog refreshes its tools when switching sessions with identical status and count')
-  await evaluate(`document.querySelector('button[aria-label="Close modal"]').click()`)
+  await evaluate(`document.querySelector('[role=dialog] button[aria-label="Close"]').click()`)
   await pause(250)
   await evaluate(`window.emitMcpStatus({ sessionPath: ${JSON.stringify(firstOwner)} })`)
   await pause(150)
@@ -481,24 +603,32 @@ app.on('window-all-closed',()=>app.quit());`
   assert.ok(await evaluate(`document.querySelector('[role=dialog]').textContent.includes('A server name is required')`), 'empty name is blocked')
   assert.equal(await evaluate(`window.calls.filter((c) => c[0] === 'mcpUpsertServer').length`), 1, 'no IPC write for an invalid form')
   await typeField('Name', 'newone')
-  await typeField('Command', 'npx test-server')
+  await typeField('Command', 'npx')
+  await typeInto('[role=dialog] input[placeholder="Argument"]', 'test-server')
+  await typeInto('[role=dialog] input[placeholder="NAME"]', 'TEST_MODE')
+  await typeInto('[role=dialog] input[placeholder="value"]', 'fixture')
+  await typeField('Working directory', '/proj')
   await evaluate(`[...document.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.trim() === 'Save').click()`)
   await pause(250)
   const addCall = (await evaluate(`window.calls.filter((c) => c[0] === 'mcpUpsertServer')`)).at(-1)
   assert.equal(addCall[1].scope, 'global', 'a new server saves by scope')
   assert.equal(addCall[1].originalName, null, 'a new server has no rename source')
-  assert.deepEqual(addCall[1].entry, { command: 'npx test-server' }, 'the stdio form builds the entry')
+  assert.deepEqual(addCall[1].entry, {
+    command: 'npx', args: ['test-server'], env: { TEST_MODE: 'fixture' }, cwd: '/proj'
+  }, 'the stdio form preserves arguments, environment and working directory')
 
   // The same visual add flow can target the native project file.
   await evaluate(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Add server').click()`)
   await pause(150)
   await evaluate(`[...document.querySelectorAll('[role=dialog] [role=radio]')].find((r) => r.closest('label')?.textContent.trim() === 'Project').click()`)
   await typeField('Name', 'project-one')
-  await typeField('Command', 'node project-server.mjs')
+  await typeField('Command', 'node')
+  await typeInto('[role=dialog] input[placeholder="Argument"]', 'project-server.mjs')
   await evaluate(`[...document.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.trim() === 'Save').click()`)
   await pause(200)
   const projectAdd = (await evaluate(`window.calls.filter((c) => c[0] === 'mcpUpsertServer')`)).at(-1)
   assert.equal(projectAdd[1].scope, 'project', 'visual add targets .pi/mcp.json')
+  assert.equal(projectAdd[1].targetPath, '/proj/.pi/mcp.json', 'the project editor pins its original file')
 
   // Native credentials and the OAuth registration mode survive visual edits.
   const beforeNativeEdit = await evaluate(`window.calls.filter(c => c[0] === 'mcpUpsertServer').length`)
@@ -606,10 +736,171 @@ app.on('window-all-closed',()=>app.quit());`
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
   await pause(300)
-  await screenshot('tools')
+  assert.equal(await evaluate(`!!document.querySelector('[aria-modal="true"]')`), false, 'Escape closes tool details')
+
+  // The search covers configured servers and localized catalog metadata and tool names.
+  const search = 'input[aria-label="Search MCP servers"]'
+  await typeInto(search, ' list_console_messages ')
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-mcp-preset]'), node => node.dataset.mcpPreset)`), ['chrome-devtools'])
+  assert.equal(await evaluate(`document.querySelectorAll('[data-mcp-server]').length`), 0)
+  await typeInto(search, 'context7')
+  assert.equal(await evaluate(`document.querySelectorAll('[data-mcp-preset]').length`), 0)
+  assert.ok(await evaluate(`!!document.querySelector('[data-mcp-server="context7"]')`))
+  await typeInto(search, '')
+
+  await evaluate(`document.getElementById('mcp-catalog-title').scrollIntoView({ block: 'start' })`)
+  await screenshot('catalog')
+  const measureCatalog = () => evaluate(`(() => {
+    const grid = document.querySelector('[data-mcp-preset="github"]').parentElement;
+    const panel = grid.closest('[data-settings-scrollport]');
+    const cards = [...grid.children].map(card => card.getBoundingClientRect());
+    return { firstRow: cards.filter(card => Math.abs(card.top - cards[0].top) < 1).length, overflows: panel.scrollWidth > panel.clientWidth };
+  })()`)
+  await send('Emulation.setDeviceMetricsOverride', { width: 1560, height: 850, deviceScaleFactor: 1, mobile: false })
+  await pause(160)
+  assert.deepEqual(await measureCatalog(), { firstRow: 3, overflows: false }, 'wide settings show at most three presets per row')
+  await screenshot('catalog-wide')
+  await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 650, deviceScaleFactor: 1, mobile: false })
+  await pause(160)
+  assert.deepEqual(await measureCatalog(), { firstRow: 2, overflows: false }, 'the catalog and roster fit the app’s minimum width')
+  await screenshot('catalog-narrow')
+  await send('Emulation.clearDeviceMetricsOverride')
+
+  assert.deepEqual(await evaluate(`[...new Set(Array.from(document.querySelectorAll('[data-mcp-preset] button'), button => button.textContent.trim()))]`), ['Configure'])
+  const configureStyle = await hoverStyles('[data-mcp-preset="github"] button')
+  assert.equal(configureStyle.idle.background, 'rgba(0, 0, 0, 0)')
+  assert.notEqual(configureStyle.hovered.background, configureStyle.idle.background, 'Configure gains a background on hover')
+  assert.equal(configureStyle.hovered.color, configureStyle.idle.color, 'Configure keeps its text color')
+  assert.ok(await evaluate(`!document.querySelector('[data-mcp-preset="figma"]').textContent.includes('get_design_context')`), 'tool examples stay in the configuration dialog')
+  await click('[data-mcp-preset="figma"] button')
+  assert.ok(await evaluate(`document.querySelector('[role=dialog]').textContent.includes('get_design_context')`))
+  assert.equal(await evaluate(`!!document.querySelector('[role=dialog] button[type=submit]')`), false, 'Figma has a documentation-only configuration dialog')
+  await evaluate(`[...document.querySelectorAll('[role=dialog] button')].find(node => node.textContent.trim() === 'Documentation').click()`)
+  assert.deepEqual((await evaluate(`window.calls.filter(c => c[0] === 'openExternal')`)).at(-1), ['openExternal',
+    'https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/'])
+  await evaluate(`[...document.querySelectorAll('[role=dialog] button')].find(node => node.textContent.trim() === 'Close').click()`)
+  await pause(160)
+
+  await click('[data-mcp-preset="github"] button')
+  assert.equal(await evaluate(`window.fieldByLabel('Personal access token')?.type`), 'password')
+  const presetWritesBefore = await evaluate(`window.calls.filter(c => c[0] === 'mcpUpsertServer').length`)
+  await click('[role=dialog] button[type=submit]')
+  assert.ok(await evaluate(`document.querySelector('[role=dialog]').textContent.includes('Enter a value for Personal access token')`))
+  assert.equal(await evaluate(`window.calls.filter(c => c[0] === 'mcpUpsertServer').length`), presetWritesBefore, 'missing credentials are rejected before writing')
+  await typeField('Personal access token', '${GITHUB_TOKEN}')
+  await screenshot('catalog-github')
+  await click('[role=dialog] button[type=submit]')
+  const github = (await evaluate(`window.calls.filter(c => c[0] === 'mcpUpsertServer')`)).at(-1)[1]
+  assert.deepEqual(github, {
+    name: 'github', scope: 'global', targetPath: '/agent/mcp.json', originalName: null,
+    entry: { url: 'https://api.githubcopilot.com/mcp/', headers: { Authorization: 'Bearer ${GITHUB_TOKEN}' } }
+  })
+  assert.ok(await evaluate(`!!document.querySelector('[data-mcp-server="github"]') && !document.querySelector('[data-mcp-preset="github"]')`))
+  assert.equal(await evaluate(`document.activeElement.textContent.trim()`), 'Add server', 'focus returns to the add action when the installed card is gone')
+
+  await typeInto('input[aria-label="Search MCP servers"]', 'Work IQ')
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-mcp-preset]'), node => node.dataset.mcpPreset)`), ['workiq'])
+  await typeInto('input[aria-label="Search MCP servers"]', 'Outlook')
+  assert.ok(await evaluate(`(async () => {
+    const logo = document.querySelector('[data-mcp-preset="workiq"] img');
+    await logo?.decode();
+    return logo?.naturalWidth > 0;
+  })()`), 'the Work IQ logo loads locally')
+  await screenshot('catalog-work-iq')
+  await click('[data-mcp-preset="workiq"] button[aria-label="Configure Work IQ"]')
+  assert.equal(await evaluate(`document.querySelector('[role=dialog] h2')?.textContent`), 'Work IQ')
+  assert.ok(await evaluate(`[...document.querySelectorAll('[role=dialog] button')].every(button => button.textContent.trim() !== 'Work IQ setup guide')`), 'Work IQ uses the shared documentation link')
+  await evaluate(`[...document.querySelectorAll('[role=dialog] button')].find(node => node.textContent.trim() === 'Documentation').click()`)
+  assert.deepEqual((await evaluate(`window.calls.filter(c => c[0] === 'openExternal')`)).at(-1), ['openExternal',
+    'https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/mcp/overview'])
+  assert.equal(await evaluate(`window.pendingMcpSignIn`), undefined, 'Configure opens the dialog before authorizing')
+  assert.equal(await evaluate(`document.querySelector('[role=dialog] button[type=submit]').textContent.trim()`), 'Sign in')
+  await click('[role=dialog] button[type=submit]')
+  assert.equal(await evaluate(`window.pendingMcpSignIn`), undefined, 'empty Entra IDs prevent browser authorization')
+  const tenantId = '12345678-abcd-4321-8765-123456789012'
+  const clientId = '23456789-abcd-4321-8765-123456789012'
+  await typeField('Directory (tenant) ID', tenantId)
+  await typeField('Application (client) ID', clientId)
+  await click('[role=dialog] button[type=submit]')
+  const workIqLogin = await evaluate(`window.pendingMcpSignIn?.request`)
+  assert.equal(workIqLogin.name, 'workiq')
+  assert.equal(workIqLogin.preset.sourcePath, '/agent/mcp.json')
+  workIqEntry = workIqLogin.preset.entry
+  assert.equal(workIqEntry.oauth.clientId, clientId)
+  assert.equal(workIqEntry.oauth.authServerMetadataUrl, `https://login.microsoftonline.com/${tenantId}/v2.0/.well-known/openid-configuration`)
+  assert.equal(await evaluate(`document.querySelector('[data-mcp-server="workiq"]')`), null, 'authorization stays out of the roster while pending')
+  await evaluate(`window.finishMcpSignIn('workiq-not-enabled')`)
+  assert.equal(await evaluate(`document.querySelector('[data-mcp-server="workiq"]')`), null, 'failed authorization leaves Work IQ in the catalog')
+  assert.match(await evaluate(`document.querySelector('[role=dialog] [role=alert]')?.textContent`), /Work IQ service principal.*AADSTS650052/)
+  await click('[role=dialog] button[type=submit]')
+  assert.notEqual(await evaluate(`window.pendingMcpSignIn?.request.requestId`), workIqLogin.requestId, 'retry starts a fresh attempt')
+  await evaluate(`window.finishMcpSignIn('added')`)
+  assert.equal(await evaluate(`document.querySelector('[data-mcp-server="workiq"] h4')?.textContent`), 'Work IQ')
+  await typeInto('input[aria-label="Search MCP servers"]', '')
+
+  await click('[data-mcp-preset="sentry"] button')
+  assert.equal(await evaluate(`document.querySelector('[role=dialog] button[type=submit]').textContent.trim()`), 'Sign in')
+  await click('[role=dialog] button[type=submit]')
+  assert.ok(await evaluate(`document.querySelector('[role=dialog] [role=status]').textContent.includes('Complete authorization in your browser')`))
+  const authRequest = await evaluate(`window.pendingMcpSignIn?.request`)
+  assert.equal(authRequest.name, 'sentry', 'the preset starts OAuth on submit')
+  assert.equal(authRequest.sessionPath, '/sessions/second.jsonl', 'the current session owns the attempt')
+  assert.deepEqual(authRequest.preset, { sourcePath: '/agent/mcp.json', entry: { url: 'https://mcp.sentry.dev/mcp' } }, 'the attempt pins the proposed preset and its target file')
+  await evaluate(`window.finishMcpSignIn('added')`)
+  await pause(160)
+  assert.equal(await evaluate(`!!document.querySelector('[role=dialog]')`), false)
+  assert.equal(await evaluate(`document.querySelector('[data-mcp-server="sentry"] [data-mcp-status]').getAttribute('aria-label')`), 'Connected',
+    'the roster refreshes when OAuth completes')
+  await evaluate(`window.setPresetStatus('sentry', 'needs-auth')`)
+  await pause(100)
+  await evaluate(`Array.from(document.querySelectorAll('[data-mcp-server="sentry"] button')).find(node => node.textContent.trim() === 'Sign in').click()`)
+  await pause(160)
+  const rowAuth = await evaluate(`window.pendingMcpSignIn?.request`)
+  assert.equal(rowAuth.name, 'sentry')
+  assert.notEqual(rowAuth.requestId, authRequest.requestId)
+  await evaluate(`Array.from(document.querySelectorAll('[role=dialog] button')).find(node => node.textContent.trim() === 'Cancel').click()`)
+  await pause(160)
+  assert.deepEqual((await evaluate(`window.calls.filter(c => c[0] === 'mcpCancelSignIn')`)).at(-1), ['mcpCancelSignIn', rowAuth.requestId])
+
+  await evaluate(`Array.from(document.querySelectorAll('[data-mcp-server="sentry"] button')).find(node => node.textContent.trim() === 'Sign in').click()`)
+  await pause(160)
+  const closingAuth = await evaluate(`window.pendingMcpSignIn?.request`)
+  assert.equal(closingAuth.name, 'sentry')
+  assert.deepEqual(await evaluate(`(() => {
+    window.setSettingsOpen(false);
+    return window.calls.filter(c => c[0] === 'mcpCancelSignIn').at(-1);
+  })()`), ['mcpCancelSignIn', closingAuth.requestId], 'closing Settings cancels before the exit animation finishes')
+  await pause(300)
+  await evaluate('window.setSettingsOpen(true)')
+  await pause(300)
+
+  await evaluate(`window.emitMcpStatus({ context7Status: 'needs-auth' }); window.setPresetStatus('github', 'needs-auth');`)
+  await pause(120)
+  const loginCalls = await evaluate(`window.calls.filter(c => c[0] === 'mcpSignIn').length`)
+  assert.deepEqual(await evaluate(`['context7', 'github'].map(name => Array.from(document.querySelectorAll('[data-mcp-server="' + name + '"] button'), node => node.textContent.trim()).filter(label => label === 'Sign in'))`), [[], []],
+    'provider and explicit Authorization header rows do not offer server OAuth')
+  assert.ok(await evaluate(`document.querySelector('[data-mcp-server="context7"]').textContent.includes('Uses anthropic credentials.')`))
+  await evaluate(`Array.from(document.querySelectorAll('[data-mcp-server="context7"] button')).find(node => node.textContent.trim() === 'Open Providers').click()`)
+  await pause(200)
+  assert.equal(await evaluate(`document.querySelector('[role=tab][aria-selected="true"]').textContent.trim()`), 'Providers',
+    'the provider action opens the existing credentials settings')
+  await click('[data-provider-settings] [aria-label="Add provider"]')
+  assert.ok(await evaluate(`document.querySelector('[data-provider-option="anthropic"]')?.textContent.includes('API key')`),
+    'the unconfigured provider is available with its own credential method')
+  assert.equal(await evaluate(`window.calls.filter(c => c[0] === 'mcpSignIn').length`), loginCalls, 'navigation never starts MCP sign-in')
+  await click('[data-provider-settings] [aria-label="Add provider"]')
+  await evaluate(`Array.from(document.querySelectorAll('[role=tab]')).find(node => node.textContent.trim() === 'MCP').click()`)
+  await pause(160)
 
   // 8. JSON editor: invalid text shows the parse error and never saves; a
   //    valid edit saves after the debounce.
+  await click('button[aria-controls="mcp-json-config"]')
+  assert.deepEqual(
+    await evaluate(`Array.from(document.querySelectorAll('#mcp-json-config textarea'), input => input.getAttribute('aria-label'))`),
+    ['Global config'],
+    'the JSON disclosure exposes only the global file in a trusted project'
+  )
+  const globalBase = await evaluate(`document.querySelector('textarea[aria-label="Global config"]').value`)
   await typeInto('textarea[aria-label="Global config"]', '{ broken')
   await pause(1000)
   assert.ok(
@@ -617,14 +908,27 @@ app.on('window-all-closed',()=>app.quit());`
     'the parse error shows'
   )
   assert.equal(await evaluate(`window.calls.filter((c) => c[0] === 'mcpWriteConfig').length`), 0, 'invalid JSON never saves')
+  await click('button[aria-controls="mcp-json-config"]')
+  await click('button[aria-controls="mcp-json-config"]')
+  assert.equal(await evaluate(`document.querySelector('textarea[aria-label="Global config"]').value`), '{ broken', 'collapsing JSON preserves a draft')
   await typeInto('textarea[aria-label="Global config"]', '{"mcpServers":{}}')
   for (let i = 0; i < 40; i++) {
     if (await evaluate(`window.calls.filter((c) => c[0] === 'mcpWriteConfig').length > 0`)) break
     await pause(100)
   }
   const writeCall = await evaluate(`window.calls.find((c) => c[0] === 'mcpWriteConfig')`)
-  assert.deepEqual(writeCall, ['mcpWriteConfig', 'global', '{"mcpServers":{}}'], 'valid JSON saves after the debounce')
-  assert.ok(await evaluate(`!!document.querySelector('textarea[aria-label="Project config"]')`), 'native project JSON editor uses .pi/mcp.json')
+  assert.deepEqual(writeCall, ['mcpWriteConfig', 'global', '{"mcpServers":{}}', { path: '/agent/mcp.json', content: globalBase }], 'valid JSON saves after the debounce against the text the user edited')
+  const externallySaved = '{"mcpServers":{"from-cli":{"url":"https://example.test/mcp"}}}'
+  await typeInto('textarea[aria-label="Global config"]', '{"mcpServers":{"draft":{"command":"node"}}}')
+  await evaluate(`window.replaceGlobalMcpFile(${JSON.stringify(externallySaved)})`)
+  await click('button[aria-label="Refresh"]')
+  await pause(850)
+  assert.deepEqual(await evaluate(`window.calls.filter(c => c[0] === 'mcpWriteConfig')`), [writeCall], 'a pending whole-file draft cannot replace newer saved text')
+  assert.ok(await evaluate(`document.body.textContent.includes('The saved JSON changed')`))
+  await evaluate(`Array.from(document.querySelectorAll('button')).find(node => node.textContent === 'Load saved JSON').click()`)
+  await pause(160)
+  assert.equal(await evaluate(`document.querySelector('textarea[aria-label="Global config"]').value`), externallySaved)
+  await click('button[aria-controls="mcp-json-config"]')
 
   // 9. zh-CN renders the section.
   await evaluate(`window.setLocale('zh-CN')`)
@@ -632,6 +936,9 @@ app.on('window-all-closed',()=>app.quit());`
   const zhRow = await evaluate(`document.querySelector(${JSON.stringify(rowSelector('beui'))})?.textContent ?? ''`)
   assert.ok(zhRow.includes('全局'), 'zh-CN scope badge renders')
   assert.ok(await evaluate(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '添加服务器')`), 'zh-CN add button renders')
+  await typeInto('input[aria-label="搜索 MCP 服务器"]', '知识与推理')
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[data-mcp-preset]'), node => node.dataset.mcpPreset)`), ['sequential-thinking', 'huggingface'])
+  await typeInto('input[aria-label="搜索 MCP 服务器"]', '')
   await screenshot('zh-CN')
 
   // 9b. zh-TW renders the section in Traditional Chinese.
@@ -641,11 +948,16 @@ app.on('window-all-closed',()=>app.quit());`
   assert.ok(twRow.includes('全域'), 'zh-TW scope badge renders')
   assert.ok(await evaluate(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '新增伺服器')`), 'zh-TW add button renders')
   await screenshot('zh-TW')
+  await evaluate(`document.documentElement.classList.add('dark'); window.setUiStyle('squircle'); document.getElementById('mcp-catalog-title').scrollIntoView({ block: 'start' });`)
+  await pause(250)
+  await screenshot('catalog-dark-squircle')
 
   assert.deepEqual(exceptions, [], 'no renderer exceptions')
-  console.log('PASS: native roster + statuses, toggle, live push, visual editor, exposure, tool viewer, JSON editors, all three locales')
+  console.log('PASS: native roster + statuses, visual and JSON editors, catalog setup, OAuth, toolbar and disclosure, reflow, all three locales')
 } finally {
   try { ws?.close() } catch {}
   try { child?.kill() } catch {}
   try { await server?.close() } catch {}
 }
+
+await checkMcpIpc(workIqEntry)

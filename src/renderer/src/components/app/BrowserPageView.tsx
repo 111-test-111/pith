@@ -757,12 +757,12 @@ export function BrowserPageView({ page, selected, displayUrl, onNavChange, onWeb
               setUrlDraft(null)
             }}
           />
-          <div className="flex shrink-0 items-center" data-browser-zoom>
+          <div className="flex shrink-0 items-center gap-0.5" data-browser-zoom>
             <ToolButton label={t('browser.zoomOut')} icon={ZoomOut} onClick={zoomOut} />
             {/* Read-only percent: a Tooltip (not dead text) gives ⌘0 its one
                 discoverability point — the label is the zoomReset copy. */}
             <Tooltip content={t('browser.zoomReset')}>
-              <span className="w-10 shrink-0 cursor-default text-center text-xs tabular-nums text-muted-foreground">
+              <span className="select-none px-0.5 text-caption leading-ui-loose tabular-nums text-muted-foreground">
                 {Math.round(pageZoom * 100)}%
               </span>
             </Tooltip>

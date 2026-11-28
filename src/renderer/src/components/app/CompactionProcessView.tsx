@@ -47,6 +47,10 @@ export function CompactionProcessView({ process, detail }: { process?: Compactio
   const remainingRatio = before !== undefined && before > 0 && after !== undefined
     ? Math.min(1, after / before)
     : undefined
+  // The bar reports a finished measurement. While compaction runs the ratio is
+  // still unknown, and an empty track would promise a number that can change
+  // until the summary lands — so the bar appears with the completed process.
+  const remainingBar = process?.status === 'success' ? remainingRatio : undefined
 
   return <section data-compaction-process aria-label={t('chat.compactionProcess')} className="p-3 text-xs">
     <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -80,10 +84,10 @@ export function CompactionProcessView({ process, detail }: { process?: Compactio
             {after !== undefined ? <><ArrowRight aria-hidden="true" className="size-3" /><span>{t('chat.compactionTokens', { tokens: formatTokenCount(after) })}</span></> : null}
           </span>
         </div>
-        <div data-compaction-context-bar aria-hidden="true" className="mt-1.5 h-1 rounded-capsule bg-muted-foreground/25">
-          {remainingRatio !== undefined ? <div data-compaction-context-fill className="h-full rounded-capsule bg-primary/70"
-            style={{ width: `${remainingRatio * 100}%` }} /> : null}
-        </div>
+        {remainingBar !== undefined ? <div data-compaction-context-bar aria-hidden="true" className="mt-1.5 h-1 rounded-capsule bg-muted-foreground/25">
+          <div data-compaction-context-fill className="h-full rounded-capsule bg-primary/70"
+            style={{ width: `${remainingBar * 100}%` }} />
+        </div> : null}
       </div> : null}
     </> : <p className="mt-2 text-muted-foreground">{t('chat.compactionProcessUnavailable')}</p>}
     {detail ? <p data-compaction-error className="mt-2 whitespace-pre-wrap break-words text-rose-600 dark:text-rose-400">{detail}</p> : null}

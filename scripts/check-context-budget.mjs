@@ -63,6 +63,9 @@ try {
   const aged = budgetRequestContext(model, pastBatch, undefined, settings)
   assert.equal(aged.contextBudget.shortenedToolResultCount, 1, 'old batch is not permanently protected after later pure dialogue turns')
   assert.equal(aged.messages.at(-1), pastBatch.messages.at(-1))
+  const waited = { ...pastBatch, messages: pastBatch.messages.map((m, i) => i === 2 ? call('old', 'wait') : i === 3 ? result('old', huge, 'wait') : m) }
+  assert.equal(budgetRequestContext(model, waited, undefined, settings).messages[3], waited.messages[3],
+    'a historical wait can be the only delivery of several completed jobs')
   const reminded = { ...parallel, messages: [...parallel.messages, { ...user('<system-reminder>Todo state</system-reminder>'), timestamp: 10 }] }
   const withReminder = budgetRequestContext(model, reminded, undefined, { ...settings, latestUserTimestamp: 3 })
   assert.equal(withReminder.contextBudget.shortenedToolResultCount, 1)

@@ -15,16 +15,22 @@ await mkdir(agentDir, { recursive: true })
 
 const bundleDir = join(repo, 'node_modules', '.cache', 'pith-native-mcp-check')
 await mkdir(bundleDir, { recursive: true })
-const bundlePath = join(bundleDir, 'mcp.bundle.mjs')
 await build({
-  entryPoints: [join(repo, 'src/main/pi/mcp.ts')],
-  outfile: bundlePath,
+  entryPoints: {
+    mcp: join(repo, 'src/main/pi/mcp.ts'),
+    presets: join(repo, 'src/renderer/src/lib/mcp-presets.ts')
+  },
+  outdir: bundleDir,
+  outExtension: { '.js': '.mjs' },
   bundle: true,
   platform: 'node',
   format: 'esm',
   logLevel: 'error'
 })
-const mcp = await import(pathToFileURL(bundlePath).href)
+const mcp = await import(pathToFileURL(join(bundleDir, 'mcp.mjs')).href)
+const { MCP_PRESETS, buildMcpPreset, findMcpPreset } = await import(pathToFileURL(join(bundleDir, 'presets.mjs')).href)
+const sdk = import.meta.resolve('@earendil-works/pi-coding-agent')
+const { validateMcpServerConfig } = await import(new URL('./core/mcp-servers.js', sdk))
 
 const globalPath = join(agentDir, 'mcp.json')
 const projectPath = join(cwd, '.pi', 'mcp.json')
@@ -67,11 +73,23 @@ assert.equal(roster.find((server) => server.name === 'duplicate').exposure, 'dir
 assert.equal(roster.find((server) => server.name === 'beui').toolCount, 1, 'live SDK tool count visible')
 assert.equal(roster.find((server) => server.name === 'beui').status, 'configured', 'no invented connected state')
 assert.equal(roster.find((server) => server.name === 'beui').summary, 'https://example.com/mcp', 'URL credentials not shown')
+assert.deepEqual(roster.find((server) => server.name === 'beui').auth, { kind: 'authorization-header' }, 'header auth exposes no value')
+assert.deepEqual(roster.find((server) => server.name === 'duplicate').auth, { kind: 'oauth' }, 'an HTTP server without explicit auth uses OAuth')
+assert.equal(roster.find((server) => server.name === 'local').auth, null)
 assert.equal(roster.find((server) => server.name === 'registered').transport, 'registered', 'extension server is not called stdio')
+assert.equal(roster.find((server) => server.name === 'registered').auth, null)
 const untrusted = mcp.buildMcpRoster({ cwd, agentDir, projectTrusted: false })
 assert.equal(untrusted.find((server) => server.name === 'duplicate').disabled, true, 'untrusted project is ignored')
 assert.ok(mcp.readMcpConfigIssues(cwd, agentDir, false).some((issue) => issue.code === 'untrustedProject'))
 assert.equal(mcp.mcpServerDetail('beui', live.get('beui').tools).tools[0].name, 'inspect', 'detail comes from live tools')
+
+const initialGlobal = await readFile(globalPath, 'utf8')
+assert.throws(() => mcp.upsertMcpServerEntry({ name: 'beui', originalName: null, entry: { command: 'node' } }, { cwd, agentDir }), /already exists/)
+assert.throws(() => mcp.upsertMcpServerEntry({ name: 'beui', originalName: 'duplicate', entry: { command: 'node' } }, { cwd, agentDir }), /already exists/)
+assert.throws(() => mcp.upsertMcpServerEntry({ name: 'removed', originalName: 'removed', entry: { command: 'node' } }, { cwd, agentDir }), /no longer exists/)
+assert.throws(() => mcp.writeMcpConfigFile('global', '{}', cwd, agentDir, true, { path: globalPath, content: '{}' }), /changed while editing/)
+assert.throws(() => mcp.writeMcpConfigFile('project', '{}', cwd, agentDir, true, { path: globalPath, content: initialGlobal }), /path changed/)
+assert.equal(await readFile(globalPath, 'utf8'), initialGlobal, 'rejecting duplicates or stale drafts preserves the file bytes')
 
 // A toggle edits the winning native definition, preserving secrets and unrelated fields.
 mcp.setMcpServerDisabled('duplicate', true, { cwd, agentDir, projectTrusted: true })
@@ -169,6 +187,7 @@ const inherited = mcp.buildMcpRoster({ cwd, agentDir, projectTrusted: true }).fi
 assert.equal(inherited.transport, 'http')
 assert.equal(inherited.summary, 'https://native.example/mcp')
 assert.equal(inherited.disabled, false)
+assert.deepEqual(inherited.auth, { kind: 'provider', providerId: 'anthropic' }, 'the override inherits provider auth from the global definition')
 assert.deepEqual(inherited.entry, projectOverride, 'the editor receives only project-owned fields')
 assert(mcp.buildMcpRoster({ cwd, agentDir, projectTrusted: false }).find(row => row.name === 'native-server').disabled)
 for (const disabled of [true, false]) mcp.setMcpServerDisabled('native-server', disabled, { cwd, agentDir, projectTrusted: true })
@@ -180,5 +199,80 @@ for (const clientRegistration of ['auto', 'dcr', 'cimd']) register({ clientRegis
 assert.throws(() => register({ clientRegistration: 'cimd', clientId: 'fixed' }))
 assert.throws(() => register({ clientRegistration: 'cimd', callbackUrl: 'http://localhost/other' }))
 assert.throws(() => register({ clientRegistration: 'other' }))
+mcp.upsertMcpServerEntry({ name: 'explicit-header', entry: { url: nativeEntry.url, headers: { aUtHoRiZaTiOn: 'Bearer ${TOKEN}' } } }, { cwd, agentDir })
+mcp.upsertMcpServerEntry({ name: 'explicit-header', scope: 'project', entry: { exposure: 'direct' } }, { cwd, agentDir })
+const header = mcp.buildMcpRoster({ cwd, agentDir, projectTrusted: true }).find(row => row.name === 'explicit-header')
+assert.deepEqual(header.auth, { kind: 'authorization-header' }, 'mixed-case Authorization still excludes OAuth through an override')
+assert.deepEqual(header.entry, { exposure: 'direct' })
+
+// Validate the complete shipped catalog against the installed SDK, without connecting to services.
+const values = {
+  github: { token: '${GITHUB_TOKEN}' },
+  slack: { clientId: '1000.1000', clientSecret: '${SLACK_CLIENT_SECRET}', callbackUrl: 'http://localhost:3179/callback' },
+  workiq: { tenantId: '12345678-ABCD-4321-8765-123456789012', clientId: '23456789-abcd-4321-8765-123456789012' },
+  firecrawl: { key: '!literal$key' },
+  postgres: { dsn: 'postgresql://user:pass@localhost:5432/test' },
+  sqlite: { dsn: 'sqlite:///workspace/A B.db' },
+  mongodb: { dsn: '${MONGODB_URL}' },
+  vercel: { clientId: 'https://agent.example/client.json' }
+}
+assert.equal(new Set(MCP_PRESETS.map(preset => preset.id)).size, MCP_PRESETS.length, 'catalog IDs are unique')
+assert.equal(findMcpPreset('Chrome_DevTools')?.id, 'chrome-devtools')
+assert.equal(findMcpPreset('PostgreSQL')?.id, 'postgres')
+assert.equal(findMcpPreset('Outlook')?.id, 'workiq')
+assert.equal(findMcpPreset('Work IQ')?.id, 'workiq')
+const entries = {}
+for (const preset of MCP_PRESETS) {
+  assert.equal(new URL(preset.docs).protocol, 'https:')
+  assert(preset.tools.length > 0)
+  const result = buildMcpPreset(preset, values[preset.id] ?? {})
+  if (preset.id === 'figma') {
+    assert.equal(result.error, 'mcp.catalog.docsOnly')
+    continue
+  }
+  assert.ok(result.entry, `${preset.id} should produce a native entry: ${result.error}`)
+  const validated = validateMcpServerConfig(preset.id, result.entry)
+  assert.equal(typeof validated, 'object', typeof validated === 'string' ? validated : preset.id)
+  entries[preset.id] = result.entry
+}
+assert.deepEqual(entries.context7, { url: 'https://mcp.context7.com/mcp' }, 'empty optional key leaves out the entire header')
+assert.deepEqual(entries.huggingface, { url: 'https://huggingface.co/mcp' })
+assert.deepEqual(entries.github.headers, { Authorization: 'Bearer ${GITHUB_TOKEN}' })
+assert.deepEqual(entries.firecrawl.env, { FIRECRAWL_API_KEY: '$!literal$$key' }, 'a literal credential does not activate Pi command syntax or interpolation')
+assert.deepEqual(entries.postgres.env, { DSN: values.postgres.dsn }, 'DBHub accepts the DSN from its environment')
+assert.ok(!entries.postgres.args.includes(values.postgres.dsn), 'database password stays out of process arguments')
+assert.equal(entries.sqlite.args.at(-1), values.sqlite.dsn, 'SQLite paths with spaces form one argument')
+assert.deepEqual(entries.mongodb, {
+  command: 'npx', args: ['-y', 'mongodb-mcp-server@latest', '--readOnly'], env: { MDB_MCP_CONNECTION_STRING: '${MONGODB_URL}' }
+}, 'MongoDB starts in the documented read-only mode')
+assert.deepEqual(entries.slack.oauth, { clientId: values.slack.clientId, clientSecret: values.slack.clientSecret, callbackUrl: values.slack.callbackUrl })
+assert.deepEqual(entries.vercel.oauth, { clientId: values.vercel.clientId, callbackUrl: 'http://localhost:3000/callback' })
+assert.deepEqual(entries.workiq, {
+  url: 'https://workiq.svc.cloud.microsoft/mcp',
+  oauth: {
+    clientId: values.workiq.clientId,
+    callbackUrl: 'http://localhost/work-iq/callback',
+    authServerMetadataUrl: 'https://login.microsoftonline.com/12345678-abcd-4321-8765-123456789012/v2.0/.well-known/openid-configuration',
+    scope: 'offline_access api://workiq.svc.cloud.microsoft/WorkIQAgent.Ask api://workiq.svc.cloud.microsoft/WorkIQ.Act'
+  }
+}, 'Work IQ uses the supplied Entra app and tenant with a desktop loopback callback')
+const buildPreset = (id, input) => buildMcpPreset(findMcpPreset(id), input)
+assert.equal(buildPreset('github', {}).error, 'mcp.catalog.requiredField')
+assert.equal(buildPreset('workiq', { ...values.workiq, tenantId: 'organizations' }).error, 'mcp.catalog.invalidEntraId')
+assert.equal(buildPreset('workiq', { ...values.workiq, clientId: '' }).error, 'mcp.catalog.requiredField')
+assert.equal(buildPreset('gitlab', { host: 'https://git.example:8443/' }).entry.url, 'https://git.example:8443/api/v4/mcp')
+for (const host of ['git.example/path', 'git.example#frag', 'git.example@other.example', 'http://git.example']) {
+  assert.equal(buildPreset('gitlab', { host }).error, 'mcp.catalog.invalidGitlabHost', host)
+}
+for (const callbackUrl of ['https://example.com/callback', 'http://localhost/callback', 'http://localhost:0/callback', 'http://name@localhost:3179/callback']) {
+  assert.equal(buildPreset('slack', { ...values.slack, callbackUrl }).error, 'mcp.catalog.invalidCallback', callbackUrl)
+}
+for (const dsn of ['sqlite://./data/A%3FB.db', 'sqlite://:memory:']) {
+  assert.equal(buildPreset('sqlite', { dsn }).entry.args.at(-1), dsn, 'DBHub accepts two-slash SQLite DSNs')
+}
+for (const dsn of ['sqlite:///', 'sqlite:///A?B.db']) {
+  assert.equal(buildPreset('sqlite', { dsn }).error, 'mcp.catalog.invalidSqlite', dsn)
+}
 
 console.log('PASS: native MCP paths, precedence, normalized roster, native auth, OAuth registration and overrides, aliases, namespace collisions and atomic rejected writes')
+console.log('PASS: built-in MCP entries, native SDK validation, OAuth fields, optional credentials and safe process arguments')

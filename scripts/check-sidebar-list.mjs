@@ -28,7 +28,7 @@ const temporary = await mkdtemp(join(tmpdir(), 'pith-sidebar-list-'))
 const childAttachment = join(temporary, 'child-notes.txt')
 const childImage = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=='
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-let child, ws
+let child, focusPeer, ws
 try {
   await writeFile(childAttachment, 'Child attachment fixture')
   // Reloads must keep the same production assets if another build replaces out/.
@@ -38,12 +38,20 @@ try {
   const preload = join(temporary, 'preload.mjs')
   await writeFile(preload, `import ${JSON.stringify(join(built, 'preload/index.mjs'))};
 import {contextBridge,ipcRenderer} from 'electron';
-contextBridge.exposeInMainWorld('fixture',{resize:(width,height)=>ipcRenderer.invoke('fixture:resize',width,height),state:()=>ipcRenderer.invoke('fixture:state'),emit:(event)=>ipcRenderer.invoke('fixture:emit',event)});`)
+contextBridge.exposeInMainWorld('fixture',{
+  resize:(width,height)=>ipcRenderer.invoke('fixture:resize',width,height),
+  state:()=>ipcRenderer.invoke('fixture:state'),
+  emit:(event)=>ipcRenderer.invoke('fixture:emit',event),
+  dockBadge:()=>ipcRenderer.invoke('fixture:dockBadge'),
+  focusWorkspace:()=>ipcRenderer.invoke('fixture:focusWorkspace'),
+  nativeFocus:()=>ipcRenderer.invoke('fixture:nativeFocus')
+});`)
   const main = join(temporary, 'main.cjs')
   await build({
     stdin: {
       contents: `
 import {app,BrowserWindow,ipcMain} from 'electron';
+import {installWindowFocusWiring,registerDockUnreadCountIpc} from './src/main/window-chrome.ts';
 app.setPath('userData',${JSON.stringify(join(temporary, 'profile'))});
 app.commandLine.appendSwitch('remote-debugging-port','0');
 app.whenReady().then(()=>{
@@ -132,6 +140,23 @@ app.whenReady().then(()=>{
    win.webContents.send('pi:event',event);
  });
  const win=new BrowserWindow({width:1100,height:700,show:false,webPreferences:{preload:${JSON.stringify(preload)},contextIsolation:true,nodeIntegration:false,sandbox:false,backgroundThrottling:false}});
+ // Keep the layout checks in a hidden window before exercising native activation.
+ const fixtureFocus=()=>win.webContents.send('window:focusState',{focused:true});
+ if(process.platform==='darwin')win.webContents.ipc.on('window:requestFocusState',fixtureFocus);
+ let nativeFocusInstalled=false;
+ ipcMain.handle('fixture:focusWorkspace',()=>{
+   if(!nativeFocusInstalled){
+     win.webContents.ipc.off('window:requestFocusState',fixtureFocus);
+     installWindowFocusWiring(win);
+     nativeFocusInstalled=true;
+   }
+   win.show();
+   app.focus({steal:true});
+   win.focus();
+ });
+ registerDockUnreadCountIpc(()=>win);
+ ipcMain.handle('fixture:dockBadge',()=>app.dock?.getBadge());
+ ipcMain.handle('fixture:nativeFocus',()=>({active:app.isActive(),focused:win.isFocused()}));
  win.loadFile(${JSON.stringify(join(built, 'renderer/index.html'))});
 });
 app.on('window-all-closed',()=>app.quit());`,
@@ -181,6 +206,42 @@ app.on('window-all-closed',()=>app.quit());`,
     const state = await evaluate(`({lang:document.documentElement.lang,locale:localStorage.getItem('pi-app:locale'),sidebar:!!document.querySelector('.session-sidebar'),body:document.body.innerText.slice(0,800)})`)
     throw new Error('never settled: ' + expression + '\n' + JSON.stringify({ state, exceptions }))
   }
+  const waitForDockBadge = async (badge) => {
+    if (process.platform === 'darwin') await waitFor(`(await window.fixture.dockBadge())===${JSON.stringify(badge)}`)
+  }
+  const switchFocus = async (focused) => {
+    if (process.platform !== 'darwin') {
+      await send('Emulation.setFocusEmulationEnabled', { enabled: focused })
+      await waitFor(`document.hasFocus()===${focused}`)
+      return
+    }
+    if (focused) {
+      await evaluate('window.fixture.focusWorkspace()')
+      await waitFor('window.fixture.nativeFocus().then(({ active, focused }) => active && focused)')
+      return
+    }
+    if (focusPeer) {
+      focusPeer.stdin.write('focus\n')
+    } else {
+      const peerMain = join(temporary, 'focus-peer.cjs')
+      await writeFile(peerMain, `
+const {app,BrowserWindow}=require('electron');
+app.setPath('userData',${JSON.stringify(join(temporary, 'focus-peer-profile'))});
+app.whenReady().then(async()=>{
+  const peer=new BrowserWindow({width:280,height:160,show:false,title:'Focus fixture'});
+  await peer.loadURL('about:blank');
+  const focus=()=>{peer.show();app.focus({steal:true});peer.focus()};
+  focus();
+  process.stdin.on('data',focus);
+  process.stdin.on('end',()=>app.quit());
+});`)
+      focusPeer = spawn(electron, [peerMain], { stdio: ['pipe', 'ignore', 'ignore'] })
+      focusPeer.stdin.on('error', () => {})
+    }
+    await waitFor('!(await window.fixture.nativeFocus()).active')
+    assert(await evaluate("document.hasFocus() && document.visibilityState === 'visible'"),
+      'Chromium still reports focus while a separate macOS app is active')
+  }
   const shotDir = process.env.PI_SIDEBAR_LIST_SCREENSHOT_DIR
   const shoot = async (name, clip) => {
     if (!shotDir) return
@@ -190,7 +251,7 @@ app.on('window-all-closed',()=>app.quit());`,
   }
 
   await send('Runtime.enable')
-  // Keep native cursor/focus changes outside the fixture; CDP owns its input.
+  // CDP owns keyboard and pointer input. The unread checks also exercise native focus.
   await send('Emulation.setFocusEmulationEnabled', { enabled: true })
   await waitFor(`window.fixture && document.readyState !== 'loading'`)
   await evaluate(`localStorage.setItem('pi-app:locale','zh-CN');localStorage.setItem('theme','light')`)
@@ -272,16 +333,42 @@ app.on('window-all-closed',()=>app.quit());`,
   const sessionIds = `[...document.querySelectorAll('.session-sidebar [data-session-row]')].map(node=>node.closest('[data-resource-id]').dataset.resourceId)`
   const button = (label, scope = '.session-sidebar') => `[...document.querySelectorAll(${JSON.stringify(scope + ' button')})].find(node=>!node.closest('[inert]')&&(node.getAttribute('aria-label')===${JSON.stringify(label)}||node.textContent.trim()===${JSON.stringify(label)}))`
   const click = async (expression) => { await waitFor(expression); await evaluate(`(${expression}).click()`); await pause(100) }
+  // A real pointer press resolves the hover paint under the stationary cursor,
+  // which programmatic clicks cannot exercise.
+  const mouseClickAt = async (expression, ratio = 0.5) => {
+    const point = await evaluate(`(()=>{const r=(${expression}).getBoundingClientRect();return{x:r.left+r.width*${ratio},y:r.top+r.height/2}})()`)
+    assert(await evaluate(`(()=>{const node=(${expression});const hit=document.elementFromPoint(${point.x},${point.y});return hit===node||node.contains(hit)})()`), 'the pointer target is the intended element')
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+    await pause(30)
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
+    await pause(20)
+  }
   const pressKey = async (key, windowsVirtualKeyCode) => {
     for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode })
   }
   const type = async (selector, value) => {
     await evaluate(`(()=>{const input=document.querySelector(${JSON.stringify(selector)});input.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(value)});input.dispatchEvent(new Event('input',{bubbles:true}));})()`)
   }
+  // Menu panels are portalled beside their trigger: the sidebar's row menus and
+  // the options popover must grow toward the content area, never back over the
+  // list they belong to.
+  const menuOpensRight = async (trigger, content, label) => {
+    const geometry = await evaluate(`(()=>{
+      const anchor=(${trigger}).getBoundingClientRect()
+      const panel=[...document.querySelectorAll(${JSON.stringify(content)})].map(node=>node.closest('[role="dialog"]')).find(Boolean)?.getBoundingClientRect()
+      return panel?{anchorRight:anchor.right,menuLeft:panel.left,menuRight:panel.right,viewportWidth:innerWidth}:null
+    })()`)
+    assert.ok(geometry, `${label} is open`)
+    assert.ok(geometry.menuLeft >= geometry.anchorRight - 1, `${label} opens to the right of its trigger: ${JSON.stringify(geometry)}`)
+    assert.ok(geometry.menuLeft - geometry.anchorRight <= 24, `${label} keeps the shared gap from its trigger: ${JSON.stringify(geometry)}`)
+    assert.ok(geometry.menuRight <= geometry.viewportWidth + 1, `${label} stays inside the window: ${JSON.stringify(geometry)}`)
+  }
   const menuAction = async (id, label) => {
     await waitFor(row(id))
     await evaluate(`(${row(id)}).scrollIntoView({block:'center'})`)
     await click(`(${row(id)}).querySelector('button[aria-label$="的操作"]')`)
+    await menuOpensRight(`(${row(id)}).querySelector('button[aria-label$="的操作"]')`, `[data-sidebar-resource-menu="${id}"]`, `the ${id} row menu`)
     await click(`[...document.querySelectorAll(${JSON.stringify(`[data-sidebar-resource-menu="${id}"] button`)})].find(node=>node.textContent.trim()===${JSON.stringify(label)})`)
   }
   const radio = async (label) => click(`[...document.querySelectorAll('[data-session-options] label')].find(node=>node.textContent.trim()===${JSON.stringify(label)})?.querySelector('[role="radio"]')`)
@@ -440,9 +527,38 @@ app.on('window-all-closed',()=>app.quit());`,
   assert(wrappedRoster.height > collapsedRoster.height, 'a wrapped roster grows to fit its extra line')
   assert(wrappedRoster.nextTop > collapsedRoster.nextTop, 'only extra lines push following rows down')
   sameRosterStart(collapsedRoster, wrappedRoster)
-  assert(await evaluate(`(()=>{const glyphs=[...${avatars}].map(node=>node.querySelector('svg'));return new Set(glyphs.map(glyph=>getComputedStyle(glyph).color)).size>1})()`), 'the capped roster shows colored child glyphs')
+  const avatarPaint = `Array.from(${avatars}, button => {
+    const paths = button.querySelectorAll('[data-app-icon="PiMark"] path')
+    return [button.dataset.sidebarSubagent, [...new Set(Array.from(paths, path => getComputedStyle(path).fill))]]
+  })`
+  const cappedAvatars = await evaluate(avatarPaint)
+  assert(cappedAvatars.every(([, fills]) => fills.length === 1), 'each child avatar renders a solid Pi mark')
+  assert.equal(new Set(cappedAvatars.flatMap(([, fills]) => fills)).size, 12, 'every visible child has a distinct color')
+  const centeredAvatars = await evaluate(`Array.from(${avatars}, button => {
+    const [mark, status] = button.querySelectorAll('svg')
+    const frame = button.getBoundingClientRect()
+    const ink = mark.querySelector('path').getBoundingClientRect()
+    const badge = status.parentElement.getBoundingClientRect()
+    const overlapX = ink.right - badge.left
+    const overlapY = ink.bottom - badge.top
+    return Math.abs(ink.x + ink.width / 2 - frame.x - frame.width / 2) < 0.5 &&
+      Math.abs(ink.y + ink.height / 2 - frame.y - frame.height / 2) < 0.5 &&
+      overlapX > 0 && overlapX < ink.width / 4 &&
+      overlapY > 0 && overlapY < ink.height / 4
+  })`)
+  assert(centeredAvatars.every(Boolean), 'the Pi mark is centered with a small overlap at its lower right')
+  if (shotDir) {
+    const clip = await evaluate(`(() => {
+      const { left: x, top: y, width, height } = ${roster}.getBoundingClientRect()
+      return { x, y: y - 4, width, height: height + 8, scale: 2 }
+    })()`)
+    await shoot('subagent-avatars', clip)
+  }
   await click(moreAgents)
   await waitFor(`${avatars}.length===14`)
+  const allAvatars = await evaluate(avatarPaint)
+  assert.deepEqual(allAvatars.slice(0, 12), cappedAvatars, 'showing more children preserves the visible colors')
+  assert.equal(new Set(allAvatars.flatMap(([, fills]) => fills)).size, 14, 'expanded rosters continue assigning distinct colors')
   await click(fewerAgents)
   await waitFor(`${avatars}.length===12`)
   await evaluate(`${roster}.focus()`)
@@ -542,6 +658,9 @@ app.on('window-all-closed',()=>app.quit());`,
   const railModel = button('选择模型', railComposer)
   const visionOption = trigger => `document.getElementById(${trigger}.getAttribute('aria-controls')).querySelector('[data-model-option="deepseek/fixture-vision"]')`
   await waitFor(`document.querySelector('${railEditor}')?.isContentEditable`)
+  const [childColor] = new Map(cappedAvatars).get(childPath)
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${rail} header [data-app-icon="PiMark"] path')).fill`),
+    childColor, 'the child pane uses the same Pi color as the session sidebar')
   assert.equal(await evaluate(`document.querySelector('${railEditor}').hasAttribute('data-main-composer')`), false)
   assert.equal(await viewportHeight(railComposer), normalHeight, 'the rail child uses the ordinary editor height')
   await checkCompactContext(railComposer)
@@ -693,6 +812,44 @@ app.on('window-all-closed',()=>app.quit());`,
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter' })
     await waitFor(`!${row('/fixture/chat-0')}.querySelector('input')&&(${titleProbe}).text===${JSON.stringify(name)}`)
     await pause(350)
+  }
+  const assertDoubleClickRenamesOnly = async () => {
+    const before = (await evaluate('window.fixture.state()')).opened.length
+    await evaluate(`(${row('/fixture/chat-0')}).scrollIntoView({block:'center'})`)
+    const point = await evaluate(`(()=>{const r=(${row('/fixture/chat-0')}).querySelector('[data-resource-label]').getBoundingClientRect();return{x:r.left+16,y:r.top+r.height/2}})()`)
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+    await pause(50)
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 2 })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 2 })
+    await waitFor(`${row('/fixture/chat-0')}.querySelector('input')===document.activeElement`)
+    await pause(350)
+    assert.equal((await evaluate('window.fixture.state()')).opened.length, before, 'a double-click renames the title without opening the session')
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' })
+    await waitFor(`!${row('/fixture/chat-0')}.querySelector('input')`)
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 100 })
+    await pause(100)
+  }
+  const assertInlineRenameGeometry = async () => {
+    const resting = await evaluate(`(()=>{const row=${row('/fixture/chat-0')};const title=row.querySelector('[data-resource-label]');const style=getComputedStyle(title);return {height:row.getBoundingClientRect().height,fontSize:style.fontSize,lineHeight:style.lineHeight}})()`)
+    await evaluate(`${row('/fixture/chat-0')}.focus()`)
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'F2', code: 'F2' })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'F2', code: 'F2' })
+    await waitFor(`${row('/fixture/chat-0')}.querySelector('input')===document.activeElement`)
+    const editing = await evaluate(`(()=>{const row=${row('/fixture/chat-0')};const input=row.querySelector('input');const style=getComputedStyle(input);const px=value=>parseFloat(value);return {height:row.getBoundingClientRect().height,fontSize:style.fontSize,lineHeight:style.lineHeight,borders:[style.borderTopWidth,style.borderRightWidth,style.borderBottomWidth,style.borderLeftWidth].map(px),paddings:[style.paddingTop,style.paddingRight,style.paddingBottom,style.paddingLeft].map(px),marginLeft:px(style.marginLeft)}})()`)
+    assert(Math.abs(editing.height - resting.height) < 0.5, 'inline rename keeps the row height')
+    assert.equal(editing.fontSize, resting.fontSize, 'inline rename keeps the title font size')
+    assert.equal(editing.lineHeight, resting.lineHeight, 'inline rename keeps the title line box')
+    assert(editing.borders.every(value => value === 0), 'inline rename removes the field border')
+    assert(editing.paddings.every(value => value === 0), 'inline rename removes the field padding')
+    assert.equal(editing.marginLeft, 0, 'inline rename starts on the title edge')
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' })
+    await waitFor(`!${row('/fixture/chat-0')}.querySelector('input')`)
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 100 })
+    await pause(100)
   }
   const hoverTitle = async (part = 'title', id = '/fixture/chat-0') => {
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 100 })
@@ -916,6 +1073,8 @@ app.on('window-all-closed',()=>app.quit());`,
   await assertTitleStable(oversizedResting)
   await shoot('title-tooltip-truncated', null)
   await leaveTitle()
+  await assertDoubleClickRenamesOnly()
+  await assertInlineRenameGeometry()
   await renameInline('短标题')
   await evaluate(`${row('/fixture/chat-0')}.blur()`)
   await waitFor(`!(${titleProbe}).overflow&&(${date0}).visible`)
@@ -941,6 +1100,7 @@ app.on('window-all-closed',()=>app.quit());`,
   assert.deepEqual(navigation, { present: false, labels: [] }, 'the sidebar list starts directly with sessions, without a navigation row')
   assert.equal(await evaluate(`(${button('查看归档会话')})===undefined`), true, 'archive is inside options')
   await click(button('会话视图选项'))
+  await menuOpensRight(button('会话视图选项'), '[data-session-options]', 'the session options popover')
   assert.equal(await evaluate(`document.querySelectorAll('[data-session-options] [role="radiogroup"]').length`), 3)
   await radio('分组')
   await waitFor(`(${preferences}).view==='groups'`)
@@ -949,10 +1109,12 @@ app.on('window-all-closed',()=>app.quit());`,
   await setOption('运行中')
   await waitFor(`JSON.stringify(${sessionIds})==='["/fixture/chat-3"]'`)
   await menuAction('/fixture/chat-3', '标记为未读')
+  await waitForDockBadge('1')
   await setOption('未读')
   assert.deepEqual(await evaluate(sessionIds), ['/fixture/chat-3'])
   await click(row('/fixture/chat-3'))
   await waitFor(`(${preferences}).unread.length===0`)
+  await waitForDockBadge('')
   assert.deepEqual(await evaluate(sessionIds), [], 'opening a session acknowledges its unread mark')
   await click(button('清除筛选'))
 
@@ -1039,7 +1201,11 @@ app.on('window-all-closed',()=>app.quit());`,
   await click(`[...document.querySelectorAll('[role="menuitem"]')].find(node=>node.textContent.trim()==='标记为未读')`)
   await evaluate(`(${row('/fixture/chat-3')}).dispatchEvent(new PointerEvent('pointerup',{pointerType:'touch',bubbles:true}))`)
   assert(await evaluate(`(${preferences}).unread.includes('/fixture/chat-3')`), 'long press resolves the current row instead of the preceding context target')
+  await waitForDockBadge('2')
   await menuAction('/fixture/chat-0', '重命名')
+  assert.equal(await evaluate(`document.querySelectorAll('[data-session-editor="session"] label').length`), 0, 'the session rename dialog has no label duplicating its title')
+  const sessionEditorTitle = await evaluate(`document.querySelector('[data-session-editor="session"] h2').textContent.trim()`)
+  assert.equal(await evaluate(`document.querySelector('[data-session-editor="session"] input').getAttribute('aria-label')`), sessionEditorTitle, 'the unlabeled field keeps the dialog title as its accessible name')
   await type('[data-session-editor] input', 'reject rename')
   await click(button('保存', '[data-session-editor]'))
   await waitFor(`document.querySelector('[data-session-editor] [role="alert"]')`)
@@ -1070,16 +1236,60 @@ app.on('window-all-closed',()=>app.quit());`,
   await setOption('项目')
   await click(row(`more:${header}`))
   await waitFor(row('/fixture/chat-6'))
+  // A project's delete action uses the same in-menu confirmation; only the
+  // label differs, and Cancel restores that original item without deleting.
+  const projectDeleteRow = row(header)
+  const projectDeleteMenu = `[data-sidebar-resource-menu="${header}"]`
+  const projectDeleteItem = `[...document.querySelectorAll('${projectDeleteMenu} button')].find(node=>node.textContent.trim()==='删除项目')`
+  await click(`(${projectDeleteRow}).querySelector('button[aria-label$="的操作"]')`)
+  await waitFor(`document.querySelector('${projectDeleteMenu}')`)
+  await click(`(${projectDeleteItem})`)
+  await waitFor(`document.querySelector('${projectDeleteMenu} [data-delete-confirm]')`)
+  await click(button('取消', projectDeleteMenu))
+  await waitFor(`document.querySelector('${projectDeleteMenu}') && ${projectDeleteItem}`)
+  await click(`(${projectDeleteRow}).querySelector('button[aria-label$="的操作"]')`)
+  await waitFor(`!document.querySelector('${projectDeleteMenu}')`)
   await menuAction('/fixture/chat-6', '归档会话')
   await optionAction('查看归档会话')
-  await menuAction('/fixture/chat-6', '删除会话')
-  await click(button('取消', 'body'))
-  assert.deepEqual((await evaluate('window.fixture.state()')).deleted, [])
-  await menuAction('/fixture/chat-6', '删除会话')
-  await click(button('删除', 'body'))
+  // The delete action confirms inside the open menu: its row becomes Cancel
+  // and Delete, same height and an even split, and Cancel restores it in place.
+  const deleteMenu = `[data-sidebar-resource-menu="/fixture/chat-6"]`
+  const deleteItem = `[...document.querySelectorAll('${deleteMenu} button')].find(node=>node.textContent.trim()==='删除会话')`
+  await evaluate(`(${row('/fixture/chat-6')}).scrollIntoView({block:'center'})`)
+  await click(`(${row('/fixture/chat-6')}).querySelector('button[aria-label$="的操作"]')`)
+  await waitFor(`document.querySelector('${deleteMenu}')`)
+  await pause(250)
+  const deleteItemHeight = await evaluate(`(${deleteItem}).getBoundingClientRect().height`)
+  await mouseClickAt(`(${deleteItem})`, 0.25)
+  await waitFor(`document.querySelector('${deleteMenu} [data-delete-confirm][data-hover="cancel"]')`)
+  const cancelPaint = await evaluate(`(()=>{const row=document.querySelector('${deleteMenu} [data-delete-confirm]');const cancel=row.querySelector('button');return {bg:getComputedStyle(cancel).backgroundColor,deleteBg:getComputedStyle(row.querySelectorAll('button')[1]).backgroundColor}})()`)
+  await pause(220)
+  const cancelPaintSettled = await evaluate(`getComputedStyle(document.querySelector('${deleteMenu} [data-delete-confirm] button')).backgroundColor`)
+  assert.equal(cancelPaint.bg, cancelPaintSettled, 'the button under the pointer paints its hover immediately, without a fade')
+  assert.equal(cancelPaint.deleteBg, 'rgba(0, 0, 0, 0)', 'only the button under the pointer owns the hover paint')
+  const deleteMetrics = await evaluate(`(()=>{const row=document.querySelector('${deleteMenu} [data-delete-confirm]');const buttons=[...row.querySelectorAll('button')];return {height:row.getBoundingClientRect().height,widths:buttons.map(button=>button.getBoundingClientRect().width)}})()`)
+  assert(Math.abs(deleteMetrics.height - deleteItemHeight) < 0.5, 'inline delete keeps the menu row height')
+  assert.equal(deleteMetrics.widths.length, 2, 'inline delete shows both choices')
+  assert(Math.abs(deleteMetrics.widths[0] - deleteMetrics.widths[1]) < 1, 'Cancel and Delete split the row evenly')
+  await evaluate(`(${button('取消', deleteMenu)}).click()`)
+  await waitFor(`document.querySelector('${deleteMenu}') && ${deleteItem}?.dataset.hover==='item'`)
+  const restoredPaint = await evaluate(`getComputedStyle(${deleteItem}).backgroundColor`)
+  await pause(220)
+  const restoredPaintSettled = await evaluate(`getComputedStyle(${deleteItem}).backgroundColor`)
+  assert.equal(restoredPaint, restoredPaintSettled, 'Cancel returns the delete item with its hover painted immediately')
+  assert.deepEqual((await evaluate('window.fixture.state()')).deleted, [], 'cancel keeps the session')
+  await mouseClickAt(`(${deleteItem})`, 0.75)
+  await waitFor(`document.querySelector('${deleteMenu} [data-delete-confirm][data-hover="delete"]')`)
+  const deletePaint = await evaluate(`(()=>{const row=document.querySelector('${deleteMenu} [data-delete-confirm]');const buttons=[...row.querySelectorAll('button')];return {bg:getComputedStyle(buttons[1]).backgroundColor,cancelBg:getComputedStyle(buttons[0]).backgroundColor}})()`)
+  await pause(220)
+  const deletePaintSettled = await evaluate(`getComputedStyle(document.querySelectorAll('${deleteMenu} [data-delete-confirm] button')[1]).backgroundColor`)
+  assert.equal(deletePaint.bg, deletePaintSettled, 'the right-hand button paints its hover immediately too')
+  assert.equal(deletePaint.cancelBg, 'rgba(0, 0, 0, 0)', 'the left-hand button stays unlit')
+  await click(button('删除', deleteMenu))
   await waitFor(`!${row('/fixture/chat-6')}`)
   assert.deepEqual((await evaluate('window.fixture.state()')).deleted, ['/fixture/chat-6'])
   assert(!(await evaluate(preferences)).archived.includes('/fixture/chat-6'), 'deletion cleans up archive references')
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 100 })
   await click(button('返回会话列表'))
   await setOption('分组')
   const sessionsBeforeRemove = (await evaluate('window.fixture.state()')).sessions.length
@@ -1119,17 +1329,24 @@ app.on('window-all-closed',()=>app.quit());`,
   await emit('agent_start')
   await emit('agent_settled')
   await waitFor(unreadDot('/fixture/chat-3'))
+  await waitForDockBadge('1')
   assert.equal(await evaluate(`Boolean((${row('/fixture/chat-3')})?.querySelector('[role="status"]'))`), false, 'settlement replaces the background running indication with an unread dot')
   assert(await evaluate(gutterMark('/fixture/chat-3', '[data-session-unread]')), 'the settled unread mark remains in the leading gutter')
   await emit('agent_settled')
   assert.deepEqual(await evaluate(`(${preferences}).unread`), ['/fixture/chat-3'], 'repeated completion delivery retains a single unread mark')
+  await waitForDockBadge('1')
   const dotColor = `(()=>{const dot=${unreadDot('/fixture/chat-3')};const probe=document.createElement('span');probe.style.backgroundColor='var(--primary)';document.body.append(probe);const primary=getComputedStyle(probe).backgroundColor;probe.remove();return{color:getComputedStyle(dot).backgroundColor,primary}})()`
   const firstAccent = await evaluate(dotColor)
   assert.equal(firstAccent.color, firstAccent.primary, 'the unread dot uses the active theme accent')
   await shoot('unread-completed-light', null)
   await evaluate(`localStorage.setItem('pi-app:accent','emerald')`)
+  if (process.platform === 'darwin') {
+    await evaluate('window.pi.setDockUnreadCount({ count: 0 })')
+    await waitForDockBadge('')
+  }
   await send('Page.reload')
   await waitFor(unreadDot('/fixture/chat-3'))
+  await waitForDockBadge('1')
   const changedAccent = await evaluate(dotColor)
   assert.equal(changedAccent.color, changedAccent.primary, 'the persisted unread dot follows an accent change')
   assert.notEqual(changedAccent.color, firstAccent.color)
@@ -1139,23 +1356,26 @@ app.on('window-all-closed',()=>app.quit());`,
   assert(await evaluate(`Boolean(${unreadDot('/fixture/chat-3')})`), 'opening another conversation preserves the unread completion')
   await click(row('/fixture/chat-3'))
   await waitFor(`!(${unreadDot('/fixture/chat-3')})&&(${preferences}).unread.length===0`)
+  await waitForDockBadge('')
 
   // The selected conversation is unseen while its window is unfocused, or
   // while Settings covers it. Focus alone cannot acknowledge a covered chat.
+  if (process.platform === 'darwin') await switchFocus(true)
   await emit('agent_start')
-  await send('Emulation.setFocusEmulationEnabled', { enabled: false })
-  await waitFor(`!document.hasFocus()`)
+  await switchFocus(false)
   await emit('agent_settled')
   await waitFor(unreadDot('/fixture/chat-3'))
-  await send('Emulation.setFocusEmulationEnabled', { enabled: true })
+  await waitForDockBadge('1')
+  await switchFocus(true)
   await waitFor(`document.hasFocus()&&!(${unreadDot('/fixture/chat-3')})&&(${preferences}).unread.length===0`)
+  await waitForDockBadge('')
   await click(button('设置', 'body'))
   await waitFor(button('返回对话', 'body'))
   await emit('agent_start')
   await emit('agent_settled')
   await waitFor(`(${preferences}).unread.includes('/fixture/chat-3')`)
-  await send('Emulation.setFocusEmulationEnabled', { enabled: false })
-  await send('Emulation.setFocusEmulationEnabled', { enabled: true })
+  await switchFocus(false)
+  await switchFocus(true)
   assert(await evaluate(`(${preferences}).unread.includes('/fixture/chat-3')`), 'regaining focus keeps an unread mark while Settings covers the conversation')
   await click(button('返回对话', 'body'))
   await waitFor(`(${preferences}).unread.length===0&&!(${unreadDot('/fixture/chat-3')})`)
@@ -1179,9 +1399,11 @@ app.on('window-all-closed',()=>app.quit());`,
   console.log('check-sidebar-list: all assertions passed')
 } finally {
   try { ws?.close() } catch { /* already closed */ }
-  if (child && child.exitCode === null) {
-    child.kill('SIGTERM')
-    await new Promise((resolve) => { child.once('exit', resolve); setTimeout(resolve, 3000) })
+  for (const fixture of [focusPeer, child]) {
+    if (fixture && fixture.exitCode === null) {
+      fixture.kill('SIGTERM')
+      await new Promise((resolve) => { fixture.once('exit', resolve); setTimeout(resolve, 3000) })
+    }
   }
   await rm(temporary, { recursive: true, force: true })
 }

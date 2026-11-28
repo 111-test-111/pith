@@ -1,4 +1,3 @@
-// local patch (pi-app): keep UI frames and focus rings in this component at 1px.
 "use client";
 
 // local patch (pi-app): use the shared UI icon adapter.
@@ -27,6 +26,7 @@ export function ComboboxTrigger({ children, className }: ComboboxTriggerProps) {
       ref={context.triggerRef}
       id={context.triggerId}
       data-state={context.open ? "open" : "closed"}
+      data-disabled={context.disabled || undefined}
       onPointerDown={(event) => {
         if (context.disabled || event.target === context.inputRef.current) return;
         event.preventDefault();
@@ -34,13 +34,10 @@ export function ComboboxTrigger({ children, className }: ComboboxTriggerProps) {
         context.setOpen(true);
       }}
       className={cn(
-        // local patch (pi-app): a clickable picker fills on hover without a
-        // painted or highlighted frame.
-        // local patch (pi-app): share single-line field insets and grow with type.
-        "relative z-20 flex w-full min-w-52 cursor-text items-center justify-between gap-3 rounded-xl border border-transparent bg-transparent text-foreground transition-colors hover:bg-muted",
+        // local patch (pi-app): the editable picker shares single-line field chrome.
+        "app-input-line relative z-20 flex w-full min-w-52 cursor-text items-center justify-between gap-3 text-foreground",
         SINGLE_LINE_INPUT_TEXT,
         SINGLE_LINE_INPUT_PADDING,
-        "focus-within:ring-1 focus-within:ring-foreground/20",
         context.disabled && "pointer-events-none opacity-50",
         className,
       )}

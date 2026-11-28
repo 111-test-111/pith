@@ -144,6 +144,19 @@ try {
     const dark = document.querySelector('[data-code-theme-preview="dark"]').getBoundingClientRect()
     return light.width > 0 && dark.width > 0 && light.top === dark.top && light.right <= dark.left
   }), 'light and dark previews appear side by side')
+  // The preview is a panel inside the group card, not a chip on it: it takes
+  // the same corner radius as the card that surrounds it. Measured in the
+  // Squircle preset, where a detail radius would visibly differ.
+  const cornerPreset = await page.evaluate(() => document.documentElement.dataset.corners ?? '')
+  await page.evaluate(() => { document.documentElement.dataset.corners = 'squircle' })
+  const previewRadius = await page.evaluate(() => {
+    const preview = document.querySelector('[data-code-theme-preview="light"]')
+    const group = preview.closest('section')?.querySelector(':scope > div:last-child')
+    return { preview: getComputedStyle(preview).borderRadius, group: group ? getComputedStyle(group).borderRadius : null }
+  })
+  await page.evaluate((preset) => { document.documentElement.dataset.corners = preset }, cornerPreset)
+  assert.notEqual(parseFloat(previewRadius.group), 0, 'the group card renders its token radius: ' + JSON.stringify(previewRadius))
+  assert.equal(previewRadius.preview, previewRadius.group, 'the preview cards share the surrounding card radius: ' + JSON.stringify(previewRadius))
   const previewBackgrounds = await page.evaluate(() => ['light', 'dark'].map(mode => {
     const style = getComputedStyle(document.querySelector('[data-code-theme-preview="' + mode + '"]'))
     return { mode: style.colorScheme, background: style.backgroundColor }

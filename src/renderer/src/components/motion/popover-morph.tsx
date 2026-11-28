@@ -25,7 +25,7 @@ import { useOverlayMotion } from "@/lib/overlay-motion";
 import { PresenceGate } from "@/lib/presence-gate";
 import { cn } from "@/lib/utils";
 
-// local patch (pi-app): image information can sit beside its shared anchor.
+// local patch (pi-app): overlays can sit beside a shared anchor.
 type Side = "top" | "right" | "bottom" | "left";
 // local patch (pi-app): "center" anchors the panel on the trigger's midpoint.
 type Align = "start" | "end" | "center";

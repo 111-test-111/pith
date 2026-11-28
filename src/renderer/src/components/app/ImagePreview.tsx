@@ -27,11 +27,8 @@ import { cn } from '@/lib/utils'
 /**
  * Full-screen image preview for every image the app renders: composer
  * attachments, images inside user bubbles and images embedded in assistant
- * markdown. The overlay is beUI's CenterMorphModal as an OPEN frame: it unfolds
- * from its own centre but paints no surface, so the image floats over the
- * dimmed page and only the caption and control bars are filled. Everything
- * inside it — zoom/pan, caption, controls — is composed from beUI primitives
- * and theme tokens.
+ * markdown. beUI's CenterMorphModal frames the sharp image with a frosted
+ * letterbox over the dimmed page, and solid caption and control bars.
  */
 
 /** An image the preview can show. `src` is a browser-loadable URL, including
@@ -233,17 +230,14 @@ function ImagePreviewHost({
       open={request !== null}
       onOpenChange={changeOpen}
     >
-      {/* Open-frame panel: beUI still owns the frame (border, radius, motion),
-          but the surface itself paints nothing — the blank area around the image
-          shows the dimmed page behind instead of a white fill. The caption and
-          control bars carry their own `bg-background`, so the panel reads as a
-          window onto the image rather than a white card. `pr-14` on the caption
-          keeps it clear of the modal's own close control. */}
+      {/* Blur on the panel itself so its animated opacity cannot cut off the
+          letterbox's view of the page behind it. The image and solid bars paint
+          over the filter; only the letterbox exposes it. */}
       <CenterMorphModalContent
         initialFocusRef={viewportRef}
         ariaLabel={image?.label || t('imagePreview.dialogLabel')}
         closeButtonLabel={t('imagePreview.close')}
-        className="h-[min(78vh,48rem)] max-w-[min(92vw,72rem)] bg-transparent"
+        className="h-[min(78vh,48rem)] max-w-[min(92vw,72rem)] bg-background/35 backdrop-blur-md"
       >
         {request && image ? <ImageZoom key={request.id} image={image} viewportRef={viewportRef}
           navigation={index >= 0 && (images.length > 1 || request.group?.loadMore) ? {
@@ -332,8 +326,6 @@ function ImageZoom({ image, viewportRef, navigation }: { image: PreviewImage; vi
         aria-label={t('imagePreview.viewportAria')}
         {...handlers}
         className={cn(
-          // No fill of its own: whatever surrounds the image is the page behind
-          // the overlay, so an image is never boxed in by a white pane.
           'relative flex min-h-0 flex-1 items-center justify-center overflow-hidden [touch-action:none] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset',
           pannable ? (dragging ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-zoom-in'
         )}
@@ -369,8 +361,7 @@ function ImageZoom({ image, viewportRef, navigation }: { image: PreviewImage; vi
           className="max-h-full max-w-full select-none rounded-window object-contain will-change-transform"
         />}
         {failed ? (
-          // The viewport has no surface of its own, so the notice brings one:
-          // mid-tone text over an arbitrary blurred page would not be readable.
+          // Give the message consistent contrast over the frosted page.
           <p className="absolute inset-x-6 mx-auto w-fit max-w-full rounded-control border border-border bg-background/90 px-4 py-2 text-center text-sm text-muted-foreground shadow-overlay backdrop-blur-sm">
             {t('imagePreview.failed')}
           </p>
@@ -383,40 +374,45 @@ function ImageZoom({ image, viewportRef, navigation }: { image: PreviewImage; vi
             {subtitle}
           </p>
         ) : null}
-        <Tooltip side="top" content={t('imagePreview.zoomOut')} wrapperClassName="shrink-0">
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={t('imagePreview.zoomOut')}
-            disabled={view.scale <= ZOOM_MIN}
-            onClick={() => zoomAt(1 / ZOOM_STEP)}
-          >
-            <ZoomOut className="size-4" aria-hidden="true" />
-          </Button>
-        </Tooltip>
-        <Tooltip side="top" content={t('imagePreview.resetZoom')} wrapperClassName="shrink-0">
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label={t('imagePreview.resetZoom')}
-            disabled={!zoomed}
-            onClick={reset}
-            className="min-w-14 justify-center tabular-nums text-xs"
-          >
-            {Math.round(view.scale * 100)}%
-          </Button>
-        </Tooltip>
-        <Tooltip side="top" content={t('imagePreview.zoomIn')} wrapperClassName="shrink-0">
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={t('imagePreview.zoomIn')}
-            disabled={view.scale >= ZOOM_MAX}
-            onClick={() => zoomAt(ZOOM_STEP)}
-          >
-            <ZoomIn className="size-4" aria-hidden="true" />
-          </Button>
-        </Tooltip>
+        <div className="flex items-center gap-0.5">
+          <Tooltip side="top" content={t('imagePreview.zoomOut')} wrapperClassName="shrink-0">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              aria-label={t('imagePreview.zoomOut')}
+              disabled={view.scale <= ZOOM_MIN}
+              onClick={() => zoomAt(1 / ZOOM_STEP)}
+            >
+              <ZoomOut className="size-3.5" aria-hidden="true" />
+            </Button>
+          </Tooltip>
+          <Tooltip side="top" content={t('imagePreview.resetZoom')} wrapperClassName="shrink-0">
+            <Button
+              variant="ghost"
+              size="icon"
+              style={{ width: 'auto', paddingInline: '0.125rem' }}
+              className="h-7 justify-center text-caption leading-ui-loose tabular-nums"
+              aria-label={t('imagePreview.resetZoom')}
+              disabled={!zoomed}
+              onClick={reset}
+            >
+              {Math.round(view.scale * 100)}%
+            </Button>
+          </Tooltip>
+          <Tooltip side="top" content={t('imagePreview.zoomIn')} wrapperClassName="shrink-0">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              aria-label={t('imagePreview.zoomIn')}
+              disabled={view.scale >= ZOOM_MAX}
+              onClick={() => zoomAt(ZOOM_STEP)}
+            >
+              <ZoomIn className="size-3.5" aria-hidden="true" />
+            </Button>
+          </Tooltip>
+        </div>
         {image.path ? (
           <>
             <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-border" />
@@ -443,18 +439,18 @@ function ImageZoom({ image, viewportRef, navigation }: { image: PreviewImage; vi
  * attachments, message-bubble images). Markdown images use this too once their
  * workspace path has been resolved to a data URL.
  *
- * The thumbnail itself carries no hover wash or lift: the camera cursor, the
- * focus ring and the preview are the affordance, and a shadow under a picture
- * competed with the elevation family (which is for floating surfaces, not for
- * content). Hover must not tint the artwork — a colour veil hides the very
- * pixels the thumbnail exists to show.
+ * The thumbnail itself carries no border, hover wash or lift: the camera
+ * cursor, the focus ring and the preview are the affordance, and a shadow under
+ * a picture competed with the elevation family (which is for floating surfaces,
+ * not for content). Hover must not tint the artwork — a colour veil hides the
+ * very pixels the thumbnail exists to show. Inside the composer no outline
+ * separates it from the input; the file card's tile fill marks the group.
  */
 export function PreviewThumb({
   src,
   alt,
   title,
   path,
-  framed = false,
   className,
   imageClassName,
   onError
@@ -465,9 +461,7 @@ export function PreviewThumb({
   /** Optional title supplied by Markdown. */
   title?: string
   path?: string
-  /** Keep a visible frame when the thumbnail sits inside an input. */
-  framed?: boolean
-  /** Classes for the trigger (border/radius/size live here). */
+  /** Classes for the trigger (radius/size live here). */
   className?: string
   /** Classes for the `<img>` itself. */
   imageClassName?: string
@@ -482,13 +476,11 @@ export function PreviewThumb({
     <button
       ref={ref}
       type="button"
-      data-attachment-frame={framed ? '' : undefined}
       onClick={open}
       aria-label={t('imagePreview.open', { name })}
       title={title}
       className={cn(
-        'relative inline-block cursor-zoom-in overflow-hidden border align-middle focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
-        framed ? 'border-border' : 'border-transparent',
+        'relative inline-block cursor-zoom-in overflow-hidden align-middle focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
         className
       )}
     >

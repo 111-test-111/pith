@@ -107,8 +107,8 @@ class TableClient {
     return this.send(request, id => ({ type: 'workbook', id, path: request.path, size, generation }))
   }
 
-  readSheet(request: FileBrowserRequest, size: number, generation: number, sheet: string): TableJob<TableSheetRows> {
-    return this.send(request, id => ({ type: 'sheet', id, path: request.path, size, generation, sheet }))
+  readSheet(request: FileBrowserRequest, size: number, generation: number, sheet?: string, maxRows?: number): TableJob<TableSheetRows> {
+    return this.send(request, id => ({ type: 'sheet', id, path: request.path, size, generation, sheet, maxRows }))
   }
 }
 

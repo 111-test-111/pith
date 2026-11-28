@@ -2,7 +2,7 @@
 "use client";
 // beui.dev/components/motion/file-tree
 
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 // local patch (pi-app): archive collections reuse this tree with windowed rows.
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 // local patch (pi-app): use the shared UI icon adapter.
@@ -21,7 +21,8 @@ import {
   type ReactNode,
 } from "react";
 import { SharedLayoutBg } from "@/components/motion/shared-layout-bg";
-import { EASE_OUT, SPRING_LAYOUT, SPRING_SWAP } from "@/lib/ease";
+import { DURATION, EASE_OUT, SPRING_LAYOUT, SPRING_SWAP } from "@/lib/ease";
+import { useReduceMotion, useSystemReducedMotion } from "@/lib/reduce-motion";
 import { cn } from "@/lib/utils";
 
 type FileTreeItem = {
@@ -75,6 +76,8 @@ export interface FileTreeProps {
   // local patch (pi-app): filesystem navigation restores whole branches at once.
   // Skip row entrance/layout motion while preserving the native tree controls.
   instant?: boolean;
+  // local patch (pi-app): animate explicit folder toggles without per-row motion.
+  animateBranches?: boolean;
   // local patch (pi-app): keep native tree semantics/keyboard navigation for
   // bounded archive indexes without mounting every expanded row.
   virtualize?: { scrollElement: HTMLElement | null; rowHeight: number; initialOffset?: number };
@@ -111,6 +114,72 @@ export function FileTreeFile(_props: FileTreeFileProps) {
 
 const ROW_ENTER = { duration: 0.22, ease: EASE_OUT } as const;
 const BRANCH_DRAW = { duration: 0.3, ease: EASE_OUT } as const;
+
+// local patch (pi-app): one height transition per toggled folder. Fractional
+// tracks follow the live content height when an async directory read finishes.
+const folderTransition = (animate: boolean) => animate
+  ? { duration: DURATION.fast, ease: EASE_OUT }
+  : { duration: 0 };
+const FOLDER_VARIANTS = {
+  open: (animate: boolean) => ({ gridTemplateRows: "1fr", transition: folderTransition(animate) }),
+  closed: (animate: boolean) => ({ gridTemplateRows: "0fr", transition: folderTransition(animate) }),
+};
+
+function FolderContents({ children, animate }: { children: ReactNode; animate: boolean }) {
+  const present = useIsPresent();
+  return (
+    <motion.div
+      className="grid min-w-0"
+      inert={!present}
+      initial={animate ? "closed" : false}
+      animate="open"
+      exit="closed"
+      variants={FOLDER_VARIANTS}
+      custom={animate}
+    >
+      <div className="min-h-0 min-w-0 overflow-clip">{children}</div>
+    </motion.div>
+  );
+}
+
+type VisibleTreeRow = { row: FlatFileTreeItem; offset?: number; height?: number };
+
+function renderTreeRows(
+  rows: VisibleTreeRow[],
+  groupBranches: boolean,
+  animatedFolder: string | undefined,
+  renderRow: (row: VisibleTreeRow) => ReactElement,
+): ReactNode[] {
+  if (!groupBranches) return rows.map(renderRow);
+
+  // Keep the flat collection for keyboard/focus and only group its DOM layout.
+  let index = 0;
+  function renderLevel(depth: number): ReactNode[] {
+    const result: ReactNode[] = [];
+    while (index < rows.length && rows[index].row.depth === depth) {
+      const entry = rows[index++];
+      const row = renderRow(entry);
+      if (entry.row.item.type !== "folder") {
+        result.push(row);
+        continue;
+      }
+      const children = renderLevel(depth + 1);
+      const animate = animatedFolder === entry.row.item.value;
+      result.push(
+        <Fragment key={entry.row.item.value}>
+          {row}
+          <AnimatePresence initial={false} custom={animate}>
+            {children.length > 0 ? (
+              <FolderContents key="contents" animate={animate}>{children}</FolderContents>
+            ) : null}
+          </AnimatePresence>
+        </Fragment>,
+      );
+    }
+    return result;
+  }
+  return renderLevel(0);
+}
 
 function flattenItems(
   items: FileTreeItem[],
@@ -230,6 +299,7 @@ function DefaultIcon({
 
 export function FileTree({
   instant = false,
+  animateBranches = false,
   virtualize,
   children,
   value,
@@ -247,7 +317,12 @@ export function FileTree({
   instant = instant || !!virtualize;
   // local patch (pi-app): automatic path reveals must not replay row springs.
   const reducedMotion = useReducedMotion() ?? false;
+  const appReducedMotion = useReduceMotion();
+  const systemReducedMotion = useSystemReducedMotion();
   const reduce = reducedMotion || instant;
+  const groupBranches = animateBranches && instant && !virtualize;
+  const branchMotion = groupBranches && !appReducedMotion && !systemReducedMotion;
+  const pendingToggle = useRef<{ id: string; expandedIds: string[] } | null>(null);
   const [internalValue, setInternalValue] = useState(defaultValue);
   const [internalExpandedIds, setInternalExpandedIds] = useState(
     defaultExpandedIds,
@@ -266,6 +341,11 @@ export function FileTree({
   }>());
   const selectedId = value === undefined ? internalValue : value;
   const currentExpandedIds = expandedIds ?? internalExpandedIds;
+  // Only the initiating tree animates. Restoring a tree or revealing a file
+  // supplies its own expansion array and must lay out before the first paint.
+  const animatedFolder = branchMotion && pendingToggle.current?.expandedIds === currentExpandedIds
+    ? pendingToggle.current.id : undefined;
+  useLayoutEffect(() => { pendingToggle.current = null; }, [currentExpandedIds]);
   const expanded = useMemo(
     () => new Set(currentExpandedIds),
     [currentExpandedIds],
@@ -346,9 +426,11 @@ export function FileTree({
       const next = new Set(currentExpandedIds);
       if (next.has(id)) next.delete(id);
       else next.add(id);
-      setExpanded(Array.from(next));
+      const nextIds = Array.from(next);
+      if (branchMotion) pendingToggle.current = { id, expandedIds: nextIds };
+      setExpanded(nextIds);
     },
-    [currentExpandedIds, setExpanded],
+    [branchMotion, currentExpandedIds, setExpanded],
   );
 
   const handleKeyDown = useCallback(
@@ -422,7 +504,7 @@ export function FileTree({
       // local patch (pi-app): provide one full-height canvas for the scrollport.
       style={virtualize ? { position: "relative", height: virtualizer.getTotalSize() } : undefined}
     >
-      {visibleRows.map(({ row, offset, height }) => {
+      {renderTreeRows(visibleRows, groupBranches, animatedFolder, ({ row, offset, height }) => {
           const isFolder = row.item.type === "folder";
           const isOpen = isFolder && expanded.has(row.item.value);
           const isSelected = selectedId === row.item.value;
@@ -507,6 +589,7 @@ export function FileTree({
                   })}
                   className={cn(
                     "relative z-10 grid size-4 shrink-0 place-items-center",
+                    groupBranches && isFolder && "motion-safe:transition-transform motion-safe:duration-150",
                     !isFolder && "opacity-0",
                   )}
                 >

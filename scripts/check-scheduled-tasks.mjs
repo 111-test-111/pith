@@ -239,6 +239,11 @@ await checkAsync('create computes nextRunAt; execute succeeds; once completes', 
   assert.equal(runs[0].status, 'succeeded')
   assert.equal(runs[0].summary, 'did hello')
   assert.equal(runs[0].sessionId, `session-${runs[0].id}`)
+  const read = await service.setRunRead(runs[0].id, true)
+  assert.deepEqual(read, { ...runs[0], readAt: new Date(clock).toISOString() })
+  assert.deepEqual(await service.getRun(read.id), read, 'read receipt survives a fresh store read')
+  await service.setRunRead(read.id, false)
+  assert.deepEqual(await service.getRun(read.id), runs[0], 'marking unread clears only the read receipt')
 })
 
 await checkAsync('validation rejects a missing project directory', async () => {
@@ -255,6 +260,23 @@ await checkAsync('revision conflict returns 409', async () => {
     assert.equal(error.status, 409)
     return true
   })
+})
+
+await checkAsync('prompt-only saves keep the Markdown source and other task fields', async () => {
+  const store = new ScheduledTaskStore(join(temporary, 'prompt-only.json'))
+  const original = {
+    id: 'prompt-only', revision: 3, name: 'Original task', prompt: 'Original instructions',
+    target: { type: 'new_session', cwd: '/missing-check-dir', environment: 'local' },
+    schedule: { type: 'once', at: '2026-01-01T10:00:00.000Z' },
+    status: 'completed', nextRunAt: null, createdAt: '2026-01-01T09:00:00.000Z', updatedAt: '2026-01-01T10:00:00.000Z'
+  }
+  await store.transaction(data => { data.tasks.push(original) })
+  const scheduler = new ScheduledTaskService({ store, now: () => clock, runtime })
+  const prompt = '    Indented code\n\n# Instructions\nLine break  \n'
+  const saved = await scheduler.update(original.id, { prompt }, original.revision)
+  assert.deepEqual(saved, { ...original, prompt, revision: 4, updatedAt: new Date(clock).toISOString() })
+  await assert.rejects(scheduler.update(original.id, { prompt: 'Conflicting edit' }, original.revision), { status: 409 })
+  assert.deepEqual((await scheduler.get(original.id)).task, saved)
 })
 
 await checkAsync('editing can clear run overrides when switching to an existing conversation', async () => {
@@ -314,6 +336,7 @@ await checkAsync('cancelling a live run marks it cancelled, not failed', async (
   await new Promise((resolve) => setTimeout(resolve, 50))
   const { runs } = await service.get(task.id)
   assert.equal(runs[0].status, 'running')
+  assert.equal((await service.setRunRead(runs[0].id, true)).readAt, undefined, 'active runs cannot be acknowledged')
   await service.cancelRun(runs[0].id)
   // Delete too: the recurrence must not enqueue a fresh BLOCK during settle.
   await service.delete(task.id)

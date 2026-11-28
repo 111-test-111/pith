@@ -15,7 +15,9 @@ import { useModelsConfig } from './providers/use-models-config'
 import { ProviderDetail } from './providers/ProviderDetail'
 import { AddProviderMenu } from './providers/AddProviderMenu'
 import { CustomProviderView } from './providers/CustomProviderView'
-import { ProviderCard, ProviderNotice, ProviderPanel, PROVIDER_INPUT_CLASS_NAMES } from './providers/ProviderUi'
+import { ProviderNotice } from './providers/ProviderUi'
+import { SettingsHeader } from './SettingsHeader'
+import { SettingsGroup, SettingsRow } from './SettingsRow'
 
 const DEFAULT_MODEL_SLOTS = [
   { id: 'main', label: 'settings.mainDefaultModel', reserved: false },
@@ -119,7 +121,7 @@ export function ProvidersSection() {
   const goBack = () => { setSelection(null); setAddingCustom(false); void refresh() }
 
   return (
-    <div ref={sectionRef} data-provider-settings className="space-y-5 text-xs">
+    <div ref={sectionRef} data-provider-settings className="space-y-6">
       {(cfg.saveError && !addingCustom) || cfg.loadError || readError ? (
         <ProviderNotice tone="error" action={
           <Button variant="ghost" size="sm" onClick={() => {
@@ -154,90 +156,85 @@ export function ProvidersSection() {
               onCreated={async id => { await refresh(); setAddingCustom(false); setSelection(id) }}
             />
           ) : (
-            <div className="space-y-7">
-              <header className="flex flex-wrap items-start justify-between gap-4">
-                <div className="min-w-0">
-                  <h2 className="text-base font-semibold text-foreground">{t('settings.providers')}</h2>
-                  <p className="mt-1.5 text-xs leading-ui text-muted-foreground">{t('settings.providersDesc')}</p>
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
+            <div className="space-y-6">
+              <SettingsHeader
+                title={t('settings.providers')}
+                description={t('settings.providersDesc')}
+                actions={<>
                   <Tooltip content={t('settings.refreshProviders')}>
                     <Button variant="ghost" size="icon" disabled={loading} aria-label={t('settings.refreshProviders')} onClick={() => void refresh()}>
                       {loading ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
                     </Button>
                   </Tooltip>
                   <AddProviderMenu providers={unconfigured} onSelect={setSelection} onCustom={() => setAddingCustom(true)} />
-                </div>
-              </header>
+                </>}
+              />
 
-              <ProviderPanel title={t('settings.providerConnections')} description={t('settings.providerConnectionsHint')}>
+              <SettingsGroup title={t('settings.providerConnections')} description={t('settings.providerConnectionsHint')}>
                 {configured.length > 0 ? (
-                  <Input value={query} onChange={setQuery} leftIcon={<Search />}
-                    classNames={PROVIDER_INPUT_CLASS_NAMES}
-                    placeholder={t('settings.searchProviders')} aria-label={t('settings.searchProviders')} />
-                ) : null}
-                <ProviderCard>
-                  <div className="divide-y divide-border/60 p-1">
-                    {shown.map(provider => (
-                      <Button
-                        key={provider.id}
-                        data-provider-connection={provider.id}
-                        variant="ghost"
-                        className="h-auto w-full min-w-0 justify-start gap-3 px-3 py-2.5 text-left text-xs"
-                        aria-label={t('settings.viewProvider', { name: provider.name })}
-                        onClick={() => setSelection(provider.id)}
-                      >
-                        <ProviderIcon providerId={provider.id} name={provider.name} size={18} />
-                        <span className="min-w-0 flex-1 truncate text-xs text-foreground">{provider.name}</span>
-                        {provider.custom && !provider.builtin ? (
-                          <span className="shrink-0 rounded-capsule bg-muted px-1.5 py-0.5 text-micro text-muted-foreground">{t('settings.providerCustomBadge')}</span>
-                        ) : null}
-                        <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">{t('settings.providerModelCount', { count: provider.modelCount })}</span>
-                        <span className={'flex shrink-0 items-center gap-1.5 text-xs font-normal ' + (provider.authenticated ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground')}>
-                          {provider.authenticated ? <CheckCircle2 className="size-3.5" /> : <KeyRound className="size-3.5" />}
-                          {t(provider.authenticated ? 'auth.connected' : 'settings.providerNeedsSetup')}
-                        </span>
-                        <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
-                      </Button>
-                    ))}
-                    {loading && configured.length === 0 ? (
-                      <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
-                        <Loader2 className="size-4 animate-spin" />{t('settings.loadingModels')}
-                      </div>
-                    ) : shown.length === 0 ? (
-                      <div className="px-5 py-10 text-center">
-                        <KeyRound className="mx-auto mb-3 size-6 text-muted-foreground" />
-                        <p className="text-xs text-foreground">{t(configured.length === 0 ? 'settings.noProviders' : 'settings.addProviderEmpty')}</p>
-                        {configured.length === 0 ? <p className="mt-1.5 text-caption text-muted-foreground">{t('settings.providerEmptyHint')}</p> : null}
-                      </div>
-                    ) : null}
+                  <div className="px-4 py-3">
+                    <Input value={query} onChange={setQuery} leftIcon={<Search />}
+                      placeholder={t('settings.searchProviders')} aria-label={t('settings.searchProviders')} />
                   </div>
-                </ProviderCard>
-              </ProviderPanel>
-
-              <ProviderPanel title={t('settings.defaultModel')} description={t('settings.defaultModelsHint')}>
-                <ProviderCard className="divide-y divide-border/60">
-                  {DEFAULT_MODEL_SLOTS.map(slot => (
-                    <div key={slot.id} data-default-model-slot={slot.id} className="flex items-center gap-4 px-4 py-3">
-                      <p className="min-w-0 flex-1 text-xs font-medium text-foreground">{t(slot.label)}</p>
-                      <ModelPicker
-                        models={slot.reserved ? [] : slot.id === 'vision' ? visionModels : models}
-                        value={slot.reserved ? null : slot.id === 'vision' ? visionValue : slot.id === 'naming' ? namingValue : defaultValue}
-                        onChange={slot.id === 'vision' ? applyVisionModel : slot.id === 'naming' ? applyNamingModel : applyDefaultModel}
-                        onInheritModel={slot.id === 'vision' ? () => void applyVisionModel(null) : slot.id === 'naming' ? () => void applyNamingModel(null) : undefined}
-                        ariaLabel={t(slot.label)}
-                        inheritLabel={t(slot.reserved ? 'settings.defaultModelReserved' : slot.id === 'vision' ? 'vision.disabled' : slot.id === 'naming' ? 'settings.sessionNamingModelAuto' : 'settings.defaultModelAuto')}
-                        unknownModelLabel={(slot.id === 'vision' ? visionValue : slot.id === 'naming' ? namingValue : defaultValue) ?? undefined}
-                        panelId={'default-model-picker-' + slot.id}
-                        className="w-56 max-w-[55%] shrink-0"
-                        triggerClassName="h-10 w-full justify-start border border-border/70 bg-background"
-                        disabled={slot.reserved || (slot.id === 'vision' && (loading || visionSaving)) || (slot.id === 'naming' && (loading || namingSaving))}
-                        portal
-                      />
-                    </div>
+                ) : null}
+                <div className="divide-y divide-border/60 p-1">
+                  {shown.map(provider => (
+                    <Button
+                      key={provider.id}
+                      data-provider-connection={provider.id}
+                      variant="ghost"
+                      className="h-auto w-full min-w-0 justify-start gap-3 px-3 py-3 text-left"
+                      aria-label={t('settings.viewProvider', { name: provider.name })}
+                      onClick={() => setSelection(provider.id)}
+                    >
+                      <ProviderIcon providerId={provider.id} name={provider.name} size={18} />
+                      <span className="min-w-0 flex-1 truncate text-foreground">{provider.name}</span>
+                      {provider.custom && !provider.builtin ? (
+                        <span className="shrink-0 rounded-capsule bg-muted px-1.5 py-0.5 text-micro text-muted-foreground">{t('settings.providerCustomBadge')}</span>
+                      ) : null}
+                      <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">{t('settings.providerModelCount', { count: provider.modelCount })}</span>
+                      <span className={'flex shrink-0 items-center gap-1.5 text-xs font-normal ' + (provider.authenticated ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground')}>
+                        {provider.authenticated ? <CheckCircle2 className="size-3.5" /> : <KeyRound className="size-3.5" />}
+                        {t(provider.authenticated ? 'auth.connected' : 'settings.providerNeedsSetup')}
+                      </span>
+                      <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
+                    </Button>
                   ))}
-                </ProviderCard>
-              </ProviderPanel>
+                  {loading && configured.length === 0 ? (
+                    <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
+                      <Loader2 className="size-4 animate-spin" />{t('settings.loadingModels')}
+                    </div>
+                  ) : shown.length === 0 ? (
+                    <div className="px-5 py-10 text-center">
+                      <KeyRound className="mx-auto mb-3 size-6 text-muted-foreground" />
+                      <p className="text-sm text-foreground">{t(configured.length === 0 ? 'settings.noProviders' : 'settings.addProviderEmpty')}</p>
+                      {configured.length === 0 ? <p className="mt-1.5 text-xs text-muted-foreground">{t('settings.providerEmptyHint')}</p> : null}
+                    </div>
+                  ) : null}
+                </div>
+              </SettingsGroup>
+
+              <SettingsGroup title={t('settings.defaultModel')} description={t('settings.defaultModelsHint')}>
+                {DEFAULT_MODEL_SLOTS.map(slot => (
+                  <SettingsRow key={slot.id} data-default-model-slot={slot.id} label={t(slot.label)} controlClassName="w-56 max-w-[55%]">
+                    <ModelPicker
+                      models={slot.reserved ? [] : slot.id === 'vision' ? visionModels : models}
+                      value={slot.reserved ? null : slot.id === 'vision' ? visionValue : slot.id === 'naming' ? namingValue : defaultValue}
+                      onChange={slot.id === 'vision' ? applyVisionModel : slot.id === 'naming' ? applyNamingModel : applyDefaultModel}
+                      onInheritModel={slot.id === 'vision' ? () => void applyVisionModel(null) : slot.id === 'naming' ? () => void applyNamingModel(null) : undefined}
+                      ariaLabel={t(slot.label)}
+                      inheritLabel={t(slot.reserved ? 'settings.defaultModelReserved' : slot.id === 'vision' ? 'vision.disabled' : slot.id === 'naming' ? 'settings.sessionNamingModelAuto' : 'settings.defaultModelAuto')}
+                      unknownModelLabel={(slot.id === 'vision' ? visionValue : slot.id === 'naming' ? namingValue : defaultValue) ?? undefined}
+                      panelId={'default-model-picker-' + slot.id}
+                      textClassName="text-sm"
+                      className="w-full min-w-0"
+                      triggerClassName="h-auto min-h-10 w-full border border-border/70 bg-background py-2"
+                      disabled={slot.reserved || (slot.id === 'vision' && (loading || visionSaving)) || (slot.id === 'naming' && (loading || namingSaving))}
+                      portal
+                    />
+                  </SettingsRow>
+                ))}
+              </SettingsGroup>
             </div>
           )}
         </motion.div>

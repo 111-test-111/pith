@@ -9,6 +9,7 @@ import {
   Analytics03Icon,
   AnonymousIcon,
   ArcherIcon,
+  ArchiveArrowDownIcon,
   ArchiveArrowUpIcon,
   ArrowBigRightDashIcon,
   ArrowDown02Icon,
@@ -28,14 +29,13 @@ import {
   BellIcon,
   Blockchain04Icon,
   BookDownloadIcon,
-  BookOpen02Icon,
   BookOpenTextIcon,
   BookSearchIcon,
   Bookmark01Icon,
   BoxesIcon,
   BracesIcon,
   Brain03Icon,
-  BubbleChatBlockedIcon,
+  BubbleChatNotificationIcon,
   BugIcon,
   CameraIcon,
   Cancel01Icon,
@@ -60,12 +60,13 @@ import {
   CloudDownloadIcon,
   CodesandboxIcon,
   Columns3CogIcon,
-  CommandLineIcon,
   Comment03Icon,
   CompassIcon,
+  ComputerTerminal02Icon,
   ConnectIcon,
   CoPresentIcon,
   Copy01Icon,
+  CrowdfundingIcon,
   DatabaseIcon,
   Delete02Icon,
   DiffIcon,
@@ -90,9 +91,9 @@ import {
   FlowSquareIcon,
   FocusIcon,
   FoldHorizontalIcon,
-  Folder01Icon,
-  Folder02Icon,
+  Folder03Icon,
   FolderAddIcon,
+  FolderClosedIcon,
   FolderKanbanIcon,
   FolderPlusIcon,
   FolderSearchIcon,
@@ -125,8 +126,11 @@ import {
   ListIndentIncreaseIcon,
   ListTreeIcon,
   LoaderCircleIcon,
-  LogOutIcon,
+  LogoutCircle01Icon,
+  MailReceive02Icon,
+  MailReply02Icon,
   MessageCirclePlusIcon,
+  MessageMultiple02Icon,
   MessageSquareIcon,
   MessageSquareTextIcon,
   MessengerIcon,
@@ -161,9 +165,9 @@ import {
   PrinterIcon,
   PuzzleIcon,
   QuillWrite01Icon,
+  Refresh04Icon,
   RefreshCwIcon,
   ReplaceAllIcon,
-  RotateCcwIcon,
   SafariIcon,
   ScanSearchIcon,
   ScanTextIcon,
@@ -183,9 +187,7 @@ import {
   SquareDashedIcon,
   SquareDotIcon,
   SquareIcon,
-  SquareLibraryIcon,
   SquarePlusIcon,
-  SquareTerminalIcon,
   StampIcon,
   StepForwardIcon,
   SubtitleIcon,
@@ -193,8 +195,8 @@ import {
   Target01Icon,
   TerminalIcon,
   TextFontIcon,
+  TextIcon,
   TextSearchIcon,
-  TextSmallcapsIcon,
   TextWrapIcon,
   ThumbsDownIcon,
   ThumbsUpIcon,
@@ -216,11 +218,8 @@ import {
 } from '@hugeicons/core-free-icons'
 import {
   RiAddBoxLine,
-  RiAddLargeLine,
   RiAddLine,
   RiAlertLine,
-  RiAlignCenter,
-  RiAnticlockwiseLine,
   RiArchive2Line,
   RiArrowDownLine,
   RiArrowDownSLine,
@@ -240,7 +239,7 @@ import {
   RiHashtag,
   RiInboxUnarchiveLine,
   RiBarChartBoxLine,
-  RiBookMarkedLine,
+  RiBookOpenLine,
   RiBookReadLine,
   RiBookmark3Line,
   RiBox3Line,
@@ -250,18 +249,21 @@ import {
   RiCalendarCheckLine,
   RiCameraLine,
   RiChat4Line,
+  RiChatDownloadLine,
   RiChatNewLine,
+  RiChatUnreadLine,
+  RiChatUploadLine,
   RiCheckLine,
   RiCheckboxBlankCircleLine,
   RiCheckboxBlankLine,
   RiCheckboxCircleLine,
   RiCheckboxLine,
+  RiChromeLine,
   RiCloseCircleLine,
   RiCloseLargeLine,
   RiClosedCaptioningLine,
   RiCodeBoxLine,
   RiCollapseDiagonalLine,
-  RiCommandLine,
   RiCompass3Line,
   RiComputerLine,
   RiContractLeftRightLine,
@@ -276,6 +278,7 @@ import {
   RiDownloadLine,
   RiDraftLine,
   RiDragMove2Line,
+  RiDrawLine,
   RiEdit2Line,
   RiEditBoxLine,
   RiEditLine,
@@ -302,11 +305,12 @@ import {
   RiFlaskLine,
   RiFlowChart,
   RiFocus3Line,
-  RiFolder6Line,
+  RiFolder2Line,
+  RiFolder3Line,
   RiFolderAddLine,
   RiFolderChartLine,
   RiFolderInfoLine,
-  RiFolderOpenLine,
+  RiFolderKeyholeLine,
   RiFolderTransferLine,
   RiFontFamily,
   RiFontSize,
@@ -314,8 +318,8 @@ import {
   RiGitBranchLine,
   RiGitMergeLine,
   RiGitPullRequestLine,
-  RiGlobalLine,
   RiGraduationCapLine,
+  RiGroupLine,
   RiHammerLine,
   RiHand,
   RiHistoryLine,
@@ -325,6 +329,7 @@ import {
   RiIndentIncrease,
   RiInformationLine,
   RiKey2Line,
+  RiKeyboardBoxLine,
   RiLayoutColumnLine,
   RiLayoutRight2Line,
   RiLightbulbFlashLine,
@@ -336,7 +341,6 @@ import {
   RiLogoutBoxLine,
   RiMacbookLine,
   RiMagicLine,
-  RiMessageLine,
   RiMoonLine,
   RiMore2Line,
   RiMoreLine,
@@ -349,6 +353,7 @@ import {
   RiPencilAiLine,
   RiPictureInPicture2Line,
   RiPlayLine,
+  RiPlayReverseLargeLine,
   RiPlug3Line,
   RiPresentationLine,
   RiPrinterLine,
@@ -356,7 +361,9 @@ import {
   RiPushpinLine,
   RiQuestionLine,
   RiQuillPenLine,
+  RiQuoteText,
   RiRefreshLine,
+  RiRemixLine,
   RiRobot2Line,
   RiRouteLine,
   RiScan2Line,
@@ -388,7 +395,6 @@ import {
   RiTimeLine,
   RiTimerLine,
   RiTodoLine,
-  RiToolsLine,
   RiUnpinLine,
   RiUpload2Line,
   RiUploadLine,
@@ -397,6 +403,8 @@ import {
   RiVerifiedBadgeLine,
   RiVolumeMuteLine,
   RiVolumeUpLine,
+  RiVolumeVibrateLine,
+  RiWrenchLine,
   RiZoomInLine,
   RiZoomOutLine,
   type RemixiconComponentType
@@ -404,7 +412,9 @@ import {
 import { UI_ICON_SIZE, UI_ICON_STROKE } from './icon-metrics'
 import {
   DiffArtwork, DiffSideBySideRoundedArtwork, DiffSideBySideSquareArtwork, DiffStackedRoundedArtwork, DiffStackedSquareArtwork,
-  PinArtwork, PinOffArtwork, restoreSquareArtwork, SquareDotArtwork, SubagentRoundedArtwork, SubagentSquareArtwork, type AppArtworkComponent
+  McpSquareArtwork,
+  PiMarkArtwork, PinArtwork, PinOffArtwork, restoreSquareArtwork, SquareDotArtwork,
+  type AppArtworkComponent
 } from './app-artwork'
 import { KEYCAP_ARTWORK } from './keycap-artwork'
 import { useUiStyle } from './ui-style'
@@ -426,7 +436,7 @@ import { useUiStyle } from './ui-style'
 export type IconProps = Omit<HugeiconsIconProps, 'ref' | 'icon' | 'altIcon' | 'showAlt'>
 export type IconComponent = ForwardRefExoticComponent<IconProps & RefAttributes<SVGSVGElement>>
 
-// Restore history uses the same native arrows in every interface style.
+// Glyphs marked with this symbol use their rounded artwork in every style.
 const sharedArtwork = Symbol('shared artwork')
 type Glyph = { rounded: IconSvgElement | AppArtworkComponent; square: RemixiconComponentType | typeof sharedArtwork | null }
 
@@ -447,15 +457,15 @@ const RestoreFilesAndConversationRoundedArtwork = /* @__PURE__ */ restoreRounded
   [PlusMinus02Icon, 'translate(-0.775 -0.78) scale(0.415)'], restoreConversationRoundedBadge
 )
 
-const restoreConversationSquareBadge = <RiMessageLine size={10.75} x={13.2} y={-0.9} />
-const RestoreFilesSquareArtwork = /* @__PURE__ */ restoreSquareArtwork(<>
-  <RiAddLargeLine size={8} x={12.25} y={0.25} />
-  <RiSubtractLine size={8.5} x={15.7} y={4.05} />
-</>)
+const LinkBackwardSquareArtwork = /* @__PURE__ */ restoreSquareArtwork()
+const restoreFilesSquareBadge = <HugeiconsIcon icon={PlusMinus02Icon} size={9.36} />
+const restoreConversationSquareBadge = <RiChat4Line size={10.75} x={13.2} y={-0.9} />
+const RestoreFilesSquareArtwork = /* @__PURE__ */ restoreSquareArtwork(
+  <g transform="translate(13.2 0.25)">{restoreFilesSquareBadge}</g>
+)
 const RestoreConversationSquareArtwork = /* @__PURE__ */ restoreSquareArtwork(restoreConversationSquareBadge)
 const RestoreFilesAndConversationSquareArtwork = /* @__PURE__ */ restoreSquareArtwork(<>
-  <RiAddLargeLine size={7} x={-0.15} y={-0.1} />
-  <RiSubtractLine size={7} x={2.45} y={2.3} />
+  <g transform="translate(-0.8 -0.75)">{restoreFilesSquareBadge}</g>
   {restoreConversationSquareBadge}
 </>)
 
@@ -464,6 +474,7 @@ const GLYPHS = {
   AlertCircle: { rounded: AlertCircleIcon, square: RiErrorWarningLine },
   AlertTriangle: { rounded: Alert01Icon, square: RiAlertLine },
   Anonymous: { rounded: AnonymousIcon, square: RiRobot2Line },
+  Appearance: { rounded: PaletteIcon, square: RiDrawLine },
   ArrowBigRightDash: { rounded: ArrowBigRightDashIcon, square: RiArrowRightLine },
   ArrowDown: { rounded: ArrowDown02Icon, square: RiArrowDownLine },
   ArrowDownToLine: { rounded: ArrowDownToLineIcon, square: RiDownload2Line },
@@ -479,7 +490,7 @@ const GLYPHS = {
   ArrowsInLineHorizontal: { rounded: FoldHorizontalIcon, square: RiContractLeftRightLine },
   ArrowsOutLineHorizontal: { rounded: UnfoldHorizontalIcon, square: RiExpandLeftRightLine },
   Article: { rounded: NewspaperIcon, square: RiArticleLine },
-  Archive: { rounded: SquareLibraryIcon, square: RiArchive2Line },
+  Archive: { rounded: ArchiveArrowDownIcon, square: RiArchive2Line },
   ArchiveRestore: { rounded: ArchiveArrowUpIcon, square: RiInboxUnarchiveLine },
   Hash: { rounded: HashIcon, square: RiHashtag },
   // The sandbox modes: hands off the filesystem, allowed to edit the workspace.
@@ -494,7 +505,8 @@ const GLYPHS = {
   Bell: { rounded: BellIcon, square: RiNotification3Line },
   BookDownload: { rounded: BookDownloadIcon, square: RiFileDownloadLine },
   BookOpen: { rounded: Blockchain04Icon, square: RiMacbookLine },
-  BookOpenCheck: { rounded: BookOpen02Icon, square: RiBookMarkedLine },
+  // The read tool keeps its square book artwork; rounded styles use the document glyph.
+  BookOpenCheck: { rounded: FileTextIcon, square: RiBookOpenLine },
   BookOpenText: { rounded: BookOpenTextIcon, square: RiBookReadLine },
   Bug: { rounded: BugIcon, square: RiBug2Line },
   Bookmark: { rounded: Bookmark01Icon, square: RiBookmark3Line },
@@ -532,7 +544,7 @@ const GLYPHS = {
   Codesandbox: { rounded: CodesandboxIcon, square: RiBox3Line },
   Columns3Cog: { rounded: Columns3CogIcon, square: RiLayoutColumnLine },
   Command: { rounded: KEYCAP_ARTWORK.Command, square: null },
-  CommandLine: { rounded: CommandLineIcon, square: RiTerminalBoxLine },
+  CommandLine: { rounded: SourceCodeCircleIcon, square: RiTerminalBoxLine },
   Compass: { rounded: CompassIcon, square: RiCompass3Line },
   Control: { rounded: KEYCAP_ARTWORK.Control, square: null },
   CoPresent: { rounded: CoPresentIcon, square: RiPresentationLine },
@@ -540,6 +552,7 @@ const GLYPHS = {
   Dashboard: { rounded: LayoutDashboardIcon, square: RiDashboardLine },
   Database: { rounded: DatabaseIcon, square: RiDatabase2Line },
   Diff: { rounded: DiffIcon, square: DiffArtwork },
+  DiffPlusMinus: { rounded: PlusMinus02Icon, square: DiffArtwork },
   DiffSideBySide: { rounded: DiffSideBySideRoundedArtwork, square: DiffSideBySideSquareArtwork },
   DiffStacked: { rounded: DiffStackedRoundedArtwork, square: DiffStackedSquareArtwork },
   Download: { rounded: Download01Icon, square: RiDownloadLine },
@@ -560,21 +573,22 @@ const GLYPHS = {
   Flask: { rounded: FlaskConicalIcon, square: RiFlaskLine },
   FlowSquare: { rounded: FlowSquareIcon, square: RiFlowChart },
   Focus: { rounded: FocusIcon, square: RiFocus3Line },
-  Folder: { rounded: Folder01Icon, square: RiFolder6Line },
+  Folder: { rounded: FolderClosedIcon, square: RiFolder3Line },
   FolderInput: { rounded: FolderAddIcon, square: RiFolderTransferLine },
   FolderKanban: { rounded: FolderKanbanIcon, square: RiFolderChartLine },
-  FolderOpen: { rounded: Folder02Icon, square: RiFolderOpenLine },
+  FolderOpen: { rounded: Folder03Icon, square: RiFolder2Line },
   FolderPlus: { rounded: FolderPlusIcon, square: RiFolderAddLine },
   FolderSearch: { rounded: FolderSearchIcon, square: RiFolderInfoLine },
   FolderTree: { rounded: FolderTreeIcon, square: RiListView },
   Gavel: { rounded: GavelIcon, square: RiHammerLine },
-  Subagent: { rounded: SubagentRoundedArtwork, square: SubagentSquareArtwork },
+  Subagent: { rounded: CrowdfundingIcon, square: RiGroupLine },
   GitFork: { rounded: GitForkIcon, square: RiGitBranchLine },
   GitGraph: { rounded: GitMergeIcon, square: RiGitMergeLine },
   GitPullRequest: { rounded: GitPullRequestIcon, square: RiGitPullRequestLine },
-  Globe: { rounded: GlobalIcon, square: RiGlobalLine },
-  Globe2: { rounded: GlobalIcon, square: RiGlobalLine },
+  Globe: { rounded: GlobalIcon, square: RiChromeLine },
+  Globe2: { rounded: GlobalIcon, square: RiChromeLine },
   Skills: { rounded: ArcherIcon, square: RiGraduationCapLine },
+  SkillsMark: { rounded: ArcherIcon, square: RiRemixLine },
   History: { rounded: Clock02Icon, square: RiHistoryLine },
   Image: { rounded: Image03Icon, square: RiImage2Line },
   Inbox: { rounded: InboxIcon, square: RiInbox2Line },
@@ -582,7 +596,7 @@ const GLYPHS = {
   ImagePlus: { rounded: Image03Icon, square: RiImageAddLine },
   Info: { rounded: InfoIcon, square: RiInformationLine },
   InstallingUpdates: { rounded: InstallingUpdatesIcon, square: RiDownloadCloud2Line },
-  Keyboard: { rounded: KeyboardIcon, square: RiCommandLine },
+  Keyboard: { rounded: KeyboardIcon, square: RiKeyboardBoxLine },
   KeyArrowLeft: { rounded: KEYCAP_ARTWORK.KeyArrowLeft, square: null },
   KeyArrowRight: { rounded: KEYCAP_ARTWORK.KeyArrowRight, square: null },
   KeyArrowUp: { rounded: KEYCAP_ARTWORK.KeyArrowUp, square: null },
@@ -591,7 +605,7 @@ const GLYPHS = {
   Layers: { rounded: LayersIcon, square: RiStackLine },
   Lightbulb: { rounded: LightbulbIcon, square: RiLightbulbFlashLine },
   Link2: { rounded: Link02Icon, square: RiLink },
-  LinkBackward: { rounded: LinkBackwardIcon, square: sharedArtwork },
+  LinkBackward: { rounded: LinkBackwardIcon, square: LinkBackwardSquareArtwork },
   LinkForward: { rounded: LinkForwardIcon, square: sharedArtwork },
   LinkSimple: { rounded: Link02Icon, square: RiLink },
   ListChecks: { rounded: ListChecksIcon, square: RiListCheck3 },
@@ -600,11 +614,15 @@ const GLYPHS = {
   ListTree: { rounded: ListTreeIcon, square: RiListView },
   Loader2: { rounded: LoaderCircleIcon, square: RiLoader4Line },
   LoaderCircle: { rounded: LoaderCircleIcon, square: RiLoader4Line },
-  LogOut: { rounded: LogOutIcon, square: RiLogoutBoxLine },
+  LogOut: { rounded: LogoutCircle01Icon, square: RiLogoutBoxLine },
   Maximize2: { rounded: ArrowExpand01Icon, square: RiExpandDiagonalLine },
+  Mcp: { rounded: ConnectIcon, square: McpSquareArtwork },
   MessageCirclePlus: { rounded: MessageCirclePlusIcon, square: RiChatNewLine },
+  MessageMultiple: { rounded: MessageMultiple02Icon, square: RiChat4Line },
+  MessageIncoming: { rounded: MailReceive02Icon, square: RiChatDownloadLine },
+  MessageOutgoing: { rounded: MailReply02Icon, square: RiChatUploadLine },
   MessageSquare: { rounded: MessageSquareIcon, square: RiChat4Line },
-  MessageSquareDashed: { rounded: BubbleChatBlockedIcon, square: RiChat4Line },
+  MessageSquareDashed: { rounded: BubbleChatNotificationIcon, square: RiChat4Line },
   MessageSquarePlus: { rounded: AddCircleIcon, square: RiChatNewLine },
   MessageSquareText: { rounded: MessageSquareTextIcon, square: RiChat4Line },
   Minimize2: { rounded: ArrowShrink01Icon, square: RiCollapseDiagonalLine },
@@ -632,6 +650,7 @@ const GLYPHS = {
   PencilSparkles: { rounded: AiEditingIcon, square: RiPencilAiLine },
   Pause: { rounded: PauseIcon, square: RiPauseLine },
   Play: { rounded: PlayIcon, square: RiPlayLine },
+  PiMark: { rounded: PiMarkArtwork, square: sharedArtwork },
   Pin: { rounded: PinArtwork, square: RiPushpinLine },
   PinLocation: { rounded: PinArtwork, square: RiPushpinLine },
   PinOff: { rounded: PinOffArtwork, square: RiUnpinLine },
@@ -640,6 +659,7 @@ const GLYPHS = {
   PlugZap: { rounded: ConnectIcon, square: RiPlug3Line },
   Plus: { rounded: PlusIcon, square: RiAddLine },
   Power: { rounded: PowerIcon, square: RiShutDownLine },
+  Providers: { rounded: KeyRoundIcon, square: RiFolderKeyholeLine },
   Puzzle: { rounded: PuzzleIcon, square: RiStore2Line },
   QuillWrite: { rounded: QuillWrite01Icon, square: RiQuillPenLine },
   RefreshCw: { rounded: RefreshCwIcon, square: RiRefreshLine },
@@ -647,7 +667,8 @@ const GLYPHS = {
   RestoreConversation: { rounded: RestoreConversationRoundedArtwork, square: RestoreConversationSquareArtwork },
   RestoreFiles: { rounded: RestoreFilesRoundedArtwork, square: RestoreFilesSquareArtwork },
   RestoreFilesAndConversation: { rounded: RestoreFilesAndConversationRoundedArtwork, square: RestoreFilesAndConversationSquareArtwork },
-  RotateCcw: { rounded: RotateCcwIcon, square: RiAnticlockwiseLine },
+  Rewind: { rounded: LinkBackwardIcon, square: RiPlayReverseLargeLine },
+  RotateCcw: { rounded: Refresh04Icon, square: RiRefreshLine },
   Safari: { rounded: SafariIcon, square: RiCompass3Line },
   ScanSearch: { rounded: ScanSearchIcon, square: RiScan2Line },
   ScanText: { rounded: ScanTextIcon, square: RiScanLine },
@@ -663,8 +684,10 @@ const GLYPHS = {
   Shapes: { rounded: GeometricShapes01Icon, square: RiShapesLine },
   ShieldCheck: { rounded: ShieldCheckIcon, square: RiShieldCheckLine },
   FileShield: { rounded: FileSecurityIcon, square: RiFileShield2Line },
+  SideChat: { rounded: MessengerIcon, square: RiChatUnreadLine },
   Shift: { rounded: KEYCAP_ARTWORK.Shift, square: null },
   NotebookPen: { rounded: EnergyEllipseIcon, square: RiDraftLine },
+  Notifications: { rounded: BellIcon, square: RiVolumeVibrateLine },
   Sparkles: { rounded: SparklesIcon, square: RiSparklingLine },
   SourceCodeCircle: { rounded: SourceCodeCircleIcon, square: RiCodeBoxLine },
   SourceCode: { rounded: SourceCodeIcon, square: RiCodeBoxLine },
@@ -673,7 +696,7 @@ const GLYPHS = {
   SquareDot: { rounded: SquareDotIcon, square: SquareDotArtwork },
   SquareFunction: { rounded: FunctionSquareIcon, square: RiFunctions },
   SquarePlus: { rounded: SquarePlusIcon, square: RiAddBoxLine },
-  SquareTerminal: { rounded: SquareTerminalIcon, square: RiTerminalBoxLine },
+  SquareTerminal: { rounded: ComputerTerminal02Icon, square: RiTerminalBoxLine },
   Stamp: { rounded: StampIcon, square: RiVerifiedBadgeLine },
   StepForward: { rounded: StepForwardIcon, square: RiSkipForwardLine },
   Stethoscope: { rounded: Hospital02Icon, square: RiStethoscopeLine },
@@ -682,14 +705,15 @@ const GLYPHS = {
   Sun: { rounded: Sun01Icon, square: RiSunLine },
   Target: { rounded: Target01Icon, square: RiTargetLine },
   Terminal: { rounded: TerminalIcon, square: RiTerminalLine },
-  TextAlignCenter: { rounded: AiContentGenerator01Icon, square: RiAlignCenter },
+  TextAlignCenter: { rounded: AiContentGenerator01Icon, square: RiQuoteText },
   TextFont: { rounded: TextFontIcon, square: RiFontFamily },
   TextSearch: { rounded: TextSearchIcon, square: RiFileSearchLine },
-  Type: { rounded: TextSmallcapsIcon, square: RiFontSize },
+  Type: { rounded: TextIcon, square: RiFontSize },
   WrapText: { rounded: TextWrapIcon, square: RiTextWrap },
   ThumbsDown: { rounded: ThumbsDownIcon, square: RiThumbDownLine },
   ThumbsUp: { rounded: ThumbsUpIcon, square: RiThumbUpLine },
   Timer: { rounded: TimerIcon, square: RiTimerLine },
+  Tools: { rounded: Wrench01Icon, square: RiWrenchLine },
   Trash2: { rounded: Delete02Icon, square: RiDeleteBin6Line },
   Undo2: { rounded: Undo02Icon, square: RiArrowGoBackLine },
   Upload: { rounded: UploadIcon, square: RiUploadLine },
@@ -699,7 +723,7 @@ const GLYPHS = {
   VolumeX: { rounded: VolumeXIcon, square: RiVolumeMuteLine },
   WandSparkles: { rounded: WandSparklesIcon, square: RiMagicLine },
   Waypoints: { rounded: Navigator02Icon, square: RiRouteLine },
-  Wrench: { rounded: Wrench01Icon, square: RiToolsLine },
+  Wrench: { rounded: Wrench01Icon, square: RiWrenchLine },
   X: { rounded: Cancel01Icon, square: RiCloseLargeLine },
   XCircle: { rounded: CancelCircleIcon, square: RiCloseCircleLine },
   XSquare: { rounded: CancelSquareIcon, square: RiCloseLargeLine },
@@ -772,6 +796,7 @@ function createIcon(name: string, glyph: Glyph): IconComponent {
 export const AlertCircle = /* @__PURE__ */ createIcon('AlertCircle', GLYPHS.AlertCircle)
 export const AlertTriangle = /* @__PURE__ */ createIcon('AlertTriangle', GLYPHS.AlertTriangle)
 export const Anonymous = /* @__PURE__ */ createIcon('Anonymous', GLYPHS.Anonymous)
+export const Appearance = /* @__PURE__ */ createIcon('Appearance', GLYPHS.Appearance)
 export const ArrowBigRightDash = /* @__PURE__ */ createIcon('ArrowBigRightDash', GLYPHS.ArrowBigRightDash)
 export const ArrowDown = /* @__PURE__ */ createIcon('ArrowDown', GLYPHS.ArrowDown)
 export const ArrowDownToLine = /* @__PURE__ */ createIcon('ArrowDownToLine', GLYPHS.ArrowDownToLine)
@@ -839,6 +864,7 @@ export const Copy = /* @__PURE__ */ createIcon('Copy', GLYPHS.Copy)
 export const Dashboard = /* @__PURE__ */ createIcon('Dashboard', GLYPHS.Dashboard)
 export const Database = /* @__PURE__ */ createIcon('Database', GLYPHS.Database)
 export const Diff = /* @__PURE__ */ createIcon('Diff', GLYPHS.Diff)
+export const DiffPlusMinus = /* @__PURE__ */ createIcon('DiffPlusMinus', GLYPHS.DiffPlusMinus)
 export const DiffSideBySide = /* @__PURE__ */ createIcon('DiffSideBySide', GLYPHS.DiffSideBySide)
 export const DiffStacked = /* @__PURE__ */ createIcon('DiffStacked', GLYPHS.DiffStacked)
 export const Download = /* @__PURE__ */ createIcon('Download', GLYPHS.Download)
@@ -874,6 +900,7 @@ export const GitPullRequest = /* @__PURE__ */ createIcon('GitPullRequest', GLYPH
 export const Globe = /* @__PURE__ */ createIcon('Globe', GLYPHS.Globe)
 export const Globe2 = /* @__PURE__ */ createIcon('Globe2', GLYPHS.Globe2)
 export const Skills = /* @__PURE__ */ createIcon('Skills', GLYPHS.Skills)
+export const SkillsMark = /* @__PURE__ */ createIcon('SkillsMark', GLYPHS.SkillsMark)
 export const History = /* @__PURE__ */ createIcon('History', GLYPHS.History)
 export const Image = /* @__PURE__ */ createIcon('Image', GLYPHS.Image)
 export const Inbox = /* @__PURE__ */ createIcon('Inbox', GLYPHS.Inbox)
@@ -906,7 +933,11 @@ export const Loader2 = /* @__PURE__ */ createIcon('Loader2', GLYPHS.Loader2)
 export const LoaderCircle = /* @__PURE__ */ createIcon('LoaderCircle', GLYPHS.LoaderCircle)
 export const LogOut = /* @__PURE__ */ createIcon('LogOut', GLYPHS.LogOut)
 export const Maximize2 = /* @__PURE__ */ createIcon('Maximize2', GLYPHS.Maximize2)
+export const Mcp = /* @__PURE__ */ createIcon('Mcp', GLYPHS.Mcp)
 export const MessageCirclePlus = /* @__PURE__ */ createIcon('MessageCirclePlus', GLYPHS.MessageCirclePlus)
+export const MessageMultiple = /* @__PURE__ */ createIcon('MessageMultiple', GLYPHS.MessageMultiple)
+export const MessageIncoming = /* @__PURE__ */ createIcon('MessageIncoming', GLYPHS.MessageIncoming)
+export const MessageOutgoing = /* @__PURE__ */ createIcon('MessageOutgoing', GLYPHS.MessageOutgoing)
 export const MessageSquare = /* @__PURE__ */ createIcon('MessageSquare', GLYPHS.MessageSquare)
 export const MessageSquareDashed = /* @__PURE__ */ createIcon('MessageSquareDashed', GLYPHS.MessageSquareDashed)
 export const MessageSquarePlus = /* @__PURE__ */ createIcon('MessageSquarePlus', GLYPHS.MessageSquarePlus)
@@ -936,6 +967,7 @@ export const PencilLine = /* @__PURE__ */ createIcon('PencilLine', GLYPHS.Pencil
 export const PencilSparkles = /* @__PURE__ */ createIcon('PencilSparkles', GLYPHS.PencilSparkles)
 export const Pause = /* @__PURE__ */ createIcon('Pause', GLYPHS.Pause)
 export const Play = /* @__PURE__ */ createIcon('Play', GLYPHS.Play)
+export const PiMark = /* @__PURE__ */ createIcon('PiMark', GLYPHS.PiMark)
 export const Pin = /* @__PURE__ */ createIcon('Pin', GLYPHS.Pin)
 export const PinLocation = /* @__PURE__ */ createIcon('PinLocation', GLYPHS.PinLocation)
 export const PinOff = /* @__PURE__ */ createIcon('PinOff', GLYPHS.PinOff)
@@ -944,6 +976,7 @@ export const Plug = /* @__PURE__ */ createIcon('Plug', GLYPHS.Plug)
 export const PlugZap = /* @__PURE__ */ createIcon('PlugZap', GLYPHS.PlugZap)
 export const Plus = /* @__PURE__ */ createIcon('Plus', GLYPHS.Plus)
 export const Power = /* @__PURE__ */ createIcon('Power', GLYPHS.Power)
+export const Providers = /* @__PURE__ */ createIcon('Providers', GLYPHS.Providers)
 export const Puzzle = /* @__PURE__ */ createIcon('Puzzle', GLYPHS.Puzzle)
 export const QuillWrite = /* @__PURE__ */ createIcon('QuillWrite', GLYPHS.QuillWrite)
 export const RefreshCw = /* @__PURE__ */ createIcon('RefreshCw', GLYPHS.RefreshCw)
@@ -951,6 +984,7 @@ export const Replace = /* @__PURE__ */ createIcon('Replace', GLYPHS.Replace)
 export const RestoreConversation = /* @__PURE__ */ createIcon('RestoreConversation', GLYPHS.RestoreConversation)
 export const RestoreFiles = /* @__PURE__ */ createIcon('RestoreFiles', GLYPHS.RestoreFiles)
 export const RestoreFilesAndConversation = /* @__PURE__ */ createIcon('RestoreFilesAndConversation', GLYPHS.RestoreFilesAndConversation)
+export const Rewind = /* @__PURE__ */ createIcon('Rewind', GLYPHS.Rewind)
 export const RotateCcw = /* @__PURE__ */ createIcon('RotateCcw', GLYPHS.RotateCcw)
 export const Safari = /* @__PURE__ */ createIcon('Safari', GLYPHS.Safari)
 export const ScanSearch = /* @__PURE__ */ createIcon('ScanSearch', GLYPHS.ScanSearch)
@@ -967,8 +1001,10 @@ export const Settings2 = /* @__PURE__ */ createIcon('Settings2', GLYPHS.Settings
 export const Shapes = /* @__PURE__ */ createIcon('Shapes', GLYPHS.Shapes)
 export const ShieldCheck = /* @__PURE__ */ createIcon('ShieldCheck', GLYPHS.ShieldCheck)
 export const FileShield = /* @__PURE__ */ createIcon('FileShield', GLYPHS.FileShield)
+export const SideChat = /* @__PURE__ */ createIcon('SideChat', GLYPHS.SideChat)
 export const Shift = /* @__PURE__ */ createIcon('Shift', GLYPHS.Shift)
 export const NotebookPen = /* @__PURE__ */ createIcon('NotebookPen', GLYPHS.NotebookPen)
+export const Notifications = /* @__PURE__ */ createIcon('Notifications', GLYPHS.Notifications)
 export const Sparkles = /* @__PURE__ */ createIcon('Sparkles', GLYPHS.Sparkles)
 export const SourceCodeCircle = /* @__PURE__ */ createIcon('SourceCodeCircle', GLYPHS.SourceCodeCircle)
 export const SourceCode = /* @__PURE__ */ createIcon('SourceCode', GLYPHS.SourceCode)
@@ -994,6 +1030,7 @@ export const WrapText = /* @__PURE__ */ createIcon('WrapText', GLYPHS.WrapText)
 export const ThumbsDown = /* @__PURE__ */ createIcon('ThumbsDown', GLYPHS.ThumbsDown)
 export const ThumbsUp = /* @__PURE__ */ createIcon('ThumbsUp', GLYPHS.ThumbsUp)
 export const Timer = /* @__PURE__ */ createIcon('Timer', GLYPHS.Timer)
+export const Tools = /* @__PURE__ */ createIcon('Tools', GLYPHS.Tools)
 export const Trash2 = /* @__PURE__ */ createIcon('Trash2', GLYPHS.Trash2)
 export const Undo2 = /* @__PURE__ */ createIcon('Undo2', GLYPHS.Undo2)
 export const Upload = /* @__PURE__ */ createIcon('Upload', GLYPHS.Upload)

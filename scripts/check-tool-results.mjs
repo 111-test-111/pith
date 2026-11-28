@@ -83,6 +83,7 @@ try {
 import React from 'react';import {createRoot} from 'react-dom/client';import {flushSync} from 'react-dom';
 import {ToolCallView} from '/src/components/app/ToolCallView.tsx';
 import {FileNavigationProvider} from '/src/lib/file-navigation.tsx';
+import {ImagePreviewProvider} from '/src/components/app/ImagePreview.tsx';
 import {I18nProvider,useI18n} from '/src/i18n/index.tsx';
 import {initReduceMotion} from '/src/lib/reduce-motion.ts';
 import {setUiStyle} from '/src/lib/ui-style.ts';import '/src/styles.css';
@@ -104,6 +105,8 @@ const cases={
   {piAppRead:{offset:41,endLine:42,totalLines:200}}),
  failed:make('failed','grep',{pattern:'value'},'value.ts:10: upstream error\\npermission denied',{},true),
  generic:make('generic','extension_tool',{pattern:'value'},'value.ts:10: const value = 1;'),
+ codemode:make('codemode','codemode',{description:'  汇总检查结果  ',code:'text("Summary ready")'},'Summary ready'),
+ oldCodemode:make('oldCodemode','codemode',{code:'text("Historical output")'},'Historical output'),
  single:make('single','grep',{path:'src/value.ts',pattern:'value',literal:true},'value.ts:10: const value = 1;',
   {piAppSearchRoot:{path:'/fixture/src/value.ts',kind:'file'}}),
  literal:make('literal','grep',{pattern:'a+b[0]',literal:true},'a.ts:2: a+b[0] a+b[0]'),
@@ -128,13 +131,14 @@ const cases={
  paging:make('paging','find',{path:'src',pattern:'*'},Array.from({length:250},(_,index)=>'nested/long-directory-name/file-'+index+'.ts').join('\\n')+'\\n\\n[250 results limit reached]',searchRoot),
  noMatch:make('noMatch','grep',{pattern:'x'},'No matches found'),
  noFiles:make('noFiles','find',{pattern:'x'},'No files found matching pattern'),
- empty:make('empty','ls',{},'(empty directory)')
+ empty:make('empty','ls',{},'(empty directory)'),
+ images:(()=>{const result=make('images','codemode',{description:'pdf pages'},'Page 8'+String.fromCharCode(10).repeat(2));result.result.content.push({type:'image',data:'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGMIqDiBFTEMLQkA9QJkAYECVzIAAAAASUVORK5CYII=',mimeType:'image/png'},{type:'image',data:'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGMIqDiBFTEMLQkA9QJkAYECVzIAAAAASUVORK5CYII=',mimeType:'image/png'});return result})()
 };
 function Fixture({names}){const {setLocale}=useI18n();window.setLocale=setLocale;return React.createElement(FileNavigationProvider,
  {cwd:'/fixture',openFile:target=>window.__opened.push(target)},React.createElement('div',{id:'fixture',style:{width:660,maxWidth:'100%',margin:'24px auto'}},
  names.map(name=>React.createElement('div',{key:name,'data-case':name},React.createElement(ToolCallView,{...cases[name],cwd:'/fixture'})))));}
 window.show=names=>{
- const view=React.createElement(React.StrictMode,null,React.createElement(I18nProvider,null,React.createElement(Fixture,{names})));
+ const view=React.createElement(React.StrictMode,null,React.createElement(I18nProvider,null,React.createElement(ImagePreviewProvider,null,React.createElement(Fixture,{names}))));
  flushSync(()=>root.render(view));
 };
 window.setStyle=setUiStyle;
@@ -194,6 +198,32 @@ app.commandLine.appendSwitch('remote-debugging-port','0');app.whenReady().then((
   await fileClick('ls', '.env')
   assert.deepEqual(await lastOpened(), { path: '/fixture/data/.env' })
   assert.equal(await evaluate('document.querySelectorAll("[data-case=find] [data-file-icon]").length'), 3, 'directories use folder glyphs, files retain their own artwork')
+  // The two framed views keep distinct hover cues: a find/ls row paints the
+  // deeper list fill, while grep's file heading leaves the row alone and dims
+  // its name exactly like a prose path link.
+  const fileRowState = (caseName) => evaluate(`(()=>{const row=document.querySelector('[data-case=${caseName}] [data-file-link]');const card=row.closest('[data-tool-body="framed"]').firstElementChild;const canvas=document.createElement('canvas');canvas.width=canvas.height=1;const context=canvas.getContext('2d');const luminance=(rowCss)=>{context.clearRect(0,0,1,1);context.fillStyle=getComputedStyle(card).backgroundColor;context.fillRect(0,0,1,1);if(rowCss){context.fillStyle=rowCss;context.fillRect(0,0,1,1)}const [r,g,b]=context.getImageData(0,0,1,1).data;return 0.2126*r+0.7152*g+0.0722*b};return{nameOpacity:Number(getComputedStyle(row.querySelector('[data-tool-search-name]')).opacity),cardLuminance:luminance(null),rowLuminance:luminance(getComputedStyle(row).backgroundColor),hovered:row.matches(':hover')}})()`)
+  const hoverFileRow = async (caseName) => {
+    const point = await evaluate(`(()=>{const node=document.querySelector('[data-case=${caseName}] [data-file-link]');node.scrollIntoView({block:'center'});const rect=node.getBoundingClientRect();return{x:rect.left+rect.width/2,y:rect.top+rect.height/2}})()`)
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+    await pause(60)
+    return fileRowState(caseName)
+  }
+  const parkPointer = async () => { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 }); await pause(60) }
+  await parkPointer()
+  const findResting = await fileRowState('find')
+  assert.equal(findResting.hovered, false, 'the pointer starts away from the listed file')
+  assert.equal(findResting.nameOpacity, 1, 'the resting find name is fully opaque')
+  const findHover = await hoverFileRow('find')
+  assert.equal(findHover.hovered, true, 'the pointer reaches the listed find file')
+  assert.ok(findHover.rowLuminance <= findResting.cardLuminance - 8, 'a hovered find row keeps its deeper fill: ' + JSON.stringify(findHover))
+  assert.equal(findHover.nameOpacity, 1, 'a hovered find row keeps its name at full strength')
+  await parkPointer()
+  const grepResting = await fileRowState('grep')
+  assert.equal(grepResting.hovered, false, 'the pointer starts away from the grep heading')
+  const grepHover = await hoverFileRow('grep')
+  assert.equal(grepHover.hovered, true, 'the pointer reaches the grep heading')
+  assert.ok(Math.abs(grepHover.rowLuminance - grepHover.cardLuminance) <= 1, 'a hovered grep heading paints no fill: ' + JSON.stringify(grepHover))
+  assert.ok(Math.abs(grepHover.nameOpacity - 0.8) < 0.001, 'a hovered grep heading fades like a prose path link: ' + JSON.stringify(grepHover))
   await waitFor('[...document.querySelectorAll("[data-file-icon]")].every(image=>image.complete && image.naturalWidth>0)', 'decodable offline artwork')
   assert.equal(await evaluate('document.querySelector("[data-case=find]").textContent.includes("4 results limit reached")'), true, 'SDK list notices remain visible')
   await waitFor('!!document.querySelector("[data-case=read] [style*=agent-code-light]")', 'real source syntax worker')
@@ -205,6 +235,12 @@ app.commandLine.appendSwitch('remote-debugging-port','0');app.whenReady().then((
   assert.ok(await evaluate('document.querySelector("[data-case=failed] .text-destructive").textContent.includes("permission denied")'))
   assert.equal(await evaluate('document.querySelector("[data-case=generic] [data-tool-output]")'), null, 'unknown tools retain plain text')
   console.log('PASS: grouped source matches, context, exact roots, file icons, source syntax and error fallbacks')
+
+  await evaluate('window.show(["codemode","oldCodemode"])')
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("[data-tool-result-title]")].map(title=>title.textContent)'),
+    ['codemode · 汇总检查结果', 'codemode'])
+  await expand('codemode')
+  assert.match(await evaluate('document.querySelector("[data-case=codemode] [data-tool-body]").textContent'), /Summary ready/)
 
   await show(['literal','regex'])
   await waitFor('document.querySelectorAll("[data-case=literal] mark").length===2 && document.querySelectorAll("[data-case=regex] mark").length===2', 'literal and anchored regex')
@@ -281,6 +317,31 @@ app.commandLine.appendSwitch('remote-debugging-port','0');app.whenReady().then((
   await evaluate('document.querySelector("[data-case=fffPaging] [data-tool-search-file=\\"src/group-2.ts\\"] [data-tool-search-line=\\"90\\"] button").click()')
   assert.deepEqual(await lastOpened(), { path: '/fixture/src/group-2.ts', line: 90 }, 'late grouped results retain exact line navigation')
   console.log('PASS: bounded initial rendering, whole-line paging, persistent notices and late-result navigation')
+
+  // A text+image result places the pictures on the output's own line grid: one
+  // code line above the first image, and the same gap between wrapped rows.
+  await show(['images'])
+  await waitFor('document.querySelectorAll("[data-case=images] img").length===2', 'image output')
+  const imageRhythm = await evaluate(`(()=>{const body=document.querySelector('[data-case=images] [data-tool-body]');const pre=body.querySelector('pre');const gallery=body.querySelector('[data-tool-images]');const style=getComputedStyle(gallery);const line=parseFloat(getComputedStyle(pre).lineHeight);const font=parseFloat(getComputedStyle(pre).fontSize);return{line,font,margin:parseFloat(style.marginTop),rowGap:parseFloat(style.rowGap),gap:gallery.getBoundingClientRect().top-pre.getBoundingClientRect().bottom,trailing:pre.textContent.endsWith(String.fromCharCode(10)),images:gallery.querySelectorAll('img').length}})()`)
+  assert.equal(imageRhythm.images, 2, 'both returned images render')
+  assert.equal(imageRhythm.trailing, false, 'the trailing newline paints no empty code line above the gallery')
+  assert.equal(imageRhythm.margin, imageRhythm.line - imageRhythm.font, 'the image group starts one line leading below the text: ' + JSON.stringify(imageRhythm))
+  assert.equal(imageRhythm.rowGap, imageRhythm.line - imageRhythm.font, 'wrapped image rows keep the same leading gap: ' + JSON.stringify(imageRhythm))
+  assert.ok(Math.abs(imageRhythm.gap - imageRhythm.margin) <= 0.5, 'the painted text-to-image gap is that same leading: ' + JSON.stringify(imageRhythm))
+
+  // A tinted match run is the only interior surface with a fill, so its two
+  // ends follow the frame's own radius token: card-identical in rounded and
+  // squircle, strictly square in the square style.
+  for (const style of ['square','squircle']) {
+    await evaluate(`window.setStyle(${JSON.stringify(style)})`)
+    await show(['fff'])
+    await waitFor('document.querySelectorAll("[data-case=fff] mark").length===9', 'grouped match corners')
+    const matchCorners = await evaluate(`(()=>{const rows=[...document.querySelector('[data-case=fff] [data-tool-search-file]').querySelectorAll('[data-tool-search-line]')];const matches=rows.filter(row=>row.dataset.toolSearchMatch==='true');const frame=getComputedStyle(rows[0].closest('[data-tool-body="framed"]').firstElementChild);const first=getComputedStyle(matches[0]),last=getComputedStyle(matches[matches.length-1]);return{first:[first.borderTopLeftRadius,first.borderTopRightRadius],last:[last.borderBottomLeftRadius,last.borderBottomRightRadius],cardFirst:[frame.borderTopLeftRadius,frame.borderTopRightRadius],cardLast:[frame.borderBottomLeftRadius,frame.borderBottomRightRadius]}})()`)
+    assert.deepEqual(matchCorners.first, matchCorners.cardFirst, `${style}: the first match row shares the card corner`)
+    assert.deepEqual(matchCorners.last, matchCorners.cardLast, `${style}: the last match row shares the card corner`)
+    const markRadius = await evaluate(`(()=>{const mark=document.querySelector('[data-case=fff] mark');const detail=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--app-radius-detail'));return{mark:parseFloat(getComputedStyle(mark).borderTopLeftRadius),detail}})()`)
+    assert.equal(markRadius.mark, style === 'square' ? 0 : markRadius.detail * 1.5, `${style}: the match highlight keeps a slightly softer themed corner`)
+  }
 
   for (const locale of ['en','zh-CN','zh-TW']) {
     await evaluate(`window.setLocale(${JSON.stringify(locale)})`)

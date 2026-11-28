@@ -30,16 +30,23 @@ type CodeBlockStatus = "streaming" | "complete";
 export interface CodeBlockProps {
   code: string;
   language?: AgentCodeLanguage;
+  // local patch (pi-app): keep the notebook kernel label even when it has no grammar.
+  languageLabel?: string;
   filename?: ReactNode;
   status?: CodeBlockStatus;
   showLineNumbers?: boolean;
   highlightLines?: number[];
-  maxHeight?: number;
+  // local patch (pi-app): notebook cells scroll with the document and bound highlighting.
+  maxHeight?: number | null;
+  highlight?: boolean;
   wrap?: boolean;
   // local patch (pi-app): app-owned headers can control the live wrap mode.
   onWrapChange?: (wrap: boolean) => void;
   wrapLabel?: string;
   copyable?: boolean;
+  // local patch (pi-app): app-owned callers can supply localized action labels.
+  copyLabel?: string;
+  copiedLabel?: string;
   // local patch (pi-app): app compositions can own one shared header.
   showHeader?: boolean;
   // local patch (pi-app): fenced diffs share the code header and raw copy action.
@@ -52,15 +59,19 @@ export interface CodeBlockProps {
 export function CodeBlock({
   code,
   language = "typescript",
+  languageLabel = language,
   filename,
   status = "complete",
   showLineNumbers = true,
   highlightLines = [],
   maxHeight = 280,
+  highlight = true,
   wrap = false,
   onWrapChange,
   wrapLabel = "Wrap lines",
   copyable = true,
+  copyLabel = "Copy code",
+  copiedLabel = "Copied",
   showHeader = true,
   headerAction,
   body,
@@ -69,7 +80,9 @@ export function CodeBlock({
 }: CodeBlockProps) {
   const reduce = useReducedMotion() ?? false;
   const rowHeight = codeLineHeight(useCodeFontSize());
-  const viewportHeight = Math.max(rowHeight, Math.floor((maxHeight - 16) / rowHeight) * rowHeight) + 16;
+  const viewportHeight = maxHeight === null
+    ? undefined
+    : Math.max(rowHeight, Math.floor((maxHeight - 16) / rowHeight) * rowHeight) + 16;
   const viewportRef = useRef<HTMLDivElement>(null);
   const copyTimer = useRef<number | undefined>(undefined);
   const [copied, setCopied] = useState(false);
@@ -80,7 +93,7 @@ export function CodeBlock({
   const streaming = status === "streaming";
   // local patch (pi-app): skip shiki while the block is still streaming —
   // lines render as plain text and get highlighted once on completion.
-  const tokens = useAgentCodeTokens(body ? "" : code, language, !body && !streaming);
+  const tokens = useAgentCodeTokens(body ? "" : code, language, !body && !streaming && highlight);
   const highlighted = useMemo(
     () => new Set(highlightLines),
     [highlightLines],
@@ -132,7 +145,7 @@ export function CodeBlock({
       data-state={status}
       aria-busy={streaming}
       className={cn(
-        "w-full overflow-hidden rounded-2xl bg-muted/80 text-sm",
+        "w-full overflow-hidden rounded-card bg-muted/80 text-sm",
         className,
       )}
     >
@@ -146,8 +159,8 @@ export function CodeBlock({
             {filename}
           </span>
         ) : null}
-        <span className="text-micro font-medium uppercase tracking-wide text-muted-foreground/55">
-          {language}
+        <span className="min-w-0 truncate text-micro font-medium uppercase tracking-wide text-muted-foreground/55">
+          {languageLabel}
         </span>
         <motion.button
           type="button"
@@ -167,8 +180,8 @@ export function CodeBlock({
         {copyable || onCopy ? (
           <motion.button
             type="button"
-            aria-label={copied ? "Copied" : "Copy code"}
-            title={copied ? "Copied" : "Copy code"}
+            aria-label={copied ? copiedLabel : copyLabel}
+            title={copied ? copiedLabel : copyLabel}
             onClick={handleCopy}
             // local patch (pi-app): no press scale — a label icon button must not
             // dip inward while pressed (see `button/base`).

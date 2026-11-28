@@ -18,8 +18,6 @@ import {
   Undo2,
 } from "@/lib/icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-// local patch (pi-app): inline rename shares the sidebar filter style.
-import { SINGLE_LINE_INPUT_PADDING, SINGLE_LINE_INPUT_TEXT } from "@/lib/input-style";
 import {
   type DragEvent,
   type KeyboardEvent,
@@ -112,7 +110,6 @@ export interface AISidebarProps {
   canRename?: (item: SidebarResource) => boolean;
   hasMenu?: (item: SidebarResource) => boolean;
   menuClassName?: string;
-  menuHeight?: number;
   labels?: {
     actionsFor: (label: string) => string;
     renameLabel: (label: string) => string;
@@ -334,12 +331,11 @@ function ResourceMenuAction({
   );
 }
 
-// local patch (pi-app): the row menu is portalled to the viewport, so a row
-// near the bottom edge would have its panel cut off by the window — see
-// ResourceRow.resolveMenuSide. Tallest menu the app renders (seven h-8 actions
-// plus the panel's padding and divider), and the gap kept from the window edge.
-const ROW_MENU_HEIGHT = 232;
-const ROW_MENU_EDGE_MARGIN = 12;
+// A session row opens on single click, but a title double-click renames it
+// instead. Hold that open for the double-click window so the second press can
+// cancel it; synthesized/keyboard clicks (detail 0) and keyboard selection
+// still act immediately.
+const ROW_CLICK_DELAY = 250;
 
 interface ResourceRowProps {
   row: FlatResource;
@@ -367,6 +363,7 @@ interface ResourceRowProps {
   onRenameCommit: (label: string) => void;
   onRenameStart: () => void;
   onSelect: () => void;
+  onSelectDelayed: () => void;
   onToggle: () => void;
   renderIcon?: (item: SidebarResource) => ReactNode;
   renderMenu?: AISidebarProps["renderMenu"];
@@ -375,7 +372,6 @@ interface ResourceRowProps {
   renderRow?: AISidebarProps["renderRow"];
   labels?: AISidebarProps["labels"];
   menuClassName?: string;
-  menuHeight: number;
   setRef: (node: HTMLDivElement | null) => void;
 }
 
@@ -403,6 +399,7 @@ function ResourceRow({
   onRenameCommit,
   onRenameStart,
   onSelect,
+  onSelectDelayed,
   onToggle,
   renderIcon,
   renderMenu,
@@ -411,37 +408,11 @@ function ResourceRow({
   renderRow,
   labels,
   menuClassName,
-  menuHeight,
   setRef,
 }: ResourceRowProps) {
   const reduce = useReducedMotion() ?? false;
   const canTouch = useTouchCapable();
   const inputRef = useRef<HTMLInputElement>(null);
-  // local patch (pi-app): a row near the bottom of the window must open its
-  // menu upward — the panel is portalled to the viewport, so it is otherwise
-  // cut off by the window edge. The row measures itself (the merged ref keeps
-  // the parent's row map intact) and settles the direction on hover, before
-  // the panel mounts, and again as the menu opens, for the keyboard and touch
-  // opens that never hover.
-  const rowNodeRef = useRef<HTMLDivElement | null>(null);
-  const [menuSide, setMenuSide] = useState<"top" | "bottom">("bottom");
-  const measureRow = useCallback((node: HTMLDivElement | null) => {
-    rowNodeRef.current = node;
-    setRef(node);
-  }, [setRef]);
-  /** Upward when the room below the row cannot hold the menu; when neither
-   * side fits, the roomier one wins. */
-  const resolveMenuSide = useCallback(() => {
-    const node = rowNodeRef.current;
-    if (!node) return;
-    const rect = node.getBoundingClientRect();
-    const below = window.innerHeight - rect.bottom - ROW_MENU_EDGE_MARGIN;
-    const above = rect.top - ROW_MENU_EDGE_MARGIN;
-    setMenuSide(below >= Math.min(menuHeight, window.innerHeight - 24) || below >= above ? "bottom" : "top");
-  }, [menuHeight]);
-  useLayoutEffect(() => {
-    if (menuOpen) resolveMenuSide();
-  }, [menuOpen, resolveMenuSide]);
   const skipRenameBlurRef = useRef(false);
   const draggedRef = useRef(false);
   const [draft, setDraft] = useState(row.item.label);
@@ -514,7 +485,7 @@ function ResourceRow({
     // popping in while siblings glide. No `exit` — collapse keeps its
     // instant-removal + sibling-glide behavior. Reduce-motion skips entirely.
     <motion.div
-      ref={measureRow}
+      ref={setRef}
       layout="position"
       initial={reduce ? false : { opacity: 0, y: -4 }}
       animate={{ opacity: 1, y: 0 }}
@@ -557,6 +528,7 @@ function ResourceRow({
         )
           return;
         if (acceptsChildren) onToggle();
+        else if (renameable && event.detail > 0) onSelectDelayed();
         else onSelect();
       }}
       onDoubleClick={(event) => {
@@ -564,7 +536,6 @@ function ResourceRow({
         event.preventDefault();
         onRenameStart();
       }}
-      onMouseEnter={resolveMenuSide}
       onDragStartCapture={(event) => {
         // local patch (pi-app): reject synthetic/descendant drags as well.
         if (!draggable || row.item.disabled || renaming) {
@@ -670,8 +641,9 @@ function ResourceRow({
               onRenameCancel();
             }
           }}
-          // local patch (pi-app): inline rename uses the same inset as other single-line inputs.
-          className={cn("mx-1 min-w-0 flex-1 rounded-md border border-border bg-background text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring", SINGLE_LINE_INPUT_TEXT, SINGLE_LINE_INPUT_PADDING)}
+          // local patch (pi-app): inline rename edits the resting title itself:
+          // same size and line box, with no field chrome or insets to resize the row.
+          className="m-0 min-w-0 flex-1 border-0 bg-transparent p-0 text-foreground outline-none"
         />
       ) : (
         renderLabel?.(row.item, <ResourceLabel>{row.item.label}</ResourceLabel>) ??
@@ -710,10 +682,11 @@ function ResourceRow({
               <MoreHorizontal aria-hidden="true" className="size-4" />
             </button>
           </MorphPopoverTrigger>
-          {/* local patch (pi-app): follows `menuSide` — see resolveMenuSide. */}
+          {/* local patch (pi-app): opens toward the content area, never over
+              the session list. */}
           <MorphPopoverContent
-            side={menuSide}
-            align="end"
+            side="right"
+            align="start"
             sideOffset={8}
             // local patch (pi-app): resource menus consume the shared surface radius.
             radius="var(--app-radius-card)"
@@ -746,7 +719,6 @@ export function AISidebar({
   canRename,
   hasMenu,
   menuClassName,
-  menuHeight = ROW_MENU_HEIGHT,
   labels,
   allowNesting = true,
   canDrag,
@@ -866,12 +838,36 @@ export function AISidebar({
     requestAnimationFrame(() => rowRefs.current.get(id)?.focus());
   }, []);
 
+  // A real single click waits out the double-click window in ResourceRow's
+  // onSelectDelayed; the double-click then cancels it instead of opening the
+  // session. One timer for the whole tree means the next row click supersedes
+  // the pending one rather than opening both.
+  const selectTimer = useRef<number | null>(null);
+  const cancelPendingSelect = useCallback(() => {
+    if (selectTimer.current === null) return;
+    window.clearTimeout(selectTimer.current);
+    selectTimer.current = null;
+  }, []);
+  useEffect(() => cancelPendingSelect, [cancelPendingSelect]);
+
   const select = useCallback(
     (id: string) => {
+      cancelPendingSelect();
       if (activeId === undefined) setInternalActiveId(id);
       onActiveChange?.(id);
     },
-    [activeId, onActiveChange],
+    [activeId, onActiveChange, cancelPendingSelect],
+  );
+
+  const selectDelayed = useCallback(
+    (id: string) => {
+      cancelPendingSelect();
+      selectTimer.current = window.setTimeout(() => {
+        selectTimer.current = null;
+        select(id);
+      }, ROW_CLICK_DELAY);
+    },
+    [cancelPendingSelect, select],
   );
 
   const toggle = useCallback((id: string) => {
@@ -1040,13 +1036,16 @@ export function AISidebar({
         else select(row.item.id);
       } else if (event.key === "F2") {
         event.preventDefault();
-        if (canRename?.(row.item) ?? true) setRenamingId(row.item.id);
+        if (canRename?.(row.item) ?? true) {
+          cancelPendingSelect();
+          setRenamingId(row.item.id);
+        }
       } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
         event.preventDefault();
         if (hasMenu?.(row.item) ?? true) setMenuOpenId(row.item.id);
       }
     },
-    [allowNesting, expandedIds, flat, focusRow, performMove, select, toggle, canRename, hasMenu, setExpandedIds, moveCommands],
+    [allowNesting, expandedIds, flat, focusRow, performMove, select, toggle, canRename, hasMenu, setExpandedIds, moveCommands, cancelPendingSelect],
   );
 
   // local patch (pi-app): omit the root drop affordance when membership is fixed.
@@ -1103,9 +1102,13 @@ export function AISidebar({
             renaming={renamingId === row.item.id}
             onFocus={() => setFocusedId(row.item.id)}
             onSelect={() => select(row.item.id)}
+            onSelectDelayed={() => selectDelayed(row.item.id)}
             onToggle={() => toggle(row.item.id)}
             onKeyDown={(event) => handleKeyDown(event, row)}
-            onRenameStart={() => setRenamingId(row.item.id)}
+            onRenameStart={() => {
+              cancelPendingSelect();
+              setRenamingId(row.item.id);
+            }}
             onRenameCancel={() => setRenamingId(null)}
             onRenameCommit={(label) => {
               const trimmed = label.trim();
@@ -1119,10 +1122,12 @@ export function AISidebar({
               });
             }}
             onMenuOpenChange={(open) => {
+              if (open) cancelPendingSelect();
               setMenuOpenId(open ? row.item.id : null);
               if (!open) focusRow(row.item.id);
             }}
             onDragStart={(event, id) => {
+              cancelPendingSelect();
               setDraggingId(id);
               event.dataTransfer.effectAllowed = "move";
               event.dataTransfer.setData("text/plain", id);
@@ -1175,7 +1180,6 @@ export function AISidebar({
             renderRow={renderRow}
             labels={labels}
             menuClassName={menuClassName}
-            menuHeight={menuHeight}
             setRef={(node) => {
               if (node) rowRefs.current.set(row.item.id, node);
               else rowRefs.current.delete(row.item.id);

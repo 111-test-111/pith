@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AISidebar, type AISidebarProps, type SidebarResource, type SidebarResourceMove } from '@/components/agents/ai-sidebar'
 import { AnimatedSidebarGroup, AnimatedSidebarGroupContent, AnimatedSidebarGroupLabel } from '@/components/motion/animated-sidebar'
 import { Button } from '@/components/motion/button'
@@ -10,7 +10,7 @@ import { MorphPopover, MorphPopoverContent, MorphPopoverTrigger } from '@/compon
 import { RadioGroup, RadioGroupItem } from '@/components/motion/radio'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/motion/select'
 import { Tooltip } from '@/components/motion/tooltip'
-import { Archive, ArchiveRestore, ArrowDown, ArrowLeftFromLine, ArrowUp, CalendarCheck, Chat01, ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy, FolderInput, Layers, ListFilter, MessageSquareDashed, MessageSquarePlus, Pencil, Pin, PinOff, Plus, Trash2, type IconComponent } from '@/lib/icons'
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, CalendarCheck, Chat01, ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy, FolderInput, Layers, ListFilter, MessageSquareDashed, MessageSquarePlus, Pencil, Pin, PinOff, Plus, Rewind, Trash2, type IconComponent } from '@/lib/icons'
 import { basename } from '@/lib/format'
 import { FORM_INPUT_LABEL, FORM_PANEL_TITLE, FORM_FIELD_TITLE } from '@/lib/form-standard'
 import { useScrollFade } from '@/lib/hooks/use-scroll-fade'
@@ -42,10 +42,87 @@ interface Props {
   onCopySessionId: (path: string) => void
   onRewindSession: (path: string, cwd: string) => void
   onDeleteSession: (session: SessionSummaryDTO) => void
-  onDeleteFolder: (cwd: string, label: string) => void
+  onDeleteFolder: (cwd: string) => void
 }
 interface Action { key: string; label: string; icon: IconComponent; run: () => void; destructive?: boolean; separator?: boolean }
 interface Editor { kind: 'new-group' | 'group' | 'session' | 'assign'; id?: string; name: string; groupId?: string; assignPath?: string }
+const pointIn = (element: HTMLElement | null, point: { x: number; y: number } | null) => {
+  if (!element || !point) return false
+  const rect = element.getBoundingClientRect()
+  return point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom
+}
+/**
+ * A destructive action confirms in place: the menu row itself becomes Cancel
+ * and Delete, so no modal leaves the menu, and either choice keeps the menu
+ * exactly where the user opened it. The two buttons split the row evenly and
+ * keep the menu item's height, so the panel never jumps.
+ */
+function DeleteMenuAction({ open, context, label, icon: Icon, onConfirm }: {
+  open: boolean
+  context: boolean
+  label: string
+  icon: IconComponent
+  onConfirm: () => void
+}) {
+  const { t } = useI18n()
+  const [confirming, setConfirming] = useState(false)
+  const [hover, setHover] = useState<'cancel' | 'delete' | 'item' | null>(null)
+  const deleteRef = useRef<HTMLButtonElement>(null)
+  const cancelRef = useRef<HTMLButtonElement>(null)
+  const confirmRef = useRef<HTMLButtonElement>(null)
+  const pointer = useRef<{ x: number; y: number } | null>(null)
+  const wasConfirming = useRef(false)
+  const previousConfirming = useRef(false)
+
+  useEffect(() => { if (!open) setConfirming(false) }, [open])
+  // The swap replaces the hovered row under a stationary pointer. The browser
+  // resolves :hover on the next frame, and its color transition would start
+  // from transparent, so the row visibly blinks. Resolve the replacement
+  // button from the press point before paint and paint its hover at once;
+  // the first pointer move hands the state back to CSS.
+  useLayoutEffect(() => {
+    if (!open) { previousConfirming.current = false; setHover(null); return }
+    const point = pointer.current
+    if (confirming) {
+      setHover(pointIn(cancelRef.current, point) ? 'cancel' : pointIn(confirmRef.current, point) ? 'delete' : null)
+    } else if (previousConfirming.current) {
+      setHover(pointIn(deleteRef.current, point) ? 'item' : null)
+    } else {
+      setHover(null)
+    }
+    previousConfirming.current = confirming
+  }, [confirming, open])
+  // Focus follows the swap: Cancel takes focus first, so Enter can never
+  // repeat the destructive action, and Cancel hands focus back to the
+  // restored delete row instead of leaving it on the page body.
+  useEffect(() => {
+    if (!open) { wasConfirming.current = false; return }
+    if (confirming) {
+      wasConfirming.current = true
+      cancelRef.current?.focus({ preventScroll: true })
+    } else if (wasConfirming.current) {
+      wasConfirming.current = false
+      deleteRef.current?.focus({ preventScroll: true })
+    }
+  }, [confirming, open])
+
+  const itemClass = cn(MENU_ITEM_CLASS, 'min-w-0 justify-center px-2 text-center')
+  const contextItem = context ? { role: 'menuitem' as const, tabIndex: -1, 'data-context-menu-item': 'true' } : {}
+  if (confirming) {
+    return <div role="group" aria-label={label} data-delete-confirm data-hover={hover ?? undefined} className="grid h-8 grid-cols-2 gap-1"
+      onPointerMove={() => { if (hover) setHover(null) }} onPointerLeave={() => setHover(null)}>
+      <Button ref={cancelRef} variant="ghost" size="sm" {...contextItem} onClick={(event) => { if (event.clientX || event.clientY) pointer.current = { x: event.clientX, y: event.clientY }; setConfirming(false) }} className={cn(itemClass, 'text-foreground', hover === 'cancel' && 'bg-muted transition-none')}>{t('common.cancel')}</Button>
+      <Button ref={confirmRef} variant="destructive" size="sm" {...contextItem} onClick={onConfirm} className={cn(itemClass, hover === 'delete' && 'bg-destructive/10 transition-none')}>{t('common.delete')}</Button>
+    </div>
+  }
+  return <Button ref={deleteRef} variant="destructive" size="sm" {...contextItem} data-hover={hover ?? undefined}
+    onClick={(event) => { if (event.clientX || event.clientY) pointer.current = { x: event.clientX, y: event.clientY }; setConfirming(true) }}
+    onPointerMove={() => { if (hover) setHover(null) }} onPointerLeave={() => setHover(null)}
+    className={cn(MENU_ITEM_CLASS, hover === 'item' && 'bg-destructive/10 transition-none')}>
+    <Icon aria-hidden="true" className="size-4 shrink-0" /><span>{label}</span>
+  </Button>
+}
+
 const GROUP_LABELS = {
   pinned: 'workspace.pinnedSessions', projects: 'sessionSidebar.projects', chats: 'sessionSidebar.tasks',
   ungrouped: 'sessionSidebar.ungrouped', today: 'sessionSidebar.today', yesterday: 'sessionSidebar.yesterday',
@@ -215,7 +292,7 @@ export function SessionsSidebar(props: Props) {
       const isArchived = preferences.archived.includes(id)
       add('archive', t(isArchived ? 'sessionSidebar.unarchive' : 'sessionSidebar.archive'), isArchived ? ArchiveRestore : Archive, () => { update((current) => setSessionArchived(current, id, !current.archived.includes(id))) })
       add('rename', t('workspace.renameSession'), Pencil, () => openEditor({ kind: 'session', id, name: session.label ?? '' }), false, true)
-      add('rewind', t('rewind.title'), ArrowLeftFromLine, () => props.onRewindSession(id, session.cwd))
+      add('rewind', t('rewind.title'), Rewind, () => props.onRewindSession(id, session.cwd))
       add('copy', t('workspace.copySessionId'), Copy, () => props.onCopySessionId(id))
     } else if (group) {
       if (group.kind === 'project' || group.kind === 'chats') add('new', t('workspace.newChat'), MessageSquarePlus, () => props.onNewSession(group.cwd))
@@ -234,19 +311,22 @@ export function SessionsSidebar(props: Props) {
       if (canMoveSidebarResource(preferences, sessionsByPath, request, archived)) add(position, t(key), icon, () => { move(request) })
     }
     if (session) add('delete', t('workspace.deleteSession'), Trash2, () => props.onDeleteSession(session), true, true)
-    if (group?.kind === 'project') add('delete', t('workspace.deleteProject'), Trash2, () => props.onDeleteFolder(group.cwd!, labelFor(group)), true, true)
+    if (group?.kind === 'project') add('delete', t('workspace.deleteProject'), Trash2, () => props.onDeleteFolder(group.cwd!), true, true)
     return actions
   }
   const renderActionsMenu = (id: string, close: () => void, context = false): ReactNode => actionsFor(id).map((action) => {
     const Icon = action.icon
     return <div key={action.key}>
       {action.separator ? context ? <ContextMenuSeparator /> : <div className="my-1 h-px bg-border" /> : null}
-      {context ? <ContextMenuItem tone={action.destructive ? 'destructive' : 'default'} onSelect={action.run}>
-        <Icon aria-hidden="true" className="size-4 shrink-0" /><span>{action.label}</span>
-      </ContextMenuItem> : <Button variant={action.destructive ? 'destructive' : 'ghost'} size="sm" onClick={() => { close(); action.run() }}
-        className={cn(MENU_ITEM_CLASS, !action.destructive && 'text-foreground')}>
-        <Icon aria-hidden="true" className="size-4 shrink-0" /><span>{action.label}</span>
-      </Button>}
+      {action.key === 'delete'
+        ? <DeleteMenuAction key={id} open={context ? contextOpen : true} context={context} label={action.label} icon={Icon}
+            onConfirm={() => { close(); action.run() }} />
+        : context ? <ContextMenuItem tone={action.destructive ? 'destructive' : 'default'} onSelect={action.run}>
+          <Icon aria-hidden="true" className="size-4 shrink-0" /><span>{action.label}</span>
+        </ContextMenuItem> : <Button variant={action.destructive ? 'destructive' : 'ghost'} size="sm" onClick={() => { close(); action.run() }}
+          className={cn(MENU_ITEM_CLASS, !action.destructive && 'text-foreground')}>
+          <Icon aria-hidden="true" className="size-4 shrink-0" /><span>{action.label}</span>
+        </Button>}
     </div>
   })
   const labels = useMemo<AISidebarProps['labels']>(() => ({
@@ -291,7 +371,7 @@ export function SessionsSidebar(props: Props) {
         <SessionSearchTrigger />
         <MorphPopover open={optionsOpen} onOpenChange={setOptionsOpen}>
           <Tooltip content={t('sessionSidebar.options')}><MorphPopoverTrigger><Button ref={optionsTriggerRef} variant="ghost" size="icon" aria-label={t('sessionSidebar.options')} className={cn(preferences.filter !== 'all' && 'text-primary')}><ListFilter aria-hidden="true" className="size-4" /></Button></MorphPopoverTrigger></Tooltip>
-          <MorphPopoverContent radius="var(--app-radius-card)" className="w-56 max-h-[calc(100dvh-24px)] overflow-y-auto p-3">
+          <MorphPopoverContent side="right" align="start" radius="var(--app-radius-card)" className="w-56 max-h-[calc(100dvh-24px)] overflow-y-auto p-3">
             <div className="space-y-4" data-session-options>
               <fieldset><legend className="mb-2 text-xs font-medium text-muted-foreground">{t('sessionSidebar.view')}</legend>
                 <RadioGroup value={preferences.view} onValueChange={(view) => changeView(view as SidebarView)} className="gap-2">
@@ -353,7 +433,7 @@ export function SessionsSidebar(props: Props) {
               onMove={(request) => { if (!move(request)) throw new Error('sidebar persistence failed') }}
               canRename={(item) => sessionsByPath.has(item.id) || item.id.startsWith('group:')}
               hasMenu={(item) => hasActions(item.id)}
-              menuHeight={420} menuClassName="w-52 max-h-[calc(100dvh-24px)] overflow-y-auto"
+              menuClassName="w-52 max-h-[calc(100dvh-24px)] overflow-y-auto"
               onActiveChange={(id) => {
                 if (id.startsWith('more:')) { const groupId = id.slice(5); setPages((current) => ({ ...current, [groupId]: (current[groupId] ?? 1) + 1 })); return }
                 const session = sessionsByPath.get(id); if (session) void openSession(session.path, session.cwd)
@@ -392,7 +472,7 @@ export function SessionsSidebar(props: Props) {
         </ContextMenuTrigger>
         {/* The right-click surface must match the row's "…" popover (w-52);
             the shared content's own min-w-56 would otherwise win over a bare w-52. */}
-        <ContextMenuContent className="w-52 min-w-52">{contextId ? renderActionsMenu(contextId, () => {}, true) : null}</ContextMenuContent>
+        <ContextMenuContent className="w-52 min-w-52">{contextId ? renderActionsMenu(contextId, () => setContextOpen(false), true) : null}</ContextMenuContent>
       </ContextMenu>
     </AnimatedSidebarGroupContent>
     <CenterMorphModal open={!!editor} onOpenChange={(open) => { if (!open && !editorBusyRef.current) closeEditor() }}>
@@ -406,7 +486,7 @@ export function SessionsSidebar(props: Props) {
                 <SelectTrigger aria-label={t('sessionSidebar.groups')}><SelectValue className="text-sm" /></SelectTrigger>
                 <SelectContent portal><SelectItem value="none">{t('sessionSidebar.ungrouped')}</SelectItem>{preferences.groups.map((group) => <SelectItem key={group.id} value={group.id}>{group.name}</SelectItem>)}</SelectContent>
               </Select><Button variant="ghost" size="sm" className="justify-start gap-2 self-start px-0 text-xs" onClick={() => openEditor({ kind: 'new-group', name: '', assignPath: editor.id })}><Plus aria-hidden="true" className="size-4" />{t('sessionSidebar.newGroup')}</Button></> :
-                <Input ref={editorInputRef} label={t(editor.kind === 'session' ? 'workspace.renameSession' : 'sessionSidebar.groupName')} classNames={FORM_INPUT_LABEL} value={editor.name} maxLength={100} disabled={editorBusy} onChange={(name) => setEditor({ ...editor, name })} />}
+                <Input ref={editorInputRef} label={editor.kind === 'session' ? undefined : t('sessionSidebar.groupName')} aria-label={editor.kind === 'session' ? t('workspace.renameSession') : undefined} classNames={FORM_INPUT_LABEL} value={editor.name} maxLength={100} disabled={editorBusy} onChange={(name) => setEditor({ ...editor, name })} />}
             </div>
           </div>
           {editorFailed ? <p role="alert" className="mt-1.5 text-xs text-destructive">{t(editor.kind === 'session' ? 'sessionSidebar.renameFailed' : 'workspace.sidebarSaveError', { name: editor.name })}</p> : null}

@@ -79,6 +79,7 @@ import {FileNotebook} from '@/components/app/FileNotebook';
 import {ImagePreviewProvider} from '@/components/app/ImagePreview';
 import {splitMarkdownBlocks} from '@/lib/markdown-blocks';
 import {normalizeQuotedMath} from '@/lib/markdown-quoted-math';
+import {setUiStyle} from '@/lib/ui-style';
 import {I18nProvider,useI18n} from '@/i18n';
 import './fixture.css';
 window.caughtErrors = [];
@@ -86,9 +87,19 @@ const root = createRoot(document.getElementById('root'), {onCaughtError: error =
 REMARK_PLUGINS.push(() => (_tree, file) => {
   if (String(file).includes('<!--math-check-fail-->')) throw new Error('Injected Markdown parser failure');
 });
-window.pi = {openExternal: async()=>{}, openPath: async()=>{}};
+window.faviconLookups = [];
+window.pi = {
+  openExternal: async()=>{}, openPath: async()=>{},
+  browserFaviconPage: async url => {
+    if (!url.startsWith('https://favicon-fixture.test/')) return null;
+    window.faviconLookups.push(url);
+    return {url, html: '<link rel="icon" href="/icon.svg">'};
+  },
+  browserFaviconImage: async () => 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="green"/></svg>')
+};
 window.splitMarkdownBlocks = splitMarkdownBlocks;
 window.normalizeQuotedMath = normalizeQuotedMath;
+window.setFixtureUiStyle = setUiStyle;
 function LocaleBridge({children}) { window.setFixtureLocale = useI18n().setLocale; return children; }
 const localized = child => React.createElement(I18nProvider,null,React.createElement(LocaleBridge,null,child));
 window.renderFixture = (text, streaming = false, width = 640) => flushSync(() => root.render(
@@ -410,14 +421,43 @@ $$x^2$$
 
 [reference](https://example.com "Link title")
 
-\`<br>\` &lt;br&gt; <b>inert</b>`
+\`<br>\` &lt;br&gt; <b>inert</b>
+
+- [x] Task with paragraphs
+
+  Its second paragraph.`
   await render(syntax)
   await count(1)
   assert.equal(await page.locator('#fixture p').first().locator('br').count(), 3, 'only parsed bare HTML breaks become line breaks')
   assert.deepEqual(await page.locator('#fixture ol').evaluateAll(nodes => nodes.map(node => node.start)), [2, 3], 'separate ordered lists keep source start values')
   assert.equal(await page.locator('#fixture th').last().evaluate(node => getComputedStyle(node).textAlign), 'right', 'GFM header alignment survives')
   assert.equal(await page.locator('#fixture td').last().evaluate(node => getComputedStyle(node).textAlign), 'right', 'GFM cell alignment survives')
-  assert.deepEqual(await page.locator('#fixture ul li').evaluateAll(nodes => nodes.map(node => [getComputedStyle(node).listStyleType, node.querySelector('input')?.checked])), [['none', true], ['none', false]], 'task items have only checkbox markers')
+  assert.deepEqual(await page.locator('#fixture ul li').evaluateAll(nodes => nodes.map(node => {
+    const checkbox = node.querySelector('input')
+    return [getComputedStyle(node).listStyleType, checkbox.checked, checkbox.disabled]
+  })), [['none', true, true], ['none', false, true], ['none', true, true]], 'task items have only read-only checkbox markers')
+  for (const preset of ['square', 'rounded', 'squircle']) {
+    await page.evaluate(style => window.setFixtureUiStyle(style), preset)
+    const markers = await page.getByRole('checkbox').evaluateAll(checkboxes => checkboxes.map(checkbox => {
+      const probe = document.createElement('span')
+      probe.style.cssText = 'display:inline-block;inline-size:0;block-size:1cap'
+      checkbox.closest('p, li').prepend(probe)
+      const cap = probe.getBoundingClientRect()
+      const { top, width, height } = checkbox.getBoundingClientRect()
+      const { appearance, borderTopLeftRadius, cornerShape } = getComputedStyle(checkbox)
+      probe.remove()
+      return { appearance, width, height, radius: parseFloat(borderTopLeftRadius), cornerShape, offset: top + height / 2 - (cap.top + cap.height / 2) }
+    }))
+    assert.equal(markers.length, 3)
+    for (const { appearance, width, height, radius, cornerShape, offset } of markers) {
+      assert.equal(appearance, 'none', `${preset}: the checkbox paints its themed shape`)
+      assert.equal(width, height, `${preset}: the marker has equal sides`)
+      if (preset === 'square') assert.equal(radius, 0, 'square: the marker has right angles')
+      else assert.ok(radius >= width / 2 && cornerShape === 'superellipse(1)', `${preset}: the marker is a true circle`)
+      assert.ok(Math.abs(offset) <= 0.75, `${preset}: the marker aligns with the first line of text (offset ${offset}px)`)
+    }
+  }
+  await page.evaluate(() => window.setFixtureUiStyle('square'))
   assert.equal(await page.locator('#fixture a').getAttribute('title'), 'Link title', 'link titles survive the component adapter')
   assert.equal(await page.locator('#fixture code').last().textContent(), '<br>', 'code stays literal')
   assert.ok((await page.locator('#fixture').textContent()).includes('<br>'), 'escaped HTML stays literal')
@@ -432,6 +472,125 @@ $$x^2$$
   assert.equal(await page.locator('[data-notebook-markdown] br').count(), 2, 'notebook cells use the same safe breaks')
   assert.deepEqual(await page.locator('[data-notebook-markdown] ol').evaluateAll(nodes => nodes.map(node => node.start)), [1, 2], 'notebook list numbering survives intervening math')
   console.log('PASS: Markdown/notebook breaks and list starts; GFM table alignment, task markers, titles and inert HTML')
+
+  const longProse = '这段较长的中文说明可以自动换行。' + ' Long prose can wrap at word boundaries.'.repeat(2)
+  const longCode = `\`${'longidentifier'.repeat(8)}\``
+  const tableSource = [
+    'Table layout', '',
+    '| Details | Status |', '| --- | ---: |', `| ${longProse} | Ready |`, `| ${longCode} | Ready |`, '',
+    '| 小问 | 说明 | 阶段 | 公式 | 产出 |', '| --- | --- | :---: | --- | --- |',
+    `| 1(a) | ${longProse} | **已完成** | ${String.raw`$\frac{1+x^2}{1+y^2}$`} | ${longProse} |`, '',
+    '---'
+  ].join('\n')
+  const assertTableLayout = async (surface) => {
+    const geometry = await page.locator('#fixture table').evaluateAll(tables => {
+      const lineCount = node => {
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        return new Set([...range.getClientRects()].map(rect => rect.top)).size
+      }
+      const [first, second] = tables
+      const [prose, code] = first.tBodies[0].rows
+      const mathCells = [...second.tBodies[0].rows[0].cells]
+      const baselines = mathCells.map(cell => {
+        const marker = document.createElement('span')
+        marker.style.cssText = 'display:inline-block;inline-size:0;block-size:0;vertical-align:baseline'
+        cell.firstElementChild.prepend(marker)
+        const top = marker.getBoundingClientRect().top
+        marker.remove()
+        return top
+      })
+      const rule = getComputedStyle(first.closest('[data-markdown]').querySelector('hr'))
+      const headerLine = getComputedStyle(prose.cells[0])
+      const bodyLine = getComputedStyle(code.cells[0])
+      return {
+        widths: tables.map(table => [table.parentElement.scrollWidth, table.parentElement.clientWidth]),
+        fontSteps: tables.map(table => parseFloat(getComputedStyle(table.closest('[data-markdown]')).fontSize) - parseFloat(getComputedStyle(table).fontSize)),
+        proseLines: lineCount(prose.cells[0].firstElementChild),
+        codeLines: lineCount(code.querySelector('code')),
+        shortLines: [prose.cells[1], code.cells[1], mathCells[0], mathCells[2]].map(cell => lineCount(cell.firstElementChild)),
+        alignments: [getComputedStyle(prose.cells[1]).textAlign, getComputedStyle(mathCells[2]).textAlign],
+        baselineVariation: Math.max(...baselines) - Math.min(...baselines),
+        rules: [rule, headerLine, bodyLine].map(style => [style.borderBlockStartWidth, style.borderBlockStartColor]),
+        frameWidths: [first, first.parentElement, first.rows[0].cells[0], code.cells[0]].map(node => {
+          const style = getComputedStyle(node)
+          return [style.borderInlineStartWidth, style.borderInlineEndWidth, style.borderBlockEndWidth]
+        })
+      }
+    })
+    assert.ok(geometry.widths.every(([width, available]) => width <= available + 1), `${surface}: tables fit ${JSON.stringify(geometry.widths)}`)
+    assert.deepEqual(geometry.fontSteps, [1, 1], `${surface}: table text tracks prose one pixel smaller`)
+    assert.ok(geometry.proseLines > 1 && geometry.codeLines > 1, `${surface}: prose and unbroken code wrap`)
+    assert.deepEqual(geometry.shortLines, [1, 1, 1, 1], `${surface}: short columns keep one line`)
+    assert.deepEqual(geometry.alignments, ['right', 'center'], `${surface}: GFM alignments survive`)
+    assert.ok(geometry.baselineVariation < 0.5, `${surface}: tall math and text share the first baseline`)
+    assert.ok(geometry.rules.every(([width]) => width === '1px'), `${surface}: every separator is one pixel`)
+    assert.equal(geometry.rules[1][1], geometry.rules[0][1], `${surface}: header rule matches Markdown rule`)
+    assert.notEqual(geometry.rules[2][1], geometry.rules[1][1], `${surface}: body rule uses a subtler shade`)
+    assert.ok(geometry.frameWidths.flat().every(width => width === '0px'), `${surface}: no outer frame or vertical rules`)
+  }
+  await render(tableSource, true, 320)
+  await count(1)
+  await assertTableLayout('narrow streaming reply')
+  await render(tableSource, false, 320)
+  await count(1)
+  await assertTableLayout('narrow settled reply')
+  await page.locator('#fixture').evaluate(node => { node.style.width = '720px' })
+  await page.evaluate(() => document.documentElement.style.setProperty('--app-text-content', '20px'))
+  await assertTableLayout('resized reply with larger text')
+  await page.evaluate(() => document.documentElement.style.removeProperty('--app-text-content'))
+  await page.evaluate(text => window.renderFileFixture(text), tableSource)
+  await count(1)
+  await assertTableLayout('Markdown file')
+  await page.evaluate(text => window.renderNotebook(JSON.stringify({ cells: [{ cell_type: 'markdown', source: text }] }), 360), tableSource)
+  await count(1)
+  await assertTableLayout('notebook Markdown')
+  if (process.env.PI_MATH_SCREENSHOT_DIR) {
+    await render(tableSource, false, 540)
+    await count(1)
+    for (const dark of [false, true]) {
+      await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), dark)
+      await page.locator('#fixture').screenshot({ path: join(process.env.PI_MATH_SCREENSHOT_DIR, `tables-${dark ? 'dark' : 'light'}.png`) })
+    }
+  }
+
+  const wideTable = ['Key', '---', 'Ready'].map(value => `| ${Array(40).fill(value).join(' | ')} |`).join('\n')
+  await render(wideTable, false, 320)
+  await page.evaluate(() => {
+    window.setFixtureLocale('en')
+    Object.assign(document.querySelector('#fixture').style, { height: '96px', overflowY: 'auto' })
+  })
+  const wideViewport = page.getByRole('region', { name: 'Scrollable table' })
+  await wideViewport.waitFor()
+  assert.ok(await wideViewport.evaluate(viewport => [...viewport.querySelector('table').rows].every(row => {
+    const content = row.cells[0].firstElementChild
+    return content.getBoundingClientRect().height <= parseFloat(getComputedStyle(content).lineHeight) + 1
+  })), 'wide tables retain one line for short labels and values')
+  const startMask = await wideViewport.evaluate(viewport => getComputedStyle(viewport).maskImage)
+  assert.notEqual(startMask, 'none', 'the obscured edge fades')
+  const movement = await wideViewport.evaluate(viewport => {
+    const cell = viewport.querySelector('td')
+    const wheel = deltas => cell.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, ...deltas }))
+    wheel({ shiftKey: true, deltaMode: 1, deltaY: 1 })
+    const shifted = viewport.scrollLeft
+    wheel({ deltaX: -8, deltaY: 16 })
+    return [shifted, viewport.scrollLeft, viewport.closest('#fixture').scrollTop]
+  })
+  assert.deepEqual(movement, [16, 8, 16], 'Shift and diagonal wheel input scroll the table and reader independently')
+  await wideViewport.evaluate(viewport => { viewport.scrollLeft = viewport.scrollWidth })
+  await page.waitForFunction(mask => getComputedStyle(document.querySelector('[data-markdown-table]')).maskImage !== mask, startMask)
+  await page.keyboard.press('Tab')
+  assert.ok(await wideViewport.evaluate(viewport => viewport === document.activeElement), 'overflowing tables participate in keyboard navigation')
+  await page.keyboard.press('ArrowLeft')
+  await page.waitForFunction(() => {
+    const viewport = document.activeElement
+    return viewport.matches('[data-markdown-table]') && viewport.scrollLeft < viewport.scrollWidth - viewport.clientWidth - 1
+  })
+  await page.locator('#fixture').evaluate(node => {
+    node.style.removeProperty('height')
+    node.style.removeProperty('overflow-y')
+  })
+  console.log('PASS: responsive Markdown tables, short columns, typography, baselines, shared separators and overflow navigation')
 
   await render('X<sup>2</sup> H<sub>2</sub>O <mark>**key** <sup>3</sup></mark> <kbd>Ctrl</kbd> <ins>new</ins> <del>old</del> <u>under</u> <s>gone</s>')
   assert.equal(await page.locator('#fixture sup').first().textContent(), '2')
@@ -572,6 +731,24 @@ $$x^2$$
   await render(String.raw`$2x$ 与 $x + y$，\(x_{a_b} + \text{中文}\)；（https://example.com/），正文`)
   await count(3)
   assert.equal(await page.locator('a').getAttribute('href'), 'https://example.com/', 'CJK autolink behavior survives')
+
+  const streamingUrl = 'https://favicon-fixture.test/complete'
+  await render(streamingUrl.slice(0, -3), true)
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.deepEqual(await page.evaluate(() => window.faviconLookups), [], 'a bare URL prefix does not start network discovery')
+  await render(`${streamingUrl} next`, true)
+  await page.waitForFunction(() => document.querySelector('#fixture a img')?.naturalWidth > 0)
+  assert.deepEqual(await page.evaluate(() => window.faviconLookups), [streamingUrl], 'the finished URL acquires its icon while the message is still streaming')
+  const delimitedUrl = 'https://favicon-fixture.test/delimited'
+  await render(`[Website](${delimitedUrl})`, true)
+  await page.waitForFunction(url => document.querySelector('#fixture a')?.href === url && document.querySelector('#fixture a img')?.naturalWidth > 0, delimitedUrl)
+  assert.deepEqual(await page.evaluate(() => window.faviconLookups), [streamingUrl, delimitedUrl], 'a parsed delimited link can load at the live edge')
+  await render('A different block')
+  assert.ok(await page.evaluate(url => {
+    window.renderFixture(url, true)
+    return document.querySelector('#fixture a img')?.getAttribute('src')?.startsWith('data:image/svg+xml;base64,')
+  }, streamingUrl), 'a warm icon renders with the first streamed text')
+
   for (const delimiter of ['$$', '\\[']) {
     const end = delimiter === '$$' ? '$$' : '\\]'
     for (const prefix of ['', '> ', '- ']) {

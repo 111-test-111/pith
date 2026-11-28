@@ -5,7 +5,9 @@
  */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,7 +16,6 @@ import electron from 'electron'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const temporary = await mkdtemp(join(tmpdir(), 'pith-scheduled-ui-'))
-const samplePrompt = ['## Overview', '', 'A **rendered** task instruction.', '', ...Array.from({ length: 48 }, (_, index) => `- Item ${index + 1}: Review the scheduled task output.`)].join('\n')
 const sampleRunOutput = ['## Full output', '', 'A **rendered** run result.', '', ...Array.from({ length: 180 }, (_, index) => `Paragraph ${index + 1}: This complete scheduled run paragraph is retained beyond the shortened history excerpt.`), '', 'FINAL_OUTPUT_SENTINEL'].join('\n\n')
 assert.ok(sampleRunOutput.length > 12_000)
 const runDate = (daysAgo, hour) => {
@@ -29,30 +30,90 @@ const localDateKey = (iso) => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const faviconRequests = []
+const faviconSvg = theme => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="${theme === 'light' ? '#123945' : '#f1e082'}"/></svg>`
+const faviconData = theme => `data:image/svg+xml;base64,${Buffer.from(faviconSvg(theme)).toString('base64')}`
+let faviconOffline = false
+const faviconSite = createServer((request, response) => {
+  faviconRequests.push(request.url)
+  if (faviconOffline) {
+    response.writeHead(503).end()
+  } else if (request.url === '/docs') {
+    response.writeHead(302, { Location: '/project/docs' }).end()
+  } else if (request.url === '/project/docs') {
+    response.writeHead(200, { 'Content-Type': 'text/html' }).end(`<!doctype html><html><head>
+      <link rel="icon" href="light.svg" media="(prefers-color-scheme: light)">
+      <link rel="icon" href="dark.svg" media="screen and (prefers-color-scheme: dark)">
+      <link rel="icon" href="missing.svg" media="(prefers-color-scheme: light)">
+      <script src="../script.js"></script>
+    </head><body><img src="../unrelated.png"></body></html>`)
+  } else if (request.url === '/project/light.svg' || request.url === '/project/dark.svg') {
+    response.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' })
+      .end(faviconSvg(request.url === '/project/light.svg' ? 'light' : 'dark'))
+  } else {
+    response.writeHead(404).end()
+  }
+})
 let child, ws
 
 try {
+  faviconSite.listen(0, '127.0.0.1')
+  await once(faviconSite, 'listening')
+  const faviconOrigin = `http://127.0.0.1:${faviconSite.address().port}`
+  const website = `${faviconOrigin}/docs`
+  const samplePrompt = [
+    '## Overview', '',
+    `A **rendered** task instruction. See ${website} and [the overview](#overview).`, '',
+    'Open[local notes](notes.md)for context.', '',
+    ...Array.from({ length: 48 }, (_, index) => `- Item ${index + 1}: Review the scheduled task output.`)
+  ].join('\n')
   const main = join(temporary, 'main.cjs')
   const preload = join(temporary, 'preload.mjs')
   await writeFile(preload, `import {contextBridge,ipcRenderer} from 'electron';
 import ${JSON.stringify(join(repo, 'out/preload/index.mjs'))};
-contextBridge.exposeInMainWorld('__scheduledFixture',{mutationCalls:()=>ipcRenderer.invoke('fixture:mutationCalls')});`)
+contextBridge.exposeInMainWorld('__scheduledFixture',{
+  mutationCalls:()=>ipcRenderer.invoke('fixture:mutationCalls'),
+  promptUpdates:()=>ipcRenderer.invoke('fixture:promptUpdates'),
+  replacePrompt:prompt=>ipcRenderer.invoke('fixture:replacePrompt',prompt)
+});`)
   await build({ stdin: { contents: `
 import {app,BrowserWindow,ipcMain} from 'electron';
 import {windowChromeOptions,setWindowTheme} from ${JSON.stringify(join(repo, 'src/main/window-chrome.ts'))};
+import {registerBrowserFaviconIpc} from ${JSON.stringify(join(repo, 'src/main/browser/favicon.ts'))};
 app.setPath('userData',${JSON.stringify(join(temporary, 'profile'))});
 app.commandLine.appendSwitch('remote-debugging-port','0');
 app.whenReady().then(()=>{
+ registerBrowserFaviconIpc();
  const model={providerId:'fixture',providerName:'Fixture',id:'reasoning',name:'Reasoning model',reasoning:true,thinkingLevels:['off','low','high'],input:['text'],contextWindow:128000,maxTokens:8192,available:true,costInputPerM:0,costOutputPerM:0};
  const models=[model,...Array.from({length:63},(_,index)=>({...model,id:'extra-'+index,name:'Fixture model '+(index+1),reasoning:index%2===0,thinkingLevels:index%2===0?['off','low','high']:['off']}))];
  const usage={tokens:42,contextWindow:128000,percent:0.033,sessionCost:0,cacheHitRate:null};
  const snapshot=(path='/fixture/session.jsonl')=>({sessionId:path==='/fixture/run.jsonl'?'fixture-run-session':'fixture',sessionPath:path,cwd:'/workspace/pi-app',projectless:false,messages:path==='/fixture/run.jsonl'?[{role:'user',content:'Scheduled task',timestamp:Date.now()-2000},{role:'assistant',content:[{type:'text',text:'## Run conversation'}],provider:'fixture',model:'reasoning',stopReason:'stop',timestamp:Date.now()-1000}]:[],model,thinkingLevel:'high',availableThinkingLevels:['off','low','high'],contextUsage:usage,isStreaming:false,scheduledTaskSession:path==='/fixture/run.jsonl',eventSequence:0});
- const sampleTask={id:'fixture-task',revision:1,name:'Fixture task',prompt:${JSON.stringify(samplePrompt)},target:{type:'new_session',cwd:'/workspace/pi-app',environment:'local'},schedule:{type:'interval',minutes:60},status:'active',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),nextRunAt:new Date(Date.now()+3600000).toISOString()};
+ let sampleTask={id:'fixture-task',revision:1,name:'Fixture task',prompt:${JSON.stringify(samplePrompt)},target:{type:'new_session',cwd:'/workspace/pi-app',environment:'local'},schedule:{type:'interval',minutes:60},status:'active',createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),nextRunAt:new Date(Date.now()+3600000).toISOString()};
+ const promptUpdates=[];
+ ipcMain.handle('fixture:promptUpdates',()=>promptUpdates);
+ ipcMain.handle('fixture:replacePrompt',(_,prompt)=>{
+   sampleTask={...sampleTask,prompt,revision:sampleTask.revision+1};
+ });
+ ipcMain.handle('scheduled:update',(_,id,patch,revision)=>{
+   promptUpdates.push({id,patch,revision});
+   if(id!==sampleTask.id || revision!==sampleTask.revision) return {ok:false,status:409,error:'Stale task'};
+   sampleTask={...sampleTask,...patch,revision:revision+1};
+   return {ok:true,value:sampleTask};
+ });
  const runDates=${JSON.stringify(runDates)};
- const sampleRun={id:'fixture-run',taskId:'fixture-task',taskName:'Fixture task',status:'succeeded',trigger:'manual',scheduledFor:runDates.latest,createdAt:runDates.latest,startedAt:runDates.latest,finishedAt:runDates.latest,sessionId:'fixture-run-session',sessionPath:'/fixture/run.jsonl',cwd:'/workspace/pi-app',summary:${JSON.stringify(sampleRunOutput.slice(0, 12_000))}};
+ const sampleRun={id:'fixture-run',taskId:'fixture-task',taskName:'Fixture task',status:'succeeded',trigger:'schedule',scheduledFor:runDates.latest,createdAt:runDates.latest,startedAt:runDates.latest,finishedAt:runDates.latest,sessionId:'fixture-run-session',sessionPath:'/fixture/run.jsonl',cwd:'/workspace/pi-app',summary:${JSON.stringify(sampleRunOutput.slice(0, 12_000))}};
  const olderRun=(id,time)=>({...sampleRun,id,taskName:id,scheduledFor:time,createdAt:time,startedAt:time,finishedAt:time,sessionId:undefined,sessionPath:undefined,summary:'Older result',readAt:time});
  const runs=[olderRun('fixture-oldest',runDates.oldest),sampleRun,olderRun('fixture-yesterday',runDates.yesterday),olderRun('fixture-earlier',runDates.earlier)];
- const tasks=()=>({tasks:[sampleTask],runs,serverTime:new Date().toISOString(),defaultPermissionMode:'workspace-write',dedicatedRoot:'/fixture/home/pi-workspace/scheduled_tasks',unreadCount:1});
+ const tasks=()=>({tasks:[sampleTask],runs,serverTime:new Date().toISOString(),defaultPermissionMode:'workspace-write',dedicatedRoot:'/fixture/home/pi-workspace/scheduled_tasks',unreadCount:runs.filter(run=>!run.readAt).length});
+ const setRunRead=(id,read)=>{
+   const run=runs.find(run=>run.id===id);
+   if(!run) return {ok:false,status:404,error:'Unknown run'};
+   if(read) run.readAt ??= new Date().toISOString();
+   else delete run.readAt;
+   return {ok:true,value:run};
+ };
+ ipcMain.handle('scheduled:markRead',(_,id)=>setRunRead(id,true));
+ ipcMain.handle('scheduled:markUnread',(_,id)=>setRunRead(id,false));
  ipcMain.handle('app:info',()=>({cwd:'/workspace/pi-app',folders:['/workspace/pi-app'],version:'fixture',contextFiles:true,bashMaxWaitMs:10000}));
  ipcMain.handle('pi:init',()=>snapshot());
  ipcMain.handle('pi:newSession',()=>snapshot());
@@ -142,17 +203,181 @@ app.whenReady().then(()=>{
   }
 
   await send('Runtime.enable')
-  await waitFor(`document.querySelector('button[aria-label="Scheduled tasks"],button[aria-label="定时任务"]')`)
-  await click(`document.querySelector('button[aria-label="Scheduled tasks"],button[aria-label="定时任务"]')`)
+  const emulateTheme = theme => send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] })
+  await emulateTheme('light')
+  const scheduledButton = `document.querySelector('button[aria-label="Scheduled tasks"],button[aria-label="定时任务"]')`
+  await waitFor(scheduledButton)
+  await click(scheduledButton)
   await waitFor(`[...document.querySelectorAll('button')].some(b=>/^(New task|新建任务)$/.test(b.textContent?.trim()??''))`)
   await waitFor(`document.querySelector('[data-scheduled-prompt] h2')`)
   const promptFacts = await evaluate(`(()=>{const p=document.querySelector('[data-scheduled-prompt]'),r=p.getBoundingClientRect();return{client:p.clientHeight,scroll:p.scrollHeight,tabIndex:p.tabIndex,label:p.getAttribute('aria-label'),heading:p.querySelector('h2')?.textContent,strong:p.querySelector('strong')?.textContent,items:p.querySelectorAll('li').length,runHistoryVisible:!!document.querySelector('[data-scheduled-run-detail]'),x:r.x+r.width/2,y:r.y+r.height/2}})()`)
   assert.ok(promptFacts.scroll > promptFacts.client + 300 && promptFacts.client < 800, `long prompt is independently scrollable: ${JSON.stringify(promptFacts)}`)
   assert.ok(promptFacts.tabIndex === 0 && promptFacts.label && promptFacts.heading === 'Overview' && promptFacts.strong === 'rendered' && promptFacts.items === 48 && !promptFacts.runHistoryVisible, `task detail contains rendered instructions without run history: ${JSON.stringify(promptFacts)}`)
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-scheduled-prompt]').parentElement).borderLeftWidth`), '0px', 'the rendered task prompt has no left rule')
+  const promptLink = href => `document.querySelector(${JSON.stringify(`[data-scheduled-prompt] a[href="${href}"]`)})`
+  const siteLink = promptLink(website)
+  const favicon = `${siteLink}?.firstElementChild?.querySelector('img')`
+  const expectFavicon = theme => waitFor(`${favicon}?.src === ${JSON.stringify(faviconData(theme))} && ${favicon}.naturalWidth > 0`)
+  await expectFavicon('light')
+  assert.equal(await evaluate(`${siteLink}.textContent`), website, 'the decorated autolink keeps its label')
+  assert.equal(await evaluate(`${promptLink('#overview')}.querySelector('img')`), null, 'a fragment link has no icon')
+  const fileLink = promptLink('notes.md')
+  await waitFor(`${fileLink}.querySelector('img').naturalWidth > 0`)
+  const iconLayout = link => evaluate(`(() => {
+    const anchor = ${link};
+    const image = anchor.querySelector('img');
+    const box = image.getBoundingClientRect();
+    const label = document.createRange();
+    label.setStart(anchor.lastChild, 0);
+    label.setEnd(anchor.lastChild, 1);
+    return {
+      width: box.width, height: box.height, leadingSpace: anchor.previousSibling.textContent,
+      gap: label.getBoundingClientRect().left - box.right + parseFloat(getComputedStyle(image).paddingRight)
+    };
+  })()`)
+  const webLayout = await iconLayout(siteLink)
+  const fileLayout = await iconLayout(fileLink)
+  assert.deepEqual(webLayout, fileLayout, 'web and file images share the same canvas and surrounding spacing')
+  const clips = await evaluate(`(() => {
+    const image = ${favicon};
+    const box = image.getBoundingClientRect();
+    const trailing = parseFloat(getComputedStyle(image).paddingRight);
+    return [box.left - 1, box.left + 1.5, box.right - trailing / 2].map(x => ({
+      x: Math.floor(x), y: Math.ceil(box.top) + 1, width: 1, height: 1, scale: 1
+    }));
+  })()`)
+  const capturedPixels = async () => {
+    const pixels = []
+    for (const clip of clips) pixels.push((await send('Page.captureScreenshot', { format: 'png', clip })).data)
+    return pixels
+  }
+  const unselected = await capturedPixels()
+  const selectedLabel = await evaluate(`(() => {
+    const selection = getSelection();
+    selection.selectAllChildren(${siteLink});
+    return selection.toString();
+  })()`)
+  assert.equal(selectedLabel, website, 'selection preserves the URL text')
+  await evaluate(`getSelection().selectAllChildren(${siteLink}.parentElement)`)
+  const selected = await capturedPixels()
+  for (const [index, part] of ['leading space', 'favicon', 'trailing space'].entries()) {
+    assert.notEqual(selected[index], unselected[index], `native selection highlights the ${part}`)
+  }
+  await evaluate('getSelection().removeAllRanges()')
+  await emulateTheme('dark')
+  await expectFavicon('dark')
+  assert.deepEqual(await iconLayout(siteLink), webLayout, 'choosing the dark favicon preserves the native link box')
+  assert.equal(faviconRequests.filter(path => path === '/docs').length, 1, 'theme changes reuse the page icon declarations')
+  assert.ok(!faviconRequests.includes('/script.js') && !faviconRequests.includes('/unrelated.png'), 'reading favicon declarations leaves the rest of the page inert')
+  await emulateTheme('light')
+  await expectFavicon('light')
   await screenshot('task-prompt-top')
   await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: promptFacts.x, y: promptFacts.y, deltaX: 0, deltaY: 420 })
   await waitFor(`document.querySelector('[data-scheduled-prompt]').scrollTop > 50`)
   await screenshot('task-prompt')
+
+  const taskButton = (label, scope = '[data-scheduled-tasks-view]') =>
+    `[...document.querySelectorAll(${JSON.stringify(`${scope} button`)})].find(button => ${label}.test(button.textContent.trim()))`
+  const editContent = taskButton(/^(Edit task content|编辑任务内容|編輯任務內容)$/)
+  const editConfig = taskButton(/^(Edit task configuration|编辑任务配置|編輯任務設定)$/)
+  const cancelEdit = taskButton(/^(Cancel|取消)$/)
+  const saveContent = taskButton(/^(Save|保存|儲存)$/)
+  const source = `document.querySelector('textarea[data-scheduled-prompt-source]')`
+  const header = `document.querySelector('[data-scheduled-task-detail="fixture-task"] > header')`
+  const assertEditRow = async (...edits) => {
+    const { tops, gaps, inHeader } = await evaluate(`(() => {
+      const header = ${header};
+      const actions = [${edits.join(', ')}, ${editConfig}];
+      const boxes = actions.map(action => action.getBoundingClientRect());
+      return {
+        inHeader: actions.every(action => header.contains(action)),
+        tops: Array.from(header.querySelectorAll('button'), button => button.getBoundingClientRect().top),
+        gaps: boxes.slice(1).map((box, index) => box.left - boxes[index].right)
+      };
+    })()`)
+    assert.ok(inHeader && Math.max(...tops) - Math.min(...tops) < 1, 'the edit actions stay in the task header row')
+    assert.ok(gaps.every(gap => gap >= 0 && gap <= 12), 'the content controls sit beside the configuration action')
+  }
+  const enterSource = async () => {
+    await click(editContent)
+    await waitFor(`${source} && document.activeElement === ${source}`)
+    await assertEditRow(cancelEdit, saveContent)
+  }
+  const replaceSource = async (value) => {
+    await evaluate(`${source}.focus(); ${source}.select()`)
+    await send('Input.insertText', { text: value })
+    await waitFor(`${source}.value === ${JSON.stringify(value)}`)
+  }
+  const submitted = () => evaluate('window.__scheduledFixture.promptUpdates()')
+  await assertEditRow(editContent)
+  const detailLayout = selector => evaluate(`(() => {
+    const detail = document.querySelector(${JSON.stringify(selector)});
+    const header = detail.querySelector('header');
+    const body = header.nextElementSibling;
+    const style = getComputedStyle(header);
+    return {
+      separator: parseFloat(style.borderBottomWidth),
+      separatorStyle: style.borderBottomStyle,
+      separatorColor: style.borderBottomColor,
+      headerInset: header.querySelector('h2').getBoundingClientRect().left - detail.getBoundingClientRect().left,
+      bodyInset: body.firstElementChild.getBoundingClientRect().left - detail.getBoundingClientRect().left,
+      contentGap: body.firstElementChild.getBoundingClientRect().top - header.getBoundingClientRect().bottom
+    };
+  })()`)
+  const taskLayout = await detailLayout('[data-scheduled-task-detail="fixture-task"]')
+  assert.ok(taskLayout.separator > 0 && taskLayout.separatorStyle === 'solid', 'the task header has a horizontal separator')
+  const promptFontSize = await evaluate(`getComputedStyle(document.querySelector('[data-scheduled-prompt] [data-markdown] p')).fontSize`)
+  await enterSource()
+  assert.equal(await evaluate(`${source}.value`), samplePrompt, 'only the task instructions open as raw Markdown')
+  assert.equal(await evaluate(`getComputedStyle(${source}).fontSize`), promptFontSize, 'Markdown preview and source editing use the same body font size')
+  assert.equal(await evaluate(`Boolean(document.querySelector('[data-scheduled-prompt], [role="dialog"]'))`), false, 'source edits take place in the detail without opening the full editor')
+  const sourceStyle = await evaluate(`(() => {
+    const field = ${source}.parentElement;
+    const style = getComputedStyle(field);
+    return {
+      leftRule: style.borderLeftStyle === 'solid' && parseFloat(style.borderLeftWidth) > 0,
+      transparent: [field, field.parentElement].every(node => getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)')
+    };
+  })()`)
+  assert.deepEqual(sourceStyle, { leftRule: false, transparent: true }, 'the source editor has a transparent surface with no left rule')
+  await screenshot('task-prompt-source')
+  await replaceSource('  ')
+  await click(saveContent)
+  await waitFor(`${source}?.getAttribute('aria-invalid') === 'true'`)
+  assert.deepEqual(await submitted(), [], 'blank instructions are blocked before dispatch')
+  await replaceSource('# Discarded draft')
+  await click(cancelEdit)
+  await waitFor(`document.activeElement === ${editContent}`)
+  assert.equal(await evaluate(`document.querySelector('[data-scheduled-prompt] h2').textContent`), 'Overview', 'cancelling restores the saved preview')
+  assert.deepEqual(await submitted(), [], 'cancelling makes no write')
+
+  const editedPrompt = '    indented Markdown\n\n' + samplePrompt.replace('## Overview', '## Saved instructions') + '  \n'
+  await enterSource()
+  await replaceSource(editedPrompt)
+  await click(saveContent)
+  await waitFor(`document.querySelector('[data-scheduled-prompt] h2')?.textContent === 'Saved instructions'`)
+  assert.deepEqual(await submitted(), [{ id: 'fixture-task', revision: 1, patch: { prompt: editedPrompt } }], 'save sends only the exact Markdown and the selected task revision')
+
+  await enterSource()
+  assert.equal(await evaluate(`${source}.value`), editedPrompt, 'saved indentation and trailing whitespace round-trip')
+  await replaceSource('## Local draft')
+  const newerPrompt = editedPrompt.replace('## Saved instructions', '## Updated elsewhere')
+  await evaluate(`window.__scheduledFixture.replacePrompt(${JSON.stringify(newerPrompt)})`)
+  await click(saveContent)
+  await waitFor(`[...document.querySelectorAll('[role="alert"]')].some(alert => /changed elsewhere|在别处修改|在別處修改/.test(alert.textContent))`)
+  assert.equal(await evaluate(`${source}.value`), '## Local draft', 'a revision conflict preserves the source draft')
+  assert.deepEqual((await submitted()).at(-1), { id: 'fixture-task', revision: 2, patch: { prompt: '## Local draft' } })
+  await click(cancelEdit)
+  await waitFor(`document.querySelector('[data-scheduled-prompt] h2')?.textContent === 'Updated elsewhere'`)
+
+  const modal = `[role="dialog"][aria-modal="true"]`
+  await click(editConfig)
+  await waitFor(`document.querySelector('${modal} textarea')`)
+  assert.equal(await evaluate(`document.querySelector('${modal} textarea').value`), newerPrompt, 'the full editor opens the same saved source')
+  assert.ok(await evaluate(`Boolean(document.querySelector('${modal} button[aria-label="Schedule"],${modal} button[aria-label="时间规则"],${modal} button[aria-label="時間規則"]'))`), 'the full editor also opens the schedule fields')
+  await evaluate(`${taskButton(/^(Cancel|取消)$/, modal)}.click()`)
+  await waitFor(`!document.querySelector('${modal}')`)
+
   await pause(250)
   const start = await evaluate('performance.now()')
   await click(`[...document.querySelectorAll('button')].find(b=>/^(New task|新建任务)$/.test(b.textContent?.trim()??''))`)
@@ -161,11 +386,20 @@ app.whenReady().then(()=>{
   await pause(350)
   await screenshot('editor')
 
-  const modal = `[role="dialog"][aria-modal="true"]`
   const layout = await evaluate(`(()=>{const d=document.querySelector(${JSON.stringify(modal)}),s=d.querySelector('[data-fade-scroll]'),r=d.getBoundingClientRect();return{width:r.width,height:r.height,scroll:s.scrollHeight,client:s.clientHeight,model:!!d.querySelector('button[aria-controls="scheduled-model-picker-panel"]'),sandbox:!!d.querySelector('button[aria-label="Sandbox mode"],button[aria-label="沙箱模式"]')}})()`)
   assert.ok(layout.width > 800 && layout.height < 700, `compact wide dialog: ${JSON.stringify(layout)}`)
   assert.ok(layout.scroll <= layout.client + 2, `default editor fits without body scrolling: ${JSON.stringify(layout)}`)
   assert.ok(layout.model && layout.sandbox, 'editor uses the shared composer model and permission controls')
+  // The model trigger is elastic: it shows the whole label whenever the row has
+  // room and only truncates inside the row's width.
+  const modelFit = () => evaluate(`(()=>{const trigger=document.querySelector(${JSON.stringify(`${modal} button[aria-controls="scheduled-model-picker-panel"]`)}),field=trigger.closest('div.flex.flex-col'),box=trigger.getBoundingClientRect(),fieldBox=field.getBoundingClientRect(),labels=[...trigger.querySelectorAll('span.truncate')];return{button:+box.width.toFixed(1),field:+fieldBox.width.toFixed(1),inside:+(fieldBox.right-box.right).toFixed(1),labels:labels.map(label=>({client:label.clientWidth,scroll:label.scrollWidth}))}})()`)
+  const compactModel = await modelFit()
+  assert.ok(compactModel.labels.length >= 1 && compactModel.labels.every(label => label.client === label.scroll) && compactModel.button < compactModel.field - 20, `the default model labels are shown in full: ${JSON.stringify(compactModel)}`)
+  const modelLabel = `${modal} button[aria-controls="scheduled-model-picker-panel"] span.truncate`
+  await evaluate(`(()=>{const label=document.querySelector(${JSON.stringify(modelLabel)});label.dataset.original=label.textContent;label.textContent='A long model name that keeps growing until the row runs out of room';return 'ok'})()`)
+  const grownModel = await modelFit()
+  assert.ok(grownModel.button > compactModel.button + 40 && grownModel.inside >= -1 && grownModel.labels[0].scroll > grownModel.labels[0].client, `a long model label grows to the row and truncates inside it: ${JSON.stringify(grownModel)}`)
+  await evaluate(`(()=>{const label=document.querySelector(${JSON.stringify(modelLabel)});label.textContent=label.dataset.original;delete label.dataset.original;return 'ok'})()`)
   // Field titles sit flush with the control below them (no label inset of their
   // own), share one colour, and keep one gap to that control; edit items keep one
   // roomier rhythm, measured from each field wrapper to the next one that starts
@@ -190,6 +424,23 @@ app.whenReady().then(()=>{
   }
   await assertAligned('daily')
 
+  // The right column shares its rows with the left one, so the schedule controls
+  // must keep one height: the interval number field may not be shorter than the
+  // daily time/zone row, or the dialog visibly shrinks on switching kind.
+  const chooseSchedule = async (pattern, ready) => {
+    await click(`document.querySelector(${JSON.stringify(`${modal} button[aria-label="Schedule"],${modal} button[aria-label="时间规则"]`)})`)
+    await waitFor(`[...document.querySelectorAll('[role="listbox"] button[role="option"]')].some(button => ${pattern}.test(button.textContent?.trim() ?? ''))`)
+    await click(`[...document.querySelectorAll('[role="listbox"] button[role="option"]')].find(button => ${pattern}.test(button.textContent?.trim() ?? ''))`)
+    await waitFor(ready)
+    await pause(600)
+  }
+  const dialogHeight = () => evaluate(`document.querySelector(${JSON.stringify(modal)}).getBoundingClientRect().height`)
+  const dailyHeight = await dialogHeight()
+  await chooseSchedule(/^(Interval|间隔)$/, `document.querySelector(${JSON.stringify(modal)})?.querySelector('input[inputmode="numeric"]')`)
+  const intervalHeight = await dialogHeight()
+  assert.ok(Math.abs(intervalHeight - dailyHeight) <= 1, `daily → interval keeps the editor height: ${dailyHeight} → ${intervalHeight}`)
+  await chooseSchedule(/^(Daily|每天)$/, `document.querySelector(${JSON.stringify(modal)})?.querySelector('[data-scheduled-time]')`)
+
   const recurringTrigger = `document.querySelector(${JSON.stringify(`${modal} [data-scheduled-time] button[aria-haspopup="dialog"]`)})`
   assert.equal(await evaluate(`getComputedStyle(${recurringTrigger}).fontSize`), '14px')
   await evaluate(`(()=>{window.__timeFrames=[];const until=performance.now()+500;const sample=()=>{if(performance.now()>until)return;const p=[...document.querySelectorAll('[data-morph-popover-portal]')].find(e=>e.querySelector('[data-time-picker-grid]'));if(p){const surface=p.querySelector('[role=dialog]');window.__timeFrames.push({visible:getComputedStyle(p).visibility==='visible',width:surface.offsetWidth,height:surface.offsetHeight,populated:p.querySelectorAll('[data-time-picker-grid=hour] button').length,opacity:+getComputedStyle(p).opacity})}requestAnimationFrame(sample)};requestAnimationFrame(sample)})()`)
@@ -200,6 +451,19 @@ app.whenReady().then(()=>{
   assert.ok(timeFrames.length > 1 && timeFrames.every((frame) => frame.width===timeFrames[0].width && frame.height===timeFrames[0].height && frame.populated===24), `time picker has complete content and resting layout from its first frame: ${JSON.stringify(timeFrames.slice(0,3))}`)
   assert.equal(timeFrames.at(-1).opacity, 1, 'the time picker finishes its shared entrance')
   assert.equal(await evaluate(`document.querySelectorAll('[data-time-picker-grid="hour"] button').length`), 24)
+
+  // Switching phase swaps the pressed number. A cell from the hour grid may not
+  // keep its fill on the same index while the minute grid's selection appears.
+  await evaluate(`(()=>{window.__phaseFrames=[];const until=performance.now()+450;const filled=button=>[button,...button.querySelectorAll('span')].some(node=>{const color=getComputedStyle(node).backgroundColor;return color!=='rgba(0, 0, 0, 0)'&&color!=='transparent'});const sample=()=>{const grid=document.querySelector('[data-time-picker-grid="minute"]');if(grid)window.__phaseFrames.push([...grid.querySelectorAll('button')].filter(filled).map(button=>button.textContent?.trim()));if(performance.now()<until)requestAnimationFrame(sample)};requestAnimationFrame(sample)})()`)
+  await click(`[...document.querySelectorAll('[data-time-picker-phase] [role="tab"]')].find(tab=>/^(Minute|分)$/.test(tab.textContent?.trim()??''))`)
+  await waitFor(`document.querySelector('[data-time-picker-grid="minute"]')`)
+  await pause(500)
+  const phaseFrames = await evaluate(`window.__phaseFrames`)
+  assert.ok(phaseFrames.length > 2 && phaseFrames.every(labels => labels.length === 1 && labels[0] === '00'), `phase switch highlights only the selected minute: ${JSON.stringify(phaseFrames.slice(0, 8))}`)
+  await click(`[...document.querySelectorAll('[data-time-picker-phase] [role="tab"]')].find(tab=>/^(Hour|时)$/.test(tab.textContent?.trim()??''))`)
+  await waitFor(`document.querySelector('[data-time-picker-grid="hour"]')`)
+  await pause(300)
+
   const minuteStart = await evaluate('performance.now()')
   await click(`document.querySelectorAll('[data-time-picker-grid="hour"] button')[10]`)
   await waitFor(`document.querySelector('[data-time-picker-grid="minute"]')`)
@@ -298,6 +562,19 @@ app.whenReady().then(()=>{
   const newestGroups = await groupOrder()
   assert.deepEqual(newestGroups.map(({ key, ids }) => ({ key, ids })), expectedNewest, `history groups local dates newest first: ${JSON.stringify(newestGroups)}`)
   assert.ok(newestGroups.every(({ label }) => label?.trim()), 'every date group has a visible localized heading')
+  const historyAlignment = await evaluate(`(() => {
+    const textLeft = element => {
+      const range = document.createRange();
+      range.selectNodeContents(document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode());
+      return range.getBoundingClientRect().left;
+    };
+    return [...document.querySelectorAll('[data-scheduled-run-group]')].every(group => {
+      const left = textLeft(group.querySelector('h3'));
+      return [...group.querySelectorAll('[data-scheduled-run]')].every(row =>
+        [textLeft(row), textLeft(row.lastElementChild)].every(edge => Math.abs(edge - left) < 1));
+    });
+  })()`)
+  assert.ok(historyAlignment, 'history titles and timestamps align with their date heading')
   const sortTrigger = `document.querySelector('button[aria-label="Sort runs by date"],button[aria-label="按日期排序运行记录"]')`
   const sortMenu = await menuFacts(sortTrigger)
   assert.ok(sortMenu.open && sortMenu.topmost && sortMenu.position === 'fixed', `history sort opens above the view: ${JSON.stringify(sortMenu)}`)
@@ -315,7 +592,67 @@ app.whenReady().then(()=>{
   await waitFor(`document.querySelector('[data-scheduled-run-output]')?.textContent?.includes('FINAL_OUTPUT_SENTINEL')`)
   const historyFacts = await evaluate(`(()=>{const row=document.querySelector('[data-scheduled-run="fixture-run"]'),detail=document.querySelector('[data-scheduled-run-detail="fixture-run"]'),output=detail?.querySelector('[data-scheduled-run-output]'),a=row?.getBoundingClientRect(),b=detail?.getBoundingClientRect();return{row:!!row,detail:!!detail,split:!!a&&!!b&&a.right<=b.left+1,heading:output?.querySelector('h2')?.textContent,strong:output?.querySelector('strong')?.textContent,full:output?.textContent?.includes('FINAL_OUTPUT_SENTINEL'),scroll:output?.scrollHeight,client:output?.clientHeight}})()`)
   assert.ok(historyFacts.row && historyFacts.detail && historyFacts.split && historyFacts.heading === 'Full output' && historyFacts.strong === 'rendered' && historyFacts.full && historyFacts.scroll > historyFacts.client, `history uses list/detail layout and full markdown output: ${JSON.stringify(historyFacts)}`)
+  assert.deepEqual(await detailLayout('[data-scheduled-run-detail="fixture-run"]'), taskLayout, 'task and run details share the separator and content spacing')
+  const runSurface = await evaluate(String.raw`(() => {
+    const detail = document.querySelector('[data-scheduled-run-detail="fixture-run"]');
+    const output = detail.querySelector('[data-scheduled-run-output]');
+    const label = output.getAttribute('aria-label');
+    const backgrounds = [];
+    for (let element = output.querySelector('[data-markdown]'); element && element !== detail; element = element.parentElement) {
+      backgrounds.push(getComputedStyle(element).backgroundColor);
+    }
+    return {
+      hasAccessibleLabel: Boolean(label),
+      hasVisibleLabel: detail.innerText.split('\n').some(line => line.trim() === label),
+      transparent: backgrounds.every(color => color === 'rgba(0, 0, 0, 0)')
+    };
+  })()`)
+  assert.deepEqual(runSurface, { hasAccessibleLabel: true, hasVisibleLabel: false, transparent: true }, 'the run output is a labelled scroll region with no visible heading or background panel')
+  const historyMetadata = await evaluate(`Array.from(document.querySelectorAll('[data-scheduled-run-detail="fixture-run"] header p'), entry => entry.textContent.trim())`)
+  assert.ok(historyMetadata.some(text => /Scheduled for|计划于|計畫於/.test(text)), 'the run header retains scheduled timing')
+  assert.ok(historyMetadata.every(text => !/^(Succeeded|成功)\s*·/.test(text)), 'the run header omits the status and trigger line')
   await screenshot('run-history')
+
+  const runRow = `document.querySelector('[data-scheduled-run="fixture-run"]')`
+  const runDetail = '[data-scheduled-run-detail="fixture-run"]'
+  const unreadDot = `${runRow}?.querySelector('[aria-label]')`
+  const markRead = taskButton(/^(Mark read|标为已读|標為已讀)$/, runDetail)
+  const markUnread = taskButton(/^(Mark unread|标为未读|標為未讀)$/, runDetail)
+  const historyTab = `document.querySelector('[data-scheduled-tasks-view] nav button[aria-current="page"]')`
+  const totalRuns = expectedNewest.flatMap(group => group.ids).length
+  const showsTotalRuns = `${historyTab}.textContent.trim().endsWith('· ${totalRuns}')`
+  const expectUnread = () => waitFor(`${unreadDot} && ${markRead} && ${showsTotalRuns}`)
+  const expectRead = () => waitFor(`!(${unreadDot}) && ${markUnread} && ${showsTotalRuns}`)
+  await expectUnread()
+  assert.equal(await evaluate(`Boolean(${markUnread})`), false, 'an unread run only offers Mark read')
+  await click(runRow)
+  await expectRead()
+  await click(markUnread)
+  await expectUnread()
+  assert.ok(await evaluate(`document.querySelector('${runDetail} [data-scheduled-run-output]').textContent.includes('FINAL_OUTPUT_SENTINEL')`), 'marking unread preserves the opened detail')
+  await click(markRead)
+  await expectRead()
+  await click(markUnread)
+  await expectUnread()
+  await click(runRow)
+  await expectRead()
+
+  await click(markUnread)
+  await expectUnread()
+  const chooseHistoryFilter = async pattern => {
+    await click(`document.querySelector('button[aria-label="Filter runs"],button[aria-label="筛选运行记录"],button[aria-label="篩選執行記錄"]')`)
+    const option = `[...document.querySelectorAll('[role="listbox"] button[role="option"]')].find(button => ${pattern}.test(button.textContent.trim()))`
+    await waitFor(option)
+    await click(option)
+  }
+  await chooseHistoryFilter(/^(Unread|未读|未讀)$/)
+  await waitFor(`${runRow} && !document.querySelector('[data-scheduled-run="fixture-earlier"]')`)
+  await click(runRow)
+  await waitFor(`!${runRow} && ${markUnread} && ${showsTotalRuns}`)
+  assert.ok(await evaluate(`document.querySelector('${runDetail} [data-scheduled-run-output]').textContent.includes('FINAL_OUTPUT_SENTINEL')`), 'reading under the unread filter keeps the opened run in the detail pane')
+  await chooseHistoryFilter(/^(All runs|全部运行|全部執行)$/)
+  await waitFor(runRow)
+
   await click(`[...document.querySelectorAll('nav button')].find(b=>/^(Tasks|任务)/.test(b.textContent?.trim()??''))`)
   await send('Emulation.setDeviceMetricsOverride', { width: 760, height: 560, deviceScaleFactor: 1, mobile: false })
   await waitFor(`document.querySelector('[data-scheduled-task="fixture-task"]')`)
@@ -324,19 +661,51 @@ app.whenReady().then(()=>{
   const narrow = await evaluate(`(()=>{const p=document.querySelector('[data-scheduled-prompt]'),r=p.getBoundingClientRect();return{client:p.clientHeight,scroll:p.scrollHeight,top:r.top,bottom:r.bottom,viewport:innerHeight,runHistoryVisible:!!document.querySelector('[data-scheduled-run-detail]')}})()`)
   assert.ok(narrow.scroll > narrow.client && narrow.top >= 0 && narrow.bottom < narrow.viewport && !narrow.runHistoryVisible, `narrow task detail retains an independent prompt scrollport without run history: ${JSON.stringify(narrow)}`)
   await screenshot('task-prompt-narrow')
+  await enterSource()
+  assert.ok(await evaluate(`(() => {
+    const editor = ${source};
+    return editor.scrollHeight > editor.clientHeight && editor.getBoundingClientRect().bottom < innerHeight;
+  })()`), 'the source scrolls inside the narrow task detail')
+  await click(cancelEdit)
   await click(`[...document.querySelectorAll('nav button')].find(b=>/^(History|历史)/.test(b.textContent?.trim()??''))`)
   await waitFor(`document.querySelector('[data-scheduled-run="fixture-run"]')`)
   await click(`document.querySelector('[data-scheduled-run="fixture-run"]')`)
   await waitFor(`document.querySelector('[data-scheduled-run-detail="fixture-run"]')?.getBoundingClientRect().height > 0`)
   await click(`[...document.querySelectorAll('[data-scheduled-run-detail="fixture-run"] button')].find(b=>/^(View conversation|查看对话)$/.test(b.textContent?.trim()??''))`)
-  await waitFor(`!document.querySelector('[data-scheduled-tasks-view]') && document.querySelector('[data-composer-readonly]')`)
+  const readOnlyLabel = /^(Read-only · owned by the scheduler|只读 · 由调度器管理|唯讀 · 由排程器管理)$/
+  await waitFor(`!document.querySelector('[data-scheduled-tasks-view]') && ${readOnlyLabel}.test(document.querySelector('[data-prompt-editor]')?.textContent.trim())`)
   // The checkpoint entry lives behind the pocket's chevron now, so the pocket
   // has to be open for its absence to mean anything: a scheduled run owns its
   // conversation and must show no rewind affordance at all.
   await click(`document.querySelector('[data-titlebar-more]')`)
   await waitFor(`document.querySelector('[data-titlebar-overflow] [data-titlebar-action="compact"]')`)
-  const conversation = await evaluate(`(()=>{const action=id=>document.querySelector('[data-titlebar-overflow] [data-titlebar-action="'+id+'"]'),editor=document.querySelector('[data-prompt-editor]'),send=document.querySelector('button[aria-label="Send prompt"]'),model=document.querySelector('button[aria-label="Choose model"],button[aria-label="选择模型"]'),permission=document.querySelector('button[aria-label="Sandbox mode"],button[aria-label="沙箱模式"]'),messageActions=[...document.querySelectorAll('[data-message-actions] button')].map(button=>button.getAttribute('aria-label'));return{mainReadonly:document.querySelector('[data-composer-readonly]')?.textContent?.includes('Read-only')||document.querySelector('[data-composer-readonly]')?.textContent?.includes('只读'),mainTranscript:document.body.textContent?.includes('Run conversation'),title:document.body.textContent?.includes('Scheduled run conversation')||document.body.textContent?.includes('定时任务会话'),mutatingActions:['compact','reload'].map(id=>({id,disabled:action(id)?.disabled===true})),inspectionEnabled:action('system-prompt')?.disabled===false,editorDisabled:!!editor&&editor.contentEditable==='false'&&editor.getAttribute('aria-disabled')==='true',sendDisabled:send?.disabled===true,modelDisabled:model?.disabled===true,permissionDisabled:permission?.disabled===true,messageMutations:messageActions.filter(label=>/^(Edit and resend|Retry response|Continue response|Fork from here|Rewind|编辑并重新发送|重试此回答|从中断处继续|从此处分叉会话|回退)$/.test(label??'')),copyAvailable:messageActions.some(label=>/^(Copy message|复制消息)$/.test(label??'')),rewind:!!action('rewind'),rail:!!document.querySelector('[data-scheduled-pane]')}})()`)
-  assert.ok(conversation.mainReadonly && conversation.mainTranscript && conversation.title && !conversation.rewind && !conversation.rail, `View conversation opens the main read-only transcript without a checkpoint entry: ${JSON.stringify(conversation)}`)
+  const conversation = await evaluate(`(() => {
+    const action = id => document.querySelector('[data-titlebar-overflow] [data-titlebar-action="' + id + '"]');
+    const editor = document.querySelector('[data-prompt-editor]');
+    const label = editor.textContent.trim();
+    const composer = editor.closest('.chat-gutter');
+    const send = document.querySelector('button[aria-label="Send prompt"]');
+    const model = document.querySelector('button[aria-label="Choose model"],button[aria-label="选择模型"]');
+    const permission = document.querySelector('button[aria-label="Sandbox mode"],button[aria-label="沙箱模式"]');
+    const messageActions = Array.from(document.querySelectorAll('[data-message-actions] button'), button => button.getAttribute('aria-label') ?? '');
+    return {
+      composerNotice: ${readOnlyLabel}.test(label) && composer.innerText.split(label).length === 2,
+      mainTranscript: document.body.textContent.includes('Run conversation'),
+      title: /Scheduled run conversation|定时任务会话/.test(document.body.textContent),
+      mutatingActions: ['compact', 'reload'].map(id => ({ id, disabled: action(id)?.disabled === true })),
+      inspectionEnabled: action('system-prompt')?.disabled === false,
+      editorDisabled: editor.contentEditable === 'false' && editor.getAttribute('aria-disabled') === 'true',
+      sendDisabled: send?.disabled === true,
+      modelDisabled: model?.disabled === true,
+      permissionDisabled: permission?.disabled === true,
+      messageMutations: messageActions.filter(label => /^(Edit and resend|Retry response|Continue response|Fork from here|Rewind|编辑并重新发送|重试此回答|从中断处继续|从此处分叉会话|回退)$/.test(label)),
+      copyAvailable: messageActions.some(label => /^(Copy message|复制消息)$/.test(label)),
+      rewind: Boolean(action('rewind')),
+      rail: Boolean(document.querySelector('[data-scheduled-pane]'))
+    };
+  })()`)
+  assert.ok(conversation.composerNotice, 'the scheduler message appears once as content in the disabled editor')
+  assert.ok(conversation.mainTranscript && conversation.title && !conversation.rewind && !conversation.rail, `View conversation opens the main read-only transcript without a checkpoint entry: ${JSON.stringify(conversation)}`)
   assert.deepEqual(conversation.mutatingActions, [{ id: 'compact', disabled: true }, { id: 'reload', disabled: true }], 'scheduled conversations disable compaction and reload independently of harmless titlebar additions')
   assert.ok(conversation.editorDisabled && conversation.sendDisabled && conversation.modelDisabled && conversation.permissionDisabled, `scheduled conversations prevent prompt and configuration changes: ${JSON.stringify(conversation)}`)
   assert.deepEqual(conversation.messageMutations, [], 'scheduled transcript offers no edit, retry, continue, fork or rewind actions')
@@ -356,10 +725,37 @@ app.whenReady().then(()=>{
   await click(promptToggle)
   await waitFor(`document.querySelector('[data-system-prompt-text]')?.textContent==='Scheduled session system prompt'`)
   await screenshot('run-conversation')
+
+  const requestsBeforeReload = faviconRequests.length
+  faviconOffline = true
+  await evaluate('window.__beforeFaviconReload = true')
+  await send('Emulation.clearDeviceMetricsOverride')
+  await send('Page.reload')
+  await waitFor(`!window.__beforeFaviconReload && ${scheduledButton}`)
+  await emulateTheme('light')
+  await evaluate(`(() => {
+    window.__firstScheduledFavicon = null;
+    const observer = new MutationObserver(() => {
+      if (!${siteLink}) return;
+      window.__firstScheduledFavicon = ${favicon}?.src ?? '';
+      observer.disconnect();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  })()`)
+  await click(scheduledButton)
+  await waitFor(`window.__firstScheduledFavicon !== null`)
+  assert.equal(await evaluate('window.__firstScheduledFavicon'), faviconData('light'), 'the cached icon is present in the first render after reloading the app')
+  await expectFavicon('light')
+  await emulateTheme('dark')
+  await expectFavicon('dark')
+  assert.equal(faviconRequests.length, requestsBeforeReload, 'cached light and dark images render offline without rereading the site')
+
   assert.deepEqual(exceptions, [], 'no renderer exception while opening editor and dropdowns')
   console.log(`ok   scheduled editor: ${Math.round(openMs)}ms to mount, ${Math.round(layout.width)}×${Math.round(layout.height)}, 64-model menu ${Math.round(modelMs)}ms, 60-minute grid ${Math.round(minuteMs)}ms, stable first frames`)
 } finally {
   ws?.close()
   child?.kill()
+  faviconSite.close()
+  faviconSite.closeAllConnections()
   await rm(temporary, { recursive: true, force: true })
 }

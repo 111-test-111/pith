@@ -1,11 +1,13 @@
 import { memo, useEffect, useState } from 'react'
 import { ToolResult } from '@/components/agents/tool-result'
 import { Button } from '@/components/motion/button'
-import { FileDiff, Subagent, MessageSquareText } from '@/lib/icons'
+import { FileDiff, MessageIncoming } from '@/lib/icons'
 import { formatTime } from '@/lib/format'
 import { useI18n } from '@/i18n'
 import { useCappedListFade } from '@/lib/hooks/use-capped-list-fade'
+import { TRANSCRIPT_ROW_WIDTH } from '@/lib/transcript-rhythm'
 import { SUBAGENT_READ_ONLY_TOOLS, type SubagentMessageDetails, type SubagentRunDTO } from '../../../../shared/types'
+import { SubagentAvatar } from './SubagentAvatar'
 
 /**
  * The in-turn completion row for a background subagent, mirroring how a
@@ -21,11 +23,11 @@ export const SubagentCompletionRow = memo(function SubagentCompletionRow({ run }
     // A PROCESS row for compact tool-call display (`lib/compact-tools`): the notice
     // is a tool row, so it takes the transcript's tightened gap beside the rows
     // around it.
-    <div data-row="process" data-subagent-completion={run.runId} data-subagent-status={run.status}>
+    <div className={TRANSCRIPT_ROW_WIDTH} data-row="process" data-subagent-completion={run.runId} data-subagent-status={run.status}>
       <ToolResult animateChanges={false} lazyContent open={open} onOpenChange={setOpen}
         title={t('subagent.completedTitle', { description: run.description })}
         status={status}
-        icon={<Subagent aria-hidden="true" className="size-4" />}
+        icon={<SubagentAvatar path={run.sessionPath} className="size-4" />}
         meta={[run.profile, run.model, ...(run.runInBackground ? [t('subagent.background')] : []), ...(run.status === 'interrupted' ? [t('subagent.interrupted')] : []), ...(run.limitReached ? [t('subagent.turnLimit')] : []), ...(run.writtenFiles?.length ? [t('subagent.filesCount', { count: run.writtenFiles.length })] : [])].filter(Boolean).join(' · ')}
         collapseOnComplete={false}>
         {open ? (
@@ -86,11 +88,11 @@ export const SubagentMessageRow = memo(function SubagentMessageRow({ details }: 
   const sentAt = Date.parse(details.sentAt)
   return (
     // A PROCESS row like the completion notice above: see `lib/compact-tools`.
-    <div data-row="process" data-subagent-message={details.sessionId} data-subagent-message-sent={details.sentAt}>
+    <div className={TRANSCRIPT_ROW_WIDTH} data-row="process" data-subagent-message={details.sessionId} data-subagent-message-sent={details.sentAt}>
       <ToolResult animateChanges={false} lazyContent open={open} onOpenChange={setOpen}
         title={t('subagent.messageTitle', { description: details.description })}
         status="success"
-        icon={<MessageSquareText aria-hidden="true" className="size-4" />}
+        icon={<MessageIncoming aria-hidden="true" className="size-4" />}
         meta={[
           details.profile,
           ...(Number.isFinite(sentAt) ? [formatTime(sentAt)] : [])
@@ -173,9 +175,9 @@ function SubagentRow({ run, sessionPath, onOpenSession }: {
     // `w-full`) leaves the entry the free space and the link its text width.
     <div className="flex items-start gap-2 px-1.5" data-subagent-id={run.sessionId} data-subagent-status={run.status}>
       <ToolResult className="w-auto min-w-0 flex-1" animateChanges={false} lazyContent open={open} onOpenChange={setOpen}
-        title={`agent · ${run.description}`}
+        title={run.description}
         status={run.status === 'running' ? 'running' : run.status === 'completed' ? 'success' : run.status === 'aborted' || run.status === 'interrupted' ? 'cancelled' : 'error'}
-        icon={<Subagent aria-hidden="true" className="size-4" />}
+        icon={<SubagentAvatar path={run.sessionPath} className="size-4" />}
         meta={meta}
         collapseOnComplete={false}>
         {open ? (

@@ -486,6 +486,7 @@ const entriesOf = (...records) => records.map((record, index) => ({
       description: 'd', task: 't', runInBackground: true, status: 'running', createdAt: new Date().toISOString(), seq: 1 },
     completion: Promise.resolve({ status: 'completed', runId: 'r1', sessionId: 'c1', description: 'd', profile: 'scout' }) }
   let reuseAllowed = false
+  let waitDeclared = false
   let turnLimitOverrideAllowed = false
   const requestedLimits = []
   const resumed = []
@@ -495,7 +496,7 @@ const entriesOf = (...records) => records.map((record, index) => ({
       resume: async (_state, _session, sessionId, message, options) => { resumed.push({ sessionId, message, options }); return started }
     },
     state: { roster: new Map([['c1', { sessionId: 'c1', profile: 'scout', status: 'completed' }]]) },
-    parentSessionRef: { session: { getActiveToolNames: () => [] } },
+    parentSessionRef: { session: { isToolDeclared: name => waitDeclared && name === 'wait' } },
     parentSessionPath: '/p.jsonl',
     profiles: () => roster,
     canStart: () => true,
@@ -504,13 +505,20 @@ const entriesOf = (...records) => records.map((record, index) => ({
     canSteer: () => false
   })
   assert.match(tool.description, /scout profile/, 'the roster renders')
-  await tool.execute('tc1', { subagent_type: 'scout', prompt: 'p', description: 'd', run_in_background: true }, undefined, undefined)
+  const unavailable = await tool.execute('tc1', { subagent_type: 'scout', prompt: 'p', description: 'd', run_in_background: true }, undefined, undefined)
+  const fallback = JSON.parse(unavailable.content[0].text)
+  assert.equal(fallback.waitTarget, undefined)
+  assert.match(fallback.guidance, /automatically/)
   assert.equal(dispatched[0].tools.join(','), 'read', 'a dispatch resolves the roster live')
   // A Settings save replaces the roster; the SAME tool instance follows it —
   // for the description the model reads AND the profile a dispatch resolves.
   roster = [profileOf('scout', ['read', 'web_search'])]
   assert.match(tool.description, /read,web_search/, 'the roster re-derives from the files without rebuilding the session')
-  await tool.execute('tc2', { subagent_type: 'scout', prompt: 'p', description: 'd', run_in_background: true }, undefined, undefined)
+  waitDeclared = true
+  const available = await tool.execute('tc2', { subagent_type: 'scout', prompt: 'p', description: 'd', run_in_background: true }, undefined, undefined)
+  const receipt = JSON.parse(available.content[0].text)
+  assert.deepEqual(receipt.waitTarget, { kind: 'subagent', runId: receipt.runId })
+  assert.equal(receipt.guidance, undefined)
   assert.equal(dispatched[1].tools.join(','), 'read,web_search', 'the NEXT delegation uses the saved tool set, not the build-time one')
   roster = []
   let vanished = false

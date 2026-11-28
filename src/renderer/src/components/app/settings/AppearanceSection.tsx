@@ -8,7 +8,9 @@ import { useFontSettings } from '@/lib/fonts'
 import { useSidebarGlass } from '@/lib/sidebar-glass'
 import { setReduceMotion, useReduceMotion } from '@/lib/reduce-motion'
 import { setCompactTools, useCompactTools } from '@/lib/compact-tools'
+import { useShowFileChanges } from '@/lib/show-file-changes'
 import { useShowReasoning } from '@/lib/show-reasoning'
+import { useShowTurnNavigation } from '@/lib/show-turn-navigation'
 import { useSpinnerVerbs } from '@/lib/spinner-verbs'
 import { useToolGrouping } from '@/lib/tool-grouping'
 import { setDiffStyle, useDiffStyle } from '@/lib/diff-style'
@@ -91,6 +93,8 @@ export function AppearanceSection({
   const diffStyle = useDiffStyle()
   // Transcript display preferences, shared with the message rows.
   const [showReasoning, setShowReasoning] = useShowReasoning()
+  const [showFileChanges, setShowFileChanges] = useShowFileChanges()
+  const [showTurnNavigation, setShowTurnNavigation] = useShowTurnNavigation()
   const [toolGrouping, setToolGrouping] = useToolGrouping()
   const [spinnerVerbs, setSpinnerVerbs] = useSpinnerVerbs()
   const [mounted, setMounted] = useState(false)
@@ -237,9 +241,18 @@ export function AppearanceSection({
         </SettingsRow>
       </SettingsGroup>
 
-      {/* Every preference for how conversation rows render lives here —
-          reasoning visibility, folding, working phrases and density. */}
       <SettingsGroup title={t('settings.transcript')}>
+        <SettingsRow
+          label={t('settings.showTurnNavigation')}
+          description={t('settings.showTurnNavigationDesc')}
+        >
+          <Checkbox
+            mark="square"
+            checked={showTurnNavigation}
+            onCheckedChange={setShowTurnNavigation}
+            aria-label={t('settings.showTurnNavigation')}
+          />
+        </SettingsRow>
         <SettingsRow
           label={t('settings.showReasoning')}
           description={t('settings.showReasoningDesc')}
@@ -249,6 +262,17 @@ export function AppearanceSection({
             checked={showReasoning}
             onCheckedChange={setShowReasoning}
             aria-label={t('settings.showReasoning')}
+          />
+        </SettingsRow>
+        <SettingsRow
+          label={t('settings.showFileChanges')}
+          description={t('settings.showFileChangesDesc')}
+        >
+          <Checkbox
+            mark="square"
+            checked={showFileChanges}
+            onCheckedChange={setShowFileChanges}
+            aria-label={t('settings.showFileChanges')}
           />
         </SettingsRow>
         <SettingsRow

@@ -16,13 +16,25 @@ interface Boundary {
   roots: Map<string, string>
   leased: Set<string>
   successfulWrites: Map<string, Set<string>>
-  nestedBashCalls: Map<string, Set<string>>
+  nestedBashCalls: Map<string, Map<string, string | null>>
   dispose(): void
 }
 
 const boundaries = new WeakMap<object, Boundary>()
 const NESTED_WRITES_DETAIL = 'piAppNestedWrites'
 const NESTED_BASH_CALLS_DETAIL = 'piAppNestedBashCalls'
+
+/** Nested calls commit with their outer result, including a failed outer tool.
+ * Older records have only call IDs. New records pin the actual process too. */
+export function nestedBashReceipts(root: string, details: unknown): { callId: string; taskId?: string }[] {
+  const record = (details as { piAppNestedBashCalls?: { version?: number; ids?: unknown; taskIds?: Record<string, unknown> } } | undefined)?.piAppNestedBashCalls
+  if (record?.version !== 1 || !Array.isArray(record.ids)) return []
+  return record.ids.flatMap(callId => {
+    if (typeof callId !== 'string' || !callId.startsWith(root + '/')) return []
+    const taskId = record.taskIds?.[callId]
+    return [{ callId, taskId: typeof taskId === 'string' ? taskId : undefined }]
+  })
+}
 
 function recordWrite(boundary: Boundary, toolCallId: string, name: string, input: unknown): void {
   if (name !== 'edit' && name !== 'write') return
@@ -65,7 +77,9 @@ export function bindToolCallBoundary(session: AgentSession, gate: PlanGate, rewi
     event.message.details = {
       ...existing,
       ...(paths?.size ? { [NESTED_WRITES_DETAIL]: { version: 1, paths: [...paths] } } : {}),
-      ...(bashCalls?.size ? { [NESTED_BASH_CALLS_DETAIL]: { version: 1, ids: [...bashCalls] } } : {})
+      ...(bashCalls?.size ? { [NESTED_BASH_CALLS_DETAIL]: {
+        version: 1, ids: [...bashCalls.keys()], taskIds: Object.fromEntries(bashCalls)
+      } } : {})
     }
     boundary.successfulWrites.delete(event.message.toolCallId)
     boundary.nestedBashCalls.delete(event.message.toolCallId)
@@ -84,8 +98,8 @@ export function createToolCallBoundaryExtension(): InlineExtension {
       boundary.roots.set(event.toolCallId, root)
       if (event.toolName === 'bash') {
         let calls = boundary.nestedBashCalls.get(root)
-        if (!calls) boundary.nestedBashCalls.set(root, calls = new Set())
-        calls.add(event.toolCallId)
+        if (!calls) boundary.nestedBashCalls.set(root, calls = new Map())
+        calls.set(event.toolCallId, null)
       }
     })
     pi.on('tool_call', async (event, ctx) => {
@@ -121,6 +135,11 @@ export function createToolCallBoundaryExtension(): InlineExtension {
       if (!event.parentToolCallId) return
       const boundary = boundaries.get(ctx.sessionManager as object)
       if (!boundary) return
+      const root = boundary.roots.get(event.toolCallId)
+      const task = event.result?.details?.bashTask
+      if (root && event.toolName === 'bash' && task?.toolCallId === event.toolCallId && typeof task.id === 'string') {
+        boundary.nestedBashCalls.get(root)?.set(event.toolCallId, task.id)
+      }
       boundary.rewind?.endNestedToolCall(event.toolCallId)
       boundary.leased.delete(event.toolCallId)
       boundary.roots.delete(event.toolCallId)

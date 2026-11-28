@@ -64,6 +64,7 @@ import { SidebarGlassWash, sidebarGlassPanelClassName } from './SidebarGlass'
 import type { StreamingBehavior } from '@/lib/streaming-behavior'
 import { ChatView } from './ChatView'
 import { Composer } from './Composer'
+import { SubagentAvatarProvider } from './SubagentAvatar'
 import { SubagentComposer } from './SubagentComposer'
 import { BROWSER_ANNOTATION_EVENT } from './BrowserAnnotate'
 import type { NewSessionContext } from './NewSession'
@@ -109,9 +110,8 @@ import type { FileView } from '@/state/file-browser-store'
 import { FileNavigationProvider, type FileTarget } from '@/lib/file-navigation'
 import { AuthBridge } from './AuthBridge'
 import { isInlineAuthClaimed } from '@/lib/inline-auth'
-import { AlertTriangle, ArrowLeftFromLine } from '@/lib/icons'
+import { AlertTriangle, Rewind } from '@/lib/icons'
 import { RewindDialog } from './RewindDialog'
-import { ConfirmDialog } from './ConfirmDialog'
 import type { AuthNotifyDTO, AuthPromptDTO } from '../../../../shared/types'
 import type { UiStyle } from '@/lib/ui-style'
 
@@ -123,11 +123,14 @@ interface WorkspaceProps {
   onUiStyleChange: (style: UiStyle) => void
 }
 
-interface PendingDelete {
+interface DeleteTarget {
   kind: 'session' | 'folder'
   /** Session file path, or folder cwd for project deletion. */
   id: string
-  label: string
+}
+
+type SidebarSession = SessionSummaryDTO & {
+  firstMessagePreview?: { requestId: string; committed: boolean }
 }
 
 
@@ -198,11 +201,23 @@ export function Workspace({ store, accent, onAccentChange, uiStyle, onUiStyleCha
       !state.streaming && !state.error && !state.notice
   })
   const [models, setModels] = useState<ModelDTO[]>([])
-  const [sessions, setSessions] = useState<SessionSummaryDTO[]>([])
+  const [sessions, setSessions] = useState<SidebarSession[]>([])
+  const [sessionsLoaded, setSessionsLoaded] = useState(false)
+  const sessionListRequest = useRef(0)
+  const dockUnreadCount = useMemo(() => {
+    if (!sessionsLoaded || window.pi.platform !== 'darwin') return null
+    if (sidebarPreferences.unread.length === 0) return 0
+    const unread = new Set(sidebarPreferences.unread)
+    return sessions.reduce((count, session) => count + Number(unread.has(session.path)), 0)
+  }, [sessionsLoaded, sessions, sidebarPreferences.unread])
+  useEffect(() => {
+    if (dockUnreadCount !== null) window.pi.setDockUnreadCount?.({ count: dockUnreadCount })
+  }, [dockUnreadCount])
   const [folders, setFolders] = useState<string[]>([])
   /** Settings → General decides whether the composer's model/permission
    * pickers stay usable during a run; main reads the same persisted value. */
   const [allowMidRunChanges, setAllowMidRunChanges] = useState(false)
+  const [composerPredictions, setComposerPredictions] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsSection, setSettingsSection] = useState<string | null>(null)
 const [alwaysOnTop, setAlwaysOnTop] = useState(false)
@@ -232,9 +247,13 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
   const sideChat = sidePanelTab === 'chat' ? scope.chat(shell.sessionPath) : null
   const conversationVisible = !settingsOpen && !scheduledOpen && !sidePanelFullscreen
   const conversationVisibleRef = useRef(conversationVisible)
+  // The embedded browser's CDP connection can emulate Chromium page focus.
+  const observeWindowFocus = window.pi.platform === 'darwin' ? window.pi.observeWindowFocus : undefined
+  const windowFocusedRef = useRef(false)
   const isViewingSession = useCallback((path: string) =>
     store.getShell().sessionPath === path && conversationVisibleRef.current &&
-    document.visibilityState === 'visible' && document.hasFocus(), [store])
+    document.visibilityState === 'visible' &&
+    (observeWindowFocus ? windowFocusedRef.current : document.hasFocus()), [observeWindowFocus, store])
   const markFocusedSessionRead = useCallback(() => {
     const path = store.getShell().sessionPath
     if (!path || !isViewingSession(path)) return
@@ -247,13 +266,19 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     markFocusedSessionRead()
   }, [conversationVisible, markFocusedSessionRead])
   useEffect(() => {
-    window.addEventListener('focus', markFocusedSessionRead)
+    const off = observeWindowFocus?.(({ focused }) => {
+      if (windowFocusedRef.current === focused) return
+      windowFocusedRef.current = focused
+      if (focused) markFocusedSessionRead()
+    })
+    if (!observeWindowFocus) window.addEventListener('focus', markFocusedSessionRead)
     document.addEventListener('visibilitychange', markFocusedSessionRead)
     return () => {
-      window.removeEventListener('focus', markFocusedSessionRead)
+      off?.()
+      if (!observeWindowFocus) window.removeEventListener('focus', markFocusedSessionRead)
       document.removeEventListener('visibilitychange', markFocusedSessionRead)
     }
-  }, [markFocusedSessionRead])
+  }, [markFocusedSessionRead, observeWindowFocus])
   /** Left session sidebar open state — controlled so the shell knows how much
    * room the panels actually take, and so the resize strip can toggle it. */
   const [sidebarOpen, setSidebarOpen] = useState(true)
@@ -361,13 +386,20 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     const unsubscribe = window.pi.onRewind(event => { if (event.sessionPath === path) void refresh() })
     return () => { cancelled = true; unsubscribe() }
   }, [shell.sessionPath])
-  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null)
   /** Paths of sessions with a live agent run, tracked from pi events. The
    * event stream keeps a background turn's spinner after the user switches
    * to another session, when the session list itself is not re-read. */
   const [liveSessionPaths, setLiveSessionPaths] = useState<ReadonlySet<string>>(new Set())
-  /** Latest navigation wins when session creation/opening responses race. */
+  /** Only the latest navigation may reconcile the shell or re-arm predictions. */
   const navigationRequest = useRef(0)
+  const [navigationPending, setNavigationPending] = useState(false)
+  const beginNavigation = useCallback(() => {
+    setNavigationPending(true)
+    return ++navigationRequest.current
+  }, [])
+  const finishNavigation = useCallback((request: number) => {
+    if (request === navigationRequest.current) setNavigationPending(false)
+  }, [])
   /** Latest model/thinking change still in flight, so an immediate Resend from
    * the edit dialog waits for it instead of re-prompting on the old model. */
   const settingsPending = useRef<Promise<unknown>>(Promise.resolve())
@@ -392,11 +424,32 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
   }, [])
 
   const refreshSessions = useCallback(async () => {
+    const request = ++sessionListRequest.current
     try {
-      setSessions(await window.pi.listSessions())
+      const listed = await window.pi.listSessions()
+      if (request !== sessionListRequest.current) return
+      // An index read can finish before the SDK has persisted a new message.
+      // Keep those rows until the listing supplies their authoritative data.
+      setSessions((current) => {
+        if (!current.some((session) => session.firstMessagePreview)) return listed
+        const paths = new Set(listed.map((session) => session.path))
+        return [...current.filter((session) => session.firstMessagePreview && !paths.has(session.path)), ...listed]
+      })
+      setSessionsLoaded(true)
     } catch {
       /* ignore */
     }
+  }, [])
+
+  const settleFirstMessagePreview = useCallback((path: string, committed: boolean, requestId?: string) => {
+    setSessions((current) => {
+      const preview = current.find((session) => session.path === path)?.firstMessagePreview
+      if (!preview || preview.committed || (requestId && requestId !== preview.requestId)) return current
+      if (!committed) return current.filter((session) => session.path !== path)
+      return current.map((session) => session.path === path
+        ? { ...session, firstMessagePreview: { ...preview, committed: true } }
+        : session)
+    })
   }, [])
 
   const refreshFolders = useCallback(async () => {
@@ -407,32 +460,21 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     }
   }, [])
 
-  /** The General section's mid-run switch is main-owned state, so the composer
-   * reads it from appInfo; Settings calls a distinct setter, hence the re-read
-   * when that surface closes (beside refreshModels). */
-  const refreshAppPreferences = useCallback(async () => {
-    try {
-      setAllowMidRunChanges((await window.pi.appInfo()).allowMidRunChanges === true)
-    } catch {
-      /* ignore */
-    }
-  }, [])
-
   useEffect(() => {
-    void refreshModels()
     void refreshSessions()
     void refreshFolders()
-    void refreshAppPreferences()
     const offEvent = window.pi.onEvent((event) => {
       // Track agent runs per session from the event stream: they are emitted for
       // background sessions too, so the sidebar spinner survives switching away
       // from a running session. `agent_settled` (not `agent_end`) ends the run:
       // auto-retry, compaction and queued messages continue after agent_end.
       const path = event.sessionPath
+      const committedUser = event.type === 'message_end' && event.message?.role === 'user'
+      const finished = (event.type === 'agent_settled' && !event.continuing) || event.type === 'pi_error'
       if (path) {
         if (event.type === 'agent_start') {
           setLiveSessionPaths((current) => (current.has(path) ? current : new Set(current).add(path)))
-        } else if ((event.type === 'agent_settled' && !event.continuing) || event.type === 'pi_error') {
+        } else if (finished) {
           setLiveSessionPaths((current) => {
             if (!current.has(path)) return current
             const next = new Set(current)
@@ -444,10 +486,11 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
           !event.subagentChild && !isViewingSession(path)) {
           persistSidebarPreferences((current) => current.unread.includes(path) ? current : setSessionUnread(current, path, true))
         }
+        if (committedUser || finished) settleFirstMessagePreview(path, committedUser)
+        if (event.type === 'prompt_skipped' && event.promptRequestId) {
+          settleFirstMessagePreview(path, false, event.promptRequestId)
+        }
       }
-      // A materialized new session is already listed; refresh again as soon
-      // as its first user message is persisted so the temporary localized
-      // "New chat" label becomes the real title without waiting for the turn.
       if (
         event.type === 'agent_start' ||
         event.type === 'agent_end' ||
@@ -455,7 +498,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
         event.type === 'pi_error' ||
         event.type === 'session_info_changed' ||
         (event.type === 'subagents_update' && event.subagentListChanged) ||
-        (event.type === 'message_end' && event.message?.role === 'user')
+        committedUser
       ) {
         void refreshSessions()
       }
@@ -497,15 +540,21 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
       offDismiss()
       offNotify()
     }
-  }, [refreshModels, refreshSessions, refreshFolders, isViewingSession, persistSidebarPreferences])
+  }, [refreshModels, refreshSessions, refreshFolders, isViewingSession, persistSidebarPreferences, settleFirstMessagePreview])
 
   useEffect(() => {
-    if (settingsOpen) return
+    if (settingsOpen) { setComposerPredictions(false); return }
     void refreshModels()
-    // A setting saved in Settings reaches the composer only through a fresh
-    // appInfo read; refreshModels covers the picker's catalog the same way.
-    void refreshAppPreferences()
-  }, [settingsOpen, refreshModels, refreshAppPreferences])
+    // These preferences are main-owned. A read started before a Settings
+    // visit must not re-enable predictions while a newer read is pending.
+    let current = true
+    void window.pi.appInfo().then(info => {
+      if (!current) return
+      setAllowMidRunChanges(info.allowMidRunChanges === true)
+      setComposerPredictions(info.composerPredictions === true)
+    }).catch(() => {})
+    return () => { current = false }
+  }, [settingsOpen, refreshModels])
 
   useEffect(() => {
     if (!authPrompt) setAuthNotify([])
@@ -520,16 +569,33 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
 
   const handleSend = useCallback(
     ({ text, images, files }: { text: string; images: ImageContent[]; files: string[] }) => {
-      const { goal, goalUI } = store.getState()
+      const { goal, goalUI, messages, sessionPath, sessionId, cwd, projectless, subagentChild, scheduledTaskSession } = store.getState()
+      const startsGoal = goalUI.enabled && goalCanBeReplaced(goal)
+      const payload = { text, images, files }
       // Sending always returns to the live edge, even if the user was reading
       // history when they hit send.
       setScrollResetKey((value) => value + 1)
-      if (goalUI.enabled && goalCanBeReplaced(goal)) {
-        return store.startGoal({ text, images, files })
+      if (!sessionPath || !sessionId || !cwd || messages.length || subagentChild || scheduledTaskSession) {
+        return startsGoal ? store.startGoal(payload) : store.sendPrompt(payload)
       }
-      return store.sendPrompt({ text, images, files })
+
+      const requestId = crypto.randomUUID()
+      const now = new Date().toISOString()
+      const preview: SidebarSession = {
+        path: sessionPath, id: sessionId, cwd, projectless,
+        label: text.trim().slice(0, 80) || null,
+        messageCount: 1, created: now, modified: now, running: false,
+        firstMessagePreview: { requestId, committed: false }
+      }
+      setSessions((current) => current.some((session) => session.path === sessionPath) ? current : [preview, ...current])
+      const discard = () => settleFirstMessagePreview(sessionPath, false, requestId)
+      const sent = startsGoal ? store.startGoal(payload, discard) : store.sendPrompt({ ...payload, promptRequestId: requestId })
+      return sent.then((accepted) => {
+        if (!accepted) discard()
+        return accepted
+      })
     },
-    [store]
+    [store, settleFirstMessagePreview]
   )
 
   /**
@@ -759,22 +825,22 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
    * session, gets its localized "Fork of …" title, and joins the sidebar. */
   const handleFork = useCallback(
     async (message: AssistantMsg) => {
-      const request = ++navigationRequest.current
+      const request = beginNavigation()
       try {
         const { snapshot, baseLabel } = await window.pi.forkFromMessage(message.timestamp)
         if (request !== navigationRequest.current) return
         store.applySnapshot(snapshot)
         if (snapshot.sessionPath && baseLabel) {
-          await window.pi
-            .renameSession(snapshot.sessionPath, t('chat.forkOf', { name: baseLabel }))
-            .catch(() => {})
-        }
-        void refreshSessions()
+          void window.pi.renameSession(snapshot.sessionPath, t('chat.forkOf', { name: baseLabel }))
+            .catch(() => {}).then(refreshSessions)
+        } else void refreshSessions()
       } catch (error) {
         console.error('fork failed', error)
+      } finally {
+        finishNavigation(request)
       }
     },
-    [store, refreshSessions, t]
+    [store, refreshSessions, t, beginNavigation, finishNavigation]
   )
 
   /** A pane is opened in the conversation that created the action. */
@@ -968,49 +1034,60 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
 
   /** Top-level action starts a chat without a project; project + passes cwd. */
   const newSession = useCallback(
-    async (cwd?: string, carryDraft = false) => {
-      const request = ++navigationRequest.current
-      const sourcePath = store.getShell().sessionPath
-      const snapshot: SessionSnapshotDTO = await window.pi.newSession(cwd)
-      if (request !== navigationRequest.current) return
-      if (carryDraft && snapshot.sessionPath) store.moveComposerDraft(sourcePath, snapshot.sessionPath)
-      store.applySnapshot(snapshot)
-      void refreshSessions()
-      void refreshFolders()
+    async (cwd?: string) => {
+      const request = beginNavigation()
+      try {
+        const snapshot = await window.pi.newSession(cwd)
+        if (request !== navigationRequest.current) return
+        store.applySnapshot(snapshot)
+        void refreshSessions()
+        void refreshFolders()
+      } catch (error) {
+        console.error('new session failed', error)
+      } finally {
+        finishNavigation(request)
+      }
     },
-    [store, refreshSessions, refreshFolders]
+    [store, refreshSessions, refreshFolders, beginNavigation, finishNavigation]
   )
 
   const openSession = useCallback(
     async (path: string, cwd?: string) => {
-      const request = ++navigationRequest.current
-      // Queue main-process activation first, then paint an already-visited
-      // session synchronously instead of waiting for the IPC round trip and
-      // full snapshot serialization.
-      const opening = window.pi.openSession(path, cwd)
-      store.activateCachedSession(path)
-      const snapshot: SessionSnapshotDTO = await opening
-      if (request !== navigationRequest.current) return
-      store.applySnapshot(snapshot)
-      markFocusedSessionRead()
-      void refreshFolders()
+      const request = beginNavigation()
+      const sourcePath = store.getShell().sessionPath
+      try {
+        // Queue main-process activation first, then paint an already-visited
+        // session synchronously. Keep prediction disarmed until main confirms.
+        const opening = window.pi.openSession(path, cwd)
+        store.activateCachedSession(path)
+        const snapshot = await opening
+        if (request !== navigationRequest.current) return
+        store.applySnapshot(snapshot)
+        markFocusedSessionRead()
+        void refreshFolders()
+      } catch (error) {
+        if (request !== navigationRequest.current) return
+        if (sourcePath && store.getShell().sessionPath === path) store.activateCachedSession(sourcePath)
+        throw error
+      } finally {
+        finishNavigation(request)
+      }
     },
-    [store, refreshFolders, markFocusedSessionRead]
+    [store, refreshFolders, markFocusedSessionRead, beginNavigation, finishNavigation]
   )
 
   /** History's View conversation navigates the main transcript. The task
    * page sits above the workspace, so close it only after activation succeeds. */
   const openScheduledConversation = useCallback(async (path: string) => {
-    await openSession(path)
-    setScheduledOpen(false)
-  }, [openSession])
+    const opening = openSession(path)
+    const request = navigationRequest.current
+    await opening
+    if (request === navigationRequest.current && store.getShell().sessionPath === path) setScheduledOpen(false)
+  }, [openSession, store])
 
-  /** Runs after the confirm dialog's Delete press; trash is reversible. */
-  const confirmDelete = useCallback(async () => {
-    const target = pendingDelete
-    if (!target) return
-    setPendingDelete(null)
-    const request = ++navigationRequest.current
+  /** Runs after the sidebar menu's own inline Delete press; trash is reversible. */
+  const deleteTarget = useCallback(async (target: DeleteTarget) => {
+    const request = beginNavigation()
     try {
       const snapshot =
         target.kind === 'session'
@@ -1029,33 +1106,53 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
         store.forgetComposerDraft(path)
       }
       for (const id of browsers) forgetBrowser(id)
+      setSessions((current) => current.filter((session) => !removed.has(session.path)))
       if (snapshot && request === navigationRequest.current) store.applySnapshot(snapshot)
       persistSidebarPreferences((current) => forgetSidebarSessions(current, removed))
     } catch (error) {
       console.error('delete failed', error)
     } finally {
+      finishNavigation(request)
       void refreshSessions()
       void refreshFolders()
     }
-  }, [pendingDelete, store, refreshSessions, refreshFolders, sessions, persistSidebarPreferences, panes, forgetBrowser])
+  }, [store, refreshSessions, refreshFolders, sessions, persistSidebarPreferences, panes, forgetBrowser, beginNavigation, finishNavigation])
 
-  const deleteSessionCount = useMemo(
-    () => (pendingDelete?.kind === 'folder' ? sessions.filter((s) => s.cwd === pendingDelete.id).length : 0),
-    [pendingDelete, sessions]
-  )
+  const [directoryPickingFor, setDirectoryPickingFor] = useState<number | null>(null)
+  const directoryPickerRequest = useRef(0)
+  const pickNavigationDirectory = useCallback(async () => {
+    const navAtOpen = navigationRequest.current
+    const picker = ++directoryPickerRequest.current
+    setDirectoryPickingFor(navAtOpen)
+    try {
+      const result = await window.pi.pickDirectory()
+      if (picker === directoryPickerRequest.current && navAtOpen === navigationRequest.current && !('cancelled' in result)) {
+        return result.cwd
+      }
+    } finally {
+      if (picker === directoryPickerRequest.current) setDirectoryPickingFor(null)
+    }
+  }, [])
 
   const changeFolder = useCallback(async () => {
-    const result = await window.pi.pickDirectory()
-    if (!('cancelled' in result)) {
-      const request = ++navigationRequest.current
-      const snapshot: SessionSnapshotDTO = await window.pi.init(result.cwd)
-      if (request !== navigationRequest.current) return
-      store.applySnapshot(snapshot)
-      void refreshSessions()
-      void refreshModels()
-      void refreshFolders()
+    try {
+      const cwd = await pickNavigationDirectory()
+      if (!cwd) return
+      const request = beginNavigation()
+      try {
+        const snapshot = await window.pi.init(cwd)
+        if (request !== navigationRequest.current) return
+        store.applySnapshot(snapshot)
+        void refreshSessions()
+        void refreshModels()
+        void refreshFolders()
+      } finally {
+        finishNavigation(request)
+      }
+    } catch (error) {
+      console.error('open folder failed', error)
     }
-  }, [store, refreshModels, refreshSessions, refreshFolders])
+  }, [store, refreshModels, refreshSessions, refreshFolders, pickNavigationDirectory, beginNavigation, finishNavigation])
 
   /**
    * Sidebar tree: one folder node per known folder (opened in the app or with
@@ -1108,10 +1205,8 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     return options
   }, [folderGroups, shell.cwd, shell.projectless])
 
-  /** Landing-page context: which project the new chat runs in, and how to move
-   * it. Changing it creates a fresh session there (the SDK fixes a session's
-   * cwd at creation); an unanswered session is only written once an assistant
-   * reply lands, so switching back and forth leaves no stray file behind. */
+  /** The picker opens the selected workspace's own landing chat. Drafts are
+   * parked with their workspace, not moved to whatever project is selected. */
   const newSessionStart = useMemo<NewSessionContext | undefined>(() => {
     if (!isNewSession || shell.goalUI.submitted) return undefined
     const active = shell.cwd && !shell.projectless ? shell.cwd : null
@@ -1119,21 +1214,20 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
       projectName: active ? basename(active) : null,
       cwd: active,
       projects: newSessionProjects,
-      onProjectChange: (cwd) => newSession(cwd ?? undefined, true),
+      onProjectChange: (cwd) => newSession(cwd ?? undefined),
       // "New project…": ask for a folder that is not a known project yet and
       // start the chat there. `newSession` remembers it as a folder, so the
       // sidebar lists it (and its sessions) from that moment on.
       onCreateProject: async () => {
         try {
-          const result = await window.pi.pickDirectory()
-          if ('cancelled' in result) return
-          await newSession(result.cwd, true)
+          const cwd = await pickNavigationDirectory()
+          if (cwd) await newSession(cwd)
         } catch (error) {
           console.error('project pick failed', error)
         }
       }
     }
-  }, [isNewSession, shell.goalUI.submitted, shell.cwd, shell.projectless, newSessionProjects, newSession])
+  }, [isNewSession, shell.goalUI.submitted, shell.cwd, shell.projectless, newSessionProjects, newSession, pickNavigationDirectory])
 
   /** Session paths whose live SDK session is currently streaming, so the
    * sidebar row shows the running spinner instead of the file glyph. The
@@ -1213,6 +1307,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
 
   return (
     <FileNavigationProvider cwd={shell.cwd ?? ''} openFile={openFile}>
+    <SubagentAvatarProvider sessions={sessions}>
     <SessionSearch sessions={sessions} activePath={shell.sessionPath ?? null} runningPaths={runningPaths} onOpen={openSession} open={sessionSearchOpen} onOpenChange={setSessionSearchOpen}>
     <ChatApp
       // Let title-row/sidebar glass reach the native material through the
@@ -1307,7 +1402,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
               ...(shell.scheduledTaskSession ? [] : [{
                 id: 'rewind',
                 label: t(rewindWarning ? 'rewind.captureWarning' : 'rewind.title'),
-                icon: rewindWarning ? <AlertTriangle className="size-4 text-destructive" /> : <ArrowLeftFromLine className="size-4" />,
+                icon: rewindWarning ? <AlertTriangle className="size-4 text-destructive" /> : <Rewind className="size-4" />,
                 disabled: !shell.sessionPath,
                 onSelect: () => { if (shell.sessionPath) setRewindTarget({ path: shell.sessionPath }) }
               }])
@@ -1404,12 +1499,14 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
             }}
             onCopySessionId={copySessionId}
             onRewindSession={(path, cwd) => {
-              void openSession(path, cwd).then(() => setRewindTarget({ path })).catch(() => {
-                toast.error({ title: t('sessionSidebar.openFailed') })
-              })
+              const opening = openSession(path, cwd)
+              const request = navigationRequest.current
+              void opening.then(() => {
+                if (request === navigationRequest.current && store.getShell().sessionPath === path) setRewindTarget({ path })
+              }).catch(() => { toast.error({ title: t('sessionSidebar.openFailed') }) })
             }}
-            onDeleteSession={(session) => setPendingDelete({ kind: 'session', id: session.path, label: session.label ?? t('workspace.newChat') })}
-            onDeleteFolder={(cwd, label) => setPendingDelete({ kind: 'folder', id: cwd, label })}
+            onDeleteSession={(session) => void deleteTarget({ kind: 'session', id: session.path })}
+            onDeleteFolder={(cwd) => void deleteTarget({ kind: 'folder', id: cwd })}
           />
         </AnimatedSidebarContent>
       </AnimatedSidebar>
@@ -1432,10 +1529,9 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
         />
       ) : null}
 
-      {/* No top border here: the rule belongs to the title row. The pull left
-          by the resize strip's half-width keeps the pane's own left edge on the
-          sidebar's right border, so the strip's 3px overlap costs it nothing. */}
-      <AnimatedSidebarInset className="isolate min-h-0 overflow-hidden bg-background md:-ml-[3px]">
+      {/* Offset the mounted resize strip's half-width to keep the pane on the
+          sidebar's right border. With the strip removed, it meets the window edge. */}
+      <AnimatedSidebarInset className={cn('isolate min-h-0 overflow-hidden bg-background', sidebarOpen && 'md:-ml-[3px]')}>
         <div className="flex min-h-0 flex-1">
           <div data-pip-source="conversation" className="chat-layout flex min-h-0 min-w-0 flex-1 flex-col" inert={sidePanelFullscreen} aria-hidden={sidePanelFullscreen || undefined}>
             {!isNewSession || shell.goalUI.submitted ? (
@@ -1498,7 +1594,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
                   key={shell.sessionPath}
                   store={store}
                   models={models}
-                  draft={panes.draftForChild(shell.sessionPath, shell.subagentParentPath)}
+                  draft={panes.draftForChild(shell.sessionPath, shell.subagentParentPath, store.composerDraftFor(shell.sessionPath))}
                   onOpenParent={(path) => void openSession(path)}
                   onSent={(path) => {
                     if (store.getShell().sessionPath === path) setScrollResetKey((value) => value + 1)
@@ -1513,6 +1609,11 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
               sandbox={shell.sandbox}
               sessionPath={shell.sessionPath}
               sessionDraft={store.composerDraftFor(shell.sessionPath)}
+              predictionText={shell.composerPredictionText}
+              predictionTurn={composerPredictions && !navigationPending && directoryPickingFor !== navigationRequest.current &&
+                conversationVisible && !authPrompt && !shell.awaitingRun && !shell.plan?.blockers.switch.length &&
+                !shell.pendingAskUser.length && !shell.escalations.length && !shell.compactionQueue.queued &&
+                !shell.queue.steering.length && !shell.queue.followUp.length ? shell.composerPredictionTurn : null}
               goalEnabled={shell.goalUI.enabled}
               goalPending={shell.goalUI.pending}
               goalError={shell.goalUI.error}
@@ -1590,7 +1691,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
               sideChat,
               agentRuns,
               models,
-              draftForChild: path => panes.draftForChild(path, shell.sessionPath),
+              draftForChild: path => panes.draftForChild(path, shell.sessionPath, store.composerDraftFor(path)),
               onOpenSessionInChat: (path) => void openSession(path)
             }}
           />
@@ -1621,37 +1722,19 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
       />
 
       <RewindDialog sessionPath={rewindTarget?.path ?? null} messageTimestamp={rewindTarget?.messageTimestamp} messageEntryId={rewindTarget?.messageEntryId} initialMode={rewindTarget?.mode} onClose={closeRewind} onCommitted={value => {
-        if (value.snapshot?.sessionPath === store.getShell().sessionPath) store.applySnapshot(value.snapshot)
+        const { operation, snapshot } = value
+        if (snapshot?.sessionPath === store.getShell().sessionPath) store.applySnapshot(snapshot)
         setScrollResetKey(previous => previous + 1)
         // A conversation restore re-decides what the sidebar shows for this
         // session: restoring to before its first turn leaves the selected
-        // branch empty (it must not stay listed as an openable chat), and an
-        // Undo brings the history back. `messageCount` observes that change
-        // only through a fresh list.
+        // branch empty, and an Undo brings the history back.
+        const path = operation.sessionPath ?? snapshot?.sessionPath
+        if (path && operation.mode !== 'files' && (snapshot?.sessionPath === path && snapshot.messages.length === 0 ||
+          operation.status === 'committed' && operation.afterEntryId === null)) {
+          setSessions((current) => current.filter((session) => session.path !== path))
+        }
         void refreshSessions()
       }} />
-      <ConfirmDialog
-        open={pendingDelete !== null}
-        title={t(
-          pendingDelete?.kind === 'folder'
-            ? 'workspace.confirmDeleteProjectTitle'
-            : 'workspace.confirmDeleteSessionTitle'
-        )}
-        message={
-          pendingDelete?.kind === 'folder'
-            ? t('workspace.confirmDeleteProjectMessage', {
-                count: deleteSessionCount,
-                sessionsWord: t(
-                  deleteSessionCount === 1 ? 'workspace.sessionOne' : 'workspace.sessionMany'
-                ),
-                label: pendingDelete.label
-              })
-            : t('workspace.confirmDeleteSessionMessage', { label: pendingDelete?.label ?? '' })
-        }
-        onConfirm={() => void confirmDelete()}
-        onClose={() => setPendingDelete(null)}
-      />
-
       <EditMessageDialog
         open={editTarget !== null}
         message={editTarget}
@@ -1661,7 +1744,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
         availableThinkingLevels={shell.availableThinkingLevels}
         onModelChange={(model) => void handleModelChange(model)}
         onThinkingLevelChange={(level) => void handleThinkingChange(level)}
-        onResend={(payload) => void handleEditResend(payload)}
+        onResend={handleEditResend}
         onCancel={() => void handleCancelEdit()}
       />
 
@@ -1676,6 +1759,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
       />
     </ChatApp>
     </SessionSearch>
+    </SubagentAvatarProvider>
     {/* ⌘K. The surface portals, so its place in this tree costs no layout. */}
     <AppCommandPalette
       open={paletteOpen}

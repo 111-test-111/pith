@@ -1,5 +1,6 @@
 import { estimateTokens, type AgentSession } from '@earendil-works/pi-coding-agent'
 import { currentSystemPrompt, currentTools } from './transcript-context'
+import { WAIT_TOOL } from '../../shared/wait'
 
 type StreamFunction = AgentSession['agent']['streamFunction']
 type RequestContext = Parameters<StreamFunction>[1]
@@ -12,7 +13,7 @@ const SAFETY_TOKENS = 4096
 const MESSAGE_FRAMING_TOKENS = 12
 const RETAINED_RESULT_TOKENS = 512
 const REPORT_RESULT_LIMIT = 256
-const STATE_TOOLS = new Set(['todo_write', 'submit_plan', 'present', 'scheduled_task'])
+const STATE_TOOLS = new Set(['todo_write', 'submit_plan', 'present', 'scheduled_task', WAIT_TOOL])
 
 export interface ContextBudgetSettings {
   /** The SDK's existing compaction settings remain the policy source. */

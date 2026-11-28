@@ -1,4 +1,5 @@
 import { ARCHIVE_MAX_ENTRIES, type ArchiveEntry } from '../../../shared/file-preview'
+import { pathWildcardMatcher, unescapeFileWildcards } from '../../../shared/file-search'
 
 export interface ArchiveTreeNode {
   key: string
@@ -13,10 +14,11 @@ export interface ArchiveTreeNode {
  * and depth; exceptionally deep paths remain visible as a single path label. */
 export function archiveTree(entries: readonly ArchiveEntry[], query: string): { roots: ArchiveTreeNode[]; expanded: string[] } {
   const roots: ArchiveTreeNode[] = [], folders = new Map<string, ArchiveTreeNode>()
-  const needle = query.toLocaleLowerCase()
+  const wildcard = pathWildcardMatcher(query.normalize(), false)
+  const needle = unescapeFileWildcards(query).toLocaleLowerCase()
   for (const entry of entries) {
     const path = entry.name.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '').replace(/\/+/g, '/').replace(/\/$/, '')
-    if (!path || needle && !path.toLocaleLowerCase().includes(needle)) continue
+    if (!path || (wildcard ? !wildcard(path.normalize()) : !path.toLocaleLowerCase().includes(needle))) continue
     const parts = path.split('/')
     let children = roots, prefix = '', depth = 0
     for (; depth < parts.length - 1; depth++) {

@@ -21,6 +21,8 @@ export interface MorphingModalProps {
   children: ReactNode;
   /** "bottom" anchors to the viewport bottom (mobile-like). "center" centers vertically. */
   placement?: "bottom" | "center";
+  // local patch (pi-app): a self-framed surface can supply all visible chrome.
+  bare?: boolean;
   className?: string;
 }
 
@@ -29,6 +31,7 @@ export function MorphingModal({
   onClose,
   children,
   placement = "bottom",
+  bare = false,
   className,
 }: MorphingModalProps) {
   const open = viewId !== null;
@@ -55,7 +58,8 @@ export function MorphingModal({
               {...backdrop}
               {...gate}
               onClick={onClose}
-              className="pointer-events-auto fixed inset-0 z-[80] bg-background/5 [backdrop-filter:blur(14px)_saturate(140%)] [-webkit-backdrop-filter:blur(14px)_saturate(140%)]"
+              // local patch (pi-app): dim the page without filtering it.
+              className="pointer-events-auto fixed inset-0 z-[80] bg-modal-scrim"
             />
           )}
         </PresenceGate>
@@ -79,12 +83,13 @@ export function MorphingModal({
                 {...overlay}
                 {...gate}
                 className={cn(
-                  // local patch (pi-app): dialogs share radius and themed elevation.
-                  "pointer-events-auto relative w-full max-w-sm overflow-hidden rounded-window border border-border bg-background shadow-overlay will-change-transform",
+                  // local patch (pi-app): borderless dialogs keep their radius and themed elevation.
+                  "pointer-events-auto relative w-full max-w-sm will-change-transform",
+                  !bare && "overflow-hidden rounded-window bg-background shadow-overlay",
                   className,
                 )}
               >
-                <motion.div layout="position" className="p-5">
+                <motion.div layout="position" className={bare ? undefined : "p-5"}>
                   <AnimatePresence mode="popLayout" initial={false}>
                     <motion.div
                       key={viewId}

@@ -1,3 +1,4 @@
+import { WAIT_TOOL, waitReceipt } from '../../../shared/wait'
 import type { AssistantMsg, ChatMessage, CustomMsg, SubagentRunDTO, ToolCallContent, ToolResultMsg } from '../../../shared/types'
 import { countDiffChanges, synthesizeWritePatch } from './diff'
 import { relativize, resolveFromCwd } from './tool-path'
@@ -155,6 +156,12 @@ export function extractTurnWrittenFiles(
       // (bounded patch budget), so the parent turn's changed-files list folds
       // them in like direct calls. Foreground results and the final roster
       // entry carry the same payload.
+      if (part.name === WAIT_TOOL) {
+        for (const item of waitReceipt(result.details)?.results ?? []) {
+          if (item.kind === 'subagent') collectRun(item, result.timestamp, part.id)
+        }
+        continue
+      }
       if (part.name === 'agent') {
         collectRun(result.details, result.timestamp, part.id)
         continue

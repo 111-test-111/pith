@@ -47,7 +47,7 @@ export interface InputProps extends Omit<
   value?: string;
   defaultValue?: string;
   onChange?: (value: string) => void;
-  /** Truthy error triggers a shake, red border and (if a string) a message. */
+  /** Truthy error triggers a shake, a red field edge and (for a string) a message. */
   error?: string | boolean;
   /** Reserve one message line so validation does not shift nearby content. */
   reserveErrorLine?: boolean;
@@ -64,12 +64,11 @@ export interface InputProps extends Omit<
   // local patch (pi-app): a growing multiline field stops at this many lines and
   // scrolls instead, so a long message never pushes the surrounding layout.
   maxRows?: number;
-  // local patch (pi-app): attachment previews (images, file cards) render
-  // INSIDE the multiline field's frame, above the first text line — pasting
-  // grows the field itself instead of stacking a strip below it.
+  // local patch (pi-app): attachment previews render above the first text line
+  // and grow the multiline field as files are added.
   attachments?: ReactNode;
-  // local patch (pi-app): multiline actions sit below the editable text
-  // inside the same field frame, outside the textarea's scrollport.
+  // local patch (pi-app): multiline actions sit below the editable text,
+  // outside the textarea's scrollport.
   footer?: ReactNode;
 }
 
@@ -208,20 +207,11 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
                 : "idle"
         }
         className={cn(
-          "relative border transition-colors duration-200",
-          // local patch (pi-app): the multiline variant grows with its rows
-          // instead of keeping the pill's fixed height and rounding, and its
-          // vertical padding lives on the field so the <textarea> box itself
-          // is exactly `rows` lines tall and clips at a line boundary.
-          // local patch (pi-app): fields use the shared continuous control corner.
-          // local patch (pi-app): single-line height comes from the text and
-          // shared vertical inset, so compact and enlarged type both fit.
-          multiline ? "rounded-card py-3" : "overflow-hidden rounded-control",
-          // local patch (pi-app): hover/focus share one thin outer highlight;
-          // its transparent border preserves the field's size without doubling.
-          focused && !hasError ? "field-highlight" : "border-border",
-          !disabled && !hasError && "hover:field-highlight",
-          hasError && "border-transparent ring-1 ring-destructive",
+          "relative",
+          // local patch (pi-app): use a bottom line for single-line fields and
+          // a left line for multiline fields. Multiline padding stays outside
+          // the textarea so its scrollport clips at a line boundary.
+          multiline ? "app-input-line-multiline py-3" : "app-input-line",
           disabled && "opacity-60",
           classNames?.field,
         )}

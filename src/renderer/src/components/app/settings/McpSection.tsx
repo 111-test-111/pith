@@ -1,20 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   CircleAlert,
   ChevronRight,
   ExternalLink,
   Info,
+  KeyRound,
   Pencil,
+  Plug,
   Plus,
   RefreshCw,
+  Search,
   Trash2,
   Wrench,
   X
 } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
+import { CenterMorphModal, CenterMorphModalContent } from '@/components/motion/center-morph-modal'
 import { Checkbox } from '@/components/motion/checkbox'
 import { Input } from '@/components/motion/input'
-import { MorphingModal } from '@/components/motion/morphing-modal'
 import { RadioGroup, RadioGroupItem } from '@/components/motion/radio'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/motion/select'
 import { Tooltip } from '@/components/motion/tooltip'
@@ -38,6 +41,7 @@ import {
   validateMcpServerForm,
   validateMcpConfigDocument,
   type McpKeyValue,
+  type McpServerEntry,
   type McpServerForm,
   type McpTransportKind
 } from '@/lib/mcp-config'
@@ -52,19 +56,23 @@ import {
   useMcpStore,
   writeMcpConfig
 } from '@/lib/mcp-store'
+import { findMcpPreset, type CatalogPreset, type McpPresetId } from '@/lib/mcp-presets'
 import { getToolParameterFields } from '@/lib/tool-schema'
-import { FORM_CHOICE_TEXT, FORM_FIELD_HEADING, FORM_INPUT_LABEL } from '@/lib/form-standard'
+import { FORM_CHOICE_TEXT, FORM_FIELD_HEADING, FORM_INPUT_LABEL, FORM_PANEL_TITLE } from '@/lib/form-standard'
 import type {
   McpConfigFileDTO,
   McpConfigIssueDTO,
   McpExposure,
   McpRuntimeStatus,
   McpServerDTO,
-  McpServerDetailDTO
+  McpServerDetailDTO,
+  McpSignInRequest,
+  McpSignInResult
 } from '../../../../../shared/types'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { LabelTooltip } from '../LabelTooltip'
-import { SettingsGroup } from './SettingsRow'
+import { McpCatalog, McpPresetDialog, McpServerIcon, useMcpPresetSearch } from './McpCatalog'
+import { SettingsHeader } from './SettingsHeader'
 
 /**
  * Settings → MCP: Pi's built-in configuration, at the native global and
@@ -81,12 +89,19 @@ interface JsonDraft {
 
 interface EditorState {
   form: McpServerForm
-  /** Existing server: its defining file. New server: absent (uses scope). */
+  /** The original file for an existing server. */
   targetPath?: string
+  /** Trusted project file at the time the Add form was opened. */
+  projectPath?: string
   scope: 'global' | 'project'
   /** Adding offers a paste-a-snippet mode beside the visual form. */
   mode: 'visual' | 'json'
   snippet: string
+}
+
+type LoginTarget = {
+  request: McpSignInRequest
+  result: Exclude<McpSignInResult, 'added' | 'connected' | 'cancelled'> | null
 }
 
 const STATUS_META: Record<McpRuntimeStatus, { dot: string; labelKey: MessageKey }> = {
@@ -103,48 +118,174 @@ function shortenPath(path: string): string {
   return path.replace(/^\/(?:Users|home)\/[^/]+/, '~')
 }
 
-export function McpSection() {
+function serverDisplayName(name: string): string {
+  return name === 'workiq' ? findMcpPreset(name)?.name ?? name : name
+}
+
+export function McpSection({ active, onOpenProviders }: { active: boolean; onOpenProviders: () => void }) {
   const { t } = useI18n()
   const { status, data, error, busy, actionError } = useMcpStore()
   const [editor, setEditor] = useState<EditorState | null>(null)
   const [editorError, setEditorError] = useState<string | null>(null)
   const [toolsTarget, setToolsTarget] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<McpServerDTO | null>(null)
+  const [search, setSearch] = useState('')
+  const [jsonOpen, setJsonOpen] = useState(false)
+  const [presetTarget, setPresetTarget] = useState<CatalogPreset | null>(null)
+  const [loginTarget, setLoginTarget] = useState<LoginTarget | null>(null)
+  const dialogTrigger = useRef<HTMLButtonElement>(null)
+  const installButton = useRef<HTMLButtonElement>(null)
+  const pendingLogin = useRef<McpSignInRequest | null>(null)
+  const matchesPreset = useMcpPresetSearch()
+
+  const cancelPendingLogin = useCallback(() => {
+    const request = pendingLogin.current
+    pendingLogin.current = null
+    if (request) void window.pi.mcpCancelSignIn(request.requestId).catch(() => {})
+  }, [])
+  useLayoutEffect(() => {
+    if (!active) return
+    return () => {
+      // Invalidate a preset save still awaiting IPC as well as a started login.
+      dialogTrigger.current = null
+      cancelPendingLogin()
+    }
+  }, [active, cancelPendingLogin])
 
   useEffect(() => {
-    void refreshMcpState()
-  }, [])
+    if (active) void refreshMcpState()
+    else {
+      setEditor(null)
+      setToolsTarget(null)
+      setDeleteTarget(null)
+      setPresetTarget(null)
+      setLoginTarget(null)
+    }
+  }, [active])
 
   useEffect(() => {
     if (actionError) clearMcpActionError()
-  }, [editor, toolsTarget, deleteTarget]) // eslint-disable-line react-hooks/exhaustive-deps -- a fresh dialog starts clean
+  }, [editor, toolsTarget, deleteTarget, presetTarget]) // eslint-disable-line react-hooks/exhaustive-deps -- a fresh dialog starts clean
 
-  if (status === 'loading' && !data) {
-    return <p className="text-sm text-muted-foreground">{t('mcp.loading')}</p>
-  }
-  if (status === 'error' && !data) {
-    return (
-      <div className="space-y-3">
-        <p className="text-sm text-muted-foreground">{t('mcp.loadFailed')}</p>
-        {error ? <p className="text-xs text-muted-foreground/70">{error}</p> : null}
-        <Button variant="outline" size="sm" onClick={() => void refreshMcpState()}>
-          <RefreshCw className="size-3.5" />
-          {t('settings.toolsRetry')}
-        </Button>
-      </div>
-    )
-  }
-  if (!data) return null
+  const restoreFocus = useCallback(() => {
+    const trigger = dialogTrigger.current
+    dialogTrigger.current = null
+    requestAnimationFrame(() => {
+      const target = trigger?.isConnected && !trigger.disabled ? trigger : installButton.current
+      target?.focus({ preventScroll: true })
+    })
+  }, [])
+  const closeEditor = useCallback(() => { setEditor(null); restoreFocus() }, [restoreFocus])
+  const closeTools = useCallback(() => { setToolsTarget(null); restoreFocus() }, [restoreFocus])
+  const closeLogin = useCallback(() => {
+    cancelPendingLogin()
+    setLoginTarget(null)
+    setPresetTarget(null)
+    restoreFocus()
+  }, [cancelPendingLogin, restoreFocus])
+
+  useEffect(() => {
+    if (loginTarget && loginTarget.request.sessionPath !== data?.sessionPath) closeLogin()
+  }, [loginTarget, data?.sessionPath, closeLogin])
+
+  const intro = (
+    <SettingsHeader
+      title={t('settings.mcp')}
+      description={t('settings.mcpDesc')}
+      actions={
+        <Input
+          type="search"
+          aria-label={t('mcp.search')}
+          placeholder={t('mcp.search')}
+          value={search}
+          onChange={setSearch}
+          leftIcon={<Search />}
+          spellCheck={false}
+          autoComplete="off"
+          disabled={!data}
+          className="w-56 max-w-full"
+        />
+      }
+    />
+  )
+
+  if (!data) return (
+    <div className="space-y-6">
+      {intro}
+      {status === 'error' ? (
+        <div role="alert" className="space-y-2 text-sm text-destructive">
+          <p>{t('mcp.loadFailed')}</p>
+          {error ? <p className="break-words text-xs">{error}</p> : null}
+          <Button variant="outline" size="sm" onClick={() => void refreshMcpState()}>{t('settings.toolsRetry')}</Button>
+        </div>
+      ) : <p role="status" className="text-sm text-muted-foreground">{t('mcp.loading')}</p>}
+    </div>
+  )
 
   const existingNames = data.servers.map((server) => server.name)
+  const { sessionPath } = data
+  const presetLogin = loginTarget?.request.preset ? loginTarget : null
+  const query = search.trim().toLowerCase()
+  const configured = new Set<McpPresetId>()
+  const roster = data.servers.flatMap((server) => {
+    const preset = findMcpPreset(server.name)
+    if (preset) configured.add(preset.id)
+    const match = !query || server.name.toLowerCase().includes(query) || server.summary.toLowerCase().includes(query) || (preset && matchesPreset(preset, query))
+    return match ? [{ server, preset }] : []
+  })
 
-  const startNew = () => {
-    setEditorError(null)
-    setEditor({ form: createEmptyMcpServerForm(), scope: 'global', mode: 'visual', snippet: '' })
+  const startLogin = async (target: Omit<McpSignInRequest, 'requestId'>) => {
+    if (pendingLogin.current) return
+    const request: McpSignInRequest = { ...target, requestId: crypto.randomUUID() }
+    pendingLogin.current = request
+    setLoginTarget({ request, result: null })
+
+    const result = await window.pi.mcpSignIn(request).catch(() => 'failed' as const)
+    if (pendingLogin.current !== request) return
+    pendingLogin.current = null
+    void refreshMcpState()
+    if (result === 'added' || result === 'connected' || result === 'cancelled') closeLogin()
+    else setLoginTarget({ request, result })
   }
 
-  const startEdit = (server: McpServerDTO) => {
+  const savePreset = async (preset: CatalogPreset, entry: McpServerEntry) => {
+    if (busy) return
+    const { id, connection } = preset
+    if (configured.has(id)) {
+      closeLogin()
+      return
+    }
+    const sourcePath = data.global.path
+    if (connection.kind === 'oauth') {
+      if (sessionPath) void startLogin({ name: id, sessionPath, preset: { sourcePath, entry } })
+      return
+    }
+    const trigger = dialogTrigger.current
+    const ok = await upsertMcpServer({ scope: 'global', targetPath: sourcePath, originalName: null, name: id, entry })
+    if (!ok || !trigger || dialogTrigger.current !== trigger) return
+    closeLogin()
+  }
+
+  const startPreset = (preset: CatalogPreset, trigger: HTMLButtonElement) => {
+    dialogTrigger.current = trigger
+    setPresetTarget(preset)
+  }
+
+  const startNew = (trigger: HTMLButtonElement) => {
+    dialogTrigger.current = trigger
+    setEditorError(null)
+    setEditor({
+      form: createEmptyMcpServerForm(),
+      projectPath: data.projectTrusted ? data.project?.path : undefined,
+      scope: 'global',
+      mode: 'visual',
+      snippet: ''
+    })
+  }
+
+  const startEdit = (server: McpServerDTO, trigger: HTMLButtonElement) => {
     if (!server.editable || !server.sourcePath) return
+    dialogTrigger.current = trigger
     setEditorError(null)
     setEditor({
       form: serverEntryToForm(server.name, server.entry),
@@ -157,6 +298,11 @@ export function McpSection() {
 
   const saveEditor = async () => {
     if (!editor || busy) return
+    const targetPath = editor.targetPath ?? (editor.scope === 'project' ? editor.projectPath : undefined)
+    if (editor.scope === 'project' && (!data.projectTrusted || !targetPath || data.project?.path !== targetPath)) {
+      setEditorError(t('mcp.error.projectChanged'))
+      return
+    }
     if (editor.mode === 'json') {
       const parsed = parseMcpServerSnippet(editor.snippet)
       if (!parsed.ok) {
@@ -192,12 +338,12 @@ export function McpSection() {
       }
       const ok = await upsertMcpServer({
         scope: editor.scope,
-        targetPath: editor.targetPath,
+        targetPath,
         originalName: editor.form.originalName ?? null,
         name: parsed.name,
         entry: parsed.entry
       })
-      if (ok) setEditor(null)
+      if (ok) closeEditor()
       return
     }
     const issues = validateMcpServerForm(editor.form, existingNames, editor.scope)
@@ -206,21 +352,21 @@ export function McpSection() {
       return
     }
     const ok = await upsertMcpServer({
-      targetPath: editor.targetPath,
+      targetPath,
       scope: editor.targetPath ? undefined : editor.scope,
       originalName: editor.form.originalName ?? null,
       name: editor.form.name.trim(),
       entry: formToServerEntry(editor.form)
     })
-    if (ok) setEditor(null)
+    if (ok) closeEditor()
   }
 
   return (
-    <div className="space-y-6">
-      {data.configIssues.length > 0 ? <ConfigIssues issues={data.configIssues} /> : null}
+    <div className="@container space-y-6">
+      {intro}
 
-      {actionError ? (
-        <div className="flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+      {actionError && !editor && !presetTarget ? (
+        <div role="alert" className="flex items-start gap-2 rounded-item border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
           <Info className="mt-0.5 size-3.5 shrink-0" />
           <span className="min-w-0 flex-1 break-words">{actionError}</span>
           <Button
@@ -235,65 +381,87 @@ export function McpSection() {
         </div>
       ) : null}
 
-      <div className="flex items-center justify-between gap-2 px-1">
-        <p className="text-xs text-muted-foreground/70">{t('mcp.native')}</p>
-        <div className="flex items-center gap-1">
-          <Tooltip content={t('mcp.docs')}>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={t('mcp.docs')}
-              onClick={() => void window.pi.openExternal(MCP_DOCS_URL)}
-            >
-              <ExternalLink className="size-3.5" />
+      <section aria-labelledby="mcp-servers-title">
+        <div className="mb-3 flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
+          <div className="min-w-0">
+            <h3 id="mcp-servers-title" className="text-sm font-semibold text-foreground">{t('mcp.configuredTitle')}</h3>
+            <LabelTooltip content={data.global.path} wrap wrapperClassName="mt-1 block max-w-full min-w-0">
+              <p className="truncate font-mono text-xs leading-ui-tight text-muted-foreground">{shortenPath(data.global.path)}</p>
+            </LabelTooltip>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Tooltip content={t('mcp.refresh')}>
+              <Button variant="ghost" size="icon" aria-label={t('mcp.refresh')} disabled={status === 'loading'} onClick={() => void refreshMcpState()}>
+                <RefreshCw className="size-4" />
+              </Button>
+            </Tooltip>
+            <Button variant="ghost" size="sm" onClick={() => void window.pi.openExternal(MCP_DOCS_URL)}>
+              {t('mcp.docs')}<ExternalLink className="size-3.5" />
             </Button>
-          </Tooltip>
-          <Tooltip content={t('mcp.refresh')}>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={t('mcp.refresh')}
-              disabled={status === 'loading'}
-              onClick={() => void refreshMcpState()}
-            >
-              <RefreshCw className={cn('size-3.5', status === 'loading' && 'animate-spin')} />
+            <Button ref={installButton} variant="primary" size="sm" className="bg-primary/10 hover:bg-primary/15" disabled={Boolean(busy)} onClick={(event) => startNew(event.currentTarget)}>
+              <Plus className="size-4" />{t('mcp.add')}
             </Button>
-          </Tooltip>
+          </div>
         </div>
-      </div>
 
-      <SettingsGroup title={t('mcp.serversTitle')} description={t('mcp.serversDesc')}>
-        {data.servers.length === 0 ? (
-          <p className="px-4 py-3 text-sm text-muted-foreground">{t('mcp.empty')}</p>
-        ) : (
-          data.servers.map((server) => (
+        {status === 'error' ? <p role="alert" className="mb-3 break-words text-xs text-destructive">{t('mcp.loadFailed')} {error}</p> : null}
+        {data.configIssues.length > 0 ? <ConfigIssues issues={data.configIssues} /> : null}
+
+        <div data-mcp-roster className="divide-y divide-border/60 rounded-card border border-border/70 bg-card">
+          {roster.length === 0 ? (
+            <div className="flex min-h-28 flex-col items-center justify-center gap-2 px-4 py-4 text-center">
+              <Plug className="size-5 text-muted-foreground" />
+              <p className="text-sm text-muted-foreground">{t(query ? 'mcp.noMatchingServers' : 'mcp.empty')}</p>
+            </div>
+          ) : roster.map(({ server, preset }) => (
             <ServerRow
               key={server.name}
               server={server}
-              busy={busy}
+              preset={preset}
+              busy={Boolean(busy)}
               onToggle={(enabled) => void setMcpServerDisabled(server.name, !enabled)}
-              onShowTools={() => setToolsTarget(server.name)}
-              onEdit={() => startEdit(server)}
+              onShowTools={(trigger) => { dialogTrigger.current = trigger; setToolsTarget(server.name) }}
+              onEdit={(trigger) => startEdit(server, trigger)}
               onDelete={() => setDeleteTarget(server)}
+              onSignIn={sessionPath ? (trigger) => {
+                dialogTrigger.current = trigger
+                void startLogin({ name: server.name, sessionPath })
+              } : undefined}
+              onOpenProviders={onOpenProviders}
             />
-          ))
-        )}
-      </SettingsGroup>
-      <div className="flex justify-center">
-        <Button variant="outline" size="sm" onClick={startNew}>
-          <Plus className="size-3.5" />
-          {t('mcp.add')}
+          ))}
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-expanded={jsonOpen}
+          aria-controls="mcp-json-config"
+          className="mt-2 px-1.5 hover:bg-transparent"
+          onClick={() => setJsonOpen((open) => !open)}
+        >
+          <ChevronRight className={cn('size-3.5', jsonOpen && 'rotate-90')} />
+          {t('mcp.jsonConfig')}
         </Button>
-      </div>
+        <div id="mcp-json-config" hidden={!jsonOpen} className="mt-2 rounded-card border border-border/70 bg-card p-4">
+          <GlobalJsonConfig key={data.global.path} file={data.global} />
+        </div>
+      </section>
 
-      <JsonConfigCard scope="global" file={data.global} />
-      {data.project ? <JsonConfigCard scope="project" file={data.project} trusted={data.projectTrusted} /> : null}
+      <McpCatalog query={query} configured={configured} disabled={Boolean(busy || data.global.parseError)} onSelect={startPreset} />
+      {active && presetTarget ? (
+        <McpPresetDialog key={presetTarget.id} preset={presetTarget} canSignIn={sessionPath !== null} signingIn={presetLogin?.result === null}
+          busy={Boolean(busy)} error={presetLogin?.result ? t(`mcp.login.${presetLogin.result === 'unavailable' ? 'failed' : presetLogin.result}`) : actionError}
+          onClose={closeLogin} onSave={(entry) => void savePreset(presetTarget, entry)} />
+      ) : null}
+      {active && loginTarget && !presetLogin ? (
+        <McpLoginDialog target={loginTarget} onClose={closeLogin} />
+      ) : null}
 
       <ServerEditorDialog
-        editor={editor}
+        editor={active ? editor : null}
         error={editorError ?? actionError}
         saving={busy !== null && busy.startsWith('upsert:')}
-        projectAvailable={Boolean(data.project && data.projectTrusted)}
+        projectAvailable={Boolean(editor?.projectPath)}
         onChange={(form) => {
           setEditorError(null)
           setEditor((prev) => (prev ? { ...prev, form } : prev))
@@ -309,19 +477,19 @@ export function McpSection() {
           setEditorError(null)
           setEditor((prev) => (prev ? { ...prev, snippet } : prev))
         }}
-        onClose={() => setEditor(null)}
+        onClose={closeEditor}
         onSave={() => void saveEditor()}
       />
       <ServerToolsDialog
-        name={toolsTarget}
+        name={active ? toolsTarget : null}
         sessionPath={data.sessionPath}
         server={data.servers.find((server) => server.name === toolsTarget) ?? null}
-        onClose={() => setToolsTarget(null)}
+        onClose={closeTools}
       />
       <ConfirmDialog
         open={deleteTarget !== null}
         title={t('mcp.deleteTitle')}
-        message={t('mcp.deleteMessage', { name: deleteTarget?.name ?? '' })}
+        message={t('mcp.deleteMessage', { name: deleteTarget ? serverDisplayName(deleteTarget.name) : '' })}
         confirmLabel={t('common.delete')}
         onClose={() => setDeleteTarget(null)}
         onConfirm={() => {
@@ -337,7 +505,7 @@ export function McpSection() {
 function ConfigIssues({ issues }: { issues: McpConfigIssueDTO[] }) {
   const { t } = useI18n()
   return (
-    <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2.5">
+    <div className="mb-3 space-y-2 rounded-item border border-amber-500/30 bg-amber-500/5 px-3 py-2.5">
       <p className="flex items-center gap-2 text-xs font-medium text-amber-700 dark:text-amber-400">
         <Info className="size-3.5 shrink-0" />{t('mcp.configIssuesTitle')}
       </p>
@@ -366,22 +534,30 @@ function ConfigIssues({ issues }: { issues: McpConfigIssueDTO[] }) {
 
 function ServerRow({
   server,
+  preset,
   busy,
   onToggle,
   onShowTools,
   onEdit,
-  onDelete
+  onDelete,
+  onSignIn,
+  onOpenProviders
 }: {
   server: McpServerDTO
-  busy: string | null
+  preset?: CatalogPreset
+  busy: boolean
   onToggle: (enabled: boolean) => void
-  onShowTools: () => void
-  onEdit: () => void
+  onShowTools: (trigger: HTMLButtonElement) => void
+  onEdit: (trigger: HTMLButtonElement) => void
   onDelete: () => void
+  onSignIn?: (trigger: HTMLButtonElement) => void
+  onOpenProviders: () => void
 }) {
   const { t } = useI18n()
+  const displayName = serverDisplayName(server.name)
   const statusMeta = server.status ? STATUS_META[server.status] : null
-  const toggling = busy === `toggle:${server.name}`
+  const needsAuth = server.editable && !server.disabled && server.status === 'needs-auth'
+  const provider = needsAuth && server.auth?.kind === 'provider' ? server.auth.providerId : undefined
   const transportLabel =
     server.transport === 'http'
       ? t('mcp.type.http')
@@ -393,70 +569,64 @@ function ServerRow({
       ? t('mcp.scope.global')
       : server.scope === 'project'
         ? t('mcp.scope.project')
-        : t('mcp.scope.external')
+        : null
 
   return (
-    <div className="flex items-center gap-3 px-4 py-3" data-mcp-server={server.name}>
-      {statusMeta ? (
-        <Tooltip content={t(statusMeta.labelKey)}>
-          <span
-            aria-label={t(statusMeta.labelKey)}
-            data-mcp-status
-            className={cn('size-1.5 shrink-0 rounded-full', statusMeta.dot)}
-          />
-        </Tooltip>
-      ) : (
-        <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/40" />
-      )}
+    <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 px-4 py-2.5 @min-[28rem]:grid-cols-[auto_minmax(0,1fr)_auto]" data-mcp-server={server.name}>
+      <McpServerIcon preset={preset} transport={server.transport} />
       <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-sm font-medium text-foreground">{server.name}</span>
-          <span className="shrink-0 rounded-control bg-muted px-1.5 py-px text-micro font-medium text-muted-foreground">
-            {transportLabel}
-          </span>
-          <span
-            className={cn(
-              'shrink-0 rounded-control px-1.5 py-px text-micro font-medium',
-              server.scope === 'external'
-                ? 'border border-border text-muted-foreground/70'
-                : 'bg-muted text-muted-foreground'
-            )}
-          >
-            {scopeLabel}
-          </span>
-          <span className="shrink-0 rounded-control bg-muted px-1.5 py-px text-micro font-medium text-muted-foreground">
-            {t(`mcp.exposure.${server.exposure}` as MessageKey)}
-          </span>
-        </div>
-        <p className="mt-0.5 truncate text-xs leading-ui-tight text-muted-foreground">
-          {server.summary}
-          {server.toolCount !== null ? (
-            <span className="text-muted-foreground/60"> · {t('mcp.toolCount', { count: server.toolCount })}</span>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+          <h4 className="min-w-0 truncate text-sm font-medium text-foreground">{displayName}</h4>
+          {statusMeta ? (
+            <span className="inline-flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground">
+              <span aria-label={t(statusMeta.labelKey)} data-mcp-status className={cn('size-1.5 shrink-0 rounded-full', statusMeta.dot)} />
+              <span className="truncate">{t(server.status === 'configured' ? 'mcp.configuredShort' : statusMeta.labelKey)}</span>
+            </span>
           ) : null}
-        </p>
+        </div>
+        {server.transport !== 'registered' && server.summary !== '—' ? <p className="mt-0.5 truncate font-mono text-xs leading-ui-tight text-muted-foreground">{server.summary}</p> : null}
+        <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-micro leading-ui-tight text-muted-foreground">
+          {[transportLabel, scopeLabel, t(`mcp.exposure.${server.exposure}`), server.toolCount === null ? null : t(server.toolCount === 1 ? 'mcp.toolCountOne' : 'mcp.toolCount', { count: server.toolCount })].filter(Boolean).map((label, index) => (
+            <span key={index} className="inline-flex items-center gap-1.5">
+              {index > 0 ? <span aria-hidden="true">·</span> : null}{label}
+            </span>
+          ))}
+        </div>
+        {provider ? <p className="mt-1 break-words text-xs text-muted-foreground">{t('mcp.login.providerHint', { provider })}</p> : null}
       </div>
-      <div className="flex shrink-0 items-center gap-0.5">
+      <div className="col-start-2 flex flex-wrap items-center gap-0.5 @min-[28rem]:col-start-3">
+        {needsAuth && server.auth?.kind === 'oauth' && onSignIn ? (
+          <Button variant="ghost" size="sm" className="px-2" disabled={busy} onClick={(event) => onSignIn(event.currentTarget)}>
+            <KeyRound className="size-4" />{t('mcp.login.action')}
+          </Button>
+        ) : null}
+        {provider ? (
+          <Button variant="ghost" size="sm" className="px-2" onClick={onOpenProviders}>
+            <KeyRound className="size-4" />{t('mcp.login.openProviders')}
+          </Button>
+        ) : null}
         <Tooltip content={t('mcp.showTools')}>
-          <Button variant="ghost" size="icon" aria-label={t('mcp.showTools')} onClick={onShowTools}>
-            <Wrench className="size-3.5" />
+          <Button variant="ghost" size="icon" aria-label={t('mcp.showTools')} onClick={(event) => onShowTools(event.currentTarget)}>
+            <Wrench className="size-4" />
           </Button>
         </Tooltip>
         {server.editable ? (
           <>
             <Tooltip content={t('mcp.edit')}>
-              <Button variant="ghost" size="icon" aria-label={t('mcp.edit')} onClick={onEdit}>
-                <Pencil className="size-3.5" />
+              <Button variant="ghost" size="icon" aria-label={t('mcp.edit')} disabled={busy} onClick={(event) => onEdit(event.currentTarget)}>
+                <Pencil className="size-4" />
               </Button>
             </Tooltip>
             <Tooltip content={t('common.delete')}>
               <Button
-                variant="ghost"
+                variant="destructive"
                 size="icon"
                 aria-label={t('common.delete')}
-                className="hover:bg-destructive/10 hover:text-destructive"
+                className="text-muted-foreground hover:text-destructive"
+                disabled={busy}
                 onClick={onDelete}
               >
-                <Trash2 className="size-3.5" />
+                <Trash2 className="size-4" />
               </Button>
             </Tooltip>
           </>
@@ -472,9 +642,9 @@ function ServerRow({
             mark="square"
             className="ml-1.5"
             checked={!server.disabled}
-            disabled={toggling}
+            disabled={busy}
             onCheckedChange={onToggle}
-            aria-label={t('mcp.toggleServer', { name: server.name })}
+            aria-label={t('mcp.toggleServer', { name: displayName })}
           />
         ) : null}
       </div>
@@ -482,9 +652,30 @@ function ServerRow({
   )
 }
 
-// ---- raw JSON editor for one config file ----
+function McpLoginDialog({ target, onClose }: { target: LoginTarget; onClose: () => void }) {
+  const { t } = useI18n()
+  const title = t('mcp.login.title', { name: serverDisplayName(target.request.name) })
+  const result = target.result
+  const onOpenChange = useCallback((open: boolean) => { if (!open) onClose() }, [onClose])
 
-function JsonConfigCard({ file, scope, trusted = true }: { file: McpConfigFileDTO; scope: 'global' | 'project'; trusted?: boolean }) {
+  return (
+    <CenterMorphModal open onOpenChange={onOpenChange}>
+      <CenterMorphModalContent ariaLabel={title} showCloseButton={false} className="max-w-md p-5">
+        <h2 className={FORM_PANEL_TITLE}>{title}</h2>
+        <p role={result ? 'alert' : 'status'} className={cn('mt-2 text-sm leading-ui', result ? 'text-destructive' : 'text-muted-foreground')}>
+          {t(result ? `mcp.login.${result}` : 'mcp.login.waiting')}
+        </p>
+        <div className="mt-4 flex justify-end">
+          <Button variant="outline" size="sm" onClick={onClose}>{t(result ? 'common.close' : 'common.cancel')}</Button>
+        </div>
+      </CenterMorphModalContent>
+    </CenterMorphModal>
+  )
+}
+
+// ---- global JSON editor ----
+
+function GlobalJsonConfig({ file }: { file: McpConfigFileDTO }) {
   const { t } = useI18n()
   const [draft, setDraft] = useState<JsonDraft>({
     text: file.content,
@@ -494,28 +685,42 @@ function JsonConfigCard({ file, scope, trusted = true }: { file: McpConfigFileDT
   const draftRef = useRef(draft)
   draftRef.current = draft
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const saving = useRef<{ flushAgain: boolean } | null>(null)
+  const fileRef = useRef(file)
+  fileRef.current = file
+  const conflict = draft.text !== draft.savedText && draft.savedText !== file.content && draft.text !== file.content
 
-  const save = useCallback(async () => {
-    const current = draftRef.current
-    if (current.text === current.savedText) return
-    const parsed = parseMcpConfigJson(current.text)
-    if (!parsed.ok || validateMcpConfigDocument(parsed.config, scope)) return
-    const ok = await writeMcpConfig(scope, current.text)
-    if (ok && draftRef.current.text === current.text) {
-      setDraft((prev) => ({ ...prev, savedText: current.text }))
+  const save = useCallback(async function saveDraft() {
+    if (saving.current) {
+      saving.current.flushAgain = true
+      return
     }
-  }, [scope])
+    const current = draftRef.current
+    if (current.text === current.savedText || current.savedText !== fileRef.current.content) return
+    const parsed = parseMcpConfigJson(current.text)
+    if (!parsed.ok || validateMcpConfigDocument(parsed.config, 'global')) return
+    const pending = { flushAgain: false }
+    saving.current = pending
+    const saved = await writeMcpConfig('global', current.text, { path: fileRef.current.path, content: current.savedText })
+    saving.current = null
+    if (saved) {
+      const latest = draftRef.current
+      const next = latest.text === current.text
+        ? { text: saved.content, savedText: saved.content, parseError: saved.parseError }
+        : { ...latest, savedText: saved.content }
+      fileRef.current = saved
+      draftRef.current = next
+      setDraft(next)
+      if (pending.flushAgain) void saveDraft()
+    }
+  }, [])
 
-  const saveRef = useRef(save)
-  saveRef.current = save
-
-  // Adopt external file changes (a toggle/upsert rewrote the file) only while
-  // the draft is clean; a dirty draft keeps editing and rebases its baseline.
+  // A dirty whole-file draft keeps its original baseline across other writes.
   useEffect(() => {
     setDraft((prev) =>
-      prev.text === prev.savedText
+      prev.text === prev.savedText || prev.text === file.content
         ? { text: file.content, savedText: file.content, parseError: file.parseError }
-        : { ...prev, savedText: file.content }
+        : prev
     )
   }, [file.content, file.parseError])
 
@@ -523,12 +728,11 @@ function JsonConfigCard({ file, scope, trusted = true }: { file: McpConfigFileDT
   useEffect(() => {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current)
-      void saveRef.current()
+      void save()
     }
-  }, [])
+  }, [save])
 
-  const title = t(scope === 'global' ? 'mcp.globalConfigTitle' : 'mcp.projectConfigTitle')
-  const hint = t(scope === 'global' ? 'mcp.globalConfigHint' : 'mcp.projectConfigHint')
+  const title = t('mcp.globalConfigTitle')
 
   return (
     <section>
@@ -546,12 +750,11 @@ function JsonConfigCard({ file, scope, trusted = true }: { file: McpConfigFileDT
             </Button>
           </LabelTooltip>
         </div>
-        <p className="mt-1 text-xs text-muted-foreground/70">{hint}</p>
+        <p className="mt-1 text-xs text-muted-foreground/70">{t('mcp.globalConfigHint')}</p>
       </div>
       <Input
         multiline
         rows={10}
-          disabled={!trusted}
           value={draft.text}
           aria-label={title}
           placeholder='{\n  "mcpServers": {}\n}'
@@ -561,10 +764,10 @@ function JsonConfigCard({ file, scope, trusted = true }: { file: McpConfigFileDT
           error={draft.parseError ? `${t('mcp.parseError')}: ${draft.parseError}` : undefined}
           onChange={(text) => {
             const parsed = parseMcpConfigJson(text)
-            const unsupported = parsed.ok ? validateMcpConfigDocument(parsed.config, scope) : null
+            const unsupported = parsed.ok ? validateMcpConfigDocument(parsed.config, 'global') : null
             setDraft((prev) => ({ ...prev, text, parseError: parsed.ok ? (unsupported ? t('mcp.error.configField', { field: unsupported }) : null) : parsed.error }))
             if (timerRef.current) clearTimeout(timerRef.current)
-            timerRef.current = setTimeout(() => void saveRef.current(), JSON_SAVE_DEBOUNCE_MS)
+            timerRef.current = setTimeout(() => void save(), JSON_SAVE_DEBOUNCE_MS)
           }}
           onBlur={() => {
             if (timerRef.current) clearTimeout(timerRef.current)
@@ -578,6 +781,14 @@ function JsonConfigCard({ file, scope, trusted = true }: { file: McpConfigFileDT
             }
           }}
         />
+      {conflict ? (
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-destructive">
+          <p role="alert">{t('mcp.jsonConflict')}</p>
+          <Button variant="outline" size="sm" onClick={() => setDraft({ text: file.content, savedText: file.content, parseError: file.parseError })}>
+            {t('mcp.reloadJson')}
+          </Button>
+        </div>
+      ) : null}
     </section>
   )
 }
@@ -610,6 +821,8 @@ function ServerEditorDialog({
 }) {
   const { t } = useI18n()
   const form = editor?.form ?? null
+  const title = t(form?.originalName ? 'mcp.editTitle' : 'mcp.addTitle')
+  const onOpenChange = useCallback((open: boolean) => { if (!open) onClose() }, [onClose])
   const [oauthExpanded, setOauthExpanded] = useState(false)
   const hasOauthSettings = Boolean(form && (
     form.oauthRegistration || form.oauthClientId || form.oauthClientSecret || form.oauthCallbackPort || form.oauthCallbackUrl || form.oauthScope || form.oauthClientName || form.oauthAuthServerMetadataUrl
@@ -620,12 +833,11 @@ function ServerEditorDialog({
   }
 
   return (
-    <MorphingModal viewId={editor ? 'mcp-server-editor' : null} onClose={onClose} placement="center" className="w-[min(52rem,calc(100vw-3rem))] max-w-none">
+    <CenterMorphModal open={editor !== null} onOpenChange={onOpenChange}>
+      <CenterMorphModalContent ariaLabel={title} showCloseButton={false} dismissible={!saving} className="max-w-[52rem] p-5">
       {form && editor ? (
-        <div role="dialog" aria-modal="true" aria-label={t('mcp.editTitle')} className="flex max-h-[calc(100vh-6rem)] flex-col">
-          <h2 className="text-base font-semibold text-foreground">
-            {form.originalName ? t('mcp.editTitle') : t('mcp.addTitle')}
-          </h2>
+        <div className="flex max-h-[calc(100dvh-6rem)] flex-col">
+          <h2 className={FORM_PANEL_TITLE}>{title}</h2>
           <div data-form-items className="mt-3 grid min-h-0 flex-1 gap-5 overflow-y-auto overscroll-contain p-1 md:grid-cols-2">
             {!editor.targetPath ? (
               <div className="grid gap-5 md:col-span-2 md:grid-cols-2">
@@ -886,7 +1098,7 @@ function ServerEditorDialog({
 
           {error ? <p className="mt-2 break-words text-xs text-destructive">{error}</p> : null}
           <div className="mt-4 flex justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={onClose}>
+            <Button variant="outline" size="sm" disabled={saving} onClick={onClose}>
               {t('common.cancel')}
             </Button>
             <Button variant="primary" size="sm" disabled={saving} onClick={onSave}>
@@ -895,7 +1107,8 @@ function ServerEditorDialog({
           </div>
         </div>
       ) : null}
-    </MorphingModal>
+      </CenterMorphModalContent>
+    </CenterMorphModal>
   )
 }
 
@@ -1089,6 +1302,7 @@ function ServerToolsDialog({
   const { t } = useI18n()
   const [detail, setDetail] = useState<McpServerDetailDTO | null>(null)
   const [failed, setFailed] = useState(false)
+  const onOpenChange = useCallback((open: boolean) => { if (!open) onClose() }, [onClose])
 
   useEffect(() => {
     if (!name) return
@@ -1112,15 +1326,17 @@ function ServerToolsDialog({
   }, [name, sessionPath, server?.status, server?.toolCount])
 
   const statusMeta = server?.status ? STATUS_META[server.status] : null
+  const title = name ? serverDisplayName(name) : t('mcp.showTools')
 
   return (
-    <MorphingModal viewId={name ? 'mcp-server-tools' : null} onClose={onClose} placement="center" className="max-w-xl">
+    <CenterMorphModal open={name !== null} onOpenChange={onOpenChange}>
+      <CenterMorphModalContent ariaLabel={title} closeButtonLabel={t('common.close')} className="max-w-xl p-5">
       {name ? (
-        <div role="dialog" aria-modal="true" aria-label={name} className="flex max-h-[74vh] flex-col">
-          <div className="flex min-w-0 items-center justify-between gap-3">
+        <div className="flex max-h-[74vh] flex-col">
+          <div className="flex min-w-0 items-center justify-between gap-3 pr-10">
             <div className="flex min-w-0 max-w-[40%] items-center gap-2">
               {statusMeta ? <span className={cn('size-1.5 shrink-0 rounded-full', statusMeta.dot)} /> : null}
-              <h2 className="truncate text-base font-semibold text-foreground">{name}</h2>
+              <h2 className="truncate text-base font-semibold text-foreground">{title}</h2>
             </div>
             <div className="flex min-w-0 max-w-[60%] items-center justify-end gap-3">
               {statusMeta ? (
@@ -1228,7 +1444,8 @@ function ServerToolsDialog({
           </div>
         </div>
       ) : null}
-    </MorphingModal>
+      </CenterMorphModalContent>
+    </CenterMorphModal>
   )
 }
 

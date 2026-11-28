@@ -62,7 +62,6 @@ export function GitGraphView({ state, store }: { state: GitState; store: GitStor
           {!commits.length ? <p role={state.graphLoading ? 'status' : undefined} className="p-3 text-xs text-muted-foreground">{t(state.graphLoading ? 'git.loading' : 'git.noHistory')}</p> : null}
           {state.graph?.next !== null && state.graph?.next !== undefined ? <Button variant="outline" size="sm" className="m-2 text-xs" disabled={state.graphLoading} onClick={() => void store.loadGraph(true)}>{t('git.moreHistory')}</Button> : null}
           {state.graph?.limited ? <p className="p-3 text-xs text-muted-foreground">{t('git.graphLimit', { count: commits.length })}</p> : null}
-          {boundaries.size ? <p className="px-3 py-2 text-caption text-muted-foreground">{t('git.graphBoundary')}</p> : null}
         </div>
       </div>
       {split.handle}

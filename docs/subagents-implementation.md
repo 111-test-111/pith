@@ -26,9 +26,9 @@ Roster snapshots/events use monotonic per-parent sequence values in both merge d
 
 ## Notifications and file evidence
 
-Background completion uses a durable-aware outbox, steering plus `triggerTurn`, not follow-up queues. Delivery waits for the parent's committed dispatch result and acknowledges on committed receipt. Stopped/orphaned runs cannot wake the parent. Child background bash wakes the child; the run settles only after owned background work drains.
+The parent can collect a background report in its current run with `wait`. Unclaimed reports use the completion outbox with steering and `triggerTurn`. Both paths require the committed dispatch result and acknowledge receipt on the parent. Child background Bash belongs to the child, and the run settles after its work drains. See [background wait](background-wait.md).
 
-Written files are derived from the child's complete selected branch and limited to the run interval. Foreground `agent` results and background `subagent_completion` notices fold into the parent's changed-file projection. Generated-image receipts retain their classification through persistence and roster snapshots: Rewind keeps their write evidence, while code-review lists omit them. Current run-scoped evidence deduplicates by run ID; legacy cumulative evidence by child session. Failed runs do not erase successful writes.
+Written files are derived from the child's complete selected branch and limited to the run interval. Foreground `agent` results, `wait` receipts and `subagent_completion` notices feed the parent's changed-file projection. Generated-image receipts retain their classification through persistence and roster snapshots. Rewind keeps their write evidence, while code-review lists omit them. Current evidence deduplicates by run ID, and legacy cumulative evidence by child session. Failed runs retain successful writes.
 
 Rewind collects known child writes from parent records, falling back to readable child files. It applies the parent's saved workspace/exclusion coverage; in-scope originals can already be in the parent's before-turn backup, while excluded/outside paths require explicit partial consent. Missing child files degrade evidence rather than invent originals or block every preview. Live run leases prohibit restore until work stops.
 

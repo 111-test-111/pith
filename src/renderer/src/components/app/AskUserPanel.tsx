@@ -446,13 +446,6 @@ export function AskUserPanel({
                     placeholder={t('askUser.customPlaceholder')}
                     aria-label={t('askUser.customPlaceholder')}
                     leftIcon={<PencilLine aria-hidden="true" className="size-3.5" />}
-                    className="border-0 bg-transparent p-0 focus-visible:ring-0 focus-visible:ring-offset-0"
-                    // The field keeps the input's shared
-                    // icon-aware left padding — a blanket `px-*` put the
-                    // placeholder under the pencil glyph.
-                    classNames={{
-                      field: 'rounded-control bg-muted/50'
-                    }}
                   />
                 </div>
               </div>

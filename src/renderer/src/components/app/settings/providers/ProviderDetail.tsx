@@ -16,17 +16,12 @@ import {
 } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
 import { Input } from '@/components/motion/input'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger
-} from '@/components/motion/select'
 import { RadioGroup, RadioGroupItem } from '@/components/motion/radio'
 import { Checkbox } from '@/components/motion/checkbox'
 import { Tabs, TabsList, TabsTrigger } from '@/components/motion/tabs'
 import { Tooltip } from '@/components/motion/tooltip'
 import { useI18n } from '@/i18n'
+import { FORM_FIELD_HEADING, FORM_INPUT_LABEL } from '@/lib/form-standard'
 import type {
   AuthNotifyDTO,
   AuthPromptDTO,
@@ -42,11 +37,9 @@ import { AuthBridgeContent } from '../../AuthBridge'
 import { claimInlineAuth, releaseInlineAuth } from '@/lib/inline-auth'
 import { FadeScroll } from '../../FadeScroll'
 import { ModelInputBadges } from '../../ModelInputBadges'
-import {
-  ProviderCard, ProviderDialog, ProviderNotice, ProviderPanel,
-  PROVIDER_CHOICE_TEXT, PROVIDER_FIELD_HEADING, PROVIDER_INPUT_CLASS_NAMES
-} from './ProviderUi'
-import { SettingsRow } from '../SettingsRow'
+import { ProviderApiField, ProviderDialog, ProviderNotice } from './ProviderUi'
+import { SettingsHeader } from '../SettingsHeader'
+import { SettingsCard, SettingsGroup, SettingsRow } from '../SettingsRow'
 import type { ModelsConfigMutate } from './use-models-config'
 import { ModelEditorDialog, type EditingTarget } from './ModelEditorDialog'
 import { DiscoverDialog } from './DiscoverDialog'
@@ -433,64 +426,54 @@ export function ProviderDetail({
   }
 
   return (
-    <div data-provider-detail={provider.id} className="space-y-7">
-      <header className="flex items-start gap-3">
-        <Button variant="ghost" size="icon" aria-label={t('settings.backToList')} onClick={onBack}>
-          <ArrowLeft className="size-4" />
-        </Button>
-        <span className="grid size-10 shrink-0 place-items-center rounded-item bg-muted/60">
-          <ProviderIcon providerId={provider.id} name={provider.name} size={28} />
-        </span>
-        <div className="min-w-0 flex-1">
-          <h2 className="truncate text-base font-semibold text-foreground">{provider.name}</h2>
-          <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-foreground">
-            <span className="font-mono">{provider.id}</span>
+    <div data-provider-detail={provider.id} className="space-y-6">
+      <SettingsHeader
+        title={provider.name}
+        leading={<>
+          <Button variant="ghost" size="icon" className="shrink-0" aria-label={t('settings.backToList')} onClick={onBack}>
+            <ArrowLeft className="size-4" />
+          </Button>
+          <span className="grid size-10 shrink-0 place-items-center rounded-item bg-muted/60">
+            <ProviderIcon providerId={provider.id} name={provider.name} size={28} />
+          </span>
+        </>}
+        description={
+          <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs leading-ui-tight">
+            <span className="break-all font-mono">{provider.id}</span>
             <span role="status" className={saving ? 'text-primary' : ''}>
               {saving ? t('settings.providerSaving') : t('settings.providerAutoSave')}
             </span>
-          </p>
-        </div>
-      </header>
+          </div>
+        }
+      />
 
       {actionError && !confirmDelete ? <ProviderNotice tone="error">{actionError}</ProviderNotice> : null}
 
-      <ProviderPanel title={t('settings.providerBasicInfo')} description={t('settings.providerBasicInfoHint')}>
-        <ProviderCard className="p-5">
-          {config ? (
-            <div data-form-items className="grid gap-5 md:grid-cols-2">
-              <Input
-                label={t('settings.displayName')} value={entry?.name ? String(entry.name) : ''}
-                onChange={value => setEntryField(value.trim() ? { name: value } : { name: undefined })}
-                placeholder={provider.builtin ? provider.name : provider.id}
-                classNames={PROVIDER_INPUT_CLASS_NAMES}
-              />
-              <div>
-                <p className={PROVIDER_FIELD_HEADING}>{t('settings.api')}</p>
-                <Select value={effectiveApi} onValueChange={api => setEntryField({ api })}>
-                  <SelectTrigger className="w-full text-xs" aria-label={t('settings.api')}>
-                    <span className="truncate font-mono text-xs">{effectiveApi}</span>
-                  </SelectTrigger>
-                  <SelectContent className="left-0 right-auto w-full min-w-64">
-                    {apiOptions.map(option => <SelectItem key={option} value={option} className="text-xs"><span className="font-mono text-xs">{option}</span></SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </div>
-              <Input
-                label={t('settings.baseUrl')} value={entry?.baseUrl ? String(entry.baseUrl) : provider.baseUrl ?? ''}
-                onChange={value => {
-                  const trimmed = value.trim()
-                  setEntryField(trimmed && trimmed !== provider.baseUrl ? { baseUrl: value } : { baseUrl: undefined })
-                }}
-                placeholder={provider.baseUrl ?? t('settings.providerBaseUrlPlaceholder')}
-                classNames={{ ...PROVIDER_INPUT_CLASS_NAMES, root: 'md:col-span-2', input: 'font-mono' }}
-              />
-            </div>
-          ) : <p className="text-xs text-muted-foreground">{t('settings.loadingModels')}</p>}
-        </ProviderCard>
-      </ProviderPanel>
+      <SettingsGroup title={t('settings.providerBasicInfo')} description={t('settings.providerBasicInfoHint')}>
+        {config ? (
+          <div data-form-items className="grid gap-5 p-4 md:grid-cols-2">
+            <Input
+              label={t('settings.displayName')} value={entry?.name ? String(entry.name) : ''}
+              onChange={value => setEntryField(value.trim() ? { name: value } : { name: undefined })}
+              placeholder={provider.builtin ? provider.name : provider.id}
+              classNames={FORM_INPUT_LABEL}
+            />
+            <ProviderApiField value={effectiveApi} options={apiOptions} onChange={api => setEntryField({ api })} />
+            <Input
+              label={t('settings.baseUrl')} value={entry?.baseUrl ? String(entry.baseUrl) : provider.baseUrl ?? ''}
+              onChange={value => {
+                const trimmed = value.trim()
+                setEntryField(trimmed && trimmed !== provider.baseUrl ? { baseUrl: value } : { baseUrl: undefined })
+              }}
+              placeholder={provider.baseUrl ?? t('settings.providerBaseUrlPlaceholder')}
+              classNames={{ ...FORM_INPUT_LABEL, root: 'md:col-span-2', input: 'font-mono' }}
+            />
+          </div>
+        ) : <p className="p-4 text-sm text-muted-foreground">{t('settings.loadingModels')}</p>}
+      </SettingsGroup>
 
       {showApiKey || hasOauth ? (
-        <ProviderPanel
+        <SettingsGroup
           title={t('settings.providerCredentials')}
           description={provider.authenticated ? t('auth.connected') + (provider.authSource ? ' · ' + provider.authSource : '') : t('settings.providerCredentialsHint')}
           actions={canTest && (!hasOauth || authMode === 'key') ? (
@@ -500,13 +483,13 @@ export function ProviderDetail({
             </Button>
           ) : null}
         >
-          <ProviderCard className="space-y-5 p-5">
+          <div data-form-items className="space-y-5 p-4">
             {hasKey && hasOauth ? (
               <div role="group" aria-label={t('settings.signInMethod')}>
-                <p className={PROVIDER_FIELD_HEADING}>{t('settings.signInMethod')}</p>
+                <p className={FORM_FIELD_HEADING}>{t('settings.signInMethod')}</p>
                 <RadioGroup value={authMode} onValueChange={mode => setChosenMode(mode as 'key' | 'oauth')} orientation="horizontal" className="gap-x-5">
-                  <RadioGroupItem value="key" label={t('settings.apiKey')} disabled={flowActive} className={PROVIDER_CHOICE_TEXT} />
-                  <RadioGroupItem value="oauth" label={t('settings.oauth')} disabled={flowActive} className={PROVIDER_CHOICE_TEXT} />
+                  <RadioGroupItem value="key" label={t('settings.apiKey')} disabled={flowActive} />
+                  <RadioGroupItem value="oauth" label={t('settings.oauth')} disabled={flowActive} />
                 </RadioGroup>
               </div>
             ) : null}
@@ -518,7 +501,7 @@ export function ProviderDetail({
                   onChange={value => setEntryField(value.trim() ? { apiKey: value } : { apiKey: undefined })}
                   type={showKey ? 'text' : 'password'} placeholder={t('settings.providerKeyPlaceholder')} autoComplete="off"
                   disabled={!config}
-                  classNames={PROVIDER_INPUT_CLASS_NAMES}
+                  classNames={FORM_INPUT_LABEL}
                   rightIcon={
                     <Button variant="ghost" size="icon" aria-label={t(showKey ? 'settings.hideKey' : 'settings.showKey')} onClick={() => setShowKey(value => !value)}>
                       {showKey ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
@@ -532,14 +515,13 @@ export function ProviderDetail({
               <div>
                 {flowActive ? (
                   <AuthBridgeContent prompt={flowPrompt} notify={flowNotify}
-                    textClassName="text-xs"
                     onReply={(requestId, value) => { setFlowPrompt(null); void window.pi.replyAuth(requestId, value) }}
                     onCancel={() => void window.pi.cancelLogin(provider.id)}
                   />
                 ) : (
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <p className="min-w-0 text-xs text-muted-foreground">{t(provider.authenticated ? 'settings.providerOAuthConnected' : 'settings.oauthSignInDesc')}</p>
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <p className="min-w-0 text-sm leading-ui text-muted-foreground">{t(provider.authenticated ? 'settings.providerOAuthConnected' : 'settings.oauthSignInDesc')}</p>
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <Button variant="outline" size="sm" disabled={busyAuth} onClick={() => void startOauth()}>
                         <Globe className="size-3.5" />
                         {t(provider.authenticated ? 'settings.relogin' : provider.id === 'openai' ? 'settings.signInWithChatGPT' : 'settings.oauthSignIn')}
@@ -560,11 +542,11 @@ export function ProviderDetail({
                 {testResult.ok ? t('settings.testOk', { ms: testResult.latencyMs ?? 0 }) : testResult.error ?? t('settings.testFailed')}
               </ProviderNotice>
             ) : null}
-          </ProviderCard>
-        </ProviderPanel>
+          </div>
+        </SettingsGroup>
       ) : null}
 
-      <ProviderPanel
+      <SettingsGroup
         title={t('settings.providerModels')}
         description={t('settings.providerInventorySummary', { enabled: visibleModelIds.length, total: rows.length })}
         actions={<>
@@ -578,94 +560,93 @@ export function ProviderDetail({
           </Button>
         </>}
       >
-        <ProviderCard>
-          <div className="space-y-3 border-b border-border/60 p-4">
-            <Input value={query} onChange={setQuery} leftIcon={<Search />}
-              classNames={PROVIDER_INPUT_CLASS_NAMES}
-              placeholder={t('settings.searchProviderModels')} aria-label={t('settings.searchProviderModels')} />
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Tabs value={filter} onValueChange={setFilter} variant="underline">
-                <TabsList>
-                  <TabsTrigger value="all" className="min-h-0 gap-1.5 px-2.5 py-1.5 text-xs">{t('settings.providerAllModels')}<span className="tabular-nums">{rows.length}</span></TabsTrigger>
-                  <TabsTrigger value="enabled" className="min-h-0 gap-1.5 px-2.5 py-1.5 text-xs">{t('settings.providerEnabledModels')}<span className="tabular-nums">{visibleModelIds.length}</span></TabsTrigger>
-                  <TabsTrigger value="disabled" className="min-h-0 gap-1.5 px-2.5 py-1.5 text-xs">{t('settings.providerDisabledModels')}<span className="tabular-nums">{hiddenModelIds.length}</span></TabsTrigger>
-                </TabsList>
-              </Tabs>
-              <div className="flex items-center gap-1">
-                <Button variant="ghost" size="sm" disabled={!config || inventory === null || hiddenModelIds.length === 0} onClick={() => setModelsHidden(hiddenModelIds, false)}>
-                  {t('settings.unhideAllModels')}
-                </Button>
-                <Button variant="ghost" size="sm" disabled={!config || inventory === null || visibleModelIds.length === 0} onClick={() => setModelsHidden(visibleModelIds, true)}>
-                  {t('settings.hideAllModels')}
-                </Button>
-              </div>
+        <div className="space-y-3 p-4">
+          <Input value={query} onChange={setQuery} leftIcon={<Search />}
+            placeholder={t('settings.searchProviderModels')} aria-label={t('settings.searchProviderModels')} />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Tabs value={filter} onValueChange={setFilter} variant="underline">
+              <TabsList className="flex-wrap">
+                <TabsTrigger value="all" className="min-h-0 gap-1.5 px-2.5 py-1.5">{t('settings.providerAllModels')}<span className="text-xs tabular-nums">{rows.length}</span></TabsTrigger>
+                <TabsTrigger value="enabled" className="min-h-0 gap-1.5 px-2.5 py-1.5">{t('settings.providerEnabledModels')}<span className="text-xs tabular-nums">{visibleModelIds.length}</span></TabsTrigger>
+                <TabsTrigger value="disabled" className="min-h-0 gap-1.5 px-2.5 py-1.5">{t('settings.providerDisabledModels')}<span className="text-xs tabular-nums">{hiddenModelIds.length}</span></TabsTrigger>
+              </TabsList>
+            </Tabs>
+            <div className="flex items-center gap-1">
+              <Button variant="ghost" size="sm" disabled={!config || inventory === null || hiddenModelIds.length === 0} onClick={() => setModelsHidden(hiddenModelIds, false)}>
+                {t('settings.unhideAllModels')}
+              </Button>
+              <Button variant="ghost" size="sm" disabled={!config || inventory === null || visibleModelIds.length === 0} onClick={() => setModelsHidden(visibleModelIds, true)}>
+                {t('settings.hideAllModels')}
+              </Button>
             </div>
           </div>
-          {inventoryError ? (
-            <div className="p-4"><ProviderNotice tone="error" action={<Button variant="ghost" size="sm" onClick={() => void loadInventory()}>{t('settings.providerRetry')}</Button>}>{inventoryError}</ProviderNotice></div>
-          ) : null}
-          <FadeScroll className="max-h-[26rem] px-4 py-1">
-            <div className="divide-y divide-border/60">
-              {inventory === null ? (
-                <div className="flex items-center justify-center gap-2 py-10 text-xs text-muted-foreground"><Loader2 className="size-4 animate-spin" />{t('settings.loadingModels')}</div>
-              ) : shown.length === 0 ? (
-                <p className="px-4 py-10 text-center text-xs text-muted-foreground">{t(rows.length === 0 ? 'settings.noModels' : 'settings.providerNoModelMatches')}</p>
-              ) : shown.map(row => (
-                <div data-provider-model={row.id} key={row.id || 'draft-' + row.carrierIndex} className="flex min-w-0 items-center gap-3 px-1 py-1.5">
-                  {row.source !== 'draft' ? (
-                    <Tooltip content={t(row.hidden ? 'settings.unhideModel' : 'settings.hideModel')}>
-                      <Checkbox mark="square" checked={!row.hidden} disabled={!config} className="shrink-0"
-                        aria-label={t(row.hidden ? 'settings.unhideModel' : 'settings.hideModel')}
-                        onCheckedChange={enabled => setModelsHidden([row.id], !enabled)} />
+        </div>
+        {inventoryError ? (
+          <div className="p-4"><ProviderNotice tone="error" action={<Button variant="ghost" size="sm" onClick={() => void loadInventory()}>{t('settings.providerRetry')}</Button>}>{inventoryError}</ProviderNotice></div>
+        ) : null}
+        <FadeScroll className="max-h-[26rem] px-4 py-1">
+          <div className="divide-y divide-border/60">
+            {inventory === null ? (
+              <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />{t('settings.loadingModels')}</div>
+            ) : shown.length === 0 ? (
+              <p className="px-4 py-10 text-center text-sm text-muted-foreground">{t(rows.length === 0 ? 'settings.noModels' : 'settings.providerNoModelMatches')}</p>
+            ) : shown.map(row => (
+              <div data-provider-model={row.id} key={row.id || 'draft-' + row.carrierIndex} className="flex min-w-0 items-center gap-3 px-1 py-1.5">
+                {row.source !== 'draft' ? (
+                  <Tooltip content={t(row.hidden ? 'settings.unhideModel' : 'settings.hideModel')}>
+                    <Checkbox mark="square" checked={!row.hidden} disabled={!config} className="shrink-0"
+                      aria-label={t(row.hidden ? 'settings.unhideModel' : 'settings.hideModel')}
+                      onCheckedChange={enabled => setModelsHidden([row.id], !enabled)} />
+                  </Tooltip>
+                ) : null}
+                <Button variant="ghost" className="h-auto min-h-8 min-w-0 flex-1 justify-start gap-2 px-2 py-1.5 text-left"
+                  aria-label={t('settings.editModelNamed', { name: row.name || row.id || t('settings.modelDraft') })}
+                  onClick={() => editRow(row)}>
+                  <span className="min-w-0 flex-1">
+                    <span className={'block truncate ' + (row.hidden ? 'text-muted-foreground' : 'text-foreground')}>{row.name || row.id || t('settings.modelDraft')}</span>
+                    {row.name && row.id && row.name !== row.id ? <span className="block truncate font-mono text-xs font-normal text-muted-foreground">{row.id}</span> : null}
+                  </span>
+                  <span className="flex max-w-[50%] shrink-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-xs font-normal text-muted-foreground">
+                    {row.source === 'draft' ? <span className="rounded-capsule bg-amber-500/10 px-1.5 py-0.5 text-caption text-amber-600 dark:text-amber-400">{t('settings.modelDraft')}</span> : null}
+                    {row.source === 'custom' || row.source === 'both' ? <span className="rounded-capsule bg-muted px-1.5 py-0.5 text-caption">{t('settings.modelCustom')}</span> : null}
+                    {row.hasOverride ? <span className="rounded-capsule bg-primary/10 px-1.5 py-0.5 text-caption text-primary">{t('settings.modelEdited')}</span> : null}
+                    {row.hidden ? <span className="rounded-capsule bg-muted px-1.5 py-0.5 text-caption">{t('settings.modelHidden')}</span> : null}
+                    {row.contextWindow ? <span className="whitespace-nowrap">{t('model.contextK', { k: Math.round(row.contextWindow / 1000) })}</span> : null}
+                    {row.reasoning ? <span>{t('settings.reasoning')}</span> : null}
+                    <ModelInputBadges input={row.input} textClassName="text-caption" />
+                  </span>
+                  <Pencil className="size-3.5 shrink-0 text-muted-foreground" />
+                </Button>
+                {row.hasOverride || row.carrierIndex !== null ? <div className="flex shrink-0 items-center gap-0.5">
+                  {row.hasOverride ? (
+                    <Tooltip content={t('settings.resetOverride')}>
+                      <Button variant="ghost" size="icon" aria-label={t('settings.resetOverride')} onClick={() => clearOverride(row.id)}><RotateCcw className="size-3.5" /></Button>
                     </Tooltip>
                   ) : null}
-                  <Button variant="ghost" className="h-8 min-w-0 flex-1 justify-start gap-2 px-2 text-left text-xs"
-                    aria-label={t('settings.editModelNamed', { name: row.name || row.id || t('settings.modelDraft') })}
-                    onClick={() => editRow(row)}>
-                    <span className="flex min-w-0 flex-1 items-center gap-2 whitespace-nowrap">
-                      <span className={'min-w-0 max-w-64 truncate text-xs ' + (row.hidden ? 'text-muted-foreground' : 'text-foreground')}>{row.name || row.id || t('settings.modelDraft')}</span>
-                      {row.name && row.id && row.name !== row.id ? <span className="min-w-0 max-w-36 truncate font-mono text-caption font-normal text-muted-foreground">{row.id}</span> : null}
-                      {row.source === 'draft' ? <span className="shrink-0 rounded-capsule bg-amber-500/10 px-1.5 py-0.5 text-micro text-amber-600 dark:text-amber-400">{t('settings.modelDraft')}</span> : null}
-                      {row.source === 'custom' || row.source === 'both' ? <span className="shrink-0 rounded-capsule bg-muted px-1.5 py-0.5 text-micro text-muted-foreground">{t('settings.modelCustom')}</span> : null}
-                      {row.hasOverride ? <span className="shrink-0 rounded-capsule bg-primary/10 px-1.5 py-0.5 text-micro text-primary">{t('settings.modelEdited')}</span> : null}
-                      {row.hidden ? <span className="shrink-0 rounded-capsule bg-muted px-1.5 py-0.5 text-micro text-muted-foreground">{t('settings.modelHidden')}</span> : null}
-                      <span className="ml-auto flex shrink-0 items-center gap-2 text-caption font-normal text-muted-foreground">
-                        {row.contextWindow ? <span>{t('model.contextK', { k: Math.round(row.contextWindow / 1000) })}</span> : null}
-                        {row.reasoning ? <span>{t('settings.reasoning')}</span> : null}
-                        <ModelInputBadges input={row.input} />
-                      </span>
-                    </span>
-                    <Pencil className="size-3.5 shrink-0 text-muted-foreground" />
-                  </Button>
-                  {row.hasOverride || row.carrierIndex !== null ? <div className="flex shrink-0 items-center gap-0.5">
-                    {row.hasOverride ? (
-                      <Tooltip content={t('settings.resetOverride')}>
-                        <Button variant="ghost" size="icon" aria-label={t('settings.resetOverride')} onClick={() => clearOverride(row.id)}><RotateCcw className="size-3.5" /></Button>
-                      </Tooltip>
-                    ) : null}
-                    {row.carrierIndex !== null ? (
-                      <Tooltip content={t('settings.deleteModel')}>
-                        <Button variant="destructive" size="icon" aria-label={t('settings.deleteModel')} onClick={() => removeCarrier(row.carrierIndex!)}><Trash2 className="size-3.5" /></Button>
-                      </Tooltip>
-                    ) : null}
-                  </div> : null}
-                </div>
-              ))}
-            </div>
-          </FadeScroll>
-          {matched.length > shown.length ? <p className="border-t border-border/60 px-4 py-2 text-caption text-muted-foreground">{t('settings.discoverCapped', { shown: shown.length, total: matched.length })}</p> : null}
-        </ProviderCard>
-        <p className="text-caption leading-ui text-muted-foreground">{t('settings.providerModelsHint')}</p>
-      </ProviderPanel>
+                  {row.carrierIndex !== null ? (
+                    <Tooltip content={t('settings.deleteModel')}>
+                      <Button variant="destructive" size="icon" aria-label={t('settings.deleteModel')} onClick={() => removeCarrier(row.carrierIndex!)}><Trash2 className="size-3.5" /></Button>
+                    </Tooltip>
+                  ) : null}
+                </div> : null}
+              </div>
+            ))}
+          </div>
+        </FadeScroll>
+        <div className="space-y-1 px-4 py-3 text-xs leading-ui-tight text-muted-foreground">
+          {matched.length > shown.length ? <p>{t('settings.discoverCapped', { shown: shown.length, total: matched.length })}</p> : null}
+          <p>{t('settings.providerModelsHint')}</p>
+        </div>
+      </SettingsGroup>
 
       {config ? (
-        <ProviderCard>
+        <SettingsCard>
           <SettingsRow label={t('settings.deleteProvider')} description={t('settings.providerRemoveHint')}>
             <Button variant="destructive" size="sm" onClick={() => { setActionError(null); setConfirmDelete(true) }}>
               <Trash2 className="size-3.5" />{t('common.delete')}
             </Button>
           </SettingsRow>
-        </ProviderCard>
+        </SettingsCard>
       ) : null}
 
       <ModelEditorDialog target={editing} providerId={provider.id} entry={entry} mutate={mutate} flush={flush} onClose={() => setEditing(null)} />
@@ -680,7 +661,7 @@ export function ProviderDetail({
           </Button>
         </div>}
       >
-        <p className="text-xs leading-ui text-muted-foreground">
+        <p className="leading-ui text-muted-foreground">
           {t(provider.authenticated ? 'settings.confirmDeleteProviderAuthMessage' : 'settings.confirmDeleteProviderMessage', { name: provider.name, count: modelCount, modelsWord: t(modelCount === 1 ? 'settings.modelOne' : 'settings.modelMany') })}
         </p>
         {actionError ? <div className="mt-3"><ProviderNotice tone="error">{actionError}</ProviderNotice></div> : null}

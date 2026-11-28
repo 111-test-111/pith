@@ -605,25 +605,24 @@ try {
   await evaluate(`window.setOpen(false);window.setLocale('en')`);await until(`!document.querySelector('[data-rewind-panel]')`)
   assert.equal(await evaluate('document.body.style.overflow'),'')
   // The two anchored entrances — the user bubble's Rewind (conversation) and the
-  // changed-files card's Undo (files) — land on their checkpoint and highlight
-  // the entry point's action without executing a restore.
-  const highlightedModes = () => evaluate(`(() => {
-    const check = document.querySelector('[data-rewind-checkpoint][aria-pressed="true"] svg')
-    const accent = getComputedStyle(check).color
-    return [...document.querySelectorAll('[data-rewind-restore]')].filter(button => getComputedStyle(button).color === accent).map(button => button.dataset.rewindRestore)
-  })()`)
+  // changed-files card's Undo (files) — land on their checkpoint and select the
+  // entry point's action without executing a restore. The restore buttons keep
+  // one normal colour; selection is exposed through aria-pressed instead.
+  const highlightedModes = () => evaluate(`[...document.querySelectorAll('[data-rewind-restore][aria-pressed="true"]')].map(button => button.dataset.rewindRestore)`)
+  const restoreColors = () => evaluate(`[...document.querySelectorAll('[data-rewind-restore]')].map(button => getComputedStyle(button).color)`)
   const restoresBeforeAnchored = await evaluate('window.restores.length')
   await evaluate(`window.openAnchored('files')`)
   await until(`!!document.querySelector('[data-rewind-checkpoint][aria-pressed="true"]')`)
   await until(`!!document.querySelector('[data-review-diff]')`)
-  assert.deepEqual(await highlightedModes(), ['files'], 'the changed-files Undo highlights the files-only restore button')
+  assert.equal(new Set(await restoreColors()).size, 1, 'all checkpoint restore buttons share the same normal colour')
+  assert.deepEqual(await highlightedModes(), ['files'], 'the changed-files Undo selects the files-only restore button')
   await evaluate(`window.setOpen(false)`);await until(`!document.querySelector('[data-rewind-panel]')`)
   await evaluate(`window.openAnchored('conversation')`)
   await until(`!!document.querySelector('[data-rewind-checkpoint][aria-pressed="true"]')`)
-  assert.deepEqual(await highlightedModes(), ['conversation'], 'the user bubble highlights the conversation-only restore button')
-  assert.equal(await evaluate('window.restores.length'),restoresBeforeAnchored,'anchored opens only select the checkpoint and highlight its action')
+  assert.deepEqual(await highlightedModes(), ['conversation'], 'the user bubble selects the conversation-only restore button')
+  assert.equal(await evaluate('window.restores.length'),restoresBeforeAnchored,'anchored opens only select the checkpoint and its restore action')
   await evaluate(`window.setOpen(false)`);await until(`!document.querySelector('[data-rewind-panel]')`)
-  console.log('PASS: anchored opens auto-select their checkpoint and highlight the matching restore action')
+  console.log('PASS: anchored opens auto-select their checkpoint and the matching restore action')
   // An ordinary open (the title-row checkpoint action) starts on the NEWEST
   // checkpoint with no click: the list arrives already previewed, and the
   // automatic choice never executes anything.

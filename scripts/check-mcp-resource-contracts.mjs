@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile, writeFile, mkdtemp, rm } from 'node:fs/promises'
+import { cp, readFile, writeFile, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,18 +14,12 @@ try {
   await writeFile(join(temp, 'package.json'), JSON.stringify({ version: '0.99.2' }))
   await assert.rejects(preparePiSdk(temp), /Review pi-app SDK patches/)
   await writeFile(join(temp, 'package.json'), JSON.stringify({ version: '1.6.0' }))
-  // The patcher validates every affected SDK file before writing any change.
-  // Include the core boundary-compaction adapter in this pinned-SDK fixture.
-  for (const relative of ['dist/core/agent-session.js', 'dist/core/agent-session.d.ts']) {
-    await mkdir(dirname(join(temp, relative)), { recursive: true })
-    await writeFile(join(temp, relative), await readFile(join(sdkRoot, relative)))
-  }
+  // Earlier patch targets must exist so this check reaches the MCP drift.
+  await cp(join(sdkRoot, 'dist'), join(temp, 'dist'), { recursive: true })
   const dir = join(temp, 'dist/extensions/mcp')
-  await mkdir(dir, { recursive: true })
-  await writeFile(join(dir, 'index.d.ts'), await readFile(join(sdkRoot, 'dist/extensions/mcp/index.d.ts')))
-  const original = await readFile(join(sdkRoot, 'dist/extensions/mcp/index.js'), 'utf8')
+  const original = await readFile(join(dir, 'index.js'), 'utf8')
   await writeFile(join(dir, 'index.js'), original.replace('unavailableReason: (name)', 'upstreamChanged: (name)'))
-  await assert.rejects(preparePiSdk(temp), /patch drift/)
+  await assert.rejects(preparePiSdk(temp), /patch drift: dist\/extensions\/mcp\/index\.js/)
 } finally { await rm(temp, { recursive: true, force: true }) }
 
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR
@@ -59,7 +53,8 @@ for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity}
   } })
   await fixture.managed.lifecyclePromise
   const next = fixture.requests.length + 1
-  fixture.setRespond(i => i === next ? [{ type:'toolCall',id:'resources-contract',name:'codemode',arguments:{code:`
+  fixture.setRespond(i => i === next ? [{ type:'toolCall',id:'resources-contract',name:'codemode',arguments:{
+    description:'Check MCP resource payloads and failures',code:`
 async function checked(p){const r=await p;if(r?.isError || r?.ok===false)throw new Error(r.error?.message || r.content?.filter(b=>b.type==='text').map(b=>b.text).join('\\n') || 'Tool failed');return r;}
 const empty=await checked(tools.list_mcp_resources({server:'empty'}));
 if(empty.resources.length!==0 || 'ok' in empty || 'isError' in empty || 'content' in empty)throw new Error('empty listing must preserve the resource payload without an envelope');

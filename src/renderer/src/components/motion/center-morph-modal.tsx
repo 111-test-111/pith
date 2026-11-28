@@ -2,7 +2,8 @@
 "use client";
 // beui.dev/components/motion/center-morph-modal
 
-// local patch (pi-app): use the shared UI icon adapter.
+// local patch (pi-app): use the shared ghost button and icon for dismissal.
+import { Button } from "@/components/motion/button";
 import { X } from "@/lib/icons";
 import { AnimatePresence, motion } from "motion/react";
 import {
@@ -274,8 +275,9 @@ export function CenterMorphModalContent({
                 {...gate}
                 aria-hidden={suspended || !isPresent ? true : undefined}
                 onClick={() => context.setOpen(false)}
+                // local patch (pi-app): dim the page without filtering it.
                 className={cn(
-                  "pointer-events-auto fixed inset-0 z-[100] h-full w-full cursor-default bg-background/10 backdrop-blur-sm",
+                  "pointer-events-auto fixed inset-0 z-[100] h-full w-full cursor-default bg-modal-scrim",
                   backdropClassName,
                 )}
               />
@@ -288,7 +290,7 @@ export function CenterMorphModalContent({
                 inert={!isPresent || suspended}
                 className="pointer-events-none fixed inset-4 z-[100] flex items-center justify-center overflow-y-auto"
               >
-                {/* local patch (pi-app): the native panel owns its themed shadow;
+                {/* local patch (pi-app): the borderless panel owns its themed shadow;
                     horizontal gutters keep a full-width panel's shadow inside
                     the scroll viewport on narrow windows. */}
                 <div className="flex w-full flex-col items-center px-4 py-8">
@@ -305,22 +307,23 @@ export function CenterMorphModalContent({
                     {...overlay}
                     {...gate}
                     className={cn(
-                      "pointer-events-auto relative w-full max-w-[26rem] origin-center overflow-hidden rounded-window border border-border bg-background shadow-overlay",
+                      "pointer-events-auto relative w-full max-w-[26rem] origin-center overflow-hidden rounded-window bg-background shadow-overlay",
                       className,
                     )}
                   >
                     {children}
 
                     {showCloseButton ? (
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="icon"
                         aria-label={closeButtonLabel}
                         onClick={() => context.setOpen(false)}
-                        // local patch (pi-app): the close control shares icon geometry.
-                        className="absolute right-4 top-4 inline-flex h-8 w-8 items-center justify-center rounded-icon bg-foreground/[0.05] text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                        className="absolute right-4 top-4 focus-visible:ring-offset-0"
                       >
-                        <X className="h-4 w-4" aria-hidden="true" />
-                      </button>
+                        <X className="size-4" aria-hidden="true" />
+                      </Button>
                     ) : null}
                   </motion.div>
                 </div>

@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useRef,
   useState,
   type ComponentPropsWithoutRef,
   type ReactNode
@@ -24,10 +25,14 @@ import { normalizeQuotedMath } from '@/lib/markdown-quoted-math'
 import { normalizeLinkSpaces } from '@/lib/markdown-link-spaces'
 import { localFileTarget, useFileNavigation } from '@/lib/file-navigation'
 import { codeLanguage } from '@/lib/file-language'
+import { FILE_ICON_SIZE } from '@/lib/icon-metrics'
 import { getOpenLinksInBrowserPref, requestBrowserOpenLink } from '@/lib/browser/open-link'
+import { useScrollFade } from '@/lib/hooks/use-scroll-fade'
+import { useWebsiteFavicon } from '@/lib/hooks/use-website-favicon'
+import { useWheelScroll } from '@/lib/hooks/use-wheel-scroll'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
-import { CircleAlert, CircleX, Info, Lightbulb } from '@/lib/icons'
+import { Check, CircleAlert, CircleX, Info, Lightbulb } from '@/lib/icons'
 import type { MarkdownAlertKind } from '@/lib/remark-alerts'
 
 /**
@@ -48,6 +53,7 @@ import type { MarkdownAlertKind } from '@/lib/remark-alerts'
 /** True while the surrounding Markdown is streaming — CodeBlock renders its
  * streaming state (live tail, no highlighting) instead of "complete". */
 const StreamingMarkdownContext = createContext(false)
+const StreamingLinkSourceContext = createContext<string | null>(null)
 const PreserveLineBreaksContext = createContext(false)
 const FootnoteLabelContext = createContext('footnote-label')
 
@@ -134,6 +140,11 @@ function resolveImage(src: string): Promise<ResolvedImage | null> {
   return promise
 }
 
+/** Shared thumbnail for Markdown images and saved notebook outputs. */
+export function MarkdownImageThumb(props: Pick<ComponentPropsWithoutRef<typeof PreviewThumb>, 'src' | 'alt' | 'title' | 'path'>) {
+  return <PreviewThumb {...props} className="w-fit max-w-full rounded-item" imageClassName="max-h-72 max-w-full object-contain" />
+}
+
 function MarkdownImage({ src, alt, title }: ComponentPropsWithoutRef<'img'>) {
   const navigation = useFileNavigation()
   const source = typeof src === 'string' && !inlineImageSrc(src) && navigation.cwd ? localFileTarget(src, navigation.cwd)?.path ?? src : src
@@ -170,13 +181,11 @@ function MarkdownImage({ src, alt, title }: ComponentPropsWithoutRef<'img'>) {
 
   if (resolved) {
     return (
-      <PreviewThumb
+      <MarkdownImageThumb
         src={resolved.url}
         alt={alt ?? ''}
         title={title}
         path={resolved.path}
-        className="rounded-xl"
-        imageClassName="max-h-72 max-w-full object-contain"
       />
     )
   }
@@ -255,9 +264,29 @@ const components: MarkdownComponents = {
     const navigation = useFileNavigation()
     const fileTarget = href ? localFileTarget(href, navigation.cwd) : null
     const footnoteLabel = useContext(FootnoteLabelContext)
+    const liveSource = useContext(StreamingLinkSourceContext)
+    const start = node?.position?.start.offset
+    const end = node?.position?.end.offset
+    // Parsed delimited links are complete. A bare URL can still grow until
+    // whitespace closes it, so defer a network lookup for that prefix.
+    const incomplete = liveSource !== null && (start === undefined || end === undefined || (
+      liveSource[start] !== '[' && liveSource[start] !== '<' && !/^\s/.test(liveSource.slice(end))
+    ))
+    const favicon = useWebsiteFavicon(fileTarget ? undefined : href, incomplete)
+    const icon = fileTarget ? <FileTypeIcon path={fileTarget.path} /> : favicon.src && (
+      <img
+        src={favicon.src}
+        alt=""
+        draggable={false}
+        referrerPolicy="no-referrer"
+        width={FILE_ICON_SIZE.tree}
+        height={FILE_ICON_SIZE.tree}
+      />
+    )
     const link = (
       <a
         {...props}
+        ref={favicon.ref}
         href={href}
         title={title}
         aria-describedby={props['aria-describedby'] === 'footnote-label' ? footnoteLabel : props['aria-describedby']}
@@ -286,44 +315,37 @@ const components: MarkdownComponents = {
         }}
         className={cn('font-medium text-primary hover:opacity-80', className)}
       >
-        {fileTarget && <span data-markdown-file-icon aria-hidden="true"><FileTypeIcon path={fileTarget.path} /></span>}
+        {icon && <span data-markdown-link-icon aria-hidden="true">{icon}</span>}
         {children}
       </a>
     )
     // A selectable space merges with any existing prose space before the link.
-    return fileTarget ? <>{' '}{link}</> : link
+    return <>{icon && ' '}{link}</>
   },
-  table({ children }) {
+  table: function MarkdownTable({ node, ...props }) {
+    const { t } = useI18n()
+    const viewport = useRef<HTMLDivElement>(null)
+    useWheelScroll(viewport)
+    const { maskImage } = useScrollFade(viewport, { axis: 'horizontal' })
+    const scrollable = Boolean(maskImage)
     return (
-      // Wide tables scroll horizontally inside the frame instead of squeezing
-      // every column into the message width: the cell min-widths below are what
-      // let the table outgrow the frame. Scrollbars stay hidden per the app's
-      // chrome-less policy — trackpad swipe / Shift+wheel scroll the frame.
-      <div className="w-full overflow-x-auto overscroll-x-contain rounded-xl border border-border">
-        <table className="w-full border-collapse text-content-tight">{children}</table>
+      <div
+        ref={viewport}
+        data-markdown-table
+        role={scrollable ? 'region' : undefined}
+        aria-label={scrollable ? t('markdown.scrollTable') : undefined}
+        tabIndex={scrollable ? 0 : undefined}
+        style={{ maskImage }}
+      >
+        <table {...props} />
       </div>
     )
   },
-  thead({ children }) {
-    return <thead className="bg-muted/60">{children}</thead>
+  th({ node, children, ...props }) {
+    return <th scope="col" {...props}><div>{children}</div></th>
   },
-  th({ children, style }) {
-    return (
-      // Headers stay on one line; the min-width floor keeps a many-column table
-      // from wrapping into unreadable slivers.
-      <th style={{ textAlign: style?.textAlign }} className="min-w-20 whitespace-nowrap border-b border-border px-3 py-2 text-left font-semibold text-foreground">
-        {children}
-      </th>
-    )
-  },
-  td({ children, style }) {
-    // `break-word` replaces the transcript's inherited `overflow-wrap:anywhere`
-    // so words break at natural points, and the max-width cap keeps one long
-    // text column from stretching the whole table.
-    return <td style={{ textAlign: style?.textAlign }} className="min-w-20 max-w-80 border-b border-border/60 px-3 py-2 align-top [overflow-wrap:break-word]">{children}</td>
-  },
-  tr({ children }) {
-    return <tr className="last:[&>td]:border-b-0">{children}</tr>
+  td({ node, children, ...props }) {
+    return <td {...props}><div>{children}</div></td>
   },
   ul({ node, children, className, ...props }) {
     return <ul {...props} className={cn('ml-5 list-disc space-y-1 marker:text-muted-foreground', className)}>{children}</ul>
@@ -333,6 +355,14 @@ const components: MarkdownComponents = {
   },
   li({ node, children, className, ...props }) {
     return <li {...props} className={cn('pl-1 [>&]:min-w-0', className, className?.split(' ').includes('task-list-item') && 'list-none')}>{children}</li>
+  },
+  input({ node, checked, ...props }) {
+    return (
+      <span data-markdown-task-checkbox>
+        <input {...props} checked={checked} />
+        {checked && <Check strokeWidth={2} aria-hidden="true" />}
+      </span>
+    )
   },
   h1({ node, children, className, ...props }) {
     return <h1 {...props} className={cn('text-content-heading font-bold text-foreground', className)}>{children}</h1>
@@ -355,9 +385,6 @@ const components: MarkdownComponents = {
         {children}
       </blockquote>
     )
-  },
-  hr() {
-    return <hr className="border-border" />
   },
   img: MarkdownImage
 }
@@ -390,6 +417,7 @@ class MarkdownBlockBoundary extends Component<{ source: string; children: ReactN
 function ParsedMarkdown({ source, offset = 0, arrivals }: { source: string; offset?: number; arrivals?: TextArrival[] }) {
   const { t } = useI18n()
   const preserveLineBreaks = useContext(PreserveLineBreaksContext)
+  const streaming = useContext(StreamingMarkdownContext)
   const idPrefix = `markdown-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}-`
   // Both normalizers only rewrite rendering input, before the parser sees it:
   // quoted math keeps a Jupyter formula's quote structure, and link spaces
@@ -406,21 +434,23 @@ function ParsedMarkdown({ source, offset = 0, arrivals }: { source: string; offs
       ? [{ ...arrival, start: before.length, end: through.length }] : []
   })
   return (
-    <FootnoteLabelContext.Provider value={`${idPrefix}footnote-label`}>
-      <ReactMarkdown
-        remarkPlugins={preserveLineBreaks ? FILE_REMARK_PLUGINS : REMARK_PLUGINS}
-        rehypePlugins={localArrivals?.length ? [[rehypeTextArrivals, { source: text, arrivals: localArrivals, now: performance.now() }]] : undefined}
-        remarkRehypeOptions={{
-          clobberPrefix: idPrefix,
-          footnoteLabel: t('markdown.footnotes'),
-          footnoteBackLabel: (index, occurrence) => t('markdown.backToReference', { number: `${index + 1}${occurrence > 1 ? `-${occurrence}` : ''}` })
-        }}
-        components={components}
-        urlTransform={markdownUrlTransform}
-      >
-        {text}
-      </ReactMarkdown>
-    </FootnoteLabelContext.Provider>
+    <StreamingLinkSourceContext.Provider value={streaming ? text : null}>
+      <FootnoteLabelContext.Provider value={`${idPrefix}footnote-label`}>
+        <ReactMarkdown
+          remarkPlugins={preserveLineBreaks ? FILE_REMARK_PLUGINS : REMARK_PLUGINS}
+          rehypePlugins={localArrivals?.length ? [[rehypeTextArrivals, { source: text, arrivals: localArrivals, now: performance.now() }]] : undefined}
+          remarkRehypeOptions={{
+            clobberPrefix: idPrefix,
+            footnoteLabel: t('markdown.footnotes'),
+            footnoteBackLabel: (index, occurrence) => t('markdown.backToReference', { number: `${index + 1}${occurrence > 1 ? `-${occurrence}` : ''}` })
+          }}
+          components={components}
+          urlTransform={markdownUrlTransform}
+        >
+          {text}
+        </ReactMarkdown>
+      </FootnoteLabelContext.Provider>
+    </StreamingLinkSourceContext.Provider>
   )
 }
 

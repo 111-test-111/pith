@@ -91,6 +91,23 @@ window.sample=()=>Object.fromEntries(Object.entries(nodes()).map(([name,node])=>
   inert:!!node.closest('[inert]'),pointer:css.pointerEvents,
   rows:rows.map(row=>{const c=getComputedStyle(row);return{opacity:+c.opacity,filter:c.filter,transform:c.transform}})}];
 }));
+window.sampleModalSurfaces=()=>{
+ const {center,modal,palette}=nodes();
+ const canvas=document.createElement('canvas');
+ canvas.width=canvas.height=1;
+ const ctx=canvas.getContext('2d');
+ return Object.fromEntries(Object.entries({CenterMorphModal:center,MorphingModal:modal,CommandPalette:palette}).map(([name,node])=>{
+  if(!node)return[name,null];
+  const css=getComputedStyle(node);
+  ctx.clearRect(0,0,1,1);
+  ctx.fillStyle=css.backgroundColor;
+  ctx.fillRect(0,0,1,1);
+  return[name,{
+   borderWidths:[css.borderTopWidth,css.borderRightWidth,css.borderBottomWidth,css.borderLeftWidth],
+   backgroundColor:css.backgroundColor,fillAlpha:ctx.getImageData(0,0,1,1).data[3],boxShadow:css.boxShadow
+  }];
+ }));
+};
 window.story=(open)=>new Promise(done=>{
  window.toggle(open);const start=performance.now();const frames=[{ms:0,panels:window.sample()}];
  const tick=()=>{frames.push({ms:performance.now()-start,panels:window.sample()});if(performance.now()-start<360)requestAnimationFrame(tick);else done(frames)};
@@ -264,6 +281,41 @@ try {
   await pause(50)
   const systemReducedPanels = await evaluate('window.sample()')
   assert(Object.values(systemReducedPanels).every(panel => panel?.opacity === 1 && panel.scale === 1 && panel.x === 0 && panel.y === 0), 'OS reduced motion also lands every surface without transforms: ' + JSON.stringify(systemReducedPanels))
+
+  const modalSurfaces = await evaluate('window.sampleModalSurfaces()')
+  for (const [name, surface] of Object.entries(modalSurfaces)) {
+    assert(surface, `${name}: panel is mounted`)
+    assert.deepEqual(surface.borderWidths, ['0px', '0px', '0px', '0px'], `${name}: panel has no outer border`)
+    assert(surface.fillAlpha > 0, `${name}: panel retains its painted fill (${surface.backgroundColor})`)
+    assert.notEqual(surface.boxShadow, 'none', `${name}: panel retains its elevation shadow`)
+  }
+
+  // Sample the settled scrims once. A one-pixel canvas normalizes computed colors to sRGB.
+  const backdropLabels = ['Dismiss modal', 'Close modal', 'Close command palette']
+  const backdrops = await evaluate(`(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
+    const ctx = canvas.getContext('2d')
+    return ${JSON.stringify(backdropLabels)}.map(label => {
+      const button = document.querySelector('button[aria-label="' + label + '"]')
+      if (!button) return null
+      const css = getComputedStyle(button)
+      ctx.clearRect(0, 0, 1, 1)
+      ctx.fillStyle = css.backgroundColor
+      ctx.globalAlpha = Number(css.opacity)
+      ctx.fillRect(0, 0, 1, 1)
+      return { filter: css.backdropFilter, rgba: [...ctx.getImageData(0, 0, 1, 1).data] }
+    })
+  })()`)
+  for (const [index, label] of backdropLabels.entries()) {
+    const backdrop = backdrops[index]
+    assert(backdrop, `${label}: backdrop is mounted`)
+    assert.equal(backdrop.filter, 'none', `${label}: backdrop leaves underlying content sharp`)
+    const [r, g, b, a] = backdrop.rgba
+    assert(a / 255 >= 0.08 && a / 255 <= 0.30, `${label}: backdrop is a mild translucent dim (${backdrop.rgba})`)
+    assert(Math.max(r, g, b) <= 64 && Math.max(r, g, b) - Math.min(r, g, b) <= 12, `${label}: backdrop is dark and neutral (${backdrop.rgba})`)
+  }
+
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
   await evaluate('window.toggle(false)')
   await pause(250)
@@ -273,7 +325,7 @@ try {
   await pause(50)
   assert(Object.values(await evaluate('window.sample()')).every(panel => panel?.opacity === 1 && panel.scale === 1), 'live OS preference changes also finish active entrances without remounting')
   assert.deepEqual(exceptions, [], 'no renderer exceptions')
-  console.log('PASS: shared floating-surface entrances/exits, full rows, portal/placement parity, interrupted transitions, focus release and application/OS reduced motion')
+  console.log('PASS: shared floating-surface entrances/exits, full rows, portal/placement parity, interrupted transitions, focus release, application/OS reduced motion, borderless painted modal panels and mild unfiltered modal scrims')
 } finally {
   ws?.close()
   if (child && child.exitCode === null && child.signalCode === null) {

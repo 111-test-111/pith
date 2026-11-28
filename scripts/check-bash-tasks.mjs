@@ -63,13 +63,16 @@ export { CheckoutCoordinator } from './src/main/rewind/coordinator';`, resolveDi
   const owner = { sessionId: 'session-a', sessionPath: '/fixture/a' }
   // Sandboxing is its own check (scripts/check-sandbox.mjs); this fixture is
   // about task lifecycle, so it runs unconfined on purpose.
-  const tools = createManagedBashTools({ tasks, services, ...owner, maxWaitMs: () => 120, sandboxMode: () => 'danger-full-access', canStart: () => true })
+  let waitDeclared = true
+  const tools = createManagedBashTools({ tasks, services, ...owner, maxWaitMs: () => 120, sandboxMode: () => 'danger-full-access',
+    isWaitDeclared: () => waitDeclared, canStart: () => true })
   const context = { cwd: temporary, thinkingLevel: 'off', model: { provider: 'fixture', id: 'fixture' } }
   const run = (id, args, signal) => tools[0].execute(id, args, signal, () => {}, context)
   const fast = await run('fast', { command: 'printf fast' })
   assert.equal(fast.details.bashTask.status, 'succeeded')
   assert.equal(fast.details.bashTask.background, false)
   assert.equal(JSON.parse(fast.content[0].text).guidance, undefined, 'foreground output must not suggest waiting for a notification')
+  assert.equal(JSON.parse(fast.content[0].text).waitTarget, undefined)
   assert.equal(completions.length, 0)
 
   const once = join(temporary, 'once')
@@ -79,14 +82,20 @@ export { CheckoutCoordinator } from './src/main/rewind/coordinator';`, resolveDi
   assert(Date.now() - begin < 320, 'model cannot override the app blocking ceiling')
   assert.equal(background.details.bashTask.reason, 'wait_threshold')
   assert.equal(background.details.bashTask.status, 'running')
-  assert.match(JSON.parse(background.content[0].text).guidance, /completion status and recent output will arrive automatically/)
   const runningStatus = await tools[1].execute('pending-status', { action: 'status', taskId: id })
-  assert.match(JSON.parse(runningStatus.content[0].text).guidance, /Do not launch sleep, delayed tail/)
+  for (const result of [background, runningStatus]) {
+    const receipt = JSON.parse(result.content[0].text)
+    assert.deepEqual(receipt.waitTarget, { kind: 'bash', taskId: id })
+    assert.deepEqual(result.structuredContent.data.waitTarget, receipt.waitTarget)
+    assert.equal(receipt.guidance, undefined, 'declared wait needs only a target in the receipt')
+  }
   const before = tasks.output(owner.sessionPath, id)
   await tasks.wait(owner.sessionPath, id)
   const after = tasks.output(owner.sessionPath, id, before.cursor)
   const completedStatus = await tools[1].execute('completed-status', { action: 'status', taskId: id })
   assert.equal(JSON.parse(completedStatus.content[0].text).guidance, undefined, 'completed tasks must not tell the model to wait')
+  assert.equal(completedStatus.structuredContent.data.waitTarget, undefined)
+  assert.equal(JSON.parse(completedStatus.content[0].text).waitTarget, undefined)
   assert.match(after.output, /last 中文😀/)
   assert.equal(await readFile(once, 'utf8'), 'once', 'detaching must never respawn')
   assert.equal(completions.filter((task) => task.id === id).length, 1)
@@ -95,6 +104,12 @@ export { CheckoutCoordinator } from './src/main/rewind/coordinator';`, resolveDi
 
   const explicit = await run('background', { command: nodeCommand('setTimeout(()=>{},400)'), mode: 'background' })
   assert.equal(explicit.details.bashTask.reason, 'requested')
+  assert.deepEqual(JSON.parse(explicit.content[0].text).waitTarget, { kind: 'bash', taskId: explicit.details.bashTask.id })
+  waitDeclared = false
+  const pendingOutput = await tools[1].execute('pending-output', { action: 'output', taskId: explicit.details.bashTask.id })
+  assert.equal(pendingOutput.structuredContent.data.waitTarget, undefined)
+  assert.match(JSON.parse(pendingOutput.content[0].text).guidance, /automatically/)
+  waitDeclared = true
   const liveLog = await tasks.logOutput(owner.sessionPath, explicit.details.bashTask.id)
   assert.equal(liveLog.eof, false); assert.equal(liveLog.complete, false)
   assert.equal(liveLog.output, '', 'an immediate log read handles a newly opened, silent task')
@@ -273,7 +288,7 @@ export { CheckoutCoordinator } from './src/main/rewind/coordinator';`, resolveDi
     assert.match(tools.find((tool) => tool.name === 'bash').description, /threshold/)
     // Check the actual SDK/model boundary, including the request after reload:
     // putting guidelines on a tool object alone does not prove they reach it.
-    assert.match(prompt, /end (?:the current |the )response/i)
+    assert.match(prompt, /before your final answer, call wait for every pending result the request depends on/i)
     assert.match(prompt, /sleep.*tail.*polling/)
     assert.match(tools.find((tool) => tool.name === 'bash').description, /same command keeps running/)
     assert.match(tools.find((tool) => tool.name === 'bash_task').description, /bounded tail/)
@@ -293,7 +308,7 @@ export { CheckoutCoordinator } from './src/main/rewind/coordinator';`, resolveDi
   await registration.session.reload()
   await registration.session.prompt('check tools after reload')
   assert.equal(registration.calls(), 3)
-  console.log('PASS: production model requests have unique tools and explicit yield/no-sleep guidance, including after reload; overrides and lazy tools are preserved.')
+  console.log('PASS: production model requests have unique tools and explicit wait/no-sleep guidance, including after reload; overrides and lazy tools are preserved.')
 
   const immediate = await setup('immediate', (n, context) => {
     if (n === 1) return stream(message([call('notify-1', nodeCommand('setTimeout(()=>console.log("DONE_TOKEN"),140)'), 'background')]))
@@ -305,7 +320,7 @@ export { CheckoutCoordinator } from './src/main/rewind/coordinator';`, resolveDi
   assert.equal(immediate.calls(), 3)
   const notificationEvents = immediate.events.filter((event) => event.type === 'message_end' && event.message.role === 'custom')
   assert.equal(notificationEvents.length, 1)
-  assert.match(immediate.session.systemPrompt, /STEERING/)
+  assert.equal(notificationEvents[0].message.customType, 'bash_task_completion')
   assert.match(immediate.session.getAllTools().find((tool) => tool.name === 'bash').description, /threshold/)
   assert(immediate.session.getAllTools().some((tool) => tool.name === 'bash_task'))
   assert(immediate.events.findIndex((e) => e.type === 'message_end' && e.message.role === 'toolResult' && e.message.toolCallId === 'notify-1') < immediate.events.findIndex((e) => e.type === 'message_end' && e.message.role === 'custom'))

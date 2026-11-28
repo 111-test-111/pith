@@ -61,7 +61,7 @@ export const PresentedFiles = memo(function PresentedFiles({ files }: { files: P
   let gallery: ReactNode[] = []
   const flushGallery = () => {
     if (!gallery.length) return
-    blocks.push(<div key={`images-${blocks.length}`} className="flex min-w-0 flex-wrap items-start gap-4">{gallery}</div>)
+    blocks.push(<div key={`images-${blocks.length}`} className="flex min-w-0 flex-wrap items-start gap-x-4 gap-y-2">{gallery}</div>)
     gallery = []
   }
   for (const file of files) {
@@ -87,7 +87,7 @@ export const PresentedFiles = memo(function PresentedFiles({ files }: { files: P
         arguments: { aspect_ratio: generation.aspectRatio } }}
         result={{ role: 'toolResult', toolName: 'image', toolCallId: generation.id, content: [], details: result,
           isError: Boolean(result.error), timestamp: 0 }}
-        images={[]} output="" savedFiles groupedPreview={false} replays={replayMap} retryDisabled={!replays || replays.disabled}
+        images={[]} savedFiles groupedPreview={false} replays={replayMap} retryDisabled={!replays || replays.disabled}
         onCancel={replay => replays?.cancel(replay)}
         onRetry={(image, restoreId) => replays?.retry(group.find(delivered => delivered.path === image.path)!, restoreId)} />
     </div>)

@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import { Button } from '@/components/motion/button'
 import { useI18n } from '@/i18n'
 import { useOverflowFade } from '@/lib/hooks/use-overflow-fade'
-import { Ban, ChevronDown, ChevronRight, CircleCheck, CircleX, Folder, FolderOpen, LoaderCircle, Subagent } from '@/lib/icons'
+import { Ban, ChevronDown, ChevronRight, CircleCheck, CircleX, Folder, FolderOpen, LoaderCircle, type IconComponent } from '@/lib/icons'
 import { cn } from '@/lib/utils'
 import type { SessionSidebarSubagentDTO, SessionSummaryDTO, SubagentRunStatus } from '../../../../shared/types'
 import { LabelTooltip } from './LabelTooltip'
+import { SubagentAvatar } from './SubagentAvatar'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -102,17 +103,7 @@ export function SessionSidebarSessionTooltip({ session, title, time, disabled, c
   </span>} wrap side="right" align="start" delay={100} disabled={disabled} wrapperClassName="block w-full min-w-0" className={TOOLTIP_CLASS}>{children}</LabelTooltip>
 }
 
-const AVATAR_TONES = [
-  'text-sky-600 dark:text-sky-400', 'text-violet-600 dark:text-violet-400',
-  'text-emerald-600 dark:text-emerald-400', 'text-orange-600 dark:text-orange-400',
-  'text-rose-600 dark:text-rose-400', 'text-cyan-600 dark:text-cyan-400'
-]
-function avatarTone(path: string) {
-  let hash = 0
-  for (let i = 0; i < path.length; i++) hash = (Math.imul(hash, 31) + path.charCodeAt(i)) >>> 0
-  return AVATAR_TONES[hash % AVATAR_TONES.length]
-}
-const STATUS_MARKS: Record<SubagentRunStatus, { Icon: typeof Subagent; tone: string }> = {
+const STATUS_MARKS: Record<SubagentRunStatus, { Icon: IconComponent; tone: string }> = {
   running: { Icon: LoaderCircle, tone: 'text-primary animate-spin' },
   completed: { Icon: CircleCheck, tone: 'text-emerald-600 dark:text-emerald-400' },
   failed: { Icon: CircleX, tone: 'text-destructive' },
@@ -153,9 +144,9 @@ function SubagentAvatars({ agents, activePath, onOpen }: {
       return <LabelTooltip key={agent.path} content={label} wrap side="right" delay={100} className={TOOLTIP_CLASS}>
         <Button variant="ghost" size="icon" className="size-6 shrink-0 aria-[current=true]:bg-accent" aria-label={label}
           aria-current={agent.path === activePath || undefined} data-sidebar-subagent={agent.path} onClick={(event) => { event.stopPropagation(); onOpen(agent.path) }}>
-          <span className="relative grid size-4 place-items-center">
-            <Subagent aria-hidden="true" className={cn('size-4', avatarTone(agent.path))} />
-            <span aria-hidden="true" className="absolute -bottom-0.5 -right-0.5 rounded-full bg-background p-px"><Icon className={cn('size-2.5', tone)} /></span>
+          <span className="relative grid size-6 place-items-center">
+            <SubagentAvatar path={agent.path} className="size-4" />
+            <span aria-hidden="true" className="absolute -bottom-0.5 -right-0.5 rounded-full bg-background"><Icon className={cn('size-2.5', tone)} /></span>
           </span>
         </Button>
       </LabelTooltip>

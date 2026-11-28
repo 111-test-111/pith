@@ -16,15 +16,20 @@ import { createServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import electron from 'electron'
+import { Resvg } from '@resvg/resvg-js'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const temporary = await mkdtemp(join(tmpdir(), 'pith-preview-'))
 const project = join(temporary, 'project')
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** A 1×1 transparent PNG: the notebook's inline image output has to really
- * decode, and decoding is what proves the data URL was assembled right. */
-const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
+const PLOT_PNG = new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="480" height="220" viewBox="0 0 480 220">
+  <rect width="480" height="220" fill="white"/>
+  <path d="M30 20V190H450" fill="none" stroke="#444"/>
+  <path d="M30 172C120 172 155 58 230 58S350 172 450 172" fill="none" stroke="#246aca" stroke-width="3"/>
+  <path d="M30 180C180 180 245 34 310 34S374 162 450 178" fill="none" stroke="#de7929" stroke-width="3"/>
+</svg>`).render().asPng()
+const NOTEBOOK_CODE = ["print('hi')\n", `label = '${'x'.repeat(60)}'\n`, 'answer = 42\n']
 
 const PATCH = `diff --git a/src/app.ts b/src/app.ts
 --- a/src/app.ts
@@ -77,20 +82,23 @@ untimed text
 function notebook() {
   return JSON.stringify({
     cells: [
-      { cell_type: 'markdown', metadata: {}, source: ['# Notebook title\n\nA **bold** claim.\n'] },
+      {
+        cell_type: 'markdown', metadata: {},
+        source: ['# Notebook title\n\nA **bold** claim.\n\n```python\n', ...NOTEBOOK_CODE, '```\n\n![Plot](plot.png)\n']
+      },
       {
         cell_type: 'code',
         execution_count: 7,
         metadata: {},
-        source: ["print('hi')\n", 'answer'],
+        source: NOTEBOOK_CODE,
         outputs: [
           { output_type: 'stream', name: 'stdout', text: ['hi\n'] },
           { output_type: 'execute_result', data: { 'text/plain': ['42'] }, metadata: {}, execution_count: 7 },
-          { output_type: 'display_data', data: { 'image/png': TINY_PNG }, metadata: {} },
+          { output_type: 'display_data', data: { 'image/png': PLOT_PNG.toString('base64') }, metadata: {} },
           { output_type: 'error', ename: 'ValueError', evalue: 'boom', traceback: ['Traceback (most recent call last):', 'ValueError: boom'] }
         ]
       },
-      { cell_type: 'code', execution_count: 8, metadata: {}, source: ['no_output = 1'], outputs: [] }
+      { cell_type: 'code', execution_count: 8, metadata: {}, source: Array.from({ length: 20 }, (_, index) => `trace_${index} = "${'x'.repeat(1_000)}"\n`), outputs: [] }
     ],
     metadata: { kernelspec: { language: 'python', name: 'python3' } },
     nbformat: 4,
@@ -131,6 +139,7 @@ try {
   await symlink(join(repo, 'node_modules'), join(temporary, 'node_modules'))
   await writeFile(join(project, 'changes.patch'), PATCH)
   await writeFile(join(project, 'notes.ipynb'), notebook())
+  await writeFile(join(project, 'plot.png'), PLOT_PNG)
   await writeFile(join(project, 'data.json'), DATA_JSON)
   await writeFile(join(project, 'broken.json'), '{ "cut": ')
   await writeFile(join(project, 'huge.json'), HUGE_JSON)
@@ -168,6 +177,8 @@ try {
     '/a/b.html': sourceFirst('html'), '/a/b.HTM': sourceFirst('html'),
     '/a/b.csv': rendered('table'), '/a/b.tsv': rendered('table'), '/a/b.psv': rendered('table'),
     '/a/b.xlsx': inline('spreadsheet'), '/a/b.xlsm': inline('spreadsheet'), '/a/b.pdf': inline('pdf'),
+    '/a/b.doc': inline('office'), '/a/b.DOCX': inline('office'), '/a/b.odt': inline('office'),
+    '/a/b.rtf': inline('office'), '/a/b.ppt': inline('office'), '/a/b.PPTX': inline('office'),
     '/a/b.png': inline('image'), '/a/b.apng': inline('image'), '/a/b.jpe': inline('image'),
     '/a/b.cur': inline('image'), '/a/b.svgz': inline('image'), '/a/b.mkv': inline('video'),
     '/a/b.m4b': inline('audio'), '/a/b.flac': inline('audio'),
@@ -211,6 +222,7 @@ import React from 'react';import {createRoot} from 'react-dom/client';
 import {FilesPane} from '/src/components/app/FilesPane.tsx';
 import {parseCues} from '/src/components/app/FileSubtitle.tsx';
 import {initFonts,useFontSettings} from '/src/lib/fonts.ts';
+import {setUiStyle} from '/src/lib/ui-style.ts';
 import {ImagePreviewProvider} from '/src/components/app/ImagePreview.tsx';
 import {I18nProvider} from '/src/i18n/index.tsx';
 import {PiStore} from '/src/state/pi-store.ts';import {FileBrowserStore} from '/src/state/file-browser-store.ts';
@@ -228,6 +240,7 @@ const App=()=>{const [,setFonts]=useFontSettings();window.setFonts=setFonts;cons
 createRoot(document.getElementById('root')).render(React.createElement(React.StrictMode,null,React.createElement(I18nProvider,null,React.createElement(ImagePreviewProvider,null,React.createElement(App)))));
 window.cwd=cwd;window.files=files;window.en=en;window.zh=zh;
 window.parseCues=parseCues;
+window.setUiStyle=setUiStyle;
 window.openFile=name=>files.open(cwd,{path:cwd+'/'+name});
 window.setLocale=value=>{localStorage.setItem('pi-app:locale',value);location.reload()};
 window.__ready=true;</script></body></html>`
@@ -236,6 +249,7 @@ window.__ready=true;</script></body></html>`
 
   const main = join(temporary, 'main.cjs')
   await build({ stdin: { contents: `import {app,BrowserWindow,ipcMain,net,protocol} from 'electron';import fs from 'node:fs';
+import {resolve} from 'node:path';
 import {listFileDirectory,readFileDocument} from ${JSON.stringify(join(repo, 'src/main/file-browser.ts'))};
 import {readFontData} from ${JSON.stringify(join(repo, 'src/main/font.ts'))};
 import {registerMediaScheme,installMediaProtocol} from ${JSON.stringify(join(repo, 'src/main/media-protocol.ts'))};
@@ -260,6 +274,11 @@ app.whenReady().then(async()=>{
   ipcMain.handle('app:info',()=>({cwd:project,folders:[project],contextFiles:true,version:'test',bashMaxWaitMs:10000,checkpointsEnabled:false}));
   ipcMain.handle('files:directory',(_,r,offset)=>listFileDirectory(r,offset));
   ipcMain.handle('files:document',(_,r)=>{console.log('[doc]',r.path);return readFileDocument(r)});
+  ipcMain.handle('files:read',(_,path)=>{
+    if(resolve(path)!==resolve(project,'plot.png'))throw new Error('Unexpected image path');
+    const bytes=fs.readFileSync(path);
+    return {path,name:'plot.png',size:bytes.length,mimeType:'image/png',base64:bytes.toString('base64')};
+  });
   ipcMain.handle('files:fontData',(_,r)=>{console.log('[font]',r.path);return readFontData(r)});
   ipcMain.handle('files:gitDiff',()=>({gitRoot:null,patch:'',binary:false}));
   ipcMain.handle('files:saveCopy',()=>({status:'cancelled'}));ipcMain.handle('shell:showInFolder',()=>{});ipcMain.handle('shell:openPath',()=>'');
@@ -305,6 +324,12 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   const waitFor = async (expression, label) => { const end = Date.now() + 20000; while (Date.now() < end) { if (await evaluate(`Boolean(${expression})`)) return; await pause(50) } throw new Error('Timeout: ' + label + ' :: ' + await evaluate('document.body.innerText') + ' ' + JSON.stringify(exceptions)) }
   const open = async (name) => { await evaluate(`window.openFile(${JSON.stringify(name)})`); await pause(200) }
   const click = async (selector) => { await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`); await pause(120) }
+  const capture = async (name) => {
+    if (!process.env.PI_PREVIEW_SCREENSHOT_DIR) return
+    await mkdir(process.env.PI_PREVIEW_SCREENSHOT_DIR, { recursive: true })
+    const shot = await send('Page.captureScreenshot', { format: 'png' })
+    await writeFile(join(process.env.PI_PREVIEW_SCREENSHOT_DIR, `${name}.png`), Buffer.from(shot.data, 'base64'))
+  }
   /** Switch locale through a real reload. Waiting on `__ready` alone would be
    * satisfied by the page being torn down — the old document still answers
    * until the navigation commits — so the load event is what is awaited. */
@@ -403,19 +428,118 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   assert.equal(await evaluate(`document.querySelector('[data-file-view-tabs] [role=tab][aria-selected=true]').textContent`), await evaluate('window.en["files.preview"]'), 'a notebook opens on its preview')
   assert.equal(await evaluate(`document.querySelectorAll('[data-notebook-cell]').length`), 3, 'every cell is rendered')
   assert.equal(await evaluate(`document.querySelector('[data-notebook-markdown] strong')?.textContent`), 'bold', 'the Markdown cell is rendered, not printed')
-  assert.ok(await evaluate(`document.querySelector('[data-notebook-cell="1"] [data-notebook-code]') !== null`), 'the code cell renders through the app code component')
-  // Shiki runs asynchronously, so its tokens are waited for: a styled token span
-  // is what proves the cell was really highlighted, not printed raw.
-  await waitFor(`document.querySelector('[data-notebook-code] [style*="agent-code-"]') !== null`, 'python tokens')
-  assert.ok((await paneText()).includes("print('hi')"), 'the code cell keeps its source')
+  const codeCell = '[data-notebook-cell="1"] [data-notebook-code]'
+  await waitFor(`document.querySelector('[data-notebook-markdown] [data-agent-code-token]') &&
+    document.querySelector('${codeCell} [data-agent-code-token]')`, 'python tokens in the fence and code cell')
   assert.ok(await evaluate(`[...document.querySelectorAll('[data-notebook-output]')].some(node=>node.innerText.includes('hi'))`), 'the stream output is shown')
   assert.ok(await evaluate(`[...document.querySelectorAll('[data-notebook-output]')].some(node=>node.innerText.includes('42'))`), 'the execute_result is shown')
   assert.ok(await evaluate(`[...document.querySelectorAll('[data-notebook-output]')].some(node=>node.innerText.includes('ValueError: boom'))`), 'the traceback is shown')
-  const image = await evaluate(`(()=>{const img=document.querySelector('[data-file-notebook] img');return img&&{src:img.getAttribute('src').slice(0,22),w:img.naturalWidth,h:img.naturalHeight}})()`)
-  assert.ok(image && image.src.startsWith('data:image/png'), 'the image output is inlined as a data URL: ' + JSON.stringify(image))
-  assert.equal(image.w, 1, 'the inline image really decodes')
+  await waitFor(`document.querySelector('[data-notebook-outputs] img')?.naturalWidth === 480 &&
+    document.querySelector('[data-notebook-markdown] img')?.naturalWidth === 480`, 'saved and Markdown images decode')
+  assert.ok(await evaluate(`document.querySelector('[data-notebook-outputs] img').src.startsWith('data:image/png;base64,')`), 'the image output decodes from inline data')
   assert.equal(await evaluate(`document.querySelector('[data-notebook-cell="2"] [data-notebook-outputs]') === null`), true, 'a cell without outputs renders none')
-  console.log('PASS: .ipynb renders Markdown, code, stream/result/error outputs and a decoded image')
+  assert.ok(await evaluate(`(() => {
+    const longCode = document.querySelector('[data-notebook-cell="2"] [data-code-block-pre]');
+    const viewport = longCode.parentElement;
+    return longCode.textContent.includes('trace_19') && !longCode.querySelector('[data-agent-code-token]') &&
+      viewport.clientHeight > 280 && viewport.scrollHeight === viewport.clientHeight;
+  })()`), 'oversized cells remain fully readable without tokenization or a nested vertical viewport')
+
+  const notebookAppearance = () => evaluate(`(() => {
+    const frame = node => {
+      const {borderRadius, cornerShape, backgroundColor} = getComputedStyle(node);
+      return {borderRadius, cornerShape, backgroundColor};
+    };
+    const code = scope => {
+      const pre = document.querySelector(scope + ' [data-code-block-pre]');
+      const block = pre.closest('[data-state=complete]');
+      const header = block.firstElementChild;
+      const {fontFamily, fontSize, lineHeight} = getComputedStyle(pre);
+      const color = getComputedStyle(pre.querySelector('[data-agent-code-token]')).color;
+      return {
+        frame: frame(block), fontFamily, fontSize, lineHeight, color,
+        headerText: header.innerText, headerHeight: header.getBoundingClientRect().height,
+        headerItems: Array.from(header.children, item => item.tagName),
+        headerIconFamily: header.querySelector('svg').dataset.iconFamily
+      };
+    };
+    const thumb = scope => {
+      const button = document.querySelector(scope + ' img').closest('button');
+      const {width, height} = button.getBoundingClientRect();
+      return {frame: frame(button), width, height};
+    };
+    return {
+      cell: code('${codeCell}'), fence: code('[data-notebook-markdown]'),
+      outputImage: thumb('[data-notebook-outputs]'), markdownImage: thumb('[data-notebook-markdown]'),
+      textOutput: frame(document.querySelector('[data-notebook-output=text]')),
+      cellWidth: document.querySelector('${codeCell}').clientWidth
+    };
+  })()`)
+  if (process.env.PI_PREVIEW_SCREENSHOT_DIR) {
+    await evaluate(`(() => {
+      const viewport = document.querySelector('[data-file-notebook]');
+      viewport.scrollTop += document.querySelector('${codeCell}').getBoundingClientRect().top - viewport.getBoundingClientRect().top - 12;
+    })()`)
+  }
+  let lastRadius = -1
+  for (const style of ['square', 'rounded', 'squircle']) {
+    let light
+    const iconFamily = style === 'square' ? 'remix' : 'hugeicons'
+    for (const dark of [false, true]) {
+      const variant = `${style}-${dark ? 'dark' : 'light'}`
+      await evaluate(`window.setUiStyle('${style}'); document.documentElement.classList.toggle('dark', ${dark})`)
+      await waitFor(`document.querySelector('${codeCell} svg')?.dataset.iconFamily === '${iconFamily}'`, variant + ' header icon')
+      const { cell, fence, outputImage, markdownImage, textOutput, cellWidth } = await notebookAppearance()
+      assert.deepEqual(cell, fence, variant + ': cell header, frame, font and syntax colors match fenced Markdown')
+      assert.deepEqual(outputImage, markdownImage, variant + ': thumbnail shape and size match Markdown')
+      assert.deepEqual(textOutput, cell.frame, variant + ': text output uses the code surface')
+      assert.ok(outputImage.width < cellWidth, variant + ': the thumbnail hugs the plot')
+      const radius = parseFloat(cell.frame.borderRadius)
+      assert.equal(radius === 0, style === 'square', variant + ': square corners have zero radius')
+      assert.equal(parseFloat(outputImage.frame.borderRadius) === 0, style === 'square', variant + ': square images have zero radius')
+      if (!dark) {
+        assert.ok(radius > lastRadius, variant + ': each style has distinct geometry')
+        lastRadius = radius
+        light = cell
+      } else {
+        assert.equal(cell.frame.borderRadius, light.frame.borderRadius, variant + ': darkness preserves geometry')
+        assert.notEqual(cell.frame.backgroundColor, light.frame.backgroundColor, variant + ': surface follows dark mode')
+        assert.notEqual(cell.color, light.color, variant + ': tokens follow dark mode')
+      }
+      if (style !== 'square') {
+        const shape = style === 'rounded' ? 'superellipse(1)' : 'superellipse(2)'
+        assert.equal(cell.frame.cornerShape, shape, variant + ': code paints the selected corner shape')
+        assert.equal(outputImage.frame.cornerShape, shape, variant + ': images paint the selected corner shape')
+      }
+      await capture('notebook-' + variant)
+    }
+  }
+  await evaluate(`window.setUiStyle('square'); document.documentElement.classList.remove('dark')`)
+  await send('Emulation.setDeviceMetricsOverride', { width: 340, height: 720, deviceScaleFactor: 1, mobile: false })
+  const codeOverflow = `(() => {
+    const viewport = document.querySelector('${codeCell} [data-code-block-pre]').parentElement;
+    return viewport.scrollWidth - viewport.clientWidth;
+  })()`
+  await waitFor(`${codeOverflow} > 0`, 'the long line can scroll sideways in a narrow pane')
+  const narrow = await notebookAppearance()
+  assert.ok(narrow.outputImage.width <= narrow.cellWidth, 'a wide chart fits the narrow cell')
+  assert.ok(await evaluate(`(() => {
+    const viewport = document.querySelector('[data-file-notebook]');
+    return viewport.scrollWidth === viewport.clientWidth;
+  })()`), 'the Notebook reader stays within the narrow pane')
+  await click(`${codeCell} button[aria-label="Wrap lines"]`)
+  await waitFor(`${codeOverflow} === 0`, 'cell wrapping clears horizontal overflow')
+  assert.equal(await evaluate(`(() => {
+    const writeText = navigator.clipboard.writeText;
+    let copied;
+    navigator.clipboard.writeText = async text => { copied = text; };
+    try {
+      document.querySelector('${codeCell} button[aria-label="Copy source"]').click();
+      return copied;
+    } finally { navigator.clipboard.writeText = writeText; }
+  })()`), NOTEBOOK_CODE.join(''), 'cell copy preserves the exact source, including the final line break')
+  await send('Emulation.clearDeviceMetricsOverride')
+  console.log('PASS: .ipynb renders saved outputs and matches Markdown in all six appearance combinations, with exact copy and narrow wrapping')
 
   // 5. A JSON file renders as a collapsible tree: typed values, folded
   //    containers and strings, paged children — and a broken file gets its own
@@ -616,12 +740,10 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   /** Light/dark captures of the current view, when a screenshot dir is set. */
   const shoot = async (name) => {
     if (!process.env.PI_PREVIEW_SCREENSHOT_DIR) return
-    await mkdir(process.env.PI_PREVIEW_SCREENSHOT_DIR, { recursive: true })
     for (const dark of [false, true]) {
       await evaluate(`document.documentElement.classList.toggle('dark',${dark})`)
       await pause(100)
-      const shot = await send('Page.captureScreenshot', { format: 'png' })
-      await writeFile(join(process.env.PI_PREVIEW_SCREENSHOT_DIR, `${name}-${dark ? 'dark' : 'light'}.png`), Buffer.from(shot.data, 'base64'))
+      await capture(`${name}-${dark ? 'dark' : 'light'}`)
     }
     await evaluate(`document.documentElement.classList.remove('dark')`)
   }

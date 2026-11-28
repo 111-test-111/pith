@@ -48,8 +48,10 @@ interface ModelPickerProps {
   inheritThinkingLabel?: string
   /** Keep a saved model visible when it is absent from the current catalog. */
   unknownModelLabel?: string
-  /** Trigger type scale. The popup has one text role across all surfaces. */
+  /** Interface scale shared by the trigger and selectable rows. */
   textClassName?: string
+  /** Let the trigger use the room it has instead of the toolbar's fixed caps. */
+  fluidLabels?: boolean
   /** Portalled placement keeps this exact picker usable inside a modal scrollport. */
   portal?: boolean
   /** Separate simultaneous picker instances keep distinct ARIA panel targets. */
@@ -63,12 +65,6 @@ interface ModelPickerProps {
 const modelKey = (model: { providerId: string; id: string }) => `${model.providerId}/${model.id}`
 
 const NO_THINKING_LEVELS: readonly ThinkingLevel[] = []
-const PANEL_TEXT = 'text-xs'
-const ROW = cn(
-  'flex h-auto w-full min-w-0 items-center justify-between gap-2 px-2.5 py-1.5 text-left font-normal leading-ui-tight focus-visible:ring-offset-0',
-  'aria-selected:bg-primary/10 aria-selected:text-foreground aria-checked:bg-primary/10 aria-checked:text-foreground',
-  PANEL_TEXT
-)
 const VIEWPORT_MARGIN = 8
 const TRIGGER_GAP = 8
 const SUBMENU_GAP = 4
@@ -121,6 +117,7 @@ export function ModelPicker({
   inheritThinkingLabel,
   unknownModelLabel,
   textClassName = 'text-xs',
+  fluidLabels = false,
   portal = false,
   panelId,
   ariaLabel,
@@ -129,6 +126,11 @@ export function ModelPicker({
   disabled
 }: ModelPickerProps) {
   const { t } = useI18n()
+  const rowClassName = cn(
+    'flex h-auto w-full min-w-0 items-center justify-between gap-2 px-2.5 py-1.5 text-left font-normal leading-ui-tight focus-visible:ring-offset-0',
+    'aria-selected:bg-primary/10 aria-selected:text-foreground aria-checked:bg-primary/10 aria-checked:text-foreground',
+    textClassName
+  )
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -401,7 +403,7 @@ export function ModelPicker({
         'flex max-h-[min(22rem,var(--model-picker-available-height,100vh))] w-104 max-w-[calc(100vw-1rem)] flex-col rounded-card border border-border bg-background leading-ui-tight shadow-overlay outline-none',
         grouped.length > 1 && 'h-88',
         !portal && (placement === 'top' ? 'bottom-full mb-2' : 'top-full mt-2'),
-        PANEL_TEXT
+        textClassName
       )}
     >
       <div className="flex min-h-0 flex-auto overflow-hidden rounded-inherit">
@@ -470,11 +472,11 @@ export function ModelPicker({
                       aria-selected={selected}
                       data-model-option={key}
                       onClick={(event) => pickModel(model, event.currentTarget)}
-                      className={ROW}
+                      className={rowClassName}
                     >
                       <span className="flex min-w-0 flex-1 flex-col">
                         <span className="truncate font-medium text-foreground" title={model.name}>{model.name}</span>
-                        <span className="flex min-h-[var(--app-line-ui)] min-w-0 items-center gap-1.5 text-muted-foreground">
+                        <span className="flex min-h-[var(--app-line-ui)] min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
                           <span className="truncate" title={description}>{description}</span>
                           <ModelInputBadges input={model.input} textClassName="text-caption" />
                         </span>
@@ -491,7 +493,7 @@ export function ModelPicker({
                   role="option"
                   aria-selected={value === null}
                   onClick={(event) => pickInherited(event.currentTarget)}
-                  className={ROW}
+                  className={rowClassName}
                 >
                   <span className="truncate">{inheritLabel ?? t('model.choose')}</span>
                   {value === null ? <Check aria-hidden="true" className="size-4 shrink-0 text-primary" /> : null}
@@ -530,7 +532,7 @@ export function ModelPicker({
                     role="menuitemradio"
                     aria-checked={thinkingLevel === null}
                     onClick={() => { onInheritThinking(); close() }}
-                    className={ROW}
+                    className={rowClassName}
                   >
                     <span className="truncate">{inheritThinkingLabel ?? inheritLabel ?? t('model.choose')}</span>
                     {thinkingLevel === null ? <Check aria-hidden="true" className="size-4 shrink-0 text-primary" /> : null}
@@ -543,7 +545,7 @@ export function ModelPicker({
                     aria-checked={level === thinkingLevel}
                     data-thinking-option={level}
                     onClick={() => pickLevel(level)}
-                    className={ROW}
+                    className={rowClassName}
                   >
                     <span className="truncate">{levelLabel(t, level)}</span>
                     {level === thinkingLevel ? <Check aria-hidden="true" className="size-4 shrink-0 text-primary" /> : null}
@@ -574,19 +576,19 @@ export function ModelPicker({
             setOpen(true)
           }
         }}
-        className={cn("relative z-10 flex h-8 w-auto items-center justify-between gap-2 rounded-control border-0 bg-transparent px-2.5 font-normal text-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50", textClassName, triggerClassName)}
+        className={cn("relative z-10 flex h-8 w-auto items-center justify-between gap-2 rounded-control border-0 bg-transparent px-2.5 font-normal text-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50", fluidLabels && 'max-w-full', textClassName, triggerClassName)}
       >
         <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
           {current ? (
             <ProviderIcon providerId={current.providerId} name={current.providerName} size={14} />
           ) : null}
-          <span className="max-w-36 truncate">
+          <span className={cn('truncate', fluidLabels ? 'min-w-0 max-w-full' : 'max-w-36')}>
             {current ? current.name : (value ? unknownModelLabel : undefined) ?? inheritLabel ?? t('model.choose')}
           </span>
           {showLevel ? (
             <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
               <span aria-hidden="true">·</span>
-              <span className="max-w-16 truncate">{thinkingLevel === null ? inheritThinkingLabel ?? inheritLabel ?? t('model.choose') : levelLabel(t, thinkingLevel)}</span>
+              <span className={cn('truncate', fluidLabels ? 'min-w-0 max-w-full' : 'max-w-16')}>{thinkingLevel === null ? inheritThinkingLabel ?? inheritLabel ?? t('model.choose') : levelLabel(t, thinkingLevel)}</span>
             </span>
           ) : null}
         </span>

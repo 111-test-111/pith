@@ -10,7 +10,9 @@ import type { AssistantMessageDiagnosticDTO } from './provider-errors'
 import type { VisionStateDTO, VisionErrorDTO } from './vision'
 import type { CompactionProcessDTO, CompactionProcessStateDTO, CompactionQueueStateDTO } from './compaction'
 import type { TableFormat } from './table'
+import type { ComposerDraftDTO } from './composer-draft'
 import type { BrowserPageMeta, BrowserSearchEngine } from './browser'
+import type { McpServerEntry } from './mcp'
 import type {
   PlanActionResult,
   PlanApprovalDTO,
@@ -26,6 +28,15 @@ import type {
 import { PLAN_MAX_BYTES } from './plan.ts'
 
 export type WindowTheme = 'light' | 'dark' | 'system'
+
+export interface DockUnreadCountDTO {
+  count: number
+}
+
+/** Whether the workspace window is focused in the active application. */
+export interface WindowFocusDTO {
+  focused: boolean
+}
 
 export const PICTURE_IN_PICTURE_FRAME_RATES = [1, 2, 5, 10, 15] as const
 export const PICTURE_IN_PICTURE_POSITIONS = [
@@ -262,6 +273,8 @@ export interface PiEvent {
   sessionId?: string
   sessionPath?: string
   cwd?: string
+  /** On `prompt_skipped`: the pending submission that did not enter the SDK run. */
+  promptRequestId?: string
   /** Monotonic within one live AgentSession; guards snapshot/event races. */
   eventSequence?: number
   /** Transient manual-compaction metadata with its own revision. */
@@ -281,6 +294,10 @@ export interface PiEvent {
    * (Stop/Esc). A stopped run is not a finished one, so the completion cue
    * stays silent for it. */
   userAborted?: boolean
+  /** Committed assistant entry eligible for a composer suggestion after settle. */
+  composerPredictionTurn?: string | null
+  /** Already generated text for that turn, if available at initialization. */
+  composerPredictionText?: string | null
   /** App-owned cause of a settled interruption at this response frontier. */
   turnStop?: TurnStopDTO
   [key: string]: any
@@ -495,8 +512,7 @@ export interface SessionSidebarSubagentDTO {
 export interface SessionSummaryDTO {
   path: string
   id: string
-  /** Session name or first user message; `null` for a session with no
-   * messages yet, which the renderer labels in the active locale. */
+  /** Session name or first user message text; the renderer localizes an absent title. */
   label: string | null
   /** Session header creation time, independent of later message activity. */
   created: string
@@ -856,6 +872,10 @@ export interface ToolRunDTO {
 }
 
 export interface SessionSnapshotDTO {
+  composerPredictionTurn?: string | null
+  composerPredictionText?: string
+  /** Unsent inputs for this session, independent of transcript and prediction. */
+  composerDraft?: ComposerDraftDTO
   vision?: VisionStateDTO
   goal?: GoalSnapshotDTO | null
   goalSeq?: number
@@ -1261,8 +1281,10 @@ export interface BrowserStatusDTO {
 }
 
 export interface AppInfoDTO {
+  agentStoragePaths: { credentialsFile: string; sessionsDirectory: string }
   /** Automatically name regular conversations after a settled turn. */
   autoNameSessions: boolean
+  composerPredictions: boolean
   checkpointsEnabled: boolean
   bashMaxWaitMs: number
   /** DSH file-sandbox mode: which file effects bash/edit/write may perform. */
@@ -1424,6 +1446,9 @@ export interface FilePreviewDTO {
   size: number
 }
 
+/** Bounded content for an attachment card. The source file is opened separately. */
+export type AttachmentPreviewDTO = { type: 'text'; text: string } | { type: 'image'; src: string }
+
 /** Read-only file browser. Requests carry their original workspace so switching
  * sessions cannot repoint an in-flight read at another project. */
 export interface FileBrowserRequest {
@@ -1450,6 +1475,18 @@ export interface FileDirectoryDTO {
   entries: FileDirectoryEntryDTO[]
   nextOffset?: number
   error?: FileBrowserError
+}
+export interface FileTreeSearchRequest {
+  id: string
+  cwd: string
+  query: string
+  options: import('./file-search').FileSearchOptions
+}
+export interface FileTreeSearchDTO {
+  /** Slash-separated paths relative to the tree root. */
+  paths: string[]
+  truncated: boolean
+  error?: import('./file-search').FileSearchError
 }
 export interface FileDocumentDTO {
   path: string
@@ -1538,6 +1575,8 @@ export interface AuthNotifyDTO {
 export interface PromptPayload {
   /** Reject a draft whose visible session changed before main admission. */
   sessionPath?: string
+  /** Correlates a pending submission with `prompt_skipped` after admission. */
+  promptRequestId?: string
   text: string
   images: ImageContent[]
   files: string[]
@@ -1880,11 +1919,21 @@ export interface McpConfigFileDTO {
   parseError: string | null
 }
 
+/** Raw writes can be pinned to the exact file and text that the editor loaded. */
+export type McpConfigWriteBase = Pick<McpConfigFileDTO, 'path' | 'content'>
+
+export type McpServerAuth =
+  | { kind: 'oauth' }
+  | { kind: 'authorization-header' }
+  | { kind: 'provider'; providerId: string }
+
 /** One configured MCP server as the merged view reports it (later layers win). */
 export interface McpServerDTO {
   name: string
   transport: 'stdio' | 'http' | 'registered'
-  /** One-line command/URL summary. */
+  /** Effective HTTP authentication after trusted overrides, without credential values. */
+  auth: McpServerAuth | null
+  /** One-line executable or URL summary with arguments and query parameters omitted. */
   summary: string
   disabled: boolean
   /**
@@ -1938,10 +1987,33 @@ export interface McpServerDetailDTO {
 
 /** Complete sequence-free status roster from the selected session's native MCP runtime. */
 export interface McpStatusPushDTO {
-  cwd: string
+  cwd: string | null
   sessionPath: string
   servers: { name: string; status: McpRuntimeStatus; toolCount: number | null; disabled: boolean }[]
 }
+
+/** One user-initiated sign-in, scoped to the selected native runtime. */
+export interface McpSignInRequest {
+  requestId: string
+  sessionPath: string
+  name: string
+  /** Pin reauthorization to the configured endpoint when a caller has its identity. */
+  expectedTarget?: { sourcePath: string; url: string }
+  /** A global entry to install once the browser grant succeeds. */
+  preset?: { sourcePath: string; entry: McpServerEntry }
+}
+
+export type McpSignInResult =
+  | 'connected'
+  | 'added'
+  | 'cancelled'
+  | 'busy'
+  | 'unavailable'
+  | 'timed-out'
+  | 'browser-failed'
+  | 'workiq-not-enabled'
+  | 'failed'
+  | 'reconnect-failed'
 
 /** One visual-editor save: the server entry as a plain object plus where it lands. */
 export interface McpUpsertServerPayload {
@@ -1949,7 +2021,7 @@ export interface McpUpsertServerPayload {
   targetPath?: string
   /** New server's target layer; resolves to that scope's default file. */
   scope?: McpConfigScope
-  /** Set when a rename should drop the old key. */
+  /** Name of the entry being edited. Null creates a server without replacing an existing entry. */
   originalName?: string | null
   name: string
   entry: Record<string, unknown>

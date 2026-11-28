@@ -1,5 +1,6 @@
 import { JEV_ERROR_CODES } from '../../../../shared/types'
 import { visionToolError } from '../../../../shared/vision'
+import { WAIT_TOOL, waitReceipt } from '../../../../shared/wait'
 import { submittedPlanRef } from '@/lib/plan-submissions'
 import { useBashTask, bashTaskStatus } from '@/lib/bash-tasks'
 import { BashCommandHeader, BashTaskRow } from './BashTaskView'
@@ -57,15 +58,20 @@ function ResultImages({
   images,
   path,
   onError,
+  lineRhythm = false,
 }: {
   images: ImageContent[]
   path?: string
   onError?: () => void
+  /** local patch (pi-app): images under text take the same leading gap the
+   * output lines leave between their glyphs, never a whole extra line. */
+  lineRhythm?: boolean
 }) {
   const { t } = useI18n()
   return (
     <ImagePreviewGroup>
-    <div className="flex flex-wrap gap-2">
+    <div data-tool-images className={cn('flex flex-wrap gap-2',
+      lineRhythm && 'mt-[calc(var(--app-line-code)-var(--app-text-code))]')}>
       {images.map((image, index) => (
         <PreviewThumb
           key={index}
@@ -172,7 +178,7 @@ function metaOf(run: ToolRun | undefined, result?: ToolResultMsg): { live: boole
   if (typeof native === 'number' && Number.isFinite(native) && native >= 0) return { live: false, seconds: native / 1000 }
   if (run?.status === 'running') return { live: true }
   if (run?.startedAt && run.endedAt) {
-    return { live: false, seconds: Math.max(0.1, (run.endedAt - run.startedAt) / 1000) }
+    return { live: false, seconds: (run.endedAt - run.startedAt) / 1000 }
   }
   return { live: false }
 }
@@ -193,7 +199,7 @@ function metaOf(run: ToolRun | undefined, result?: ToolResultMsg): { live: boole
 function FileToolLabel({ tool, path, cwd, suffix, line }: { tool: string; path: string; cwd: string | null | undefined; suffix?: string; line?: number }) {
  const navigation = useFileNavigation()
  // A call that never named a file has nothing to open — no empty link.
- if (!path) return <>{`${tool} · `}</>
+ if (!path) return tool
  const dir = displayToolDir(path, cwd)
  return (
  <>
@@ -334,7 +340,7 @@ function AskUserRow({ call, result, run }: Pick<ToolCallViewProps, 'call' | 'res
       className={cn(TRANSCRIPT_ROW, TRANSCRIPT_ROW_WIDTH, 'flex-row items-center gap-2')}
     >
       <ToolIcon name="ask_user_question" className="size-4 text-muted-foreground" />
-      <span className="min-w-0 flex-1 truncate text-sm text-foreground">{title}</span>
+      <span className="transcript-label min-w-0 flex-1 truncate text-sm font-medium text-foreground">{title}</span>
       <AskUserKindChip kind={details ? askUserRecordKind(details) : 'pending'} />
     </div>
   )
@@ -355,11 +361,11 @@ export const ToolCallView = memo(function ToolCallView({ call, result, run, cwd 
   /** Body text when the call produced nothing of its own. */
   const placeholder = (fallback: string) =>
     neverRan(status, run) ? t('tool.notRun') : fallback
-  const metaInfo = metaOf(run, result)
-  const meta = metaInfo.live
+  const { live, seconds } = metaOf(run, result)
+  const meta = live
     ? t('tool.live')
-    : metaInfo.seconds !== undefined
-      ? t('tool.duration', { seconds: metaInfo.seconds.toFixed(1) })
+    : seconds !== undefined && seconds >= 1
+      ? t('tool.duration', { seconds: seconds.toFixed(1) })
       : undefined
   const args = call.arguments ?? {}
   const images = resultImages(result ?? run)
@@ -378,7 +384,7 @@ export const ToolCallView = memo(function ToolCallView({ call, result, run, cwd 
       : undefined
   // Tool payloads can be large cumulative snapshots. Do not flatten them into
   // text on every update unless the user is actually viewing this disclosure.
-  let output = open ? resultText(result ?? run) : ''
+  let output = open && call.name !== 'image' ? resultText(result ?? run) : ''
   const bashOutput = open && call.name === 'bash' && result ? managedBashOutput(output, call.id) : undefined
   if (bashOutput) {
     const lines = [bashOutput.output]
@@ -388,21 +394,57 @@ export const ToolCallView = memo(function ToolCallView({ call, result, run, cwd 
     if (bashOutput.truncated) lines.push(t('chat.bashTruncated'))
     output = lines.filter(Boolean).join('\n')
   }
-  // Text output, or the images a tool returned in its place.
-  const renderOutput = (children: string, specialized?: ReactNode) => (
-    <>
-      {imageOnly ? null : (
-        specialized ?? <ToolResultOutput {...outputProps(status)}>{children}</ToolResultOutput>
-      )}
-      {images.length && !imageFailed ? (
-        <ResultImages images={images} path={imagePath} onError={() => setImageFailed(true)} />
-      ) : null}
-    </>
-  )
+  // Text output, or the images a tool returned in its place. A trailing
+  // newline would paint one empty code line above the gallery; the gallery's
+  // own leading gap replaces it so the text-to-image rhythm matches lines.
+  const renderOutput = (children: string, specialized?: ReactNode) => {
+    const text = images.length && !imageFailed ? children.replace(/\n+$/, '') : children
+    return (
+      <>
+        {imageOnly ? null : (
+          specialized ?? <ToolResultOutput {...outputProps(status)}>{text}</ToolResultOutput>
+        )}
+        {images.length && !imageFailed ? (
+          <ResultImages images={images} path={imagePath} onError={() => setImageFailed(true)} lineRhythm={!imageOnly} />
+        ) : null}
+      </>
+    )
+  }
 
   if (submittedPlanRef(result)) return null
 
   switch (call.name) {
+    case WAIT_TOOL: {
+      const receipt = waitReceipt(result?.details)
+      const count = Array.isArray(args.targets) ? args.targets.length : 0
+      const title = t(count <= 1 ? 'wait.one' : args.mode === 'all' ? 'wait.all' : 'wait.any', { count })
+      const lines: string[] = []
+      if (open && receipt) {
+        for (const item of receipt.results) {
+          if (item.kind === 'bash') {
+            const { task, output, truncated } = item.output
+            const exit = typeof task.exitCode === 'number' ? t('bashTask.exitCode', { code: task.exitCode }) : ''
+            lines.push([[task.command, t(`bashTask.${task.status}`), exit].filter(Boolean).join(' · '),
+              output, task.error, truncated && t('bashTask.outputTruncated')].filter(Boolean).join('\n'))
+          } else {
+            const child = item.subagent
+            lines.push([[child.description, t(`subagent.${child.status}`)].filter(Boolean).join(' · '),
+              child.result, child.error, child.limitReached && t('subagent.turnLimit')].filter(Boolean).join('\n'))
+          }
+        }
+        for (const { target, via } of receipt.delivered) {
+          lines.push(t(via === 'history' ? 'wait.inHistory' : 'wait.inNotification',
+            { id: target.kind === 'bash' ? target.taskId : target.runId }))
+        }
+        if (receipt.pending.length) lines.push(t('wait.pending', { count: receipt.pending.length }))
+      }
+      const rowMeta = [receipt?.outcome === 'interrupted' && t('wait.interrupted'), meta].filter(Boolean).join(' · ')
+      return <ToolResult animateChanges={false} lazyContent open={open} onOpenChange={setOpen}
+        title={title} status={status} icon={<ToolIcon name={WAIT_TOOL} />} meta={rowMeta || undefined}
+        collapseOnComplete={false} contentClassName={WRAP_OUTPUT}>
+        {renderOutput(lines.join('\n\n') || output || placeholder(t(status === 'running' ? 'tool.runningPlaceholder' : 'tool.noOutput')))}
+      </ToolResult>
+    }
     case 'vision_analyze': {
       const error = visionToolError(result?.details ?? run?.partial?.details)
       return <ToolResult animateChanges={false} lazyContent open={open} onOpenChange={setOpen}
@@ -416,7 +458,8 @@ export const ToolCallView = memo(function ToolCallView({ call, result, run, cwd 
       return <ToolResult animateChanges={false} lazyContent open={open} onOpenChange={setOpen}
         title={t(args.action === 'edit' ? 'imageGeneration.edit' : 'imageGeneration.generate')}
         status={status} icon={<ToolIcon name="image" />} meta={meta} collapseOnComplete={false} bare contentClassName={WRAP_OUTPUT}>
-        <ImageGenerationResult call={call} result={result} run={run} images={images} output={output} />
+        <ImageGenerationResult call={call} result={result} run={run} images={images}
+          initialFailure={status === 'error' ? !result && neverRan(status, run) ? 'notRun' : 'error' : undefined} />
       </ToolResult>
     case 'jev_decide': {
       const error = JEV_ERROR_CODES.find(code => output.trim() === `JEV_${code}` || output.trim() === `Error: JEV_${code}`)
@@ -518,7 +561,7 @@ export const ToolCallView = memo(function ToolCallView({ call, result, run, cwd 
 
     case 'edit': {
       const path = String(args.path ?? '')
-      const diff = patchOf(result, run)?.patch
+      const diff = status === 'running' || status === 'success' ? patchOf(result, run)?.patch : undefined
       if (typeof diff === 'string' && diff) {
         return (
           <LazyDiff
@@ -649,14 +692,15 @@ export const ToolCallView = memo(function ToolCallView({ call, result, run, cwd 
             ? `find · ${String(args.pattern ?? '')}`
             : call.name === 'ls'
               ? `ls · ${String(args.path ?? '.')}`
-              : call.name
+              : call.name === 'message_parent' ? t('subagent.messageParent') : call.name
+      const description = call.name === 'codemode' && typeof args.description === 'string' ? args.description.trim() : ''
       return (
         <ToolResult
           animateChanges={false}
           lazyContent
           open={open}
           onOpenChange={setOpen}
-          title={label}
+          title={description ? `${label} · ${description}` : label}
           status={status}
           icon={<ToolIcon name={call.name} />}
           meta={meta}

@@ -58,7 +58,8 @@ body { margin: 0; background: var(--background); }
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {SettingsPage} from '/src/components/app/settings/SettingsPage.tsx';
-import {I18nProvider} from '/src/i18n/index.tsx';
+import {I18nProvider, useI18n} from '/src/i18n/index.tsx';
+import {setFontSizes} from '/src/lib/typography.ts';
 import '/src/styles.css';
 
 window.calls = [];
@@ -104,7 +105,7 @@ const catalog = {
   skillDiagnostics: []
 };
 let profiles = [
-  { name: 'general-purpose', displayName: 'General Purpose', description: 'Versatile assistant.', systemPrompt: 'You are a general-purpose subagent.',
+  { name: 'general-purpose', displayName: 'General Purpose', description: 'Versatile assistant.', systemPrompt: 'You are a **general-purpose** subagent.',
     tools: 'all', toolsSource: 'explicit', inheritContext: true, runInBackground: false, enabled: true, scope: 'global', filePath: '/agents/general-purpose.md' },
   { name: 'explore', displayName: 'Explorer', description: 'Read-only researcher.', systemPrompt: 'You are a research subagent.',
     tools: ['read', 'grep', 'find', 'ls', 'legacy-tool'], toolsSource: 'explicit', model: 'deepseek/chat', thinking: 'low', maxTurns: 12,
@@ -198,8 +199,13 @@ window.typeConcurrent = (value) => {
 };
 
 const h = React.createElement;
+function SettingsFixture() {
+  window.setLocale = useI18n().setLocale;
+  return h(SettingsPage, { open: true, onBack: () => {}, accent: 'violet', onAccentChange: () => {} });
+}
+window.setUiFontSize = ui => setFontSizes({ ui });
 createRoot(document.getElementById('root')).render(
-  h(I18nProvider, null, h(SettingsPage, { open: true, onBack: () => {}, accent: 'violet', onAccentChange: () => {} }))
+  h(I18nProvider, null, h(SettingsFixture))
 );
 window.fixtureReady = true;
 </script></body></html>`
@@ -333,6 +339,32 @@ app.on('window-all-closed',()=>app.quit());`
   assert.equal(await evaluate(`document.querySelector('button[role=checkbox][aria-label="${TURN_OVERRIDE_LABEL}"]')?.getAttribute('aria-checked')`), 'false', 'the model turn-limit grant defaults off')
   assert.equal(await evaluate(`document.querySelector('input[aria-label="${MAX_TURNS_LABEL}"]').value`), '', 'the unlimited limit is rendered as a blank field')
   assert.equal(await evaluate(`document.querySelector('input[aria-label="${MAX_TURNS_LABEL}"]').placeholder`), 'Unlimited')
+  for (const ui of [14, 20]) {
+    await evaluate(`window.setUiFontSize(${ui})`)
+    for (const locale of ['en', 'zh-CN', 'zh-TW']) {
+      await evaluate(`window.setLocale(${JSON.stringify(locale)})`)
+      await frame()
+      const layout = await evaluate(`(async () => {
+        await document.fonts.ready;
+        const [concurrency, limit] = document.querySelectorAll('[data-subagents-section] input[inputmode="numeric"]');
+        const style = getComputedStyle(limit);
+        const placeholder = getComputedStyle(limit, '::placeholder');
+        const canvas = document.createElement('canvas').getContext('2d');
+        canvas.font = [placeholder.fontStyle, placeholder.fontWeight, placeholder.fontSize, placeholder.fontFamily].join(' ');
+        const first = concurrency.getBoundingClientRect(), second = limit.getBoundingClientRect();
+        return {
+          aligned: Math.abs(first.left - second.left) < 0.5 && Math.abs(first.right - second.right) < 0.5,
+          text: limit.placeholder,
+          textWidth: canvas.measureText(limit.placeholder).width,
+          available: limit.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+        };
+      })()`)
+      assert.ok(layout.aligned, `delegation limits align in ${locale} at UI size ${ui}`)
+      assert.ok(layout.text && layout.textWidth <= layout.available, `${locale} at UI size ${ui} fits its placeholder: ${JSON.stringify(layout)}`)
+    }
+  }
+  await evaluate(`window.setLocale('en'); window.setUiFontSize(14)`)
+  await frame()
   await evaluate(`document.querySelector('button[role=checkbox][aria-label="${ENABLE_LABEL}"]').click()`)
   await frame()
   assert.deepEqual((await evaluate('window.calls')).find((c) => c[0] === 'setSubagentsEnabled')?.[1], false, 'turning it off reaches the setter')
@@ -422,6 +454,32 @@ app.on('window-all-closed',()=>app.quit());`
   await evaluate(`(()=>{const b=[...document.querySelectorAll('[data-subagents-section] button')].find(e=>e.textContent.trim()==='Open file'); b.dispatchEvent(new PointerEvent('pointerout',{bubbles:true,pointerId:1,isPrimary:true,pointerType:'mouse'}))})()`)
   await frame()
   await screenshot('subagent-defaults-en')
+
+  const promptPreview = `document.querySelector('[data-subagents-section] [data-markdown]').parentElement`
+  assert.equal(await evaluate(`${promptPreview}.querySelector('strong')?.textContent`), 'general-purpose', 'the read-only prompt renders Markdown')
+  const promptEdge = () => evaluate(`(async () => {
+    const preview = ${promptPreview};
+    await Promise.all(preview.getAnimations().map(animation => animation.finished));
+    const style = getComputedStyle(preview);
+    return {
+      width: [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth],
+      radius: style.borderRadius, fill: style.backgroundColor, color: style.borderLeftColor
+    };
+  })()`)
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 })
+  const point = await evaluate(`(() => {
+    const preview = ${promptPreview};
+    preview.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const rect = preview.getBoundingClientRect();
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  })()`)
+  const { color, ...edge } = await promptEdge()
+  assert.deepEqual(edge, { width: ['0px', '0px', '0px', '1px'], radius: '0px', fill: 'rgba(0, 0, 0, 0)' }, 'the preview has only a straight left line')
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+  const { color: hoverColor, ...hoverEdge } = await promptEdge()
+  assert.notEqual(hoverColor, color, 'hover highlights the left line')
+  assert.deepEqual(hoverEdge, edge, 'hover preserves the preview frame geometry')
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 })
 
   // Switching to explicit starts from everything; Reset returns to the saved state.
   await evaluate(`window.radioOf('Choose tools').click()`)

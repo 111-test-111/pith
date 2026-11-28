@@ -1,3 +1,4 @@
+import { WAIT_TOOL, waitReceipt } from '../../../shared/wait.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { AgentSession, AgentSessionEvent } from '@earendil-works/pi-coding-agent'
 import type { GoalCriterionInput, GoalInput, GoalLimits, GoalRecord, GoalReason, GoalSnapshotDTO, GoalPendingInputDTO, GoalBillingOwner } from '../../../shared/goal'
@@ -502,18 +503,25 @@ export class GoalRuntime {
     if (generation === this.generation && state.leafId !== manager.getLeafId()) state = await this.evidenceIndex.collect(goal, capture)
     if (!this.live || !this.observesCurrentGoal(goal, generation, state.leafId)) return
     const items = makeGoalStamps(state, sourceId)
-    if (message.role === 'custom' && message.customType === BASH_COMPLETION_TYPE || message.role === 'toolResult' && message.toolName === 'bash_task') {
+    const bashSources = new Map<string, string>()
+    if (message.role === 'toolResult' && message.toolName === WAIT_TOOL) {
+      for (const result of waitReceipt(message.details)?.results ?? []) {
+        if (result.kind === 'bash') bashSources.set(`${sourceId}:bash:${result.output.task.id}`, result.output.task.id)
+      }
+    } else if (message.role === 'custom' && message.customType === BASH_COMPLETION_TYPE || message.role === 'toolResult' && message.toolName === 'bash_task') {
       const details = message.details as { taskId?: string; bashTask?: { id?: string } } | undefined
       const taskId = details?.bashTask?.id ?? details?.taskId
-      const origin = taskId && state.bashOrigin(taskId)
+      if (taskId) bashSources.set(sourceId, taskId)
+    }
+    // A delayed check describes the files observed when its command ran.
+    for (const item of items) {
+      const taskId = bashSources.get(item.id)
+      if (!taskId) continue
+      const origin = state.bashOrigin(taskId)
       const original = origin ? state.stamps.get(origin) : undefined
-      // Delivery may happen long after the command ran. Bind its result to
-      // the original observed version, never silently to newer source files.
-      for (const item of items) {
-        if (item.key !== original?.key || original.unstable || original.generation !== item.generation ||
-          Object.entries(original.versions).some(([path, version]) => item.versions[path] !== version)) item.unstable = true
-        if (original) item.versions = original.versions
-      }
+      if (item.key !== original?.key || original.unstable || original.generation !== item.generation ||
+        Object.entries(original.versions).some(([path, version]) => item.versions[path] !== version)) item.unstable = true
+      if (original) item.versions = original.versions
     }
     for (const item of items) {
       const observed = state.item(item.id)

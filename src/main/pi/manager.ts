@@ -1,4 +1,5 @@
 import { clampThinkingLevel, getSupportedThinkingLevels } from '@earendil-works/pi-ai/models'
+import type { Usage } from '@earendil-works/pi-ai'
 import { migratePiProfile, migrateTrustedProjectSettings } from './config-migration'
 import { canonicalPiModelSpec, canonicalPiProvider } from '../../shared/pi-provider'
 import { createPresentTool } from './present'
@@ -7,7 +8,7 @@ import { createImageTool } from './image'
 import { ensureOpenRouterNativeImages } from './image-protocol'
 import { IMAGE_TOOL_NAME, parseImageToolResult } from '../../shared/image'
 import { IMAGE_GENERATION_ENTRY, IMAGE_REPLAY_ENTRY, type ImageReplayRequest, type ImageReplaySnapshot, type ImageReplayRecord } from '../../shared/image-replay'
-import { capturePresentedImage, hydrateImagePresentations, imagePresentationDetails, imageReplayRecords, installImageReplayContextGuard, presentedGeneration } from './image-replay'
+import { capturePresentedImage, hydrateImagePresentations, imageReplayRecords, installImageReplayContextGuard, presentedGeneration } from './image-replay'
 import { Check } from 'typebox/value'
 import { randomUUID } from 'node:crypto'
 import { TrajectoryClient } from './trajectory/client'
@@ -16,20 +17,20 @@ import type { TraceAccess } from './trajectory/protocol'
 import type { TrajectoryQuery, TrajectoryNodeRequest } from '../../shared/types'
 import type { ContinuePayload, RewindPatchDTO, RewindStatsDTO, RewindStatsTargetDTO } from '../../shared/types'
 import { continuationTarget } from '../../shared/continuation'
-import { continuationContent, CONTINUATION_MESSAGE_TYPE, readTurnStop, recordTurnStop } from './continuation'
+import { continuationContent, CONTINUATION_MESSAGE_TYPE, recordTurnStop } from './continuation'
 import { TURN_STOP_REASONS, type TurnStopReason } from '../../shared/types'
 import {
   buildSessionContext,
   createAgentSessionFromServices,
   createAgentSessionServices,
   createMcpExtension,
+  type McpSignInHandler,
   createToolSearchExtension,
   DefaultPackageManager,
   estimateTokens,
   getAgentDir,
   SessionManager,
   ProjectTrustStore,
-  sessionEntryToContextMessages,
   ModelRuntime,
   SettingsManager,
   type AgentSession,
@@ -42,15 +43,17 @@ import {
 import { NOTHING_TO_COMPACT_MESSAGE } from '../../shared/compaction-errors'
 import type { CompactionQueueUpdateEvent } from '../../shared/compaction'
 import { ManualCompaction } from './manual-compaction'
-import { CompactionProcess, compactionProcesses, createCompactionProcessExtension } from './compaction-process'
+import { CompactionProcess, createCompactionProcessExtension } from './compaction-process'
 import { app, shell } from 'electron'
 import { settleWithin, SESSION_DISPOSE_TIMEOUT_MS } from '../shutdown'
 import { homedir } from 'node:os'
 import { open as openFile, stat as statPath } from 'node:fs/promises'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, openSync, fsyncSync, closeSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, writeFileSync, openSync, fsyncSync, closeSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { BashTaskManager } from '../bash/manager'
-import { createManagedBashTools, APP_BASH_TOOL_NAMES } from './bash-tools'
+import { createManagedBashTools, APP_BASH_TOOL_NAMES, bashSandboxNotice } from './bash-tools'
+import { WAIT_TOOL } from '../../shared/wait'
+import { createWaitTool, SessionWait } from './wait'
 import { SshSessionManager } from '../ssh/manager'
 import { createSshTools, SSH_TOOL_NAMES } from './ssh-tools'
 import type { SshOutputRequest, SshPanelRequest, SshPanelResult, SshSessionDTO } from '../../shared/ssh'
@@ -93,11 +96,13 @@ import { RESPONSE_TIMEOUT_MAX_S, RESPONSE_TIMEOUT_MIN_S, clampResponseTimeoutSec
 import type { SandboxMode } from '../sandbox/types'
 import type { SandboxEscalationDecision } from '../../shared/types'
 import { TaskNotifications } from './task-notifications'
-import { mcpServerKey } from '../../shared/mcp'
+import { isSecureMcpUrl, MCP_SERVER_NAME, mcpServerKey } from '../../shared/mcp'
 import { RewindClient } from '../rewind/client'
 import {
   buildMcpRoster,
   deleteMcpServerEntry,
+  mcpOAuthTarget,
+  canInstallMcpOAuthPreset,
   mcpServerDetail,
   readMcpConfigIssues,
   readMcpConfigFile,
@@ -105,6 +110,7 @@ import {
   upsertMcpServerEntry,
   writeMcpConfigFile
 } from './mcp'
+import { signInMcpPreset } from './mcp-preset-oauth'
 import { checkoutRoot, CheckoutCoordinator } from '../rewind/coordinator'
 import { classifyUncoveredWrites, uncoveredWrites } from '../rewind/coverage'
 import { RewindRecorder } from '../rewind/recorder'
@@ -149,7 +155,7 @@ import {
 import { SubagentNotifications } from './subagents/notifications'
 import { AskUserNotifications } from './ask-user-notifications'
 import { AskUserRecords } from './ask-user-records'
-import { SUBAGENT_TOOL_NAME, AGENT_STEER_TOOL_NAME, MESSAGE_PARENT_TOOL_NAME, SUBAGENT_MESSAGE_TYPE, readDiskSubagentRuns, currentDiskRun, diskRunToDTO } from './subagents/protocol'
+import { SUBAGENT_TOOL_NAME, AGENT_STEER_TOOL_NAME, MESSAGE_PARENT_TOOL_NAME, SUBAGENT_MESSAGE_TYPE, readDiskSubagentRuns, currentDiskRun } from './subagents/protocol'
 import type { SubagentMessageDetails, SubagentRunStartData } from './subagents/protocol'
 import { createSubagentTool, createAgentSteerTool, createMessageParentTool, installSubagentResultHook } from './subagents/tools'
 import { subagentModelSpecError } from './subagents/model-spec'
@@ -157,11 +163,16 @@ import { ensureDefaultProfiles, createSubagentProfileFile, listSubagentProfiles,
 import { isSubagentSessionFile } from './subagents/session-filter'
 import { SessionListIndex, rowFromSessionManager, sidebarSubagents } from './session-list'
 import { SessionNaming } from './session-naming'
+import { changesPredictionContext, ComposerPredictions, hasComposerPredictionProse, isPredictionTurn, predictionTurn, type ComposerPredictionTurn } from './composer-prediction'
+import { ComposerDrafts } from './composer-drafts'
+import type { ComposerPredictionRequest } from '../../shared/composer-prediction'
+import type { ComposerDraftUpdate } from '../../shared/composer-draft'
 import { normalizeSessionNamingModel, type SessionNamingModelSelection } from '../../shared/session-naming'
 import { BASH_MIN_WAIT_MS, BASH_MAX_WAIT_MS, SDK_BUILTIN_TOOL_NAMES, SUBAGENT_MAX_TURNS_LIMIT, type StartupSessionMode, type SubagentProfileCreatePayload, type SubagentProfileDefaultsPayload, type SubagentProfileDTO, type SubagentProfilesDTO } from '../../shared/types'
 import { FileIndex, readAttachment } from './files'
-import { compactedContextTokens, estimateContextTokens } from './context-estimate'
-import { buildContextDetail, cacheHitRate, statsFromEntries, type ContextStatsLike } from './context-detail'
+import { diskContextDetail, liveContextDetail, liveContextUsage } from './session-context'
+import { diskSessionSnapshot, liveSessionSnapshot, modelRef, readDiskSnapshotSource, sessionTranscript, stampPlanSubmission, transcriptMessages } from './session-snapshot'
+import { serialize } from './ipc-serialization'
 import { SessionSearch } from './session-search'
 import { UsageAggregator } from './usage'
 import { ensureDefaultWorkspace, isDefaultWorkspace } from './default-workspace'
@@ -211,7 +222,6 @@ import type {
   ImageContent,
   ModelConfigSourceDTO,
   ModelDTO,
-  ModelRefDTO,
   ModelsConfigDTO,
   PiEvent,
   PlanActionResult,
@@ -219,7 +229,6 @@ import type {
   PlanStateDTO,
   PlanDocumentRequest,
   PlanDocumentDTO,
-  PlanSubmissionRef,
   PlanApprovalDTO,
   PlanApproveRequest,
   ProviderDTO,
@@ -255,8 +264,11 @@ import type {
   SubagentRunDTO,
   SubagentRunRefDTO,
   McpRuntimeStatus,
+  McpConfigWriteBase,
   McpToolDTO,
   McpServerDetailDTO,
+  McpSignInRequest,
+  McpSignInResult,
   McpStateDTO,
   McpStatusPushDTO,
   McpUpsertServerPayload
@@ -323,63 +335,6 @@ const PLAN_FACT_EVENT_TYPES: ReadonlySet<string> = new Set([
   'agent_start', 'agent_settled', 'turn_start', 'turn_end'
 ])
 
-/** Drop functions/symbols and turn Dates into ISO strings before IPC. */
-function serialize(value: unknown): any {
-  try {
-    return JSON.parse(
-      JSON.stringify(value, (_key, val) => {
-        if (typeof val === 'function' || typeof val === 'symbol') return undefined
-        if (val instanceof Date) return val.toISOString()
-        return val
-      })
-    )
-  } catch (error) {
-    throw new Error('Failed to serialize IPC payload', { cause: error })
-  }
-}
-
-/**
- * The selected branch as a DISPLAY transcript. Unlike `buildSessionContext()`
- * and `AgentSession.messages`, this deliberately does not apply compaction:
- * compacted messages remain visible to the user while the SDK keeps excluding
- * them from subsequent model requests.
- */
-function transcriptMessages(manager: SessionManager, changeScopes = new ChangeScopes(manager)): ChatMessage[] {
-  // Since SDK 0.86, prompt and tool changes are persisted as system messages.
-  // They belong to provider context, not the visible conversation.
-  const presentations = imagePresentationDetails(manager)
-  const processes = compactionProcesses(manager)
-  const branch = manager.getBranch()
-  const omitted = new Set<string>()
-  for (const entry of branch) {
-    if (entry.type !== 'context_edit') continue
-    if (entry.replacement === null) omitted.add(entry.targetId)
-    else omitted.delete(entry.targetId)
-  }
-  return branch.flatMap(entry => sessionEntryToContextMessages(entry).map(message => {
-    if (message.role === 'compactionSummary') return { ...message, sessionEntryId: entry.id, process: processes.get(entry.id) }
-    if (message.role === 'user' || message.role === 'assistant') {
-      const stamped = changeScopes.stamp(message, entry.id)
-      return message.role === 'assistant' && message.stopReason === 'error' && omitted.has(entry.id)
-        ? { ...stamped, omittedFromContext: true }
-        : stamped
-    }
-    const details = presentations.get(entry.id)
-    return details && message.role === 'toolResult' && message.toolName === 'present' ? { ...message, details } : message
-  }))
-    .filter(message => message.role !== 'system') as ChatMessage[]
-}
-
-function modelRef(model: any): ModelRefDTO | null {
-  if (!model) return null
-  return {
-    providerId: model.provider,
-    id: model.id,
-    name: model.name ?? model.id,
-    reasoning: Boolean(model.reasoning)
-  }
-}
-
 /**
  * A queued message with its full payload. The SDK only exposes queued
  * messages as text (getSteeringMessages()/clearQueue() return strings);
@@ -420,6 +375,11 @@ interface PendingQueuePayload {
   filePaths: string[]
 }
 
+/** Signal the SDK on this stack, while normalizing synchronous throws to rejection. */
+async function abortSession(session: AgentSession): Promise<void> {
+  await session.abort()
+}
+
 /** Abort-aware delay for the scheduled turn's admission/drain waits. */
 function scheduledDelay(signal: AbortSignal, ms: number): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -436,8 +396,56 @@ function scheduledDelay(signal: AbortSignal, ms: number): Promise<void> {
   })
 }
 
+/** Stop waiting without cancelling a reload or turn that also belongs to the session. */
+function waitForMcpLifecycle(pending: Promise<void>, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => signal.removeEventListener('abort', abort)
+    const abort = () => { cleanup(); reject(signal.reason) }
+    signal.addEventListener('abort', abort, { once: true })
+    pending.then(() => { cleanup(); resolve() }, error => { cleanup(); reject(error) })
+    if (signal.aborted) abort()
+  })
+}
+
+const COMPOSER_PREDICTION_USAGE = 'composer-prediction'
+
+interface ComposerPredictionReceipt {
+  replyId: string
+  provider: string
+  model: string
+  usage: Usage
+}
+
+/** A prediction receipt changes billing, not the conversation under review. */
+function rewindPreviewLeaf(manager: SessionManager, leaf = manager.getLeafId()): string | null {
+  while (leaf) {
+    const entry = manager.getEntry(leaf)
+    if (entry?.type !== 'usage' || entry.kind !== COMPOSER_PREDICTION_USAGE) break
+    leaf = entry.parentId
+  }
+  return leaf
+}
+
+function newChatWorkspaceKey(cwd: string): string {
+  if (isDefaultWorkspace(cwd)) return 'independent'
+  const path = resolve(cwd)
+  return `project:${process.platform === 'win32' ? path.toLowerCase() : path}`
+}
+
+function isUnsubmittedNewChat(manager: SessionManager): boolean {
+  // Check the whole file, not the selected branch: a real chat rewound to
+  // an empty branch must not replace a project's independent landing draft.
+  return !manager.getEntries().some(entry => entry.type === 'custom_message' || entry.type === 'branch_summary' ||
+    entry.type === 'compaction' || (entry.type === 'message' && entry.message.role !== 'system'))
+}
+
 interface ManagedSession {
   naming?: SessionNaming
+  newChatDraftCandidate?: boolean
+  composerPredictionTurn?: ComposerPredictionTurn
+  composerPredictionUsage?: ComposerPredictionReceipt[]
+  /** Set only by interactive prompt admission, resend or Continue. */
+  predictionUserRun?: boolean
   vision?: VisionBridge
   disposeVision?: () => void
   visionState?: VisionStateDTO
@@ -478,6 +486,8 @@ interface ManagedSession {
    * persisted marker): hidden from the sidebar/search, read-only for
    * interactive paths, no ask_user, no sandbox escalation, no Jev workflow. */
   scheduledTask?: { taskId: string; runId: string }
+  /** Prevent new user turns from reopening wake owners during scheduled cleanup. */
+  scheduledStopping?: boolean
   initializing: boolean
   lifecyclePromise: Promise<void> | null
   disposePromise: Promise<void> | null
@@ -526,10 +536,24 @@ interface ManagedSession {
    * reload that applies it is deferred to `agent_settled` (reloading during
    * a turn would swap the extension runner under an in-flight request). */
   reloadPending: boolean
+  /** A failed reload can leave the previous MCP sign-in handler registered. */
+  mcpReloadFailed?: boolean
+}
+
+interface McpSignInAttempt {
+  requestId: string
+  owner: ManagedSession
+  controller: AbortController
+  phase: 'waiting' | 'authorizing'
 }
 
 export class PiManager {
   readonly checkoutCoordinator = new CheckoutCoordinator()
+  private readonly composerPredictions = new ComposerPredictions(join(app.getPath('userData'), 'composer-predictions.json'))
+  private readonly composerDrafts = new ComposerDrafts(join(app.getPath('userData'), 'composer-prediction-drafts'))
+  private pendingNewChatPaths?: Map<string, string>
+  /** Disk-only child conversations viewed in the rail can also own a draft. */
+  private readonly draftOnlySessions = new Map<string, string>()
   private rewindClient = new RewindClient()
   private rewindPreviews = new Map<string, { path: string; leaf: string | null; target: string | null; file?: string; uncovered?: RewindUncoveredPathDTO[] }>()
   private commandTasksInstance: BashTaskManager | null = null
@@ -1009,196 +1033,31 @@ export class PiManager {
     return this.sessions.get(sessionPath)?.subagents?.snapshot() ?? []
   }
 
-  /**
-   * One session's transcript for the rail's side view, read WITHOUT making it
-   * the active session: the visible chat keeps its session, and a child's runs
-   * stay owned by its parent's runtime.
-   *
-   * A session that is already managed (a live or viewed child) returns its
-   * live snapshot. One that is not is read straight from its file — building a
-   * whole AgentSession (extensions, task owner, notifications) just to show a
-   * finished transcript would cost seconds and register machinery nobody asked
-   * for. The raw selected branch is projected for display so compaction markers
-   * and the history they summarized remain visible without re-entering context.
-   */
+  /** View a live or saved session in the rail without activating it. */
   async peekSession(path: string): Promise<SessionSnapshotDTO> {
     const managed = this.sessions.get(path)
     if (managed && !managed.disposing) return this.snapshotOf(managed)
-    const manager = SessionManager.open(path)
-    const entries = manager.getEntries()
-    const messages = serialize(transcriptMessages(manager)) as ChatMessage[]
-    this.stampCompletedAt(manager, messages)
-    const current = readDiskSubagentRuns(entries).at(-1)
-    const cwd = manager.getCwd()
-    const eventSequence = current ? this.childTranscriptSequences?.get(path) ?? 0 : 0
-    const projection = current ? manager.buildSessionProjection() : null
-    const persistedModel = projection?.model
-    const spec = current?.start.resource.model ?? (persistedModel && `${persistedModel.provider}/${persistedModel.modelId}`)
-    const [providerId, ...modelId] = spec ? canonicalPiModelSpec(spec).split('/') : []
+    const source = readDiskSnapshotSource(path)
+    const childEventSequence = this.childTranscriptSequences?.get(path) ?? 0
+    const [providerId, ...modelId] = source.modelSpec?.split('/') ?? []
     const runtime = providerId && modelId.length ? await this.runtime().catch(() => null) : null
+    // Navigation may have opened this session while the model runtime loaded.
     const reopened = this.sessions.get(path)
     if (reopened && !reopened.disposing) return this.snapshotOf(reopened)
-    const model = runtime?.getModel(providerId, modelId.join('/'))
-    const contextWindow = model?.contextWindow ?? 0
-    let contextUsage: ContextUsageDTO | null = null
-    if (contextWindow > 0 && projection) {
-      const tokens = estimateContextTokens(projection.messages)
-      const stats = statsFromEntries(entries)
-      contextUsage = {
-        tokens, contextWindow, percent: tokens / contextWindow * 100,
-        sessionCost: stats.cost, totalFromProvider: stats.totalFromProvider, cacheHitRate: cacheHitRate(stats.tokens),
-        revision: manager.getLeafId() ?? undefined
-      }
-    }
-    return {
-      sessionId: manager.getSessionId(),
-      sessionPath: path,
-      cwd,
-      projectless: isDefaultWorkspace(cwd),
-      initializing: false,
-      messages,
-      turnStop: readTurnStop(manager),
-      todos: null,
-      streaming: null,
-      toolRuns: {},
-      queue: { steering: [], followUp: [] },
-      model: modelRef(model),
-      thinkingLevel: (projection?.thinkingLevel ?? 'off') as ThinkingLevel,
-      availableThinkingLevels: model ? getSupportedThinkingLevels(model) : [],
-      isStreaming: false,
-      contextUsage,
-      subagents: [],
-      subagentChild: current !== undefined,
-      scheduledTaskSession: scheduledTaskRoleFromEntries(entries) !== undefined,
-      ...(current ? {
-        subagentParentPath: current.start.parentSessionPath,
-        subagentRun: this.subagentRunRef(current.start.parentSessionPath, manager.getSessionId(),
-          () => diskRunToDTO(current, manager.getSessionId(), path))
-      } : {}),
-      eventSequence
-    }
+    const snapshot = diskSessionSnapshot(source, runtime?.getModel(providerId, modelId.join('/')),
+      childEventSequence, this.subagentRunRef.bind(this))
+    if (!snapshot.subagentChild || snapshot.scheduledTaskSession) return snapshot
+    this.draftOnlySessions?.set(path, snapshot.sessionId)
+    const composerDraft = this.composerDrafts?.read(path, snapshot.sessionId)
+    return composerDraft ? { ...snapshot, composerDraft } : snapshot
   }
 
-  /**
-   * The full context readout of one open session for the rail's context tab.
-   *
-   * A live session is read from memory — its `messages` are the branch's
-   * compaction-converted context, which is what the breakdown estimates — and a
-   * path that is not managed any more (the visible session was just switched
-   * away from) falls back to the file, so the pane can never throw at a session
-   * boundary.
-   *
-   * Live request statistics are bounded in-memory metadata. Recovery reads
-   * statistics through the trajectory worker, without loading body documents.
-   * Sequence-free context revisions also refresh captures with equal usage.
-   */
   async contextDetail(sessionPath?: string): Promise<ContextDetailDTO> {
     const managed = sessionPath ? this.sessions.get(sessionPath) : this.activeSession
-    if (!managed) {
-      if (!sessionPath) throw new Error('Pi session is not initialized')
-      return this.diskContextDetail(sessionPath)
-    }
-    const session = managed.session
-    const model = session.routedModel?.model ?? session.model
-    // SAFETY: the SDK statistics carry the cost fields required by ContextStatsLike.
-    const stats = session.getSessionStats() as unknown as ContextStatsLike
-    const usage = this.contextUsageOf(managed) ?? {
-      tokens: null,
-      contextWindow: model?.contextWindow ?? 0,
-      percent: null,
-      sessionCost: stats.cost, totalFromProvider: stats.totalFromProvider,
-      cacheHitRate: cacheHitRate(stats.tokens)
-    }
-    const header = session.sessionManager.getHeader()
-    const createdAt = header?.timestamp ? Date.parse(header.timestamp) : NaN
-    let lastActivity: number | null = null
-    const file = session.sessionFile
-    if (file) {
-      try {
-        lastActivity = statSync(file).mtimeMs
-      } catch {
-        // A file that vanished keeps the header-derived values only.
-      }
-    }
-    const leafId = session.sessionManager.getLeafId()
-    const input = {
-      messages: session.sessionManager.buildSessionProjection().messages,
-      entries: session.sessionManager.getEntries() as any[],
-      stats,
-      usage,
-      meta: {
-        sessionId: session.sessionId,
-        sessionPath: managed.path,
-        title: session.sessionManager.getSessionName() ?? null,
-        cwd: managed.cwd,
-        projectless: isDefaultWorkspace(managed.cwd),
-        provider: model?.provider ?? null,
-        model: model?.name ?? model?.id ?? null,
-        thinkingLevel: session.thinkingLevel as ThinkingLevel,
-        createdAt: Number.isFinite(createdAt) ? createdAt : null,
-        lastActivity
-      }
-    }
-    const request = managed.trajectory?.contextStats() ?? await this.trajectory.context({ sessionPath: managed.path,
-      sessionId: session.sessionId, leafId }).catch(() => null)
-    return buildContextDetail({ ...input, request })
-  }
-
-  /**
-   * The context readout of a session file nobody holds open: the same shape,
-   * from disk alone. The counts and token totals are recomputed from the file's
-   * own usage reports (`statsFromEntries`, mirroring the SDK's stats); only the
-   * live ring readout stays blank, because a file has no context window — `—` is
-   * the honest answer there, not a guess.
-   */
-  private async diskContextDetail(path: string): Promise<ContextDetailDTO> {
-    const manager = SessionManager.open(path)
-    const entries = manager.getEntries() as any[]
-    const projection = manager.buildSessionProjection()
-    const header = manager.getHeader()
-    const createdAt = header?.timestamp ? Date.parse(header.timestamp) : NaN
-    let lastActivity: number | null = null
-    try {
-      lastActivity = statSync(path).mtimeMs
-    } catch {
-      // Unreadable file: the pane still opens with the messages it could read.
-    }
-    // Model and thinking are selected-branch facts, unlike all-entry billing.
-    const branch = manager.getBranch()
-    const assistant = branch.filter(entry => entry.type === 'message' && entry.message.role === 'assistant').at(-1)
-    const last = assistant?.type === 'message' && assistant.message.role === 'assistant' ? assistant.message : null
-    const provider = projection.model?.provider ?? last?.provider ?? null
-    const model = projection.model?.modelId ?? last?.model ?? null
-    const thinkingLevel = branch.some(entry => entry.type === 'thinking_level_change')
-      ? projection.thinkingLevel as ThinkingLevel : null
-    const cwd = manager.getCwd()
-    const stats = statsFromEntries(entries)
-    const request = await this.trajectory.context({ sessionPath: path, sessionId: manager.getSessionId(), leafId: manager.getLeafId() }).catch(() => null)
-    return buildContextDetail({
-      messages: projection.messages,
-      entries,
-      stats,
-      request,
-      usage: {
-        tokens: null,
-        contextWindow: 0,
-        percent: null,
-        sessionCost: stats.cost, totalFromProvider: stats.totalFromProvider,
-        cacheHitRate: cacheHitRate(stats.tokens)
-      },
-      meta: {
-        sessionId: manager.getSessionId(),
-        sessionPath: path,
-        title: manager.getSessionName() ?? null,
-        cwd,
-        projectless: isDefaultWorkspace(cwd),
-        provider,
-        model,
-        thinkingLevel,
-        createdAt: Number.isFinite(createdAt) ? createdAt : null,
-        lastActivity
-      }
-    })
+    const readRequest = (access: TraceAccess) => this.trajectory.context(access)
+    if (managed) return liveContextDetail(managed, readRequest)
+    if (sessionPath) return diskContextDetail(sessionPath, readRequest)
+    throw new Error('Pi session is not initialized')
   }
 
   /**
@@ -1432,6 +1291,7 @@ export class PiManager {
   private activeSession: ManagedSession | null = null
   /** Invalidates slower session creations when a newer navigation wins. */
   private navigationEpoch = 0
+  private pendingPredictionNavigation?: number
   private fileIndex: FileIndex | null = null
   private pendingAuth = new Map<
     string,
@@ -1555,6 +1415,9 @@ export class PiManager {
     for (const managed of this.sessions.values()) {
       // The rail child ring uses usage from committed message boundaries.
       if (managed.subagentChild && managed !== this.activeSession) continue
+      // Also drain receipts deferred by an exclusive checkout operation or a
+      // session transition that did not start a new SDK run.
+      this.flushComposerPredictionUsage(managed)
       const usage = this.contextUsageOf(managed)
       const key = JSON.stringify(usage)
       if (key === managed.contextUsageKey) continue
@@ -1636,6 +1499,8 @@ export class PiManager {
 
   /** Runtime facts belong to the same loader as the native MCP extension. */
   private mcpRuntimeStatuses = new WeakMap<ResourceLoader, Map<string, { name: string; status: McpRuntimeStatus }>>()
+  private mcpSignInHandlers = new WeakMap<ResourceLoader, () => McpSignInHandler | undefined>()
+  private mcpSignInAttempt: McpSignInAttempt | null = null
 
   private async servicesFor(
     cwd: string,
@@ -1660,6 +1525,7 @@ export class PiManager {
     this.applyResponseTimeout(settingsManager)
     const loadNativeTools = !recoveryOnly && (subagent === undefined || subagent.extensions === true)
     const mcpStatuses = new Map<string, { name: string; status: McpRuntimeStatus }>()
+    let mcpSignIn: McpSignInHandler | undefined
     let mcpGeneration = 0
     const services = await createAgentSessionServices({
       cwd,
@@ -1687,17 +1553,23 @@ export class PiManager {
             { name: 'native-mcp', factory: (api: ExtensionAPI) => {
               const generation = ++mcpGeneration
               mcpStatuses.clear()
-              return createMcpExtension({ onStatusChange: servers => {
-                // A loader reload creates a new factory closure. Its predecessor
-                // may still finish disconnecting; never let it replace live facts.
-                if (generation !== mcpGeneration || this.closing) return
-                mcpStatuses.clear()
-                for (const server of servers) mcpStatuses.set(mcpServerKey(server.name), {
-                  name: server.name,
-                  status: server.state === 'closed' ? 'disconnected' : server.state
-                })
-                this.publishMcpStatusIfChanged()
-              } })(api)
+              mcpSignIn = undefined
+              return createMcpExtension({
+                onSignInHandler: handler => {
+                  if (generation === mcpGeneration) mcpSignIn = handler
+                },
+                onStatusChange: servers => {
+                  // A loader reload creates a new factory closure. Its predecessor
+                  // may still finish disconnecting; never let it replace live facts.
+                  if (generation !== mcpGeneration || this.closing) return
+                  mcpStatuses.clear()
+                  for (const server of servers) mcpStatuses.set(mcpServerKey(server.name), {
+                    name: server.name,
+                    status: server.state === 'closed' ? 'disconnected' : server.state
+                  })
+                  this.publishMcpStatusIfChanged()
+                }
+              })(api)
             }, hidden: true }
           ] : [])
         ],
@@ -1715,6 +1587,7 @@ export class PiManager {
       }
     })
     this.mcpRuntimeStatuses.set(services.resourceLoader, mcpStatuses)
+    this.mcpSignInHandlers.set(services.resourceLoader, () => mcpSignIn)
     return services
   }
 
@@ -1754,7 +1627,12 @@ export class PiManager {
     clearSessionAskUserRequests(managed.path)
     if (managed.subagentChild) clearSubagentAskUserRequests(managed.path)
     if (managed.disposePromise) return managed.disposePromise
+    const quitting = this.closing
+    this.flushComposerPredictionUsage(managed)
     managed.disposing = true
+    if (quitting) this.composerPredictions.cancel(managed.path)
+    else this.clearComposerPrediction(managed)
+    if (this.mcpSignInAttempt?.owner === managed) this.mcpSignInAttempt.controller.abort()
     if (managed.subagentChild) {
       const sequences = this.childTranscriptSequences ??= new Map()
       sequences.set(managed.path, managed.eventSequence)
@@ -1787,7 +1665,9 @@ export class PiManager {
     managed.subagents?.notifications?.dispose()
     managed.notifications?.dispose()
     managed.disposePromise = (async () => {
+      let abortSettled = false
       const abort = Promise.resolve().then(() => { managed.session.clearQueue(); return managed.session.abort() })
+        .then(() => { abortSettled = true })
       // Cancel async MCP initialization before invalidating its captured ctx.
       // Wait for an in-flight bind/reload so shutdown reaches the new runner.
       // If it outlives our deadline, its eventual completion still tears down.
@@ -1810,6 +1690,14 @@ export class PiManager {
         shutdown()
       ], SESSION_DISPOSE_TIMEOUT_MS)
       if (!settled) managed.session.dispose()
+      // Closing blocks normal writes. An orderly quit may still flush receipts
+      // already received, after cooperative abort and without crossing a
+      // checkout/recovery fence or recreating a deleted session file.
+      if (quitting && settled && abortSettled && managed.composerPredictionUsage && this.predictionSessionQuiet(managed)) {
+        const { exclusive, recovery } = this.checkoutCoordinator.restoreBlockers(managed.cwd)
+        if (!exclusive && !recovery && existsSync(managed.path)) this.persistComposerPredictionUsage(managed)
+      }
+      managed.composerPredictionUsage = undefined
       try {
         if (managed.goalBilling) {
           if (settled && managed.session.isIdle) managed.goalBilling.close()
@@ -1837,6 +1725,8 @@ export class PiManager {
    */
   private activateSession(managed: ManagedSession, remember = true): void {
     if (this.closing || managed.disposing) return
+    if (this.mcpSignInAttempt && this.mcpSignInAttempt.owner !== managed) this.mcpSignInAttempt.controller.abort()
+    if (this.activeSession?.composerPredictionTurn && this.activeSession !== managed) this.composerPredictions.cancel(this.activeSession.path)
     this.activeSession = managed
     // A question asked while the user was viewing another session (or while
     // macOS had no app window) was filtered out there; re-announce it so the
@@ -2259,6 +2149,7 @@ export class PiManager {
       })
     )
     const services = { ...fullServices, resourceLoader: this.filterExtensions(fullServices.resourceLoader) }
+    let waits: SessionWait
     let notifications: TaskNotifications | undefined
     /** Built with `notifications`, once the session exists. */
     let askUserNotifications: AskUserNotifications | undefined
@@ -2271,6 +2162,7 @@ export class PiManager {
     const toolPlanRestricted = () => managed?.plan.restricted === true
     const sandboxAccess = { mode: liveSandboxMode, isPlanRestricted: toolPlanRestricted, hasApproval: !isChild && !isScheduled }
     let declaredEscalation = offersEscalation(sandboxAccess)
+    let declaredPlanTools: PlanStateDTO['mode'] | 'plan-with-bash' | undefined
     // Plan state exists before any tool is built: the tool gate reads
     // `restricted` live on every call, so the controller must already be
     // readable when createAgentSessionFromServices freezes customTools.
@@ -2280,10 +2172,6 @@ export class PiManager {
       manager: sessionManager,
       storage: planStorage,
       facts: () => this.planFacts(managed),
-      // Every published mode/plan change re-materializes the effective tool
-      // view: entering/leaving Plan must change what the model can call NOW,
-      // not only after the next registry rebuild. The base names stay the app's
-      // last authoritative set, re-read from the CURRENT registry by refresh().
       changed: () => {
         const declareEscalation = offersEscalation(sandboxAccess)
         if (declareEscalation !== declaredEscalation) {
@@ -2292,8 +2180,15 @@ export class PiManager {
           declaredEscalation = declareEscalation
           managed.resourceLoader.getExtensions().runtime.refreshTools()
         }
-        this.publishPlanState(managed)
-        managed.gate?.refresh()
+        const state = managed.plan.snapshot
+        this.publishPlanState(managed, state)
+        // A busy task changes the Plan blockers, but the SDK's per-run tool
+        // selection stays in force until the actual tool policy changes.
+        const planTools = state.mode === 'plan' && state.shellEnforcement === 'full' ? 'plan-with-bash' : state.mode
+        if (planTools !== declaredPlanTools) {
+          declaredPlanTools = planTools
+          managed.gate?.refresh()
+        }
       },
       nextSeq: () => this.nextPlanSeq(planPath)
     })
@@ -2316,9 +2211,11 @@ export class PiManager {
           !this.checkoutCoordinator.isRestoring(managed.cwd) &&
           (notifications?.canStart ?? false) && this.planToolAdmitted(managed),
         beginWork: () => managed.plan.beginWork('background') })),
+      createWaitTool(() => waits, () => !!notifications?.canStart && this.planToolAdmitted(managed)),
       ...createManagedBashTools({ tasks: this.commandTasks, services,
         sessionId: sessionManager.getSessionId(), sessionPath: sessionManager.getSessionFile()!,
         maxWaitMs: () => this.bashMaxWaitMs, sandboxMode: liveSandboxMode,
+        isWaitDeclared: () => managed.session.isToolDeclared(WAIT_TOOL),
         // Live Plan reads: the shell capability and the denial wording both
         // come from the session's own Plan state, per call.
         isPlanRestricted: toolPlanRestricted,
@@ -2538,6 +2435,7 @@ export class PiManager {
       session,
       path,
       cwd: sessionManager.getCwd(),
+      newChatDraftCandidate: !isChild && !isScheduled && isUnsubmittedNewChat(sessionManager),
       unsubscribe: () => {},
       pendingStreamEvents: new Map(),
       streamFlushTimer: null,
@@ -2587,7 +2485,10 @@ export class PiManager {
       stop: reason => this.stopManaged(managed, reason),
       run: (content, initial, dispatchId, signal, accepted, input) => this.runGoal(managed, content, initial, dispatchId, signal, accepted, input)
     })
-    plan.onWorkSettled = () => managed.goals?.flush()
+    plan.onWorkSettled = () => {
+      if (managed.composerPredictionUsage) setImmediate(() => this.flushComposerPredictionUsage(managed))
+      managed.goals?.flush()
+    }
     notifications.onSettledWithQueued = () => queueMicrotask(() => {
       if (!notifications?.canStart || !session.isIdle) return
       this.rebuildQueues(managed)
@@ -2655,7 +2556,11 @@ export class PiManager {
       })
       subagentNotifications.onWake = () => managed.changeScopes.continue()
     }
+    waits = new SessionWait(session, path, this.commandTasks, notifications, subagentState, task =>
+      task.denied && task.sandboxMode ? bashSandboxNotice(task.sandboxMode, toolPlanRestricted(), offersEscalation(sandboxAccess)) : undefined)
+    const unbindWait = waits.bindSteering()
     const observeEvent = (event: AgentSessionEvent): void => {
+      if (event.type === 'message_end' && event.message.role !== 'system') managed.newChatDraftCandidate = false
       if (event.type === 'session_info_changed') {
         managed.naming?.cancel()
         this.sessionListRevision += 1
@@ -2664,9 +2569,23 @@ export class PiManager {
         this.emit('pi:event', serialize({ ...event, sessionId: session.sessionId, sessionPath: managed.path, cwd: managed.cwd }))
         return
       }
-      if (event.type === 'agent_settled' && !managed.userAborted) {
+      if (!managed.disposing && (event.type === 'agent_start' || event.type === 'compaction_start' ||
+          (event.type === 'thinking_level_changed' && managed.composerPredictionTurn) ||
+          (event.type === 'entry_appended' && changesPredictionContext(event.entry)))) this.clearComposerPrediction(managed)
+      const continuing = event.type === 'agent_settled' ? notifications!.continuesAtSettled ||
+        subagentState?.notifications?.continuesAtSettled || askUserNotifications!.continuesAtSettled || managed.goals?.continuesAtSettled : undefined
+      if (event.type === 'agent_settled') {
+        // before_agent_start can narrow one run. Restore the session's active
+        // set for its next run only after retries and same-run waits finish.
+        managed.gate?.refresh()
         // Run outside the SDK event stack, after its persistence/settle work.
-        queueMicrotask(() => managed.naming?.settled())
+        if (!managed.userAborted) queueMicrotask(() => managed.naming?.settled())
+        if (managed.predictionUserRun && !event.aborted && !managed.userAborted && !continuing &&
+            this.activeSession === managed && !managed.plan.restricted && !managed.goals?.live &&
+            !managed.reloadPending && loadSettings().composerPredictions) {
+          managed.composerPredictionTurn = predictionTurn(session)
+        }
+        managed.predictionUserRun = false
       }
       if (event.type !== 'message_end') managed.trajectory?.observe(event)
       managed.compactionProcess?.observe(event)
@@ -2680,7 +2599,7 @@ export class PiManager {
       const userEntryId = event.type === 'message_end' && event.message.role === 'user' && leaf?.type === 'message' && leaf.message === event.message ? leaf.id : undefined
       managed.changeScopes.observe(event, userEntryId)
       const message = 'message' in event
-        ? this.stampPlanMessages(managed, [managed.changeScopes.stamp(event.message as ChatMessage, userEntryId)], [event.message as ChatMessage])[0]
+        ? managed.changeScopes.stamp(stampPlanSubmission(session.sessionManager, event.message as ChatMessage), userEntryId)
         : undefined
       const routed = { ...event,
         ...(event.type === 'agent_start' || previousTodos !== managed.todos.snapshot ? { todos: managed.todos.snapshot } : {}),
@@ -2688,9 +2607,10 @@ export class PiManager {
         ...(message ? { message } : {}),
         ...(event.type === 'agent_start' || (message?.role === 'user' && message.queuedDelivery === 'followUp')
           ? { changeScopeId: managed.changeScopes.active } : {}),
-        ...(event.type === 'agent_settled' ? { continuing: notifications!.continuesAtSettled || subagentState?.notifications?.continuesAtSettled || askUserNotifications!.continuesAtSettled || managed.goals?.continuesAtSettled } : {})
+        ...(event.type === 'agent_settled' ? { continuing, composerPredictionTurn: managed.composerPredictionTurn?.replyId ?? null } : {})
       }
       this.routeEvent(managed, routed as AgentSessionEvent)
+      waits.observe(event)
       notifications!.observe(event)
       subagentState?.notifications?.observe(event)
       askUserNotifications!.observe(event)
@@ -2712,13 +2632,17 @@ export class PiManager {
       if (event.type !== 'message_end' || (event.message.role !== 'user' && event.message.role !== 'toolResult')) return
       const leaf = session.sessionManager.getLeafEntry()
       if (leaf?.type !== 'message' || leaf.message !== event.message) throw new Error('plan-message-not-persisted')
-      if (event.message.role === 'user') plan.observeCommittedUser(leaf.id)
-      else if (parsePlanSubmission(event.message)) plan.observeCommittedSubmission(event.message.toolCallId)
+      if (event.message.role === 'user') {
+        // A list started at agent_start may have read this session before its
+        // first persisted message made it visible.
+        this.sessionListRevision += 1
+        plan.observeCommittedUser(leaf.id)
+      } else if (parsePlanSubmission(event.message)) plan.observeCommittedSubmission(event.message.toolCallId)
       observeEvent(event)
       await managed.goals?.committed(event, leaf.id)
       if (event.message.role === 'user') managed.naming?.committed('user')
     })
-    managed.unsubscribe = () => { unsubscribeSession(); unsubscribeCommitted() }
+    managed.unsubscribe = () => { unbindWait(); unsubscribeSession(); unsubscribeCommitted() }
     managed.manualCompaction = new ManualCompaction(session, {
       reserve: () => managed.plan.beginWork('branch'),
       prepare: () => managed.lifecyclePromise,
@@ -2932,6 +2856,9 @@ export class PiManager {
     managed.askUser.resume()
     const billing = owner ? this.goalAccounting.child({ ...owner, tokenBudget: parent?.goals?.snapshot?.id === owner.goalId ? parent.goals.snapshot.limits.tokenBudget : owner.tokenBudget }, managed.session.sessionManager, options.runId) : undefined
     managed.goalBilling = billing
+    let haltPromise: Promise<void> | undefined
+    let haltPending = false
+    let unsubscribeLateStart: (() => void) | undefined
     // The handle's manager MUST be the one the live AgentSession writes
     // through: a freshly `open()`ed manager shares the file but not the
     // in-memory tree, and run records written through it land on a different
@@ -2946,21 +2873,34 @@ export class PiManager {
       resource: options.resource,
       preflightImages: images => managed.vision?.preflight(images),
       ...(billing ? { goalOwner: billing.owner } : {}),
-      isSettled: () => managed.session.isIdle && !managed.notifications.hasPendingCompletions && !managed.askUser.hasPendingDeliveries &&
-        !this.sshManagerInstance?.liveCount(managed.path),
-      halt: async () => {
-        // Stop everything the child owns: its wake path first (a completion
-        // arriving mid-halt must not re-wake it), then its queues, its
-        // background processes and finally the SDK run itself.
-        managed.notifications?.pause()
-        managed.session.clearQueue()
-        await this.commandTasksInstance?.stopSession(managed.path).catch(() => {})
-        await this.debugManagerInstance?.stopSession(managed.path).catch(() => {})
-        await this.sshManagerInstance?.stopSession(managed.path).catch(() => {})
-        await managed.session.abort().catch(() => {})
+      isSettled: () => !haltPending && managed.session.isIdle && !managed.notifications.hasPendingCompletions &&
+        !managed.askUser.hasPendingDeliveries && !this.sshManagerInstance?.liveCount(managed.path),
+      halt: () => haltPromise ??= (async () => {
+        haltPending = true
+        managed.notifications.pause()
+        managed.askUser.pause()
+        this.clearSdkQueues(managed)
+        // SDK input/auth preflight can still be pending while it reports idle.
+        if (managed.session.isIdle) unsubscribeLateStart = managed.session.subscribe(event => {
+          if (event.type === 'agent_start') void abortSession(managed.session).catch(() => {})
+        })
+        // Signal before cleanup: pausing the wait owner can unblock a tool
+        // batch, which must not advance to another model round during halt.
+        const abort = abortSession(managed.session).catch(() => {})
+        await Promise.all([
+          abort,
+          this.commandTasksInstance?.stopSession(managed.path).catch(() => {}),
+          this.debugManagerInstance?.stopSession(managed.path).catch(() => {}),
+          this.sshManagerInstance?.stopSession(managed.path).catch(() => {})
+        ])
         billing?.flush()
-      },
+      })().finally(() => { haltPending = false }),
       release: async () => {
+        // Once release starts the handle no longer admits a new halt. If one
+        // is already running, keep billing/listeners alive through cleanup.
+        haltPromise ??= Promise.resolve()
+        await haltPromise.catch(() => {})
+        unsubscribeLateStart?.()
         try { billing?.close() }
         finally {
           if (managed.goalBilling === billing) managed.goalBilling = undefined
@@ -3138,7 +3078,7 @@ export class PiManager {
       return selected.has(tool.name) && declarable(tool.name)
     }).map(tool => tool.name)
     this.setActiveTools(managed, [...new Set([
-      ...BUILTIN_TOOL_NAMES, ...APP_BASH_TOOL_NAMES, ...APP_FILE_TOOL_NAMES, TODO_TOOL_NAME, PRESENT_TOOL_NAME, IMAGE_TOOL_NAME,
+      ...BUILTIN_TOOL_NAMES, ...APP_BASH_TOOL_NAMES, WAIT_TOOL, ...APP_FILE_TOOL_NAMES, TODO_TOOL_NAME, PRESENT_TOOL_NAME, IMAGE_TOOL_NAME,
       ...(managed.scheduledTask ? [] : SSH_TOOL_NAMES),
       ...(this.visionToolAvailable(managed) ? [VISION_TOOL_NAME] : []),
       ...(managed.subagentChild || managed.scheduledTask ? [] : [GOAL_GET, GOAL_UPDATE]),
@@ -3287,7 +3227,7 @@ export class PiManager {
       const target = await this.resolveScheduledTaskSession(task.target.sessionId)
       const managed = this.sessions.get(target.path)
       if (!managed || managed.disposing) return true
-      return managed.session.isIdle && !managed.initializing && !managed.imageReplay
+      return managed.session.isIdle && !managed.initializing && !managed.imageReplay && !managed.plan.workCount
     } catch {
       return true // execute records the precise target error
     }
@@ -3391,23 +3331,39 @@ export class PiManager {
     const promptText =
       `[Scheduled task: ${task.name}]\nThis is an authorized run of an existing schedule. ` +
       `Execute the instructions below; do not recreate this schedule.\n\n${task.prompt}`
-    const stop = async (): Promise<void> => {
-      // Close admission before awaiting cleanup: late tools/reconnects and
-      // queued completions must not restart cancelled scheduled work.
-      managed.notifications.pause()
-      managed.askUser.pause()
-      managed.subagents?.notifications?.pause()
-      session.clearQueue()
-      await Promise.all([
+    let releasePlanWork: (() => void) | undefined
+    let releaseWakes: (() => void) | undefined
+    let stopPromise: Promise<void> | undefined
+    let sdkStop: Promise<void> | undefined
+    let bashStop: Promise<void> | undefined
+    let settled = false
+    const stop = (): Promise<void> => stopPromise ??= (async () => {
+      // Close admission and interrupt the SDK before waiting for anything the
+      // current tool batch owns. Keep the SDK's settle/persistence barrier.
+      if (!managed.scheduledStopping) {
+        managed.scheduledStopping = true
+        managed.notifications.pause()
+        managed.askUser.pause()
+        managed.subagents?.notifications?.pause()
+        this.clearSdkQueues(managed)
+      }
+      // A cleanup failure must not repeat a successful abort/queue clear.
+      sdkStop ??= abortSession(session).catch(error => { sdkStop = undefined; throw error })
+      bashStop ??= (async () => {
+        const tasks = this.commandTasks.list(managed.path).filter(taskIsLive)
+        await Promise.all(tasks.map(task => this.commandTasks.stop(managed.path, task.id).catch(() => {})))
+      })()
+      const results = await Promise.allSettled([
+        sdkStop,
+        bashStop,
         this.subagentRuntime.stopAll(managed.subagents),
         this.sshManagerInstance?.stopSession(managed.path)
       ])
-      await session.abort()
-      const tasks = this.commandTasks.list(managed.path).filter(taskIsLive)
-      await Promise.all(tasks.map((task) => this.commandTasks.stop(managed.path, task.id).catch(() => task as never)))
-    }
+      for (const result of results) if (result.status === 'rejected') throw result.reason
+    })()
     const onAbort = () => {
-      void stop().catch(() => {})
+      // An existing-session target can be waiting for someone else's turn.
+      if (releasePlanWork && !settled && !managed.disposing) void stop().catch(() => {})
     }
     signal.addEventListener('abort', onAbort, { once: true })
     // Publish waiting while the session waits on a human (existing_session
@@ -3425,14 +3381,14 @@ export class PiManager {
         }
       })()
     }, 1000)
-    let settled = false
     try {
       while (true) {
         signal.throwIfAborted()
         if (managed.disposing || this.closing) throw new Error('The conversation was closed before the scheduled run started')
         await managed.lifecyclePromise
         signal.throwIfAborted()
-        if (!managed.initializing && session.isIdle && !managed.goals?.live && !managed.goals?.preparing) {
+        if (managed.disposing || this.closing) throw new Error('The conversation was closed before the scheduled run started')
+        if (!managed.initializing && !managed.plan.workCount && session.isIdle && !managed.goals?.live && !managed.goals?.preparing) {
           try {
             managed.plan.checkWorkAdmission()
             break
@@ -3443,31 +3399,31 @@ export class PiManager {
         await scheduledDelay(signal, 500)
       }
       if (session.isIdle) managed.continuationRequest?.abort()
-      managed.goals?.userPrompt()
-      managed.notifications.resume()
-      managed.askUser.resume()
-      managed.subagents?.notifications?.resume()
-      const releasePlanWork = managed.plan.beginWork('user')
+      releasePlanWork = managed.plan.beginWork('user')
       managed.notifications.holdWake()
       managed.askUser.holdWake()
       managed.subagents?.notifications?.holdWake()
-      const releaseWakes = () => {
+      releaseWakes = () => {
         managed.notifications.releaseWake()
         managed.askUser.releaseWake()
         managed.subagents?.notifications?.releaseWake()
       }
+      managed.goals?.userPrompt()
+      managed.notifications.resume()
+      managed.askUser.resume()
+      managed.subagents?.notifications?.resume()
       let promptError: string | undefined
       try {
-        try {
-          await session.prompt(promptText, { source: 'rpc' })
-        } catch (error) {
-          promptError = error instanceof Error ? error.message : String(error)
-        }
-        await this.drainScheduledRun(managed, signal)
-      } finally {
-        releasePlanWork()
-        releaseWakes()
+        signal.throwIfAborted()
+        await session.prompt(promptText, {
+          source: 'rpc',
+          // Abort can happen before SDK input/auth preflight creates a run.
+          preflightResult: () => signal.throwIfAborted()
+        })
+      } catch (error) {
+        promptError = error instanceof Error ? error.message : String(error)
       }
+      await this.drainScheduledRun(managed, signal)
       signal.throwIfAborted()
       settled = true
       if (promptError) throw new Error(promptError)
@@ -3479,28 +3435,31 @@ export class PiManager {
       return { summary: session.getLastAssistantText()?.trim() || undefined }
     } finally {
       clearInterval(waitingTimer)
-      if (!settled || signal.aborted) {
-        // The cleanup owns the accepted run until every child has stopped. An
-        // already-aborted run signal must not skip this retry or release it.
-        while (true) {
-          // Quit/disposal owns the session from here: further stop attempts
-          // would only fail, and the persisted run recovers as interrupted
-          // on the next boot.
-          if (managed.disposing) break
-          try {
-            await stop()
-            break
-          } catch (error) {
+      try {
+        if (releasePlanWork && !settled) {
+          // Reuse the abort listener's cleanup, including its failure. Keep
+          // the accepted turn reserved until cleanup succeeds or disposal owns it.
+          while (!managed.disposing) {
             try {
-              await context.onWaiting(true, `Stopping failed; retrying: ${error instanceof Error ? error.message : String(error)}`)
-            } catch {
-              /* persistence lost: keep retrying regardless */
+              await stop()
+              break
+            } catch (error) {
+              try {
+                await context.onWaiting(true, `Stopping failed; retrying: ${error instanceof Error ? error.message : String(error)}`)
+              } catch {
+                /* persistence lost: keep retrying regardless */
+              }
+              await new Promise<void>((resolve) => setTimeout(resolve, 1000))
+              stopPromise = undefined
             }
-            await new Promise<void>((resolve) => setTimeout(resolve, 1000))
           }
         }
+      } finally {
+        signal.removeEventListener('abort', onAbort)
+        if (releasePlanWork) managed.scheduledStopping = false
+        releasePlanWork?.()
+        releaseWakes?.()
       }
-      signal.removeEventListener('abort', onAbort)
     }
   }
 
@@ -3570,8 +3529,14 @@ export class PiManager {
       managed.initializing = false
       if (!this.closing && !managed.disposing) {
         this.catalogCache = null
+        if (!managed.subagentChild && !managed.scheduledTask && !managed.recoveryOnly &&
+            managed.session.isIdle && loadSettings().composerPredictions) {
+          managed.composerPredictionTurn = this.composerPredictions?.restore(managed.path, managed.session)
+        }
         this.routeEvent(managed, {
           type: 'session_initialized',
+          composerPredictionTurn: managed.composerPredictionTurn?.replyId ?? null,
+          composerPredictionText: this.composerPredictions?.cachedText(managed.path, managed.session, managed.composerPredictionTurn) ?? null,
           model: modelRef(managed.session.model),
           thinkingLevel: managed.session.thinkingLevel,
           availableThinkingLevels: managed.session.getAvailableThinkingLevels(),
@@ -3669,6 +3634,7 @@ export class PiManager {
    * no queue is cleared to pass the check.
    */
   private planToolAdmitted(managed: ManagedSession): boolean {
+    if (managed.scheduledStopping) return false
     try {
       managed.plan.checkWorkAdmission()
     } catch {
@@ -3690,13 +3656,13 @@ export class PiManager {
   }
 
   /** Sequence-free Plan metadata ping (same rule as context_usage/subagents). */
-  private publishPlanState(managed: ManagedSession): void {
+  private publishPlanState(managed: ManagedSession, state: PlanStateDTO): void {
     if (this.closing || managed.disposing) return
     this.emit('pi:event', serialize({
       type: 'plan_state_update',
       sessionId: managed.session.sessionId,
       sessionPath: managed.path,
-      plan: managed.plan.snapshot
+      plan: state
     }))
   }
 
@@ -3765,29 +3731,10 @@ export class PiManager {
     return { ok: true, value: document }
   }
 
-  private stampPlanMessages(managed: ManagedSession, messages: ChatMessage[], originals: ChatMessage[]): ChatMessage[] {
-    // No streaming/token path scans a branch; only snapshots and committed results.
-    if (!originals.some(m => m.role === 'toolResult' && m.toolName === 'submit_plan')) return messages
-    const refs = new Map<object, PlanSubmissionRef>()
-    reconstructPlan(managed.session.sessionManager.getBranch(), (entry, document) => {
-      refs.set((entry as { message: object }).message, document.ref)
-    })
-    return messages.map((message, index) => {
-      const ref = refs.get(originals[index])
-      return ref && message.role === 'toolResult' ? { ...message, planSubmission: ref } : message
-    })
-  }
-
-  /** Full selected-branch transcript for display; compaction affects context only. */
   private transcriptOf(managed: ManagedSession): ChatMessage[] {
-    const manager = managed.session.sessionManager
-    const originals = transcriptMessages(manager, managed.changeScopes)
-    const messages = serialize(this.stampPlanMessages(managed, originals, originals)) as ChatMessage[]
-    this.stampCompletedAt(manager, messages)
-    return messages
+    return sessionTranscript(managed.session.sessionManager, managed.changeScopes)
   }
 
-  /** Serialize one session's current state for the renderer. */
   /**
    * A run is in flight: the agent loop is active, or a wake owner (notification
    * delivery, an answered question) will continue it at settlement. This is
@@ -3813,141 +3760,182 @@ export class PiManager {
 
   private snapshotOf(managed: ManagedSession): SessionSnapshotDTO {
     this.flushStreamEvents(managed)
-    const messages = this.transcriptOf(managed)
-    const live = managed.streaming as ChatMessage | null
-    if (live?.role === 'assistant') {
-      const index = messages.findLastIndex(
-        (message) => message.role === 'assistant' && message.timestamp === live.timestamp
-      )
-      if (index >= 0) messages.splice(index, 1)
+    const turn = managed.composerPredictionTurn
+    if (turn && !isPredictionTurn(managed.session, turn)) this.clearComposerPrediction(managed)
+    const composerDraft = managed.scheduledTask ? undefined : this.composerDrafts?.read(managed.path, managed.session.sessionId)
+    // Adopt an existing draft written by a version that only tracked session paths.
+    if (composerDraft && managed.newChatDraftCandidate && !this.newChatPaths().has(newChatWorkspaceKey(managed.cwd))) {
+      this.rememberNewChatDraft(managed)
     }
-    return {
-      sessionId: managed.session.sessionId,
-      sessionPath: managed.path,
-      cwd: managed.cwd,
-      projectless: isDefaultWorkspace(managed.cwd),
-      initializing: managed.initializing,
+    return liveSessionSnapshot(managed, {
+      composerPredictionTurn: managed.composerPredictionTurn?.replyId,
+      composerPredictionText: this.composerPredictions?.cachedText(managed.path, managed.session, managed.composerPredictionTurn),
+      composerDraft,
       sandboxMode: this.effectiveSandboxMode(managed),
-      sandbox: sandboxStatus(this.effectiveSandboxMode(managed)),
-      // Fresh at serialization: an IPC snapshot (or a session switch) must
-      // carry the pending questions itself, not rely on the metadata event's
-      // arrival order relative to this snapshot.
-      escalations: listPendingEscalations(managed.path),
-      // Pending ask_user_question sets, subagent children's included (they
-      // are listed under this owner path by construction).
-      pendingAskUser: listPendingAskUser(managed.path),
-      messages,
-      turnStop: readTurnStop(managed.session.sessionManager),
-      todos: managed.todos.snapshot,
-      askUserRecords: managed.askRecords.snapshot,
-      activeChangeScopeId: managed.changeScopes.current,
-      streaming: serialize(managed.streaming) as any,
-      toolRuns: serialize(managed.toolRuns),
       queue: {
         steering: managed.queueMirror.steering.map(dtoOf),
         followUp: managed.queueMirror.followUp.map(dtoOf)
       },
-      compactionQueue: managed.manualCompaction?.queueState,
-      compactionProcess: managed.compactionProcess?.snapshot,
-      vision: managed.visionState ?? { revision: this.visionRevisions.get(managed.path) ?? 0, progress: null },
-      model: modelRef(managed.session.model),
-      thinkingLevel: (managed.session.thinkingLevel ?? 'medium') as ThinkingLevel,
-      availableThinkingLevels: managed.session.getAvailableThinkingLevels() as ThinkingLevel[],
       isStreaming: this.sessionBusy(managed),
       contextUsage: this.contextUsageOf(managed),
-      subagents: managed.subagents?.snapshot() ?? [],
-      subagentChild: Boolean(managed.subagentChild),
-      scheduledTaskSession: Boolean(managed.scheduledTask),
-      ...(managed.subagentChild ? {
-        subagentParentPath: managed.subagentChild.parentPath,
-        subagentRun: this.subagentRunRef(managed.subagentChild.parentPath, managed.session.sessionId,
-          () => currentDiskRun(managed.session.sessionManager.getEntries(), managed.session.sessionId, managed.path))
-      } : {}),
-      plan: managed.plan.snapshot,
-      jevWorkflow: managed.jevWorkflow?.snapshot ?? null,
-      jevWorkflowSeq: managed.jevWorkflow?.revision ?? 0,
-      goal: managed.goals?.snapshot ?? null,
-      goalSeq: managed.goals?.seq ?? 0,
-      eventSequence: managed.eventSequence
+      vision: managed.visionState ?? { revision: this.visionRevisions.get(managed.path) ?? 0, progress: null },
+      subagentRunRef: this.subagentRunRef.bind(this)
+    })
+  }
+
+  private clearComposerPrediction(managed: ManagedSession): void {
+    this.composerPredictions?.forget(managed.path)
+    const turn = managed.composerPredictionTurn
+    if (!turn) return
+    this.composerPredictions.cancel(managed.path)
+    managed.composerPredictionTurn = undefined
+    this.emit('pi:event', { type: 'composer_prediction_cleared', sessionPath: managed.path, composerPredictionTurn: turn.replyId })
+  }
+
+  private predictionSessionQuiet(managed: ManagedSession): boolean {
+    return !managed.recoveryOnly && !managed.lifecyclePromise && managed.session.isIdle &&
+      !managed.imageReplay && !managed.continuationRequest && !managed.plan.workCount && !managed.plan.transitionBusy
+  }
+
+  private predictionBoundaryOpen(managed: ManagedSession): boolean {
+    return !this.closing && !managed.disposing && this.predictionSessionQuiet(managed) && this.checkoutCoordinator.canStart(managed.cwd)
+  }
+
+  private flushComposerPredictionUsage(managed: ManagedSession): void {
+    if (managed.composerPredictionUsage && this.predictionBoundaryOpen(managed)) this.persistComposerPredictionUsage(managed)
+  }
+
+  private persistComposerPredictionUsage(managed: ManagedSession): void {
+    const pending = managed.composerPredictionUsage
+    managed.composerPredictionUsage = undefined
+    if (!pending) return
+    const manager = managed.session.sessionManager
+    for (const { replyId, provider, model, usage } of pending) {
+      if (!manager.getEntry(replyId)) continue
+      // Usage is session-wide. Append outside the operation to the current
+      // leaf, even if the original reply is now on an abandoned branch.
+      try { manager.appendUsage(COMPOSER_PREDICTION_USAGE, provider, model, usage) }
+      catch { /* Never reissue an auxiliary request on a storage failure. */ }
     }
   }
 
-  /**
-   * Attach every committed message's completion time, read from the session
-   * entries' write timestamps. The SDK's message objects only carry the time
-   * they were CREATED, and a turn's elapsed time has to run to the moment its
-   * last message finished — which for a long final answer is most of it.
-   * Entries are correlated the way the transcript already correlates messages
-   * with session entries (role + creation timestamp; tool results also by
-   * toolCallId), and a message without a matching entry keeps no completion
-   * time rather than a wrong one.
-   */
-  private stampCompletedAt(manager: SessionManager, messages: ChatMessage[]): void {
-    const times = new Map<string, number>()
-    for (const entry of manager.getBranch()) {
-      if (entry.type !== 'message') continue
-      if (entry.message.role === 'user') times.set(entry.id, Date.parse(entry.timestamp))
-      const at = Date.parse(entry.timestamp)
-      if (!Number.isFinite(at)) continue
-      const message = entry.message as { role?: string; timestamp?: number; toolCallId?: string }
-      if (message.toolCallId) times.set(`t${message.toolCallId}`, at)
-      if (message.role && typeof message.timestamp === 'number') {
-        times.set(`${message.role}:${message.timestamp}`, at)
+  async composerPrediction(request: ComposerPredictionRequest): Promise<string | null> {
+    const managed = this.activeSession
+    const turn = managed?.composerPredictionTurn
+    const navigationEpoch = this.navigationEpoch
+    if (!managed || !turn || request?.sessionPath !== managed.path || request.turnId !== turn.replyId ||
+        typeof request.requestId !== 'string' || !/^[a-f0-9-]{36}$/i.test(request.requestId)) return null
+
+    const current = () => {
+      if (this.navigationEpoch !== navigationEpoch || this.pendingPredictionNavigation === navigationEpoch ||
+          this.activeSession !== managed || managed.composerPredictionTurn !== turn || !this.predictionBoundaryOpen(managed) ||
+          managed.plan.restricted || managed.goals?.live ||
+          managed.subagentChild || managed.scheduledTask || !loadSettings().composerPredictions) return false
+      const facts = this.planFacts(managed)
+      return !(facts.deliveries || facts.tasks || facts.subagents || facts.questions || facts.escalations || facts.queuedMessages) &&
+        isPredictionTurn(managed.session, turn)
+    }
+    return this.composerPredictions.request(request, turn, managed.session, managed.session.modelRuntime, current, reply => {
+      const { usage } = reply
+      if (this.closing || managed.disposing ||
+          !(usage.totalTokens || usage.cost.total || usage.input || usage.output || usage.cacheRead || usage.cacheWrite)) return
+      // A late receipt still belongs to this session, including while a new
+      // prompt is reading attachments and the SDK itself still reports idle.
+      (managed.composerPredictionUsage ??= []).push({
+        replyId: turn.replyId, provider: reply.provider || turn.model.provider, model: reply.model || turn.model.id, usage
+      })
+      setImmediate(() => this.flushComposerPredictionUsage(managed))
+    })
+  }
+
+  saveComposerDraft(update: ComposerDraftUpdate): void {
+    if (this.closing || typeof update?.sessionPath !== 'string' || typeof update.sessionId !== 'string') return
+    const managed = this.sessions.get(update.sessionPath)
+    if (managed ? managed.disposing || managed.scheduledTask || managed.session.sessionId !== update.sessionId :
+      this.draftOnlySessions.get(update.sessionPath) !== update.sessionId || !existsSync(update.sessionPath)) return
+    const nonempty = this.composerDrafts.update(update)
+    if (nonempty && managed?.newChatDraftCandidate) this.rememberNewChatDraft(managed)
+  }
+
+  private newChatPaths(): Map<string, string> {
+    if (!this.pendingNewChatPaths) {
+      const raw = loadSettings().pendingNewChats
+      this.pendingNewChatPaths = new Map(Object.entries(raw && typeof raw === 'object' ? raw : {}).filter(
+        ([key, path]) => (key === 'independent' || key.startsWith('project:')) && typeof path === 'string' && !!path
+      ))
+    }
+    return this.pendingNewChatPaths
+  }
+
+  private persistNewChatPaths(): void {
+    try { saveSettings({ ...loadSettings(), pendingNewChats: Object.fromEntries(this.newChatPaths()) }) }
+    catch { console.warn('[Pith] Could not save pending new-chat paths') }
+  }
+
+  private rememberNewChatDraft(managed: ManagedSession): void {
+    const key = newChatWorkspaceKey(managed.cwd)
+    const paths = this.newChatPaths()
+    if (paths.get(key) === managed.path) return
+    // A replacement shown after deleting a project may not have a session
+    // header yet. Drafting is sufficient to give it a durable identity.
+    try { this.materializeSession(managed.session.sessionManager) }
+    catch { console.warn('[Pith] Could not save pending new-chat session'); return }
+    paths.set(key, managed.path)
+    this.persistNewChatPaths()
+  }
+
+  private pendingNewChat(cwd: string): SessionManager | undefined {
+    if (!this.composerDrafts) return
+    const key = newChatWorkspaceKey(cwd)
+    const path = this.newChatPaths().get(key)
+    if (!path || !existsSync(path)) return
+    const live = this.sessions.get(path)
+    if (live && (!live.newChatDraftCandidate || live.disposing || !live.session.isIdle || live.plan.workCount || live.goals?.live)) return
+    try {
+      const manager = live?.session.sessionManager ?? SessionManager.open(path)
+      if (newChatWorkspaceKey(manager.getCwd()) === key && isUnsubmittedNewChat(manager) &&
+          this.composerDrafts.read(path, manager.getSessionId())) return manager
+    } catch { /* Missing or unreadable pending conversations never block New Chat. */ }
+  }
+
+  private forgetComposerDraft(path: string): void {
+    this.draftOnlySessions?.delete(path)
+    this.composerDrafts?.forget(path)
+    if (this.pendingNewChatPaths || this.composerDrafts) {
+      for (const [key, saved] of this.newChatPaths()) if (path === saved) {
+        this.newChatPaths().delete(key)
+        this.persistNewChatPaths()
+        break
       }
     }
-    for (const message of messages) {
-      const toolCallId = (message as { toolCallId?: string }).toolCallId
-      const key = message.role === 'user' && message.sessionEntryId
-        ? message.sessionEntryId
-        : toolCallId ? `t${toolCallId}` : `${message.role}:${message.timestamp}`
-      const at = times.get(key)
-      if (at !== undefined && Number.isFinite(at)) (message as { completedAt?: number }).completedAt = at
+  }
+
+  cancelComposerPrediction(request: ComposerPredictionRequest): void {
+    if (typeof request?.sessionPath === 'string' && typeof request.requestId === 'string') {
+      this.composerPredictions.cancel(request.sessionPath, request.requestId)
     }
   }
 
-  /**
-   * SDK-authoritative context usage plus the session's true running totals.
-   * `getSessionStats()` aggregates every session entry — messages compacted out
-   * of the context and tool-result usage included — which summing
-   * `session.messages` alone would undercount.
-   *
-   * The in-flight partial is added on top (same estimator the SDK's own
-   * compaction uses): the SDK only accounts for COMPLETED messages, so without
-   * it the ring's numbers would sit still for a whole generation and only jump
-   * when each round lands.
-   */
-  private contextUsageOf(managed: ManagedSession): ContextUsageDTO | null {
-    const stats = managed.session.getSessionStats()
-    const usage = stats.contextUsage
-    const revision = `${managed.session.sessionManager.getLeafId() ?? ''}:${managed.trajectory?.contextRevision ?? 0}`
-    // Unknown windows keep the ring unknown, but request/billing metadata must
-    // still refresh (including the first request through a virtual model).
-    if (!usage || !usage.contextWindow) return {
-      tokens: null, contextWindow: usage?.contextWindow ?? 0, percent: null,
-      sessionCost: stats.cost, totalFromProvider: stats.totalFromProvider, cacheHitRate: cacheHitRate(stats.tokens), revision
-    }
-    const live = managed.streaming ? estimateTokens(managed.streaming as any) : 0
-    const reported = usage.tokens === null || usage.tokens === undefined
-      ? compactedContextTokens(managed.session.sessionManager.buildSessionProjection().messages)
-      : usage.tokens
-    const tokens = reported === null ? null : reported + live
-    return {
-      tokens,
-      contextWindow: usage.contextWindow,
-      percent: tokens === null ? null : (tokens / usage.contextWindow) * 100,
-      sessionCost: stats.cost, totalFromProvider: stats.totalFromProvider,
-      cacheHitRate: cacheHitRate(stats.tokens),
-      revision
-    }
+  private contextUsageOf(managed: ManagedSession): ContextUsageDTO {
+    return liveContextUsage(managed)
   }
 
-  /**
-   * Initialize (or re-initialize for a new cwd) with the startup session. */
-  async init(cwd?: string): Promise<SessionSnapshotDTO> {
-    const navigationEpoch = ++this.navigationEpoch
-    cwd = cwd && !isDefaultWorkspace(cwd) ? cwd : await ensureDefaultWorkspace()
-    await this.buildSession(await this.startupSession(cwd), true, navigationEpoch)
-    return this.snapshot()
+  private async navigateSession<T>(operation: (epoch: number) => Promise<T>): Promise<T> {
+    const epoch = ++this.navigationEpoch
+    this.pendingPredictionNavigation = epoch
+    // Constructor-free fixtures exercise startup and fork without auxiliary services.
+    this.composerPredictions?.cancel()
+    try { return await operation(epoch) }
+    finally { if (this.pendingPredictionNavigation === epoch) this.pendingPredictionNavigation = undefined }
+  }
+
+  /** Initialize (or re-initialize for a new cwd) with the startup session. */
+  init(cwd?: string): Promise<SessionSnapshotDTO> {
+    return this.navigateSession(async epoch => {
+      const target = cwd && !isDefaultWorkspace(cwd) ? cwd : await ensureDefaultWorkspace()
+      await this.buildSession(await this.startupSession(target), true, epoch)
+      return this.snapshot()
+    })
   }
 
   /**
@@ -3961,7 +3949,7 @@ export class PiManager {
    * the folder, which is what used to make a launch unpredictable.
    */
   private async startupSession(cwd: string): Promise<SessionManager> {
-    if (this.startup === 'new') return SessionManager.create(cwd)
+    if (this.startup === 'new') return this.pendingNewChat(cwd) ?? SessionManager.create(cwd)
     const saved = this.startupSessionPath()
     if (saved && existsSync(saved)) {
       try {
@@ -3971,6 +3959,8 @@ export class PiManager {
         /* unreadable file — fall through to the folder's newest session */
       }
     }
+    const pending = this.pendingNewChat(cwd)
+    if (pending) return pending
     const sessions = await SessionManager.list(cwd).catch(() => [])
     return sessions[0] ? SessionManager.open(sessions[0].path) : SessionManager.create(cwd)
   }
@@ -3982,11 +3972,12 @@ export class PiManager {
   }
 
   /** New chat without a project, or inside an explicitly selected project. */
-  async newSession(cwd?: string): Promise<SessionSnapshotDTO> {
-    const navigationEpoch = ++this.navigationEpoch
-    const target = cwd ?? await ensureDefaultWorkspace()
-    await this.buildSession(SessionManager.create(target), true, navigationEpoch)
-    return this.snapshot()
+  newSession(cwd?: string): Promise<SessionSnapshotDTO> {
+    return this.navigateSession(async epoch => {
+      const target = cwd ?? await ensureDefaultWorkspace()
+      await this.buildSession(this.pendingNewChat(target) ?? SessionManager.create(target), true, epoch)
+      return this.snapshot()
+    })
   }
 
   /**
@@ -3996,19 +3987,18 @@ export class PiManager {
    */
   async openSession(path: string, cwd?: string): Promise<SessionSnapshotDTO> {
     if (this.closing) throw new Error('Application is shutting down')
-    const navigationEpoch = ++this.navigationEpoch
-    const existing = this.sessions.get(path)
-    if (existing && !existing.disposing) {
-      if (this.closing || existing.disposing) throw new Error('Session was closed during initialization')
-      if (navigationEpoch !== this.navigationEpoch) return this.snapshot()
-      this.activateSession(existing)
+    return this.navigateSession(async epoch => {
+      const existing = this.sessions.get(path)
+      if (existing && !existing.disposing) {
+        this.activateSession(existing)
+        return this.snapshot()
+      }
+      const sessionManager = SessionManager.open(path)
+      const folder = cwd ?? sessionManager.getHeader()?.cwd ?? this.cwd
+      if (!folder) throw new Error('No working directory selected')
+      await this.buildSession(sessionManager, true, epoch)
       return this.snapshot()
-    }
-    const sessionManager = SessionManager.open(path)
-    const folder = cwd ?? sessionManager.getHeader()?.cwd ?? this.cwd
-    if (!folder) throw new Error('No working directory selected')
-    await this.buildSession(sessionManager, true, navigationEpoch)
-    return this.snapshot()
+    })
   }
 
   /**
@@ -4154,9 +4144,7 @@ export class PiManager {
         summaries.push({
           path: s.path,
           id: s.id ?? '',
-          // No prose here: an empty session carries `null` so the renderer can
-          // label it in the active locale.
-          label: s.name?.trim() || (s.messageCount > 0 ? s.firstMessage?.trim().slice(0, 80) || null : null),
+          label: s.name?.trim() || s.firstMessage?.slice(0, 80) || null,
           created: new Date(s.created).toISOString(),
           modified: new Date(s.modified).toISOString(),
           messageCount: s.messageCount,
@@ -4247,8 +4235,11 @@ export class PiManager {
         const childManaged = this.sessions.get(child)
         if (childManaged) await this.disposeManaged(childManaged)
         await shell.trashItem(child)
+        this.forgetComposerDraft(child)
       }
       await shell.trashItem(path)
+      this.composerPredictions.forget(path)
+      this.forgetComposerDraft(path)
     } catch (error) {
       // Do not report deletion when the OS refused it. Restore a usable
       // selection even though this session's live owners were already closed.
@@ -4276,11 +4267,20 @@ export class PiManager {
     ++this.navigationEpoch
     const infos = await SessionManager.listAll().catch(() => [])
     const targets = infos.filter((info) => info.cwd === cwd)
+    // SDK listings omit drafts with no committed messages, even on disk.
+    const pendingPath = this.pendingNewChat(cwd)?.getSessionFile()
     const managedTargets = [...this.sessions.values()].filter((managed) => managed.cwd === cwd)
     const wasActive = this.activeSession?.cwd === cwd
     await Promise.all(managedTargets.map((managed) => this.disposeManaged(managed)))
     const paths = new Set([...targets.map((info) => info.path), ...managedTargets.map((managed) => managed.path)])
-    await Promise.all([...paths].map((path) => shell.trashItem(path).catch(() => {})))
+    if (pendingPath) paths.add(pendingPath)
+    await Promise.all([...paths].map(async path => {
+      try {
+        await shell.trashItem(path)
+        this.composerPredictions.forget(path)
+        this.forgetComposerDraft(path)
+      } catch { /* Keep drafts associated with any sessions that weren't trashed. */ }
+    }))
     this.forgetFolder(cwd)
     if (wasActive) {
       await this.buildSession(SessionManager.create(cwd), false)
@@ -4301,7 +4301,7 @@ export class PiManager {
     }
     const managed = this.activeSession
     const session = managed?.session
-    if (this.closing || managed?.disposing || payload.sessionPath && payload.sessionPath !== managed?.path) return { accepted: false }
+    if (this.closing || managed?.disposing || managed?.scheduledStopping || payload.sessionPath && payload.sessionPath !== managed?.path) return { accepted: false }
     if (managed?.imageReplay) { this.notifyError('An image retry is running. Wait for it to finish or stop it first.'); return { accepted: false } }
     // Child input goes through subagentAction so the parent's run owns it.
     if (managed?.subagentChild) {
@@ -4344,10 +4344,16 @@ export class PiManager {
     // and a mode switch must not slip in. A user turn may be requested while a
     // planning turn is sealed; only its own message_start lifts that seal.
     const releasePlanWork = managed.plan.beginWork('user')
+    if (managed.composerPredictionTurn) this.composerPredictions.cancel(managed.path)
     managed.goals?.userPrompt(!!preparingGoal)
     managed.notifications.holdWake()
     managed.askUser.holdWake()
     managed.subagents?.notifications?.holdWake()
+    const reportSkipped = () => {
+      if (payload.promptRequestId) this.emit('pi:event', {
+        type: 'prompt_skipped', sessionId: session.sessionId, sessionPath: managed.path, promptRequestId: payload.promptRequestId
+      } satisfies PiEvent)
+    }
     void (async () => {
       try {
         // A replacement session kept after project deletion intentionally has
@@ -4362,7 +4368,10 @@ export class PiManager {
         await preparingGoal?.idle()
         const fileBlocks = await this.readFileBlocks(payload.files, managed.cwd)
         await managed.lifecyclePromise
-        if (this.closing || managed.disposing || !managed.notifications.canStart) return
+        if (this.closing || managed.disposing || managed.scheduledStopping || !managed.notifications.canStart) {
+          reportSkipped()
+          return
+        }
         // Draining the superseded run may have paused Goal on its abort
         // outcome. This explicit prompt still owns its ordinary answer wakes.
         managed.goals?.userPrompt()
@@ -4383,7 +4392,12 @@ export class PiManager {
           // a queue request that races a settling run still lands as a prompt.
           await session.prompt(text, {
             images: payload.images,
-            streamingBehavior: queueing ? (payload.streamingBehavior ?? 'steer') : undefined
+            streamingBehavior: queueing ? (payload.streamingBehavior ?? 'steer') : undefined,
+            trackComposerPredictionProse: true,
+            preflightResult: disposition => {
+              if (disposition === 'started') managed.predictionUserRun = true
+              if (disposition === 'handled') reportSkipped()
+            }
           })
         } finally {
           // Remove only OUR parked payload: an overlapping enqueue may have
@@ -4392,6 +4406,7 @@ export class PiManager {
           if (index >= 0) managed.pendingQueuePayloads.splice(index, 1)
         }
       } catch (error) {
+        if (session.isIdle) managed.predictionUserRun = false
         this.emitSessionError(managed, error)
       } finally {
         releasePlanWork()
@@ -4462,13 +4477,23 @@ export class PiManager {
     // The mirror empties first: the SDK's own empty queue_update must not read
     // as the run consuming these messages (they went back to the composer).
     managed.queueMirror = { steering: [], followUp: [] }
+    this.clearSdkQueues(managed)
+    if (stopping) void abortSession(managed.session).catch(() => {})
+    this.flushQueueOutboxes(managed, stopping)
+    return result
+  }
+
+  private clearSdkQueues(managed: ManagedSession): void {
     managed.session.clearQueue()
     managed.notifications.queuesCleared()
     managed.askUser.queuesCleared()
-    if (stopping) void managed.session.abort().catch(() => {})
-    else managed.notifications.flush()
+    managed.subagents?.notifications?.queuesCleared()
+  }
+
+  private flushQueueOutboxes(managed: ManagedSession, stopping = false): void {
+    if (!stopping) managed.notifications.flush()
     managed.askUser.flush()
-    return result
+    if (!stopping) managed.subagents?.notifications?.flush()
   }
 
   /**
@@ -4501,10 +4526,7 @@ export class PiManager {
     const session = managed.session
     managed.queueRebuilding = true
     try {
-      session.clearQueue()
-      managed.notifications.queuesCleared()
-      managed.askUser.queuesCleared()
-      managed.subagents?.notifications?.queuesCleared()
+      this.clearSdkQueues(managed)
       const nextSteering: QueuedItem[] = []
       const nextFollowUp: QueuedItem[] = []
       managed.queueMirror.steering.forEach((item, index) => {
@@ -4531,9 +4553,7 @@ export class PiManager {
       managed.queueRebuilding = false
     }
     this.emitQueueState(managed)
-    managed.notifications.flush()
-    managed.askUser.flush()
-    managed.subagents?.notifications?.flush()
+    this.flushQueueOutboxes(managed)
   }
 
   /**
@@ -4831,7 +4851,7 @@ export class PiManager {
     const managed = this.activeSession
     if (!managed || managed.path !== payload.sessionPath || managed.subagentChild || managed.scheduledTask) throw new Error('continue-stale-session')
     const session = managed.session
-    if (managed.continuationRequest || managed.imageReplay || !session.isIdle) throw new Error('continue-busy')
+    if (managed.continuationRequest || managed.imageReplay || managed.scheduledStopping || !session.isIdle) throw new Error('continue-busy')
     const target = continuationTarget(this.transcriptOf(managed))
     if (!target || target.timestamp !== payload.timestamp) throw new Error('continue-stale-turn')
     // A continuation cannot lift a submitted plan's seal or bypass approval.
@@ -4858,6 +4878,7 @@ export class PiManager {
       // A hidden custom message uses the normal SDK run/auto-retry/compaction
       // lifecycle without a user bubble, new checkpoint, or branch rewrite.
       managed.jevWorkflow?.resume()
+      managed.predictionUserRun = true
       await session.sendCustomMessage({
         customType: CONTINUATION_MESSAGE_TYPE,
         content: continuationContent(target),
@@ -4865,6 +4886,7 @@ export class PiManager {
         details: { timestamp: target.timestamp }
       }, { triggerTurn: true })
     } catch (error) {
+      if (session.isIdle) managed.predictionUserRun = false
       if (!request.signal.aborted) throw error
     } finally {
       unsubscribe()
@@ -4890,7 +4912,7 @@ export class PiManager {
     if (managed.subagentChild) throw new Error('A subagent session is read-only')
     if (managed.scheduledTask) throw new Error('A scheduled task session is read-only')
     if (managed.continuationRequest && session.isIdle) throw new Error('continue-busy')
-    if (managed.plan.branchWork) throw new Error('Wait for the current branch operation')
+    if (managed.plan.branchWork || managed.scheduledStopping) throw new Error('Wait for the current branch operation')
     const original = !payload.edited ? this.findMessageEntry(managed, 'user', payload.timestamp) : undefined
     const retryImages = original && Array.isArray(original.message.content) ? original.message.content.filter((part): part is ImageContent => part.type === 'image') : payload.images
     managed.vision?.preflight(retryImages)
@@ -4906,7 +4928,7 @@ export class PiManager {
       const release = await this.checkoutCoordinator.enter(managed.cwd, 'run', managed.path)
       try {
         if (this.closing || managed.disposing) throw new Error('Session is shutting down')
-        if (session.isStreaming) throw new Error('Wait for the current response to finish')
+        if (session.isStreaming || managed.scheduledStopping) throw new Error('Wait for the current response to finish')
         // Rewinding a branch invalidates every old task notification — and every
         // subagent run of the discarded branch: stop it NOW (awaited — the retry
         // re-prompts immediately) and suppressed, so a late completion cannot
@@ -4950,6 +4972,7 @@ export class PiManager {
           // the sequence so the renderer cannot mistake the returned snapshot for
           // one it already rendered.
           managed.eventSequence += 1
+          this.clearComposerPrediction(managed)
           managed.todos.restore()
           managed.askRecords.restore()
           // The branch moved, so the mode must be re-folded like the todos: the
@@ -4973,9 +4996,18 @@ export class PiManager {
         managed.subagents?.notifications?.resume()
         managed.notifications?.holdWake()
         managed.subagents?.notifications?.holdWake()
-        void session.prompt(text, { images }).catch((error) =>
+        void session.prompt(text, {
+          images,
+          // Old or expanded entries may already contain unmarked attachment
+          // contents. Retrying or editing them cannot certify their provenance.
+          trackComposerPredictionProse: !!entry && hasComposerPredictionProse(entry.message),
+          preflightResult: disposition => {
+            if (disposition === 'started') managed.predictionUserRun = true
+          }
+        }).catch(error => {
+          if (session.isIdle) managed.predictionUserRun = false
           this.emitSessionError(managed, error)
-        ).finally(() => { managed.notifications?.releaseWake(); managed.subagents?.notifications?.releaseWake() })
+        }).finally(() => { managed.notifications?.releaseWake(); managed.subagents?.notifications?.releaseWake() })
         return this.snapshot()
       } finally { release() }
     } finally {
@@ -5045,9 +5077,10 @@ export class PiManager {
         }
       }
 
-      const navigationEpoch = ++this.navigationEpoch
-      await this.buildSession(SessionManager.open(forkedPath), true, navigationEpoch)
-      return { snapshot: this.snapshot(), baseLabel }
+      return await this.navigateSession(async epoch => {
+        await this.buildSession(SessionManager.open(forkedPath), true, epoch)
+        return { snapshot: this.snapshot(), baseLabel }
+      })
     } finally { release() }
   }
 
@@ -5093,6 +5126,7 @@ export class PiManager {
     if (!model) throw new Error(`Unknown model ${providerId}/${modelId}`)
     if (managed) {
       await managed.session.setModel(model)
+      if (managed.composerPredictionTurn && managed.session.model !== managed.composerPredictionTurn.model) this.clearComposerPrediction(managed)
       this.applyActiveTools(managed, managed.resourceLoader)
       this.catalogCache = null
       return this.snapshot()
@@ -5239,6 +5273,15 @@ export class PiManager {
       managed.naming?.cancel()
       if (value) managed.naming?.resume()
     }
+    return value
+  }
+
+  setComposerPredictions(enabled: boolean): boolean {
+    const value = enabled === true
+    const settings = loadSettings()
+    saveSettings({ ...settings, composerPredictions: value })
+    if (!value || !settings.composerPredictions) this.composerPredictions.clear()
+    if (!value) for (const managed of this.sessions.values()) this.clearComposerPrediction(managed)
     return value
   }
 
@@ -5525,6 +5568,11 @@ export class PiManager {
 
   // ---- MCP servers (Settings → MCP; Pi's native extension) ----
 
+  private mcpProjectCwd(): string | null {
+    const cwd = this.activeSession?.cwd
+    return cwd && !isDefaultWorkspace(cwd) ? cwd : null
+  }
+
   /** Native connection facts and registered tools of the selected session.
    * Tool registrations survive disconnects, so they never imply connectivity. */
   private mcpLiveTools(): Map<string, { name?: string; status: McpRuntimeStatus; tools: McpToolDTO[] }> {
@@ -5561,9 +5609,9 @@ export class PiManager {
     if (this.closing) return
     const managed = this.activeSession
     if (!managed) return
-    const { cwd } = managed
+    const cwd = this.mcpProjectCwd()
     const agentDir = getAgentDir()
-    const projectTrusted = managed.session.settingsManager.isProjectTrusted()
+    const projectTrusted = !!cwd && managed.session.settingsManager.isProjectTrusted()
     const rows = buildMcpRoster({ cwd, agentDir, projectTrusted, live: this.mcpLiveTools() })
     const push: McpStatusPushDTO = { cwd, sessionPath: managed.path, servers: rows.map(row => ({
       name: row.name, status: row.status ?? 'configured', toolCount: row.toolCount, disabled: row.disabled
@@ -5576,9 +5624,9 @@ export class PiManager {
 
   /** Editable native config plus SDK-discovered tools, with truthful status. */
   async mcpState(): Promise<McpStateDTO> {
-    const cwd = this.activeSession?.cwd ?? null
+    const cwd = this.mcpProjectCwd()
     const agentDir = getAgentDir()
-    const projectTrusted = this.activeSession?.session.settingsManager.isProjectTrusted() ?? false
+    const projectTrusted = !!cwd && (this.activeSession?.session.settingsManager.isProjectTrusted() ?? false)
     return {
       projectCwd: cwd,
       sessionPath: this.activeSession?.path ?? null,
@@ -5603,11 +5651,14 @@ export class PiManager {
    * sessions so native MCP re-reads it. Throws on invalid JSON; the renderer
    * validates first, so a throw here is a bug or a race.
    */
-  async writeMcpConfig(scope: 'global' | 'project', content: string): Promise<McpStateDTO> {
-    const cwd = this.activeSession?.cwd ?? null
+  async writeMcpConfig(scope: 'global' | 'project', content: string, base?: McpConfigWriteBase): Promise<McpStateDTO> {
+    const cwd = this.mcpProjectCwd()
     const agentDir = getAgentDir()
-    if (scope === 'project') this.assertMcpProjectWriteAllowed(cwd, cwd ? join(cwd, '.pi', 'mcp.json') : null)
-    writeMcpConfigFile(scope, content, cwd, agentDir, this.activeSession?.session.settingsManager.isProjectTrusted() ?? false)
+    if (scope === 'project') {
+      if (!cwd) throw new Error('No workspace is open for the project scope')
+      this.assertMcpProjectWriteAllowed(cwd, join(cwd, '.pi', 'mcp.json'))
+    }
+    writeMcpConfigFile(scope, content, cwd, agentDir, this.activeSession?.session.settingsManager.isProjectTrusted() ?? false, base)
     this.catalogCache = null
     await this.reloadLiveSessions()
     return this.mcpState()
@@ -5615,7 +5666,7 @@ export class PiManager {
 
   /** Toggle one configured server's native `enabled` flag, then reload. */
   async setMcpServerDisabled(name: string, disabled: boolean): Promise<McpStateDTO> {
-    const cwd = this.activeSession?.cwd ?? null
+    const cwd = this.mcpProjectCwd()
     const agentDir = getAgentDir()
     const projectTrusted = this.activeSession?.session.settingsManager.isProjectTrusted() ?? false
     setMcpServerDisabled(name, disabled, { cwd, agentDir, projectTrusted })
@@ -5629,13 +5680,135 @@ export class PiManager {
     return mcpServerDetail(name, this.mcpLiveTools().get(mcpServerKey(name))?.tools ?? [])
   }
 
+  async mcpSignIn(
+    request: McpSignInRequest,
+    openBrowser: (url: string) => Promise<void>,
+    windowSignal?: AbortSignal
+  ): Promise<McpSignInResult> {
+    const managed = this.activeSession
+    if (this.closing || windowSignal?.aborted || !managed || managed.path !== request?.sessionPath ||
+        managed.disposing || managed.subagentChild || managed.scheduledTask || managed.recoveryOnly ||
+        typeof request.name !== 'string' || !MCP_SERVER_NAME.test(request.name) ||
+        typeof request.requestId !== 'string' || !request.requestId) return 'unavailable'
+    const expectedTarget = request.expectedTarget
+    const preset = request.preset
+    if (expectedTarget !== undefined && (!expectedTarget ||
+      typeof expectedTarget.sourcePath !== 'string' || !expectedTarget.sourcePath ||
+      typeof expectedTarget.url !== 'string' || !expectedTarget.url)) return 'unavailable'
+    if (preset !== undefined && (!preset || expectedTarget || typeof preset.sourcePath !== 'string')) return 'unavailable'
+    if (this.mcpSignInAttempt) return 'busy'
+
+    const controller = new AbortController()
+    const attempt: McpSignInAttempt = { requestId: request.requestId, owner: managed, controller, phase: 'waiting' }
+    this.mcpSignInAttempt = attempt
+    const timeout = AbortSignal.timeout(5 * 60_000)
+    const signal = AbortSignal.any(windowSignal ? [controller.signal, timeout, windowSignal] : [controller.signal, timeout])
+    let browserFailed = false
+    const reportBrowserFailure = () => {
+      browserFailed = true
+      controller.abort()
+    }
+    const mcpOptions = () => {
+      const cwd = this.mcpProjectCwd()
+      return { cwd, agentDir: getAgentDir(), projectTrusted: !!cwd && managed.session.settingsManager.isProjectTrusted() }
+    }
+    const readTarget = () => mcpOAuthTarget(request.name, mcpOptions())
+    let result: McpSignInResult
+    try {
+      const target = preset ? undefined : expectedTarget ?? readTarget()
+      if (!preset && !target) return 'unavailable'
+      let claimedReload = false
+      for (;;) {
+        signal.throwIfAborted()
+        if (this.closing || managed.disposing || this.activeSession !== managed || managed.path !== request.sessionPath) return 'cancelled'
+        if (managed.lifecyclePromise) {
+          await waitForMcpLifecycle(managed.lifecyclePromise, signal)
+        } else if (!managed.reloadPending) {
+          break
+        } else if (managed.imageReplay?.promise) {
+          await waitForMcpLifecycle(managed.imageReplay.promise, signal)
+        } else if (!managed.session.isIdle) {
+          await waitForMcpLifecycle(managed.session.waitForIdle(), signal)
+        } else {
+          // Settlement normally drains the flag. Standalone compaction, for
+          // example, can reach idle without an agent_settled event.
+          if (claimedReload) return 'unavailable'
+          claimedReload = true
+          await waitForMcpLifecycle(this.reloadManagedSession(managed), signal)
+        }
+      }
+
+      if (managed.mcpReloadFailed) return 'unavailable'
+      const signIn = this.mcpSignInHandlers.get(managed.resourceLoader)?.()
+      if (!signIn) return 'unavailable'
+      if (target) {
+        const current = readTarget()
+        if (!current || current.sourcePath !== target.sourcePath || current.url !== target.url) return 'unavailable'
+      }
+
+      const prompt: Parameters<McpSignInHandler>[1] = {
+        showAuthorizationUrl: url => {
+          if (signal.aborted) return
+          if (!isSecureMcpUrl(url.href) || url.username || url.password) {
+            reportBrowserFailure()
+            return
+          }
+          void openBrowser(url.href).catch(reportBrowserFailure)
+        },
+        // Pi's native loopback callback receives the redirect from the local browser.
+        promptForRedirectUrl: promptSignal => new Promise(resolve => {
+          if (promptSignal.aborted) resolve(undefined)
+          else promptSignal.addEventListener('abort', () => resolve(undefined), { once: true })
+        })
+      }
+      if (preset) {
+        const canInstall = () => canInstallMcpOAuthPreset(request.name, preset.sourcePath, preset.entry, { ...mcpOptions(), live: this.mcpLiveTools() })
+        if (!canInstall()) return 'unavailable'
+        attempt.phase = 'authorizing'
+        result = await signInMcpPreset({ name: request.name, cwd: managed.cwd, sourcePath: preset.sourcePath, entry: preset.entry, prompt, signal, install: () => {
+          if (!canInstall()) throw new Error('MCP preset configuration changed during authorization')
+          upsertMcpServerEntry({ name: request.name, originalName: null, targetPath: preset.sourcePath, entry: preset.entry }, mcpOptions())
+        } })
+      } else {
+        // No await between selecting the ready runtime and handing it ownership.
+        attempt.phase = 'authorizing'
+        result = await signIn(request.name, prompt, signal, target ?? undefined)
+      }
+    } catch {
+      result = attempt.phase === 'waiting' ? 'unavailable' : 'failed'
+    } finally {
+      this.mcpSignInAttempt = null
+    }
+    if (result === 'added') {
+      this.catalogCache = null
+      await this.reloadLiveSessions()
+      this.publishMcpStatusIfChanged()
+      return result
+    }
+    if (result === 'connected' || result === 'reconnect-failed') {
+      this.catalogCache = null
+      this.publishMcpStatusIfChanged()
+      return result
+    }
+    if (browserFailed) return 'browser-failed'
+    if (timeout.aborted) return 'timed-out'
+    return signal.aborted ? 'cancelled' : result
+  }
+
+  cancelMcpSignIn(requestId: string): boolean {
+    const attempt = this.mcpSignInAttempt
+    if (!attempt || attempt.requestId !== requestId) return false
+    attempt.controller.abort()
+    return true
+  }
+
   /**
    * Save one server from the visual editor. The entry lands in its defining
    * file (or the chosen scope's default for a new server); main validates the
    * target path so a renderer bug cannot turn this into an arbitrary write.
    */
   async mcpUpsertServer(payload: McpUpsertServerPayload): Promise<McpStateDTO> {
-    const cwd = this.activeSession?.cwd ?? null
+    const cwd = this.mcpProjectCwd()
     const agentDir = getAgentDir()
     this.assertMcpProjectWriteAllowed(cwd, payload.targetPath ?? (payload.scope === 'project' && cwd ? join(cwd, '.pi', 'mcp.json') : null))
     upsertMcpServerEntry(payload, { cwd, agentDir, projectTrusted: this.activeSession?.session.settingsManager.isProjectTrusted() ?? false })
@@ -5646,7 +5819,7 @@ export class PiManager {
 
   /** Delete one server from its defining config file (path validated as editable). */
   async mcpDeleteServer(path: string, name: string): Promise<McpStateDTO> {
-    const cwd = this.activeSession?.cwd ?? null
+    const cwd = this.mcpProjectCwd()
     const agentDir = getAgentDir()
     this.assertMcpProjectWriteAllowed(cwd, path)
     deleteMcpServerEntry(path, name, { cwd, agentDir, projectTrusted: this.activeSession?.session.settingsManager.isProjectTrusted() ?? false })
@@ -5672,7 +5845,11 @@ export class PiManager {
       await previous
       if (this.closing || managed.disposing) return
       if (!managed.session.isIdle || managed.imageReplay) { managed.reloadPending = true; return }
+      managed.reloadPending = false
+      this.clearComposerPrediction(managed)
       try {
+        const attempt = this.mcpSignInAttempt
+        if (attempt?.owner === managed && attempt.phase === 'authorizing') attempt.controller.abort()
         await managed.session.reload({ beforeSessionStart: () => {
           if (this.closing || managed.disposing) throw new Error('Session is shutting down')
           managed.gate?.bindExtensionRuntime(managed.resourceLoader.getExtensions().runtime)
@@ -5693,8 +5870,12 @@ export class PiManager {
         if (!managed.recoveryOnly && !this.checkoutCoordinator.needsRecovery(managed.cwd)) {
           await hydrateImagePresentations(managed.session.sessionManager)
         }
+        managed.mcpReloadFailed = false
+      } catch {
+        // Retain the existing reload error policy, but do not authorize against
+        // a handler that might still belong to the previous runtime.
+        managed.mcpReloadFailed = true
       }
-      catch { /* Keep the existing resource-reload error policy. */ }
       finally { this.catalogCache = null }
     })()
     managed.lifecyclePromise = pending
@@ -5882,9 +6063,9 @@ export class PiManager {
     return this.fileIndex.search(query)
   }
 
-  async readFile(path: string): Promise<FilePreviewDTO> {
+  async readFile(path: string, mode?: 'metadata'): Promise<FilePreviewDTO> {
     if (!this.fileIndex) throw new Error('No working directory selected')
-    return readAttachment(this.fileIndex, path)
+    return readAttachment(this.fileIndex, path, mode)
   }
 
   private rewindSession(path: string): ManagedSession {
@@ -5935,7 +6116,7 @@ export class PiManager {
         const list = await this.rewindClient.call('list', managed.cwd, managed.session.sessionId)
         if (!list.checkpoints.some(cp => cp.id === checkpointId && cp.trigger === 'before-turn')) throw new RewindFailure('unsupported')
       }
-      const leaf = managed.session.sessionManager.getLeafId()
+      const leaf = rewindPreviewLeaf(managed.session.sessionManager)
       const value = await this.rewindClient.call('preview', managed.cwd, managed.session.sessionId, checkpointId, action)
       const navigation = await this.rewindClient.call('navigation', managed.cwd, managed.session.sessionId, value.token)
       if (!action && value.scopeRoot) {
@@ -5949,7 +6130,7 @@ export class PiManager {
         const seen = new Set(direct.map((item) => item.path))
         value.uncovered = [...direct, ...subagentUncovered.filter((item) => !seen.has(item.path))]
       }
-      if (leaf !== managed.session.sessionManager.getLeafId()) throw new RewindFailure('changed')
+      if (leaf !== rewindPreviewLeaf(managed.session.sessionManager)) throw new RewindFailure('changed')
       if (this.rewindPreviews.size >= 100) this.rewindPreviews.delete(this.rewindPreviews.keys().next().value!)
       this.rewindPreviews.set(value.token, { path, leaf, target: navigation.after, file: value.file, uncovered: value.uncovered })
       return value
@@ -5977,9 +6158,9 @@ export class PiManager {
     return this.rewindResult(async () => {
       const managed = this.rewindSession(path), known = this.rewindPreviews.get(token)
       if (!known || known.path !== managed.path) throw new RewindFailure('expired')
-      if (known.leaf !== managed.session.sessionManager.getLeafId()) throw new RewindFailure('changed')
+      if (known.leaf !== rewindPreviewLeaf(managed.session.sessionManager)) throw new RewindFailure('changed')
       const value = await this.rewindClient.call('previewFile', managed.cwd, managed.session.sessionId, token, file)
-      if (known.leaf !== managed.session.sessionManager.getLeafId()) throw new RewindFailure('changed')
+      if (known.leaf !== rewindPreviewLeaf(managed.session.sessionManager)) throw new RewindFailure('changed')
       if (this.rewindPreviews.size >= 100) this.rewindPreviews.delete(this.rewindPreviews.keys().next().value!)
       // This subset contains only backed-up nodes, regardless of unrelated
       // uncovered writes in the full checkpoint's conversation branch.
@@ -6001,6 +6182,7 @@ export class PiManager {
     const { session } = managed
     const manager = session.sessionManager
     if (leaf !== null && !manager.getEntry(leaf)) throw new RewindFailure('missing')
+    this.clearComposerPrediction(managed)
     if (leaf !== null && manager.getLeafId() !== leaf) {
       const result = await session.navigateTree(leaf, { summarize: false })
       if (result.cancelled) throw new RewindFailure('cancelled')
@@ -6058,8 +6240,10 @@ export class PiManager {
           if (!known || known.path !== managed.path) throw new RewindFailure('expired')
           if (known.file && request.mode !== 'files') throw new RewindFailure('unsupported')
           if (request.mode !== 'conversation' && known.uncovered?.length && request.skipUncovered !== true) throw new RewindFailure('uncovered', known.uncovered.map(item => item.path))
+          // Check the reviewed frontier but journal the exact SDK leaf so
+          // recovery and file-only restore preserve the full branch.
           const before = session.sessionManager.getLeafId()
-          if (before !== known.leaf) throw new RewindFailure('changed')
+          if (rewindPreviewLeaf(session.sessionManager, before) !== known.leaf) throw new RewindFailure('changed')
           if (known.target !== null && !session.sessionManager.getEntry(known.target)) throw new RewindFailure('missing')
           // Awaited: the restore's exclusive window must not collide with the
           // runs' coordinator leases (a restore would read as busy forever).
@@ -6175,6 +6359,8 @@ export class PiManager {
 
   dispose(): Promise<void> {
     if (this.disposePromise) return this.disposePromise
+    this.composerDrafts?.flush()
+    for (const managed of this.sessions.values()) this.flushComposerPredictionUsage(managed)
     this.closing = true
     this.jevService.dispose()
     this.checkoutCoordinator.close()
@@ -6188,6 +6374,7 @@ export class PiManager {
     this.contextUsageTimer = null
     for (const controller of this.sideChats.values()) controller.abort()
     for (const controller of this.loginAborts.values()) controller.abort()
+    this.mcpSignInAttempt?.controller.abort()
     this.disposePromise = Promise.allSettled([this.disposeAllSessions(), this.commandTasksInstance?.dispose(), this.debugManagerInstance?.dispose(), this.sshManagerInstance?.dispose()]).then(async () => { await this.rewindClient.dispose(); await this.trajectory.dispose() })
     return this.disposePromise
   }

@@ -5,8 +5,11 @@ import type {
   ChatMessage,
   CompactionSummaryMsg,
   CustomMsg,
+  PlanSubmissionRef,
+  ToolResultMsg,
   UserMsg
 } from '../../../shared/types'
+import { submittedPlanRef } from './plan-submissions'
 
 interface ChatTurnBase {
   key: string
@@ -23,10 +26,26 @@ interface ChatTurnBase {
  */
 export type ChatTurn =
   | (ChatTurnBase & { role: 'user'; user: UserMsg; assistants: [] })
-  | (ChatTurnBase & { role: 'assistant'; assistants: AssistantMsg[]; insertions?: TurnInsertion[]; live?: boolean })
+  | AssistantTurn
   | (ChatTurnBase & { role: 'info'; message: CompactionSummaryMsg | BranchSummaryMsg })
   | (ChatTurnBase & { role: 'bash'; message: BashExecutionMsg })
   | (ChatTurnBase & { role: 'custom'; message: CustomMsg })
+
+interface AssistantTurn extends ChatTurnBase {
+  role: 'assistant'
+  assistants: AssistantMsg[]
+  insertions?: TurnInsertion[]
+  live?: boolean
+  planExecution?: PlanExecutionPhase
+}
+
+export interface PlanExecutionPhase {
+  opening: UserMsg
+  ref: PlanSubmissionRef
+  firstRound: number
+  /** The original execution group still owns its change scope and review ID. */
+  turn?: AssistantTurn
+}
 
 export type TurnInsertion =
   | { beforeRound: number; message: CustomMsg | CompactionSummaryMsg }
@@ -113,6 +132,41 @@ export function buildTurns(messages: readonly ChatMessage[]): ChatTurn[] {
     }
   }
   return turns
+}
+
+/** Join the two halves for display using the exact persisted approval opening.
+ * Keep raw turns for checkpoints, change scopes and actions on the execution. */
+export function mergePlanTurns(
+  turns: ChatTurn[],
+  approvals: ReadonlyMap<string, PlanSubmissionRef>,
+  toolResults: ReadonlyMap<string, ToolResultMsg>
+): ChatTurn[] {
+  if (approvals.size === 0) return turns
+  const display: ChatTurn[] = []
+  for (let index = 0; index < turns.length; index++) {
+    const turn = turns[index]
+    const ref = turn.role === 'user' && turn.user.sessionEntryId ? approvals.get(turn.user.sessionEntryId) : undefined
+    const planning = display.at(-1)
+    if (turn.role !== 'user' || !ref || planning?.role !== 'assistant' || !planning.assistants.some(round =>
+      round.content.some(part => part.type === 'toolCall' &&
+        submittedPlanRef(toolResults.get(part.id))?.submissionEntryId === ref.submissionEntryId))) {
+      display.push(turn)
+      continue
+    }
+    const next = turns[index + 1]
+    const execution = next?.role === 'assistant' ? next : undefined
+    const firstRound = planning.assistants.length
+    display[display.length - 1] = {
+      ...planning,
+      assistants: execution ? [...planning.assistants, ...execution.assistants] : planning.assistants,
+      insertions: execution?.insertions
+        ? [...(planning.insertions ?? []), ...execution.insertions.map(item => ({ ...item, beforeRound: firstRound + item.beforeRound }))]
+        : planning.insertions,
+      planExecution: { ref, opening: turn.user, firstRound, turn: execution }
+    }
+    if (execution) index++
+  }
+  return display
 }
 
 /**

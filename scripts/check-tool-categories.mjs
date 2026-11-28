@@ -23,6 +23,7 @@ try {
     bundle: true,
     platform: 'node',
     format: 'esm',
+    jsx: 'automatic',
     packages: 'external',
     alias: { '@': join(repo, 'src/renderer/src') },
     outfile: bundle

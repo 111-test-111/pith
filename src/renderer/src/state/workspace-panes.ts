@@ -193,10 +193,10 @@ export class WorkspacePanes {
   private readonly childDrafts = new Map<string, { parentPath: string | null; draft: ChildComposerDraft }>()
 
   /** File preview switches the active rail tab while the child's draft stays open. */
-  draftForChild(path: string, parentPath: string | null): ChildComposerDraft {
+  draftForChild(path: string, parentPath: string | null, input?: ComposerDraft): ChildComposerDraft {
     const parked = this.childDrafts.get(path)
     if (parked) return parked.draft
-    const draft = { input: new ComposerDraft(), modelChoice: null }
+    const draft = { input: input ?? new ComposerDraft(), modelChoice: null }
     this.childDrafts.set(path, { parentPath, draft })
     return draft
   }

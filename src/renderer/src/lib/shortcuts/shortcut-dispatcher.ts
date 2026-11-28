@@ -59,6 +59,10 @@ function visibleLayers(doc: Document): Element[] {
   return [...doc.querySelectorAll(LAYERS)].filter(visible)
 }
 
+export function hasShortcutLayer(doc: Document): boolean {
+  return visibleLayers(doc).length > 0
+}
+
 /** A command survives open layers only when EVERY visible layer re-admits it. */
 function admittedThroughLayers(doc: Document, id: ShortcutId): boolean {
   return visibleLayers(doc).every((layer) =>

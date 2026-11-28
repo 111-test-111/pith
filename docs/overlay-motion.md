@@ -1,6 +1,8 @@
 # Floating surface motion
 
-[`lib/overlay-motion.ts`](../src/renderer/src/lib/overlay-motion.ts) owns the entrance and exit for model and permission pickers, Select, Combobox, MultiSelect, popovers, context menus, tooltips, chart readouts, dialogs and the command palette. These surfaces fade and scale together from their resolved anchor; backdrops only fade. Exit is faster than entrance, and neither direction overshoots. Placement flips change the scale origin without carrying a previous direction's translation into the entrance.
+[`lib/overlay-motion.ts`](../src/renderer/src/lib/overlay-motion.ts) owns the entrance and exit for model and permission pickers, Select, Combobox, MultiSelect, popovers, context menus, tooltips, chart readouts, dialogs and the command palette. These surfaces fade and scale together from their resolved anchor; backdrops only fade. Full-window dialog backdrops use one translucent neutral scrim, keeping the interface underneath sharp. Exit is faster than entrance, and neither direction overshoots. Placement flips change the scale origin without carrying a previous direction's translation into the entrance.
+
+Full-window modal panels have no outer border. Their surface fill, radius, elevation and internal decoration are independent; a self-framed panel like the edit-and-resend composer can omit the outer surface altogether.
 
 Panel height, width, trigger gap, padding and corner geometry are already at rest before the first visible frame. Rows do not have separate entrance animations or stagger delays, so a long list becomes usable at the same time as a short one. Placement measures resting dimensions, including the surface's borders and padding; transforms never feed back into placement.
 

@@ -52,7 +52,7 @@ npm run test:native -- --strict-skips
 Native suites use this existing virtual environment when present. The runner never creates it or installs packages automatically.
 
 ```sh
-npm run test:live                    # Explicit real-provider subagent scenario
+npm run test:live                    # Explicit real-provider subagent and background wait scenarios
 ```
 
 The live group borrows the configured Pi provider and can incur model charges. It is never selected by standard/all tests or CI. Optional live Jev, extension and Claude experiments remain direct script invocations with their documented environment variables; they are not prerequisites for a repository regression pass.

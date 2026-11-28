@@ -22,37 +22,84 @@ import {setReduceMotion} from '/src/lib/reduce-motion.ts';
 window.setDensity=setCompactTools;window.setInstant=setReduceMotion;
 import {I18nProvider} from '/src/i18n/index.tsx'; import '/src/styles.css';
 const h=React.createElement;
-localStorage.setItem('pi-app:locale', new URLSearchParams(location.search).get('locale') || 'en');
+const params=new URLSearchParams(location.search);
+const cards=params.has('cards');
+const navigation=params.has('navigation');
+localStorage.setItem('pi-app:locale', params.get('locale') || 'en');
 window.sent=[]; window.modeCalls=[];
 const markdown='# Reviewable plan\n\n1. Inspect the repository.\n2. Implement the change.\n3. Run verification.';
 const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(markdown)))].map(n=>n.toString(16).padStart(2,'0')).join('');
 window.reference={planId:'p1',revision:1,submissionEntryId:'s1',hash,planningTurnEntryId:'u1',submittedAt:2000};
 window.approvals=[];window.exports=[];window.refines=0;window.reviewOpens=[];
  window.rejectMode=false;window.rejectInit=false;window.holdMode=false;
-window.plan={seq:1,mode:'normal',planId:null,latest:null,revisionPending:false,approval:null,configuredSandboxMode:'workspace-write',effectiveSandboxMode:'workspace-write',shellEnforcement:'full',blockers:{switch:[],submit:[],approve:[]}};
+window.plan={seq:1,mode:'normal',planId:null,latest:null,revisionPending:false,approval:null,executionOpenings:[],configuredSandboxMode:'workspace-write',effectiveSandboxMode:'workspace-write',shellEnforcement:'full',blockers:{switch:[],submit:[],approve:[]}};
+const approval={approvalId:'ap1',ref:window.reference,status:'started',executionEntryId:'exec-entry'};
+const approvedState=()=>({...window.plan,seq:window.plan.seq+1,mode:'normal',effectiveSandboxMode:'workspace-write',approval,
+  executionOpenings:[{executionEntryId:approval.executionEntryId,ref:approval.ref}],executionTurnId:2600});
 window.pi={setSessionMode:async request=>{window.modeCalls.push(request); if(window.holdMode)await new Promise(resolve=>window.releaseMode=resolve); if(window.rejectMode)return {ok:false,code:'busy',blockers:['busy']}; if(window.rejectInit){window.rejectInit=false;return {ok:false,code:'initializing',blockers:['initializing']}}; return {ok:true,value:{...window.plan,seq:window.plan.seq+1,mode:request.mode,effectiveSandboxMode:request.mode==='plan'?'read-only':'workspace-write'}}},searchFiles:async()=>[],queueAction:async()=>{},onBashTask:()=>()=>{},listBashTasks:async()=>[],
 readPlanDocument:async request=>({ok:true,value:{ref:window.reference,markdown}}),
-approvePlan:async request=>{window.approvals.push(request);return {ok:false,code:'busy',blockers:['busy']}},
+approvePlan:async request=>{
+  window.approvals.push(request);
+  if(!navigation)return {ok:false,code:'busy',blockers:['busy']};
+  window.setPlan(approvedState());
+  window.setTranscript('opening');
+  return {ok:true,value:approval};
+},
 exportPlan:async request=>{window.exports.push(request);return {ok:true,value:{cancelled:true}}}};
 window.store=new PiStore();
 const submission={role:'toolResult',toolName:'submit_plan',toolCallId:'plan-call',timestamp:2000,isError:false,content:[{type:'text',text:markdown}],details:{kind:'pi-app-plan-submission',version:1,planId:'p1',revision:1,planningTurnEntryId:'u1',plan:markdown,hash},planSubmission:window.reference};
-const full=[{role:'user',content:'Design this',timestamp:1000},{role:'assistant',timestamp:1500,stopReason:'toolUse',content:[{type:'thinking',thinking:'Investigating the implementation.'},{type:'toolCall',id:'plan-call',name:'submit_plan',arguments:{plan:markdown}}]},submission];
-// The approval writes this exact prompt as a user message; the transcript hides
-// it while the approval is the started one. Its turn rewrote a file, so the
-// card can offer that turn to the review pane.
+const prompt={role:'user',content:'Design this',timestamp:1000,sessionEntryId:'u1'};
+const planningContent=[{type:'thinking',thinking:'Investigating the implementation.'}];
+if(navigation)planningContent.push({type:'text',text:'I will inspect the repository.'});
+planningContent.push({type:'toolCall',id:'plan-call',name:'submit_plan',arguments:{plan:markdown}});
+const full=[prompt,{role:'assistant',timestamp:1500,stopReason:'toolUse',changeScopeId:'planning',content:planningContent},submission];
+// The synthetic prompt has its own entry and change scope for file review.
 const approvalPrompt='The user has explicitly approved the following plan. Implement it in this conversation and verify the result. Ask the user about substantive changes required by new evidence. Use the existing file permissions.\n\n'+markdown;
-const execution=[{role:'user',content:approvalPrompt,timestamp:2500,sessionEntryId:'exec-entry'},{role:'assistant',timestamp:2600,stopReason:'toolUse',content:[{type:'toolCall',id:'write-call',name:'write',arguments:{path:'/tmp/approved.txt',content:'approved\n'}}]},{role:'toolResult',toolName:'write',toolCallId:'write-call',timestamp:2610,isError:false,content:[{type:'text',text:'ok'}],details:{}},{role:'assistant',timestamp:2700,stopReason:'stop',content:[{type:'text',text:'Implemented the plan.'}]}];
+const executionContent=[{type:'toolCall',id:'write-call',name:'write',arguments:{path:'/tmp/approved.txt',content:'approved\n'}}];
+if(navigation)executionContent.unshift({type:'text',text:'Preparing implementation.'});
+const finalContent=navigation?[
+  {type:'text',text:'Checking the resulting files.'},
+  {type:'thinking',thinking:'The implementation is verified.'}
+]:[];
+finalContent.push({type:'text',text:'**Implemented** the plan.'});
+const execution=[
+  {role:'user',content:approvalPrompt,timestamp:2500,sessionEntryId:'exec-entry'},
+  {role:'assistant',timestamp:2600,stopReason:'toolUse',changeScopeId:'execution',content:executionContent},
+  {role:'toolResult',toolName:'write',toolCallId:'write-call',timestamp:2610,isError:false,content:[{type:'text',text:'ok'}],details:{}},
+  {role:'assistant',timestamp:2700,stopReason:'stop',changeScopeId:'execution',content:finalContent}
+];
+const earlier=navigation?[
+  {role:'user',content:'Earlier question',timestamp:100,sessionEntryId:'earlier'},
+  {role:'assistant',timestamp:200,stopReason:'stop',content:[{type:'text',text:'Earlier answer.\n\n'.repeat(18)}]}
+]:[];
 let sequence=0, currentPath='/fixture.jsonl';
 window.switchSession=path=>{currentPath=path;window.setTranscript()};
 Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copiedText=text}},configurable:true});
-window.setTranscript=(kind='full')=>{window.store.applySnapshot({sessionPath:currentPath,sessionId:'fixture',cwd:'/tmp',projectless:false,model:null,thinkingLevel:'off',isStreaming:false,eventSequence:++sequence,sandboxMode:window.plan.effectiveSandboxMode,plan:window.plan,messages:kind==='executed'?[...full,...execution]:kind==='full'?full:[{role:'compactionSummary',summary:'Older investigation',tokensBefore:100,timestamp:3000},{role:'user',content:'Later conversation',timestamp:4000}]})};
-const cards=new URLSearchParams(location.search).has('cards');
+window.setTranscript=(kind='full')=>{
+  const summary={role:'compactionSummary',summary:'Older investigation',tokensBefore:100,timestamp:3000};
+  const isStreaming=['opening','executing','finishing','unrelatedRun'].includes(kind);
+  const activeChangeScopeId=kind==='unrelatedRun'?'later':isStreaming?'execution':null;
+  const transcripts={
+    full,
+    opening:[...full,...execution.slice(0,1)],
+    executing:[...full,...execution.slice(0,3)],
+    finishing:[...full,...execution],
+    executed:[...full,...execution],
+    unrelatedRun:[...full,...execution,{role:'assistant',timestamp:3000,stopReason:'stop',changeScopeId:'later',content:[{type:'text',text:'Other work.'}]}],
+    interrupted:[...full,...execution.slice(0,3),{...execution[3],stopReason:'length'}],
+    missingSubmission:[prompt,summary],
+    compacted:[summary,{role:'user',content:'Later conversation',timestamp:4000}]
+  };
+  window.store.applySnapshot({sessionPath:currentPath,sessionId:'fixture',cwd:'/tmp',projectless:false,model:null,thinkingLevel:'off',
+    isStreaming,activeChangeScopeId,eventSequence:++sequence,sandboxMode:window.plan.effectiveSandboxMode,
+    plan:window.plan,messages:[...earlier,...transcripts[kind]]});
+};
 if(cards){window.plan={...window.plan,mode:'plan',effectiveSandboxMode:'read-only',planId:'p1',latest:window.reference};window.setTranscript()}
-if(cards&&new URLSearchParams(location.search).has('executed')){window.plan={...window.plan,seq:window.plan.seq+1,mode:'normal',effectiveSandboxMode:'workspace-write',planId:'p1',latest:window.reference,approval:{approvalId:'ap1',ref:window.reference,status:'started',executionEntryId:'exec-entry'},executionTurnId:2600};window.setTranscript('executed')}
+if(cards&&params.has('executed')){window.plan=approvedState();window.setTranscript('executed')}
 function App(){
 const [appendDraft,setAppendDraft]=React.useState(null);window.setAppendDraft=setAppendDraft;
 const [readOnly,setReadOnly]=React.useState(false);window.setReadOnly=setReadOnly;const [plan,setPlan]=React.useState(window.plan);const [busy,setBusy]=React.useState(false);const [init,setInit]=React.useState(false);window.setBusy=setBusy;window.setInit=setInit; window.setPlan=p=>{window.plan=p;setPlan(p);window.store.dispatch({type:'plan_state_update',sessionPath:'/fixture.jsonl',plan:p})};
-return h(I18nProvider,null,h('div',{style:{display:'flex',flexDirection:'column',justifyContent:'flex-end',height:'780px'}},cards?h('div',{style:{display:'flex',flexDirection:'column',height:'570px'}},h(ChatView,{store:window.store,onResend:()=>{},onFork:()=>{},onReview:id=>{window.reviewOpens.push(id)},onRefinePlan:()=>{window.refines++;window.dispatchEvent(new CustomEvent('pith:refine-plan',{detail:{sessionPath:'/fixture.jsonl'}}))}})):null,h(Composer,{models:[],model:null,thinkingLevel:'off',availableThinkingLevels:['off'],busy,initializing:init,plan,sessionPath:'/fixture.jsonl',onPlanState:(_path,p)=>window.setPlan(p),appendDraft,readOnly,queued:{steering:[],followUp:[]},onSend:p=>window.sent.push(p),onQueue:p=>window.sent.push(p),onRecallQueue:async()=>[],onModelChange:()=>{},onThinkingLevelChange:()=>{}})))}
+return h(I18nProvider,null,h('div',{className:navigation?'chat-layout':undefined,style:{display:'flex',flexDirection:'column',justifyContent:'flex-end',height:'780px'}},cards?h('div',{style:{display:'flex',flexDirection:'column',height:'570px'}},h(ChatView,{store:window.store,onResend:()=>{},onFork:()=>{},onReview:id=>{window.reviewOpens.push(id)},onRefinePlan:()=>{window.refines++;window.dispatchEvent(new CustomEvent('pith:refine-plan',{detail:{sessionPath:'/fixture.jsonl'}}))}})):null,h(Composer,{models:[],model:null,thinkingLevel:'off',availableThinkingLevels:['off'],busy,initializing:init,plan,sessionPath:'/fixture.jsonl',onPlanState:(_path,p)=>window.setPlan(p),appendDraft,readOnly,queued:{steering:[],followUp:[]},onSend:p=>window.sent.push(p),onQueue:p=>window.sent.push(p),onRecallQueue:async()=>[],onModelChange:()=>{},onThinkingLevelChange:()=>{}})))}
 createRoot(document.getElementById('root')).render(h(App));
 </script></body></html>`
 let server, app
@@ -285,6 +332,17 @@ try {
   await page.waitForFunction((mc) => window.modeCalls.length === mc + 2 && window.plan.mode === 'plan', base2)
   assert.equal(await queuedControl.getAttribute('aria-pressed'), 'true')
   assert.equal(await page.getByRole('alert').count(), 0, 'initializing refusal queues instead of erroring')
+  const foldSelector = '[data-transcript-gap-after="divider"] > div > [data-agent-trigger]'
+  const cardSpacing = (card) => card.evaluate(node => {
+    const bounds = node.getBoundingClientRect()
+    const before = node.previousElementSibling
+    let after = node.nextElementSibling
+    while (after?.hidden) after = after.nextElementSibling
+    return {
+      top: before ? Math.round(bounds.top - before.getBoundingClientRect().bottom) : null,
+      bottom: after ? Math.round(after.getBoundingClientRect().top - bounds.bottom) : null
+    }
+  })
   for (const locale of ['en', 'zh-CN']) {
     await page.goto(url + '?locale=' + locale + '&cards=1')
     const card = page.locator('[data-plan-card="s1"]')
@@ -296,28 +354,34 @@ try {
       await page.waitForTimeout(250)
       const bounds = await card.boundingBox()
       assert(bounds && bounds.width > 600 && bounds.height > 150)
-      const spacing = () => card.evaluate(node => {
-        const ending=node.nextElementSibling;
-        return {top:node.getBoundingClientRect().top-node.previousElementSibling.getBoundingClientRect().bottom,
-          bottom:ending.querySelector('button').getBoundingClientRect().top-node.getBoundingClientRect().bottom,
-          glyph:ending.querySelector('button svg').getBoundingClientRect().top-node.getBoundingClientRect().bottom}
-      })
-      assert.deepEqual(await spacing(), {top:24,bottom:12,glyph:19}, 'plan boundaries match normal text, including visible button glyphs')
-      const fold=page.locator('[data-transcript-gap-after="divider"] [data-agent-trigger]').first()
+      assert.deepEqual(await cardSpacing(card), { top: 24, bottom: null }, 'the plan card ends the turn without a separate action row')
+      const fold = page.locator(foldSelector)
       await fold.click()
-      assert.deepEqual(await spacing(), {top:24,bottom:12,glyph:19}, 'expanded process preserves the same boundaries')
+      assert.deepEqual(await cardSpacing(card), { top: 24, bottom: null }, 'expanded process preserves the plan spacing')
       await fold.click()
       assert.equal(await card.getByRole('button', { name: locale === 'en' ? 'Start execution' : '开始执行', exact: true }).isEnabled(), true)
       if (process.env.PI_PLAN_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.PI_PLAN_SCREENSHOT_DIR, `card-${locale}-${corners}-${dark ? 'dark' : 'light'}.png`) })
     }
   }
-  // Approved and executing: the card offers the execution turn's changes, the
-  // synthetic approval prompt is neither a message row nor a rail target, and
-  // the action strip stays thin under a taller plan body.
+  // Restoring an executed plan keeps one turn and the plan's own card actions.
   for (const locale of ['en', 'zh-CN']) {
     await page.goto(url + '?locale=' + locale + '&cards=1&executed=1')
     const executedCard = page.locator('[data-plan-card="s1"]')
     await executedCard.getByText('Reviewable plan', { exact: true }).waitFor()
+    await page.evaluate(() => window.setInstant(true))
+    assert.equal(await page.locator('[data-assistant-group]').count(), 1)
+    const fold = page.locator(foldSelector)
+    assert.equal(await fold.count(), 1, 'planning and execution share one fold')
+    assert.equal(await page.locator('[data-turn-ending]').count(), 0, 'the plan has no transcript action strip')
+    await page.getByText('Implemented the plan.', { exact: true }).waitFor()
+    for (const compact of [true, false]) {
+      await page.evaluate(value => window.setDensity(value), compact)
+      assert.deepEqual(await cardSpacing(executedCard), { top: 24, bottom: 24 }, 'collapsed plan boundaries are even')
+      await fold.click()
+      assert.deepEqual(await cardSpacing(executedCard), { top: 24, bottom: 24 }, 'expanded plan boundaries are even')
+      assert.equal(await page.locator('[data-turn-process]:visible').count(), 2, 'one button opens the process on both sides of the card')
+      await fold.click()
+    }
     assert.equal(await page.getByText('The user has explicitly approved the following plan.').count(), 0, 'the approval opening must not render as a user message')
     assert.equal(await page.locator('[data-rail-id]').count(), 1, 'only the real user prompt keeps a transcript row')
     await executedCard.getByRole('button', { name: locale === 'en' ? 'Review changes' : '查看改动' }).click()
@@ -326,6 +390,117 @@ try {
     assert(actions && actions.height <= 30, `the plan footer must stay a thin strip (got ${actions?.height})`)
     assert.equal(await page.evaluate(() => { const body = document.querySelector('[data-plan-card="s1"] [data-fade-scroll]'); return body ? getComputedStyle(body).maxHeight : null }), '464px', 'the plan body keeps the taller cap (28rem + the 16px the thinner footer gave back)')
     if (process.env.PI_PLAN_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.PI_PLAN_SCREENSHOT_DIR, `card-executed-${locale}.png`) })
+  }
+  await page.goto(url + '?locale=en&cards=1&navigation=1')
+  {
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    const card = page.locator('[data-plan-card="s1"]')
+    const rail = page.getByRole('navigation', { name: 'Turn navigation' })
+    const ticks = rail.getByRole('button')
+    const previewCard = page.locator('[data-slot="preview-rail-card"]')
+    const preview = page.locator('[data-slot="preview-rail-description"]')
+    const viewport = page.getByRole('region', { name: 'Conversation' })
+    const planningExcerpt = /^Reviewable plan 1\. Inspect the repository\./
+    const expectPreview = async (text) => {
+      await ticks.nth(1).hover()
+      await preview.filter({ hasText: text }).waitFor()
+      assert.equal(await ticks.count(), 2, 'the two phases retain the planning prompt’s single tick')
+    }
+    await card.getByText('Reviewable plan', { exact: true }).waitFor()
+    await rail.waitFor()
+    await page.evaluate(() => window.setInstant(false))
+    await page.mouse.move(0, 0)
+    const bounds = await rail.boundingBox()
+    const column = await viewport.getByRole('log').boundingBox()
+    assert(column.x - (bounds.x + bounds.width) >= 16, 'the rail has a gutter on the left of the transcript')
+
+    const restingWidth = await ticks.first().locator('[data-slot="preview-rail-tick"]').evaluate(node => node.getBoundingClientRect().width)
+    await expectPreview(planningExcerpt)
+    await page.waitForFunction(rest => {
+      const [neighbor, crest] = document.querySelectorAll('[data-slot="preview-rail-tick"]')
+      return neighbor?.getBoundingClientRect().width > rest && crest?.getBoundingClientRect().width > neighbor.getBoundingClientRect().width
+    }, restingWidth)
+    const previewLeft = (await previewCard.boundingBox()).x
+    assert(previewLeft >= bounds.x + bounds.width && previewLeft < column.x, 'the preview opens slightly closer to the rail than the transcript')
+    await page.waitForFunction(() => {
+      const preview = document.querySelector('[data-slot="preview-rail-card"]')?.getBoundingClientRect()
+      const active = document.querySelector('[data-slot="preview-rail-item"][aria-current]')?.getBoundingClientRect()
+      return preview && active && Math.abs(preview.top + preview.height / 2 - active.top - active.height / 2) < 5
+    })
+    if (process.env.PI_PLAN_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.PI_PLAN_SCREENSHOT_DIR, 'plan-rail-awaiting.png') })
+
+    const expectStableJump = async (tick) => {
+      const label = await tick.getAttribute('aria-label')
+      await viewport.evaluate(node => {
+        const rail = node.closest('[data-slot="message-scroller"]').querySelector('nav')
+        const trace = window.turnJump = { settled: false, positions: [], highlights: [] }
+        const readHighlight = () => {
+          const current = rail.querySelector('[aria-current]')?.getAttribute('aria-label')
+          if (current !== trace.highlights.at(-1)) trace.highlights.push(current)
+        }
+        const observer = new MutationObserver(readHighlight)
+        observer.observe(rail, { subtree: true, attributes: true, attributeFilter: ['aria-current'] })
+        const recordPosition = () => trace.positions.push(node.scrollTop)
+        node.addEventListener('scroll', recordPosition)
+        node.addEventListener('scrollend', () => requestAnimationFrame(() => {
+          node.removeEventListener('scroll', recordPosition)
+          observer.disconnect()
+          readHighlight()
+          trace.settled = true
+        }), { once: true })
+      })
+      await tick.click()
+      await page.waitForFunction(() => window.turnJump.settled)
+      const trace = await page.evaluate(() => window.turnJump)
+      assert.ok(trace.positions.length > 1, 'the click exercises a smooth scroll across multiple frames')
+      assert.deepEqual(trace.highlights, [label], 'intermediate scroll positions never replace the selected tick')
+    }
+    await expectStableJump(ticks.first())
+    await expectStableJump(ticks.last())
+
+    await page.evaluate(() => window.setInstant(true))
+    const bottom = await viewport.evaluate(node => node.scrollTop)
+    await ticks.last().focus()
+    await page.keyboard.press('ArrowUp')
+    assert.equal(await ticks.first().evaluate(node => node === document.activeElement), true, 'the arrow key moves focus to the previous turn')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(previous => document.querySelector('[data-turn-navigation]').scrollTop < previous, bottom)
+    await viewport.hover({ position: { x: 5, y: 10 } })
+    await page.mouse.wheel(0, 10000)
+    await page.waitForFunction(label => {
+      const node = document.querySelector('[data-turn-navigation]')
+      const current = document.querySelector('[data-slot="preview-rail-nav"] [aria-current]')
+      return node.scrollHeight - node.clientHeight - node.scrollTop < 2 && current?.getAttribute('aria-label') === label
+    }, await ticks.last().getAttribute('aria-label'))
+    await page.evaluate(() => window.setInstant(false))
+    await card.evaluate(node => { window.originalCard = node })
+    await card.getByRole('button', { name: 'Start execution', exact: true }).click()
+    await card.getByText('Execution started', { exact: true }).waitFor()
+    assert.equal(await page.locator('[data-assistant-group]').count(), 2, 'the waiting execution stays with the existing planning group')
+    for (const stage of ['executing', 'finishing']) {
+      await page.evaluate(kind => window.setTranscript(kind), stage)
+      await expectPreview(planningExcerpt)
+      assert.equal(await page.locator(foldSelector).count(), 1, 'the existing fold stays in place during execution')
+    }
+    await page.evaluate(() => window.setTranscript('executed'))
+    await expectPreview(/^Implemented the plan\.$/)
+    if (process.env.PI_PLAN_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.PI_PLAN_SCREENSHOT_DIR, 'plan-rail-executed.png') })
+    assert.equal(await card.evaluate(node => node === window.originalCard), true, 'execution preserves the mounted plan card')
+    await page.evaluate(() => window.setTranscript('unrelatedRun'))
+    await expectPreview(/^Implemented the plan\.$/)
+    await page.evaluate(() => window.setTranscript('executed'))
+    await page.evaluate(() => window.setPlan({ ...window.plan, seq: window.plan.seq + 1, mode: 'plan', latest: null, approval: null }))
+    await expectPreview(/^Implemented the plan\.$/)
+    assert.equal(await page.locator('[data-assistant-group]').count(), 2, 'an earlier execution stays linked after entering a new Plan cycle')
+    await page.evaluate(() => window.setTranscript('interrupted'))
+    await expectPreview(planningExcerpt)
+    await page.evaluate(() => window.setTranscript('executed'))
+    await expectPreview(/^Implemented the plan\.$/)
+    await page.evaluate(() => {
+      window.setPlan({ ...window.plan, seq: window.plan.seq + 1, latest: window.reference })
+      window.setTranscript('missingSubmission')
+    })
+    await expectPreview(planningExcerpt)
   }
   await page.goto(url + '?locale=en&cards=1')
   const card = page.locator('[data-plan-card="s1"]')
@@ -375,6 +550,6 @@ try {
   await page.evaluate(() => new Promise(requestAnimationFrame))
   assert.equal(await card.getByRole('alert').count(), 0)
   assert.deepEqual(errors, [])
-  console.log('PASS: plus-menu Plan entry, bottom active control, read-only permissions, drafts, slash interception, locales, style/theme matrix and plan card/recovery actions')
+  console.log('PASS: Plan composer controls, unified transcript fold, consistent card spacing, navigation previews and document recovery')
 } finally { await app?.close(); await server?.close(); await rm(temporary, { recursive: true, force: true }) }
 await (await import('./lib/check-plan-ipc.mjs')).checkPlanIpc()

@@ -14,6 +14,8 @@ import {
   type ReactNode,
   type HTMLAttributes,
   type Ref,
+  useId,
+  useRef,
   useState,
 } from "react";
 import { Button } from "@/components/motion/button";
@@ -58,8 +60,12 @@ export interface PromptInputProps extends Omit<
 > {
   // local patch (pi-app): the editable span exposes plain-text selection offsets.
   inputRef?: Ref<PromptEditorHandle>;
+  // local patch (pi-app): each draft has its own native edit history.
+  editorKey?: number;
   disabled?: boolean;
   placeholder?: string;
+  // local patch (pi-app): the preview stays outside the editable draft.
+  suggestion?: { text: string; description: string; accept: () => boolean };
   value?: string;
   defaultValue?: string;
   onValueChange?: (value: string) => void;
@@ -79,6 +85,8 @@ export interface PromptInputProps extends Omit<
   submitDisabled?: boolean;
   // local patch (pi-app): pane editors keep Escape away from the main chat.
   mainComposer?: boolean;
+  // local patch (pi-app): the resend editor keeps plain Enter for newlines.
+  submitShortcut?: "enter" | "mod-enter";
   submitLabel?: string;
   stopLabel?: string;
   onStop?: () => void;
@@ -89,6 +97,8 @@ export interface PromptInputProps extends Omit<
   // context-usage ring immediately left of the send button (the controls
   // row's bottom-right cluster).
   contextIndicator?: ReactNode;
+  // local patch (pi-app): dialog actions can sit next to submit in the same row.
+  beforeSubmit?: ReactNode;
   // local patch (pi-app): attachment previews (images, file cards) render
   // INSIDE the frame, above the first text line — pasting grows the input
   // itself instead of stacking a strip above it.
@@ -96,8 +106,29 @@ export interface PromptInputProps extends Omit<
   className?: string;
 }
 
+// local patch (pi-app): never accept text that is outside the visible field,
+// including a dialog-sized window or a composer clipped by its layout.
+function isSuggestionFullyVisible(preview: HTMLElement): boolean {
+  const document = preview.ownerDocument;
+  const range = document.createRange();
+  range.selectNodeContents(preview);
+  const bounds = range.getBoundingClientRect();
+  if (!bounds.width || !bounds.height || bounds.left < 0 || bounds.top < 0 ||
+      bounds.right > document.documentElement.clientWidth || bounds.bottom > document.documentElement.clientHeight) return false;
+  for (let ancestor = preview.parentElement; ancestor; ancestor = ancestor.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(ancestor);
+    if (overflowX === 'visible' && overflowY === 'visible') continue;
+    const rect = ancestor.getBoundingClientRect();
+    const left = rect.left + ancestor.clientLeft, top = rect.top + ancestor.clientTop;
+    if (overflowX !== 'visible' && (bounds.left < left || bounds.right > left + ancestor.clientWidth)) return false;
+    if (overflowY !== 'visible' && (bounds.top < top || bounds.bottom > top + ancestor.clientHeight)) return false;
+  }
+  return true;
+}
+
 export function PromptInput({
   inputRef,
+  editorKey,
   value,
   defaultValue = "",
   onValueChange,
@@ -112,6 +143,7 @@ export function PromptInput({
   loading = false,
   submitDisabled = false,
   mainComposer = true,
+  submitShortcut = "enter",
   submitLabel,
   stopLabel = "Stop generating",
   onStop,
@@ -119,12 +151,16 @@ export function PromptInput({
   maxRows = 8,
   leadingAction,
   contextIndicator,
+  beforeSubmit,
   attachments,
   className,
   disabled,
   placeholder = "Ask the agent to do something…",
+  suggestion,
   "aria-label": ariaLabel = "Prompt",
   onKeyDown,
+  onCompositionStart,
+  onCompositionEnd,
   ...editorProps
 }: PromptInputProps) {
   const reduce = useReducedMotion() ?? false;
@@ -137,6 +173,9 @@ export function PromptInput({
   );
   const [actionsOpen, setActionsOpen] = useState(false);
   const currentValue = value ?? internalValue;
+  const suggestionId = useId();
+  const suggestionRef = useRef<HTMLSpanElement>(null);
+  const visibleSuggestion = currentValue || disabled ? undefined : suggestion;
   const currentModelValue = model ?? internalModel;
   const currentModel = models.find(
     (option) => option.value === currentModelValue,
@@ -151,8 +190,10 @@ export function PromptInput({
     if (value === undefined) setInternalValue(next);
     onValueChange?.(next);
   };
-  // local patch (pi-app): Chromium owns editing/IME/undo.
-  const editor = usePromptEditor({ value: currentValue, onValueChange: setValue, inputRef, minRows, maxRows });
+  // local patch (pi-app): Chromium owns editing/IME/undo. A preview can exceed
+  // the draft’s row cap; CSS bounds its growth in short windows.
+  const editor = usePromptEditor({ value: currentValue, onValueChange: setValue, inputRef, editorKey, minRows,
+    maxRows: visibleSuggestion ? Infinity : maxRows });
   const { maskImage } = useScrollFade(editor.viewportRef, { contentRef: editor.contentRef });
 
   const setModel = (next: string) => {
@@ -178,11 +219,20 @@ export function PromptInput({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLSpanElement>) => {
     onKeyDown?.(event);
+    if (visibleSuggestion && !event.defaultPrevented && (event.key === 'Tab' || event.key === 'ArrowRight') &&
+        !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && !event.repeat &&
+        !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && suggestionRef.current &&
+        isSuggestionFullyVisible(suggestionRef.current) && visibleSuggestion.accept()) {
+      event.preventDefault();
+      return;
+    }
     if (
       event.defaultPrevented ||
       event.key !== "Enter" ||
       event.shiftKey ||
-      event.nativeEvent.isComposing
+      event.nativeEvent.isComposing ||
+      event.nativeEvent.keyCode === 229 ||
+      (submitShortcut === "mod-enter" && !event.metaKey && !event.ctrlKey)
     ) {
       return;
     }
@@ -213,13 +263,20 @@ export function PromptInput({
         data-prompt-viewport=""
         onMouseDown={editor.onMouseDown}
         className="w-full overflow-y-auto bg-transparent px-2 pt-1.5 text-content text-foreground"
-        style={{ maskImage, transition: !appReduceMotion && currentValue ? "height 120ms ease-out" : undefined }}
+        style={{ maskImage, maxHeight: visibleSuggestion ? '50vh' : undefined,
+          transition: !appReduceMotion && currentValue ? "height 120ms ease-out" : undefined }}
       >
-        <div ref={editor.contentRef} className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-          {!currentValue ? <span aria-hidden="true" className="pointer-events-none absolute text-muted-foreground/55">{placeholder}</span> : null}
+        <div ref={editor.contentRef} className={cn("relative whitespace-pre-wrap [overflow-wrap:anywhere]", visibleSuggestion && "grid")}>
+          {/* local patch (pi-app): share the editor's first line and let the
+              suggestion wrap outside the native selection and undo history. */}
+          {visibleSuggestion ? <>
+            <span ref={suggestionRef} aria-hidden="true" data-composer-prediction="" className="pointer-events-none col-start-1 row-start-1 min-w-0 select-none pr-px text-muted-foreground">{visibleSuggestion.text}</span>
+            <span id={suggestionId} className="sr-only">{visibleSuggestion.description}</span>
+          </> : !currentValue ? <span aria-hidden="true" className="pointer-events-none absolute text-muted-foreground/55">{placeholder}</span> : null}
           <span
             {...editorProps}
-            ref={editor.editorRef}
+            key={editorKey}
+            ref={editor.setEditorRef}
             data-prompt-editor=""
             // The stop-run Escape is the app dispatcher's only bare-key
             // command; it fires from THIS field (pi parity) but from no
@@ -228,19 +285,20 @@ export function PromptInput({
             role="textbox"
             aria-multiline="true"
             aria-label={ariaLabel}
+            aria-describedby={visibleSuggestion ? suggestionId : editorProps["aria-describedby"]}
             aria-placeholder={placeholder}
             aria-disabled={disabled || undefined}
             contentEditable={disabled ? false : "plaintext-only"}
             suppressContentEditableWarning
             tabIndex={disabled ? -1 : 0}
             onInput={editor.onInput}
-            onCompositionStart={editor.onCompositionStart}
-            onCompositionEnd={editor.onCompositionEnd}
+            onCompositionStart={event => { editor.onCompositionStart(); onCompositionStart?.(event); }}
+            onCompositionEnd={event => { editor.onCompositionEnd(); onCompositionEnd?.(event); }}
             onKeyDown={handleKeyDown}
             // local patch (pi-app): macOS Pinyin's English candidates can put
             // the selection past the preedit text. A block editing host keeps
             // Chromium from resolving that position into the next control.
-            className="block pr-px outline-none"
+            className={cn("block pr-px outline-none", visibleSuggestion && "col-start-1 row-start-1 min-w-0 self-start")}
           />
         </div>
       </div>
@@ -353,6 +411,7 @@ export function PromptInput({
             the controls row's bottom-right corner. */}
         <div className="ml-auto flex items-center gap-1.5">
           {contextIndicator}
+          {beforeSubmit}
           {/* local patch (pi-app): while loading, the button queues a non-empty
               draft (submit path) and only falls back to stop when it is empty —
               send doubles as queue-while-busy, like pi's TUI. */}

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import type { DebugBreakpointDTO } from '../../../../shared/types'
 import type { GitChange } from '../../../../shared/git'
+import { escapeFileWildcards } from '../../../../shared/file-search'
 import { AgentCode } from '@/components/agents/agent-code'
 import { Button } from '@/components/motion/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/motion/tabs'
@@ -32,6 +33,7 @@ import { FileSubtitle } from './FileSubtitle'
 import { useToast } from './ToastProvider'
 import { FileMedia } from './FileMedia'
 import { FilePdf } from './FilePdf'
+import { FileOffice } from './FileOffice'
 import { FileTable } from './FileTable'
 import { FileTree } from './FileTree'
 import { FileSource } from './FileSource'
@@ -40,14 +42,21 @@ import { ReviewDiffBody } from './ReviewDiff'
 import { MiddleEllipsis } from './MiddleEllipsis'
 import { PanelResizeHandle } from './PanelResizeHandle'
 import { FileFindBar } from './FileFindBar'
+import { FileSearchRow } from './FileSearchRow'
 import { useFileSearch } from '@/lib/hooks/use-file-search'
+import { useFileTreeSearch } from '@/lib/hooks/use-file-tree-search'
 import { EMPTY_FILE_SEARCH, type FileSearchOptions, type FileSearchResult } from '@/lib/file-search'
 import { useDebugTargets } from '@/lib/hooks/use-debug-targets'
 import { useWheelScroll } from '@/lib/hooks/use-wheel-scroll'
 import { useFilePreviewActive } from '@/lib/file-preview-activity'
 
-function ToolButton({ label, icon: Icon, iconImage, onClick, active, disabled }: { label: string; icon: IconComponent; iconImage?: string; onClick: () => void; active?: boolean; disabled?: boolean }) {
-  return <Tooltip content={label}><Button variant="ghost" size="icon" className={cn('size-7 shrink-0', active && 'bg-muted text-primary')} aria-label={label} aria-pressed={active} disabled={disabled} onClick={onClick}>{iconImage ? <img src={iconImage} alt="" aria-hidden draggable={false} className="size-4 object-contain" /> : <Icon aria-hidden className="size-3.5" />}</Button></Tooltip>
+const DEFAULT_SEARCH_OPTIONS: FileSearchOptions = { matchCase: false, wholeWord: false, regex: false }
+
+function ToolButton({ label, icon: Icon, iconImage, onClick, active, disabled, buttonRef, expanded, controls }: {
+  label: string; icon: IconComponent; iconImage?: string; onClick: () => void; active?: boolean; disabled?: boolean
+  buttonRef?: RefObject<HTMLButtonElement | null>; expanded?: boolean; controls?: string
+}) {
+  return <Tooltip content={label}><Button ref={buttonRef} variant="ghost" size="icon" className={cn('size-7 shrink-0', (active || expanded) && 'bg-muted text-primary')} aria-label={label} aria-pressed={active} aria-expanded={expanded} aria-controls={controls} disabled={disabled} onClick={onClick}>{iconImage ? <img src={iconImage} alt="" aria-hidden draggable={false} className="size-4 object-contain" /> : <Icon aria-hidden className="size-3.5" />}</Button></Tooltip>
 }
 
 function Notice({ children, loading = false }: { children: ReactNode; loading?: boolean }) {
@@ -186,6 +195,19 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
   const workspace = window.pi.platform === 'win32' ? fallbackCwd.replaceAll('\\', '/') : fallbackCwd
   const cwd = tab?.cwd ?? workspace
   const root = tab && tab.path !== cwd && !tab.path.startsWith(cwd.replace(/\/$/, '') + '/') ? fileDirname(tab.path) : cwd
+  const treeSearch = projectTree && treeOpen && state.treeSearch?.root === root ? state.treeSearch : undefined
+  const treeSearchId = useId()
+  const treeSearchInput = useRef<HTMLInputElement>(null)
+  const treeSearchButton = useRef<HTMLButtonElement>(null)
+  const closeTreeSearch = () => {
+    files.setTreeSearch(undefined)
+    treeSearchButton.current?.focus({ preventScroll: true })
+  }
+  const toggleTreeSearch = () => {
+    if (treeSearch) { closeTreeSearch(); return }
+    files.setTreeSearch({ root, query: '', options: DEFAULT_SEARCH_OPTIONS })
+    requestAnimationFrame(() => treeSearchInput.current?.focus({ preventScroll: true }))
+  }
   const gitCwd = projectTree && !projectless && treeOpen && root === workspace ? root : ''
   const [gitSnapshot, setGitSnapshot] = useState<{ cwd: string; changes: GitChange[] | null }>()
   const gitChanges = gitCwd ? gitSnapshot?.cwd === gitCwd ? gitSnapshot.changes : files.cache.treeGit(gitCwd) : null
@@ -207,12 +229,15 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
     return value && tab ? { key: `${tab.cwd}\0${tab.path}\0${tab.encoding ?? 'auto'}`, value } : null
   })
   const [refresh, setRefresh] = useState(0)
+  const [manualRefresh, setManualRefresh] = useState(0)
+  const treeSearchQuery = treeSearch ? (treeSearch.options.regex ? treeSearch.query : treeSearch.query.trim()) : ''
+  const treeSearchResult = useFileTreeSearch(root, treeSearchQuery, treeSearch?.options, refresh, active)
   const [diffLayout, setDiffLayout] = useState<DiffLayout>('stacked')
   const [defaultApp, setDefaultApp] = useState<{ path: string; icon: string } | null>(null)
   const [find, setFind] = useState(false)
   const [query, setQuery] = useState('')
   const [matchIndex, setMatchIndex] = useState(0)
-  const [findOptions, setFindOptions] = useState<FileSearchOptions>({ matchCase: false, wholeWord: false, regex: false })
+  const [findOptions, setFindOptions] = useState(DEFAULT_SEARCH_OPTIONS)
   const [markdownSearch, setMarkdownSearch] = useState<Parameters<FileMarkdownFind['onResult']>[0] | null>(null)
   const [copied, setCopied] = useState(false)
   const toast = useToast()
@@ -247,7 +272,11 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
     tree.current?.style.setProperty('--file-tree-width', `${width}px`)
   }
   const endTreeResize = () => files.setTreeWidth(treeDrag.current.width)
-  const refreshFiles = () => { files.cache.invalidateTree(root); setRefresh(value => value + 1) }
+  const refreshFiles = () => {
+    files.cache.invalidateTree(root)
+    setRefresh(value => value + 1)
+    setManualRefresh(value => value + 1)
+  }
   useEffect(() => {
     if (!active || !gitCwd) return
     let cancelled = false
@@ -285,7 +314,7 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
     const key = `${tab.cwd}\0${tab.path}\0${tab.encoding ?? 'auto'}`
     void files.cache.readDocument(tab).then(value => { if (!cancelled) setDocument({ key, value }) })
     return () => { cancelled = true }
-  }, [active, tab?.path, tab?.cwd, tab?.visit, tab?.encoding, refresh, files])
+  }, [active, tab?.path, tab?.cwd, tab?.visit, tab?.encoding, kind, refresh, files])
   useEffect(() => { setMatchIndex(0) }, [tab?.path, tab?.visit, tab?.encoding, refresh, files])
   useEffect(() => { if (!copied) return; const timer = setTimeout(() => setCopied(false), 1600); return () => clearTimeout(timer) }, [copied])
   const resetFind = () => { setFind(false); setQuery(''); setMatchIndex(0); setMarkdownSearch(null) }
@@ -296,7 +325,7 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
   const view = tab?.view === 'diff' && canDiff ? 'diff' : spreadsheet ? 'preview' : tab?.view === 'preview' ? 'preview' : 'source'
   const markdownPreview = kind === 'markdown' && view === 'preview'
   const canFind = !!tab && !inlineOnly && !spreadsheet && !tab.gitDeletion && !!ready?.text
-  const sourceSearch = useFileSearch(ready?.text ?? '', query, findOptions, active && find && canFind && view === 'source')
+  const sourceSearch = useFileSearch(ready?.text ?? '', query, findOptions, active && find && canFind && view === 'source', { wildcards: true })
   const { result: searchResult, searching } = markdownPreview
     ? markdownSearch ?? { result: EMPTY_FILE_SEARCH, searching: !!query }
     : sourceSearch
@@ -322,7 +351,7 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
       [selection?.anchorNode, selection?.focusNode].every(node => {
         const root = node?.parentElement?.closest(selector)
         return root && pane.contains(root)
-      })) changeQuery(selectedText)
+      })) changeQuery(findOptions.regex ? selectedText : escapeFileWildcards(selectedText))
     setFind(true)
     requestAnimationFrame(() => { findRef.current?.focus({ preventScroll: true }); findRef.current?.select() })
   }
@@ -337,6 +366,9 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
     if (!tab) return
     clearActionError()
     try { if (await window.pi.openPath(tab.path)) reportActionError() } catch { reportActionError() }
+  }
+  const openLinkedFile = (path: string) => {
+    if (tab) files.open(tab.cwd, { path }, undefined, { expandTree: tab.treeOpen })
   }
   const openInBrowser = async () => {
     if (!tab) return
@@ -367,10 +399,17 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
   return <div data-files-pane className="flex h-full min-w-0 flex-col bg-background" onKeyDown={event => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' && canFind) { event.preventDefault(); event.stopPropagation(); showFind() }
-    if (event.key === 'Escape' && find) { event.preventDefault(); event.stopPropagation(); closeFind() }
+    if (event.key === 'Escape' && (find || treeSearch)) {
+      event.preventDefault(); event.stopPropagation()
+      if (treeSearch && (!find || event.target === treeSearchButton.current)) closeTreeSearch()
+      else closeFind()
+    }
   }}>
-    <div data-file-toolbar className="flex h-11 shrink-0 items-center gap-1 border-b border-border/40 px-2">
-      <ToolButton label={t(treeOpen ? 'files.hideTree' : 'files.showTree')} icon={FolderTree} active={treeOpen} onClick={() => files.toggleTree(tab?.path)} />
+    <div data-file-toolbar className="flex h-11 shrink-0 items-center gap-0.5 border-b border-border/40 px-2 @min-[280px]/sidebar-pane:gap-1">
+      <ToolButton label={t(treeOpen ? 'files.hideTree' : 'files.showTree')} icon={FolderTree} active={treeOpen} onClick={() => {
+        if (treeSearch) files.setTreeSearch(undefined)
+        files.toggleTree(tab?.path)
+      }} />
       <LabelTooltip content={tab?.path ?? (projectless ? t('files.workspace') : root)} wrap wrapperClassName="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap px-1 text-xs" data-file-breadcrumb>
           {tab ? displayName ? <MiddleEllipsis name={displayName} className="font-medium" /> : <><span className="min-w-0 truncate text-muted-foreground">{pathParts.slice(0, -1).join(' / ')}</span>{pathParts.length > 1 ? <span className="text-muted-foreground/40">/</span> : null}<MiddleEllipsis name={basename(tab.path)} className="shrink-[0.3] font-medium" /></> : <span className="truncate text-muted-foreground">{projectless ? t('files.workspace') : basename(root)}</span>}
@@ -384,11 +423,15 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
         <ToolButton label={t('files.showInFolder')} icon={FolderOpen} onClick={showInFolder} />
         <ToolButton label={saveCopyAction?.label ?? t('files.saveAs')} icon={Download} onClick={saveCopyAction?.onClick ?? (() => void saveCopy())} />
       </> : null}
+      {projectTree && treeOpen && root ? <ToolButton label={t('files.treeSearch')} icon={Search} expanded={!!treeSearch} controls={treeSearch ? treeSearchId : undefined} buttonRef={treeSearchButton} onClick={toggleTreeSearch} /> : null}
       {toolbarActions}
     </div>
+    {treeSearch ? <FileSearchRow id={treeSearchId} data-file-tree-search inputRef={treeSearchInput} query={treeSearch.query} options={treeSearch.options}
+      label={t('files.treeSearch')} placeholder={t('files.treeSearchPlaceholder')} error={!!treeSearchResult?.error}
+      onQuery={query => files.setTreeSearch({ ...treeSearch, query })} onOptions={options => files.setTreeSearch({ ...treeSearch, options })} onClose={closeTreeSearch} /> : null}
     <div ref={body} className="flex min-h-0 flex-1">
       {treeOpen && root ? <><div ref={tree} className="flex min-w-0 shrink-0 flex-col border-r border-border/30" style={{ '--file-tree-width': state.treeWidth === undefined ? 'min(36%, 208px)' : `${state.treeWidth}px`, width: 'clamp(96px, var(--file-tree-width), max(96px, min(480px, calc(100% - 140px))))' } as CSSProperties} data-file-tree-column>
-        <FileTree root={root} projectless={projectless && root === workspace} expanded={state.expanded} selected={tab?.path ?? null} store={files} refresh={refresh} changes={showGitChanges ? gitChanges ?? undefined : undefined} />
+        <FileTree root={root} projectless={projectless && root === workspace} expanded={state.expanded} selected={tab?.path ?? null} store={files} refresh={refresh} changes={showGitChanges ? gitChanges ?? undefined : undefined} query={treeSearchQuery} searchResult={treeSearchResult} />
       </div><PanelResizeHandle grow="right" label={t('files.resizeTree')} className="-mx-[3px] block focus-visible:bg-primary/20" value={state.treeWidth} onStep={delta => { startTreeResize(); resizeTree(delta); endTreeResize() }} onResizeStart={startTreeResize} onResize={resizeTree} onResizeEnd={endTreeResize} onActiveChange={active => tree.current?.style.setProperty('border-right-color', active ? 'var(--color-primary)' : '')} /></> : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-file-preview>
         {tab ? <>
@@ -415,7 +458,8 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
             : kind === 'archive' ? <FileArchive key={tab.path} tab={tab} store={files} generation={refresh} />
             : kind === 'data' ? <FileData key={tab.path} tab={tab} store={files} generation={refresh} />
             : mediaKind ? <FileMedia tab={tab} kind={mediaKind} refresh={refresh} />
-            : kind === 'pdf' ? <FilePdf key={tab.path} tab={tab} onOpenFile={target => files.open(tab.cwd, { path: target }, undefined, { expandTree: tab.treeOpen })} />
+            : kind === 'pdf' ? <FilePdf key={tab.path} tab={tab} onOpenFile={openLinkedFile} />
+            : kind === 'office' ? <FileOffice key={tab.path} tab={tab} manualRefresh={manualRefresh} onOpenFile={openLinkedFile} />
             : kind === 'font' ? <FileFont key={`${tab.path}:${refresh}`} tab={tab} />
             : kind === 'unplayable' ? <Notice>{t('files.media.unsupported')}</Notice>
             : kind === 'html' && view === 'preview' ? <FileHtml key={tab.path} tab={tab} refresh={refresh} onFind={showFind} />

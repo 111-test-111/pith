@@ -152,11 +152,6 @@ function QuestionOptions({
             })
           }
           className={cn("p-0.5", question.options?.length && "mt-1.5")}
-          classNames={{
-            field:
-              // local patch (pi-app): inherit the shared single-line field height.
-              "rounded-xl border-0 bg-background/70 focus-within:bg-background",
-          }}
         />
       ) : null}
     </div>

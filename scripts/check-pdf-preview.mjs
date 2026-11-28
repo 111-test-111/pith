@@ -418,6 +418,8 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   assert.ok(await evaluate(findCount(0, 0)), 'an IME draft does not start a PDF search')
   await send('Input.insertText', { text: 'PithNeedle' })
   await waitFor(`${findCount(1, 3)} && ${isRevealed}`, 'first of three PDF matches is highlighted and visible')
+  await setFindTerm('Pith*eedle')
+  await waitFor(`${findCount(1, 3)} && ${selectedMatch}?.textContent === 'PithNeedle' && ${isRevealed}`, 'PDF wildcards highlight text in the native layer')
   assert.ok(await evaluate(`shown('[data-pdf-scroller] .page canvas') === searchCanvas`), 'changing the find query does not recreate the PDF canvas')
   const colors = await evaluate(`(()=>{
     const selected=${selectedMatch}, all=selected.closest('.textLayer').querySelector('.highlight:not(.selected)');

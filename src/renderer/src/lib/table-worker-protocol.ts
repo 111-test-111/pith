@@ -30,7 +30,9 @@ export interface TableWorksheetRequest {
   path: string
   size: number
   generation: number
-  sheet: string
+  /** Defaults to the first sheet. A row cap makes it a one-off card preview. */
+  sheet?: string
+  maxRows?: number
 }
 
 export type TableRequest = TableDelimitedRequest | TableWorkbookRequest | TableWorksheetRequest

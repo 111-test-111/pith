@@ -41,27 +41,57 @@ const sharedNames = new Set(glyphs.filter(glyph => glyph.square === 'sharedArtwo
 // validates its grid, fill and geometry; every other square glyph must be a
 // real Remix export.
 const appSquareArtwork = new Set([
-  'DiffArtwork', 'DiffSideBySideSquareArtwork', 'DiffStackedSquareArtwork', 'SquareDotArtwork', 'SubagentSquareArtwork',
-  'RestoreConversationSquareArtwork', 'RestoreFilesSquareArtwork', 'RestoreFilesAndConversationSquareArtwork'
+  'DiffArtwork', 'DiffSideBySideSquareArtwork', 'DiffStackedSquareArtwork', 'McpSquareArtwork', 'SquareDotArtwork',
+  'LinkBackwardSquareArtwork', 'RestoreConversationSquareArtwork', 'RestoreFilesSquareArtwork', 'RestoreFilesAndConversationSquareArtwork'
 ])
 // Original 24-grid stroke artwork uses the ordinary Stroke Rounded renderer
 // and receives the same rendered geometry, colour and weight checks below.
 const appStrokeArtwork = new Set([
-  'SubagentRoundedArtwork', 'RestoreConversationRoundedArtwork', 'RestoreFilesRoundedArtwork', 'RestoreFilesAndConversationRoundedArtwork'
+  'RestoreConversationRoundedArtwork', 'RestoreFilesRoundedArtwork', 'RestoreFilesAndConversationRoundedArtwork'
 ])
-// App-owned squircle artwork for meanings the Stroke Rounded pack does not
-// draw: the vendored Phosphor pins (lib/app-artwork.tsx). They keep that
-// family's native 256 canvas as filled drawings instead of being rescaled onto
-// the 24 grid, so their canvas and fill are asserted in the gallery below.
-const appRoundedArtwork = new Set(['PinArtwork', 'PinOffArtwork'])
+// Filled artwork keeps its own canvas when rendered by the app artwork adapter.
+const appFilledViewBoxes = new Map([
+  ['PinArtwork', '0 0 256 256'], ['PinOffArtwork', '0 0 256 256'], ['PiMarkArtwork', '100 100 600 600']
+])
 const appDiffArtwork = new Set(['DiffSideBySideRoundedArtwork', 'DiffStackedRoundedArtwork'])
 const appArtworkSource = await readFile(join(repo, 'src/renderer/src/lib/app-artwork.tsx'), 'utf8')
-for (const name of appRoundedArtwork) {
+for (const name of ['PinArtwork', 'PinOffArtwork']) {
   assert.match(appArtworkSource, new RegExp('export function ' + name + '\\('), name + ': app-owned squircle artwork is exported')
 }
 assert.equal((appArtworkSource.match(/viewBox="0 0 256 256"/g) ?? []).length, 2, 'both vendored pins keep their upstream canvas')
 assert.equal(glyphs.length, expectedNames.length, 'every semantic export has an artwork binding')
 assert.deepEqual(glyphs.map(glyph => glyph.name).sort(), expectedNames, 'the mapping table and the exports agree')
+assert.deepEqual(glyphs.find(glyph => glyph.name === 'Subagent'), {
+  name: 'Subagent', glyph: 'CrowdfundingIcon', square: 'RiGroupLine'
+}, 'the subagent glyph uses the requested library icons')
+assert.deepEqual(glyphs.find(glyph => glyph.name === 'SideChat'), {
+  name: 'SideChat', glyph: 'MessengerIcon', square: 'RiChatUnreadLine'
+}, 'the side chat glyph keeps its rounded drawing and takes the unread chat line in square style')
+assert.deepEqual(glyphs.filter(({ name }) => name === 'MessageIncoming' || name === 'MessageOutgoing'), [
+  { name: 'MessageIncoming', glyph: 'MailReceive02Icon', square: 'RiChatDownloadLine' },
+  { name: 'MessageOutgoing', glyph: 'MailReply02Icon', square: 'RiChatUploadLine' }
+], 'subagent messages have distinct incoming and outgoing glyphs in both icon families')
+assert.deepEqual(glyphs.filter(({ name }) => name === 'Archive' || name === 'ArchiveRestore'), [
+  { name: 'Archive', glyph: 'ArchiveArrowDownIcon', square: 'RiArchive2Line' },
+  { name: 'ArchiveRestore', glyph: 'ArchiveArrowUpIcon', square: 'RiInboxUnarchiveLine' }
+], 'archive actions use down/up arrows in rounded styles and keep their square artwork')
+assert.deepEqual(glyphs.find(glyph => glyph.name === 'BookOpenCheck'), {
+  name: 'BookOpenCheck', glyph: 'FileTextIcon', square: 'RiBookOpenLine'
+}, 'the read tool uses the document glyph in rounded styles and keeps its square book artwork')
+assert.deepEqual(glyphs.find(glyph => glyph.name === 'MessageSquareDashed'), {
+  name: 'MessageSquareDashed', glyph: 'BubbleChatNotificationIcon', square: 'RiChat4Line'
+}, 'the mark-unread action uses the notification bubble in rounded styles and keeps its square artwork')
+assert.deepEqual(glyphs.filter(({ name }) => name === 'CommandLine' || name === 'SquareTerminal'), [
+  { name: 'CommandLine', glyph: 'SourceCodeCircleIcon', square: 'RiTerminalBoxLine' },
+  { name: 'SquareTerminal', glyph: 'ComputerTerminal02Icon', square: 'RiTerminalBoxLine' }
+], 'the terminal glyphs use the requested rounded artwork and keep their square artwork')
+assert.deepEqual(glyphs.find(glyph => glyph.name === 'MessageMultiple'), {
+  name: 'MessageMultiple', glyph: 'MessageMultiple02Icon', square: 'RiChat4Line'
+}, 'search session rows use the multiple-message glyph in rounded styles')
+assert.deepEqual(glyphs.filter(({ name }) => name === 'Folder' || name === 'FolderOpen'), [
+  { name: 'Folder', glyph: 'FolderClosedIcon', square: 'RiFolder3Line' },
+  { name: 'FolderOpen', glyph: 'Folder03Icon', square: 'RiFolder2Line' }
+], 'closed and expanded folders use the requested rounded artwork and keep their square artwork')
 assert.ok(new Set(glyphs.map(glyph => glyph.glyph)).size > 150, 'the vocabulary draws from the whole family')
 for (const glyph of glyphs) {
   if (keycapNames.includes(glyph.name)) {
@@ -70,7 +100,7 @@ for (const glyph of glyphs) {
     continue
   }
   assert.ok(sharedNames.has(glyph.name) || appSquareArtwork.has(glyph.square) || typeof remix[glyph.square] === 'function', glyph.name + ': the square interface has an artwork binding')
-  if (appRoundedArtwork.has(glyph.glyph) || appStrokeArtwork.has(glyph.glyph) || appDiffArtwork.has(glyph.glyph)) continue
+  if (appFilledViewBoxes.has(glyph.glyph) || appStrokeArtwork.has(glyph.glyph) || appDiffArtwork.has(glyph.glyph)) continue
   const artwork = hugeicons[glyph.glyph]
   assert.ok(Array.isArray(artwork) && artwork.length, glyph.name + ': ' + glyph.glyph + ' is a Hugeicons export')
   for (const [, attributes] of artwork) {
@@ -86,7 +116,11 @@ assert.doesNotMatch(source, /from ['"](?:lucide|@phosphor-icons|@iconify)/, 'uns
 // Tool rows: two bundled extensions deliberately draw ONE glyph for the whole
 // family instead of one per tool, and the folded `context` group wears the same
 // mark as its rows. A per-tool glyph creeping back in is the regression here.
+const sessionSearchSource = await readFile(join(repo, 'src/renderer/src/components/app/SessionSearch.tsx'), 'utf8')
+assert.match(sessionSearchSource, /<MessageMultiple\b/, 'search session rows use the dedicated multiple-message glyph')
 const toolIcons = await readFile(join(repo, 'src/renderer/src/lib/tool-icons.tsx'), 'utf8')
+assert.match(toolIcons, /^  agent: Subagent,$/m, 'the agent tool uses the shared subagent glyph')
+assert.match(toolIcons, /^  read: BookOpenCheck,$/m, 'the read tool uses the style-split document glyph')
 const ctxRows = [...toolIcons.matchAll(/^  (ctx_\w+): (\w+),$/gm)]
 assert.equal(ctxRows.length, 11, 'the context family keeps one row per ctx_* tool')
 assert.ok(ctxRows.every(([, , glyph]) => glyph === 'Columns3Cog'), 'every ctx_* row draws the context family glyph: ' + JSON.stringify(ctxRows))
@@ -294,20 +328,21 @@ try {
   // actual child strokes so a default override cannot outline a filled detail.
   const gallery=async()=>evaluate(`Array.from(document.querySelectorAll('#gallery svg[data-size="18"]')).map(svg=>{const box=svg.getBBox();const view=svg.getAttribute('viewBox').split(' ').map(Number);const perUnit=24/view[2];return {name:svg.dataset.sample,family:svg.dataset.iconFamily,width:svg.getBoundingClientRect().width,height:svg.getBoundingClientRect().height,viewBox:svg.getAttribute('viewBox'),hidden:svg.getAttribute('aria-hidden'),fill:svg.getAttribute('fill'),stroke:svg.getAttribute('stroke'),strokes:[...svg.querySelectorAll('[stroke]')].map(node=>({color:node.getAttribute('stroke'),width:node.getAttribute('stroke-width')})),paths:svg.querySelectorAll('path,circle,rect,line,polyline,polygon,ellipse').length,inkLongSide:Math.max(box.width,box.height)*perUnit,box:JSON.stringify([box.x,box.y,box.width,box.height]),html:svg.outerHTML}})`)
   const rendered=await gallery()
-  const appRoundedNames = new Set(glyphs.filter(glyph => appRoundedArtwork.has(glyph.glyph) || appDiffArtwork.has(glyph.glyph)).map(glyph => glyph.name))
-  const pins = new Set(glyphs.filter(glyph => appRoundedArtwork.has(glyph.glyph)).map(glyph => glyph.name))
+  const appArtworkNames = new Set(glyphs.filter(glyph => appFilledViewBoxes.has(glyph.glyph) || appDiffArtwork.has(glyph.glyph)).map(glyph => glyph.name))
+  const filledViewBoxes = new Map(glyphs.map(glyph => [glyph.name, appFilledViewBoxes.get(glyph.glyph)]))
   const assertGallery = (rendered, style) => {
     assert.deepEqual(rendered.map(icon=>icon.name).sort(),expectedNames,'every export renders in '+style)
     for(const icon of rendered){
       const keyboard = keycapNames.includes(icon.name)
-      const appArtwork = style !== 'square' && appRoundedNames.has(icon.name)
+      const appArtwork = appArtworkNames.has(icon.name) && (style !== 'square' || sharedNames.has(icon.name))
       const filled = style === 'square' && !keyboard && !sharedNames.has(icon.name)
       assert.equal(icon.width,18,icon.name+': width')
       assert.equal(icon.height,18,icon.name+': height')
       assert.equal(icon.family,keyboard?'lucide-keycap':appArtwork?'app-artwork':filled?'remix':'hugeicons',icon.name+': active family')
       assert.equal(icon.hidden,'true',icon.name+': is decorative by default')
-      if(appArtwork && pins.has(icon.name)){
-        assert.equal(icon.viewBox,'0 0 256 256',icon.name+": keeps the vendored Phosphor canvas instead of the 24 grid")
+      const filledViewBox = filledViewBoxes.get(icon.name)
+      if(appArtwork && filledViewBox){
+        assert.equal(icon.viewBox,filledViewBox,icon.name+': keeps its own filled artwork canvas')
         assert.equal(icon.fill,'currentColor',icon.name+': filled artwork follows the text colour')
         assert.equal(icon.stroke,null,icon.name+': filled artwork adds no stroke')
       }else if(filled){
@@ -358,14 +393,14 @@ try {
     assertGallery(current,style)
     if(style!=='square'){
       nonSquareGallery ??= current
-      assert.deepEqual(current,nonSquareGallery,style+': every glyph, app-owned pin/subagent drawing and keycap has exactly the same SVG/geometry in rounded and squircle')
+      assert.deepEqual(current,nonSquareGallery,style+': every glyph and keycap has exactly the same SVG/geometry in rounded and squircle')
     }else assert.deepEqual(current,rendered,'returning to square restores every Remix/app-owned drawing')
     for(const size of [16,18,20])assert.equal(await evaluate(`Array.from(document.querySelectorAll('#gallery svg[data-size="${size}"]')).every(svg=>svg.getBoundingClientRect().width===${size}&&svg.getBoundingClientRect().height===${size})`),true,style+': '+size+'px gallery retains the actual canvas size')
     assert.equal(await evaluate('document.activeElement===window.savedButton&&window.savedButton===document.querySelector("#props-button")'),true,style+': switching preserves focus and control identity')
     assert.equal(await evaluate(`window.savedInput===document.querySelector('input[aria-label="Success example"]')&&window.savedInput.value==='Input success'`),true,style+': input stays mounted with its value')
     assert.equal(await evaluate('window.iconRef.current===document.querySelector("#props-icon")'),true,style+': SVG ref follows the active artwork')
     assert.deepEqual(current.filter(icon=>keycapNames.includes(icon.name)),rendered.filter(icon=>keycapNames.includes(icon.name)),style+': keyboard artwork stays stable')
-    assert.deepEqual(current.filter(icon=>sharedNames.has(icon.name)),rendered.filter(icon=>sharedNames.has(icon.name)),style+': history arrows retain their native artwork')
+    assert.deepEqual(current.filter(icon=>sharedNames.has(icon.name)),rendered.filter(icon=>sharedNames.has(icon.name)),style+': shared artwork stays the same')
     assert.equal(await evaluate(`document.querySelector('input[aria-label="Success example"]').parentElement.querySelector('svg').dataset.iconFamily`),style==='square'?'remix':'hugeicons',style+': animated marks use the active family')
     const files=await fileGallery()
     assert.equal(await evaluate(`window.savedFileIcons.every((image,index)=>image===document.querySelectorAll('#file-types img')[index])`),true,style+': file rows keep the same image elements during live switching')

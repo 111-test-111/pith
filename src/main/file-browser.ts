@@ -2,7 +2,8 @@ import { execFile } from 'node:child_process'
 import { open, readdir, stat, realpath } from 'node:fs/promises'
 import { dirname, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
-import type { FileBrowserError, FileBrowserRequest, FileDirectoryDTO, FileDocumentDTO, FileGitDiffDTO } from '../shared/types'
+import type { FileBrowserError, FileBrowserRequest, FileDirectoryDTO, FileDocumentDTO, FileGitDiffDTO, FileTreeSearchDTO, FileTreeSearchRequest } from '../shared/types'
+import { fileSearchExpression, hasWholeWordBoundaries, pathWildcardMatcher, unescapeFileWildcards } from '../shared/file-search'
 import { previewKindOf, readsAsText, textReadLimit } from '../shared/preview'
 import { resolveFilePath } from './file-path'
 import { decodeFileText } from './text-decoding'
@@ -10,6 +11,10 @@ import type { TextEncoding } from '../shared/file-preview'
 
 const exec = promisify(execFile)
 const PAGE_SIZE = 300
+
+async function readTreeEntries(path: string) {
+  return (await readdir(path, { withFileTypes: true })).filter(entry => entry.name !== '.git' && entry.name !== '.DS_Store')
+}
 
 function errorCode(error: unknown): FileBrowserError {
   return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unreadable'
@@ -78,14 +83,65 @@ export async function listFileDirectory(request: FileBrowserRequest, offset = 0)
   let path = ''
   try {
     path = resolveFilePath(request)
-    const entries = (await readdir(path, { withFileTypes: true }))
-      .filter(entry => entry.name !== '.git' && entry.name !== '.DS_Store')
+    const entries = (await readTreeEntries(path))
       .sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name, 'en', { numeric: true }))
     const start = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0
     // Do not expand symlink directories: cycles and outside trees remain links.
     return { path, entries: entries.slice(start, start + PAGE_SIZE).map(entry => ({ name: entry.name, path: resolve(path, entry.name).split(sep).join('/'), directory: entry.isDirectory(), symlink: entry.isSymbolicLink() })),
       ...(start + PAGE_SIZE < entries.length ? { nextOffset: start + PAGE_SIZE } : {}) }
   } catch (error) { return { path, entries: [], error: errorCode(error) } }
+}
+
+function matchesFilePath(expression: RegExp, text: string, wholeWord: boolean): boolean {
+  expression.lastIndex = 0
+  if (!wholeWord) return expression.test(text)
+  let match: RegExpExecArray | null
+  while ((match = expression.exec(text))) {
+    const end = match.index + match[0].length
+    if (hasWholeWordBoundaries(text, match.index, end)) return true
+    if (end === match.index) expression.lastIndex += (text.codePointAt(end) ?? 0) > 0xffff ? 2 : 1
+  }
+  return false
+}
+
+/** Runs in a disposable worker because filename patterns can backtrack. */
+export async function searchFileTree({ cwd, query, options }: FileTreeSearchRequest): Promise<FileTreeSearchDTO> {
+  const paths: string[] = []
+  try {
+    const root = resolveFilePath({ cwd, path: '.' })
+    const needle = options.regex ? query : (sep === '\\' ? query.replaceAll('\\', '/') : query).trim().normalize()
+    if (!needle) return { paths, truncated: false }
+    let matches: (path: string, name: string) => boolean
+    try {
+      const wildcard = !options.regex && pathWildcardMatcher(needle, options.matchCase)
+      if (wildcard) matches = path => wildcard(path.normalize())
+      else {
+        const expression = fileSearchExpression(options.regex ? needle : unescapeFileWildcards(needle), options)
+        // Anchored regular expressions can target a basename inside any folder.
+        matches = options.regex
+          ? (path, name) => matchesFilePath(expression, path, options.wholeWord) || path !== name && matchesFilePath(expression, name, options.wholeWord)
+          : path => matchesFilePath(expression, path.normalize(), options.wholeWord)
+      }
+    } catch { return { paths, truncated: false, error: 'invalidRegex' } }
+    const pending = ['']
+    while (pending.length) {
+      const prefix = pending.pop()!
+      const entries = await readTreeEntries(resolve(root, prefix)).catch(error => {
+        if (!prefix) throw error
+        return []
+      })
+      for (const entry of entries) {
+        const path = prefix + entry.name
+        // Match the browser's tree: symlinks appear as leaves and are never descended into.
+        if (entry.isDirectory()) { pending.push(path + '/'); continue }
+        if (matches(path, entry.name)) {
+          if (paths.length === PAGE_SIZE) return { paths, truncated: true }
+          paths.push(path)
+        }
+      }
+    }
+    return { paths, truncated: false }
+  } catch { return { paths: [], truncated: false, error: 'unavailable' } }
 }
 
 export async function readFileDocument(request: FileBrowserRequest): Promise<FileDocumentDTO> {

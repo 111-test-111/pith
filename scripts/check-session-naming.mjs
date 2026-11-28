@@ -22,7 +22,10 @@ const reply = (text = '修复会话自动命名', stopReason = 'stop') => ({
 })
 let f
 try {
-  f = await createPlanFixture({ autoNameSessions: true })
+  const handledInput = 'Consume this input without opening a turn.'
+  f = await createPlanFixture({ autoNameSessions: true, extensionFactories: [pi => pi.on('input', event => {
+    if (event.text === handledInput) return { action: 'handled' }
+  })] })
   const { loadSettings } = await import(pathToFileURL(join(f.temporary, 'modules.mjs')).href)
   const settingsPath = join(f.userData, 'app-settings.json')
   // Old settings opt in by default and malformed selectors never survive a read.
@@ -72,8 +75,32 @@ try {
   }
   const attachedFile = join(f.project, 'secret.txt')
   await writeFile(attachedFile, 'ATTACHMENT_BODY_MUST_NOT_LEAK')
+  // An index read may have already sampled the empty chat when the user
+  // message commits. Every coalesced caller must receive the committed row.
+  const refresh = f.app.sessionIndex.refresh.bind(f.app.sessionIndex)
+  let readEmpty, releaseEmpty, resolveInitialName
+  const emptyRead = new Promise(resolve => { readEmpty = resolve })
+  const emptyGate = new Promise(resolve => { releaseEmpty = resolve })
+  const initialName = new Promise(resolve => { resolveInitialName = resolve })
+  let initialRefreshes = 0
+  f.app.sessionIndex.refresh = async (...args) => {
+    await refresh(...args)
+    if (++initialRefreshes === 1) { readEmpty(); await emptyGate }
+  }
+  respond = () => initialName
+  const preCommitList = f.app.listSessions()
+  await emptyRead
   assert.deepEqual(f.app.prompt({ sessionPath: named.path, text: messageText, images: [], files: [attachedFile] }), { accepted: true }, 'the production prompt admission starts the primary run')
-  await waitFor(() => named.session.sessionManager.getBranch().some(e => e.type === 'message' && e.message.role === 'user'), 'committed first user')
+  await waitFor(() => f.events.some(e => e.sessionPath === named.path && e.type === 'message_end' && e.message.role === 'user'), 'committed first user')
+  const commitList = f.app.listSessions()
+  releaseEmpty()
+  for (const list of await Promise.all([preCommitList, commitList])) {
+    assert.equal(list.find(row => row.path === named.path)?.label, messageText, 'the committed fallback is the user text without the attachment body')
+  }
+  assert.equal(initialRefreshes, 2)
+  f.app.sessionIndex.refresh = refresh
+  resolveInitialName(reply())
+  respond = async () => reply()
   await waitFor(() => named.session.sessionName === '修复会话自动命名', 'first automatic title')
   assert(named.session.isStreaming, 'the title is published while the first response is still running')
   assert(!f.events.some(e => e.sessionPath === named.path && e.type === 'agent_settled'), 'naming does not wait for settlement')
@@ -99,9 +126,14 @@ try {
   await pause(10)
   assert.equal(calls.length, 1, 'subsequent turns never rename an already named conversation')
 
+  const handled = await openCase()
+  const promptRequestId = 'naming-fixture-handled-input'
+  assert.equal(f.app.prompt({ sessionPath: handled.path, promptRequestId, text: handledInput, images: [], files: [] }).accepted, true)
+  await waitFor(() => f.events.some(e => e.type === 'prompt_skipped' && e.sessionPath === handled.path && e.promptRequestId === promptRequestId), 'handled input clears the sidebar preview')
+  assert(!(await f.app.listSessions()).some(row => row.path === handled.path), 'an intercepted input leaves the conversation empty')
+
   // A title event arriving during an older index read must refresh that read,
   // even when the renderer shares its still-in-flight listing promise.
-  const refresh = f.app.sessionIndex.refresh.bind(f.app.sessionIndex)
   let indexRead, releaseIndex
   const readGate = new Promise(resolve => { indexRead = resolve })
   const releaseGate = new Promise(resolve => { releaseIndex = resolve })

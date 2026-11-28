@@ -1,6 +1,7 @@
 import { fileDirname, type FileTarget } from '@/lib/file-navigation'
 import { isHomePath, normalizeSlashes } from '@/lib/tool-path'
 import { opensOnPreview } from '../../../shared/preview'
+import type { FileSearchOptions } from '../../../shared/file-search'
 import { FileBrowserCache } from './file-browser-cache'
 import type { TextEncoding } from '../../../shared/file-preview'
 
@@ -34,6 +35,8 @@ export interface FileBrowserState {
   active: string | null
   treeOpen: boolean
   expanded: string[]
+  /** The Files chooser and its opened previews share the current tree search. */
+  treeSearch?: { root: string; query: string; options: FileSearchOptions }
   treeWidth?: number
   showGitChanges?: boolean
   wrapLines: boolean
@@ -114,7 +117,7 @@ export class FileBrowserStore {
     for (const key of this.positioned.keys()) if (key.startsWith(path + '\0')) this.positioned.delete(key)
     this.set({ tabs, active: this.state.active === path ? (tabs[index - 1] ?? tabs[index])?.path ?? null : this.state.active })
   }
-  clear() { this.navigationVersion++; this.cache.clear(); this.scroll.clear(); this.positioned.clear(); this.set({ tabs: [], active: null, expanded: [] }) }
+  clear() { this.navigationVersion++; this.cache.clear(); this.scroll.clear(); this.positioned.clear(); this.set({ tabs: [], active: null, expanded: [], treeSearch: undefined }) }
   takeNavigationLine(tab: FileTab) {
     if (this.positioned.get(tab.path) === tab.visit) return undefined
     this.positioned.set(tab.path, tab.visit)
@@ -127,6 +130,7 @@ export class FileBrowserStore {
     else this.set({ treeOpen: !this.state.treeOpen })
   }
   setExpanded(expanded: string[]) { this.set({ expanded }) }
+  setTreeSearch(treeSearch: FileBrowserState['treeSearch']) { this.set({ treeSearch }) }
   setTreeWidth(treeWidth: number) { this.set({ treeWidth }) }
   toggleGitChanges() { this.set({ showGitChanges: this.state.showGitChanges === false }) }
   setWrapLines(wrapLines: boolean) { this.set({ wrapLines }) }

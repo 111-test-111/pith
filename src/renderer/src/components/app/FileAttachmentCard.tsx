@@ -1,34 +1,52 @@
+import { lazy, Suspense, useMemo, type ReactNode } from 'react'
+import { Button } from '@/components/motion/button'
 import { X } from '@/lib/icons'
 import { basename, formatBytes } from '@/lib/format'
-import { fileDirname, useFileNavigation } from '@/lib/file-navigation'
+import { useFileNavigation } from '@/lib/file-navigation'
 import { resolveFromCwd } from '@/lib/tool-path'
 import { useI18n } from '@/i18n'
+import { AttachmentPreviewLoader } from './AttachmentPreviewLoader'
 import { FileTypeIcon } from './FileTypeIcon'
 import { LabelTooltip } from './LabelTooltip'
 import { MiddleEllipsis } from './MiddleEllipsis'
 
-/**
- * A referenced file as a card, as tall as the image thumbnails beside it:
- * type artwork over the file name and the absolute directory it lives in (both
- * middle-elided so head and tail survive), the mentioned path and size on the
- * tooltip. Clicking opens the file in the sidebar's preview; the close control
- * rides the card's corner on hover, like the images'. The composer and the
- * edit-and-resend dialog share this.
- */
+const FileAttachmentPreview = lazy(() => import('./FileAttachmentPreview').then(module => ({ default: module.FileAttachmentPreview })))
+
+export const ATTACHMENT_FACE = 'peer size-full min-w-0 scroll-mx-3 overflow-hidden rounded-item bg-composer-tile p-0 hover:bg-composer-tile focus-visible:ring-inset focus-visible:ring-offset-0'
+
+export function AttachmentCard({ kind, label, tooltip, onRemove, children }: {
+  kind: 'file' | 'image'
+  label: string
+  tooltip: string
+  onRemove: () => void
+  children: ReactNode
+}) {
+  const { t } = useI18n()
+  return <LabelTooltip content={tooltip} wrap>
+    <span data-attachment-card={kind === 'file' ? '' : undefined} className="composer-attachment group relative block size-(--composer-attachment-size)">
+      {children}
+      <Button variant="ghost" size="icon" aria-label={t('workspace.removeAttachment', { name: label })} onClick={onRemove}
+        className="absolute -top-1.5 -right-1.5 z-10 size-5 scroll-mx-3 rounded-capsule
+          bg-composer-attachment-remove text-foreground hover:bg-composer-attachment-remove hover:text-destructive focus-visible:ring-offset-0
+          pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100
+          focus-visible:pointer-events-auto focus-visible:opacity-100 peer-focus-visible:pointer-events-auto peer-focus-visible:opacity-100
+          [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100 motion-safe:transition-[color,opacity]">
+        <X aria-hidden="true" className="size-3" />
+      </Button>
+    </span>
+  </LabelTooltip>
+}
+
+/** The cover previews local content. Opening the card uses normal file navigation. */
 export function FileAttachmentCard({
   path,
   label,
   size,
   onRemove
 }: {
-  /** Path the sidebar preview opens on click; a relative spelling (the edit
-   * dialog seeds one from the sent message) resolves against the session cwd,
-   * so the directory line always reads as a real location. */
+  /** An older message can seed a path relative to its workspace. */
   path: string
-  /** Mention spelling of the path (workspace-relative where known) — what the
-   * tooltip and the close control's accessible name show. */
   label: string
-  /** Byte size appended to the tooltip when known. */
   size?: number
   onRemove: () => void
 }) {
@@ -36,34 +54,20 @@ export function FileAttachmentCard({
   const navigation = useFileNavigation()
   const absolute = resolveFromCwd(path, navigation.cwd)
   const name = basename(absolute)
-  const dir = fileDirname(absolute)
+  const request = useMemo(() => ({ cwd: navigation.cwd, path }), [navigation.cwd, path])
   return (
-    <LabelTooltip content={size === undefined ? label : `${label} · ${formatBytes(size)}`} wrap>
-      {/* The span owns the tooltip's `aria-describedby` and the hover group
-          the corner close shares with the image thumbs. */}
-      <span data-attachment-card="" className="group relative">
-        <button
-          type="button"
-          data-attachment-frame=""
-          aria-label={t('review.openFile', { name })}
-          onClick={() => navigation.openPath(path)}
-          className="flex h-14 w-56 items-center gap-2.5 rounded-xl border border-border bg-transparent px-3 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-        >
+    <AttachmentCard kind="file" label={label} tooltip={size === undefined ? absolute : `${absolute} · ${formatBytes(size)}`} onRemove={onRemove}>
+      <Button variant="secondary" data-attachment-frame="" aria-label={t('review.openFile', { name })}
+        onClick={() => navigation.openPath(path)}
+        className={`${ATTACHMENT_FACE} flex-col items-stretch gap-0 text-left`}>
+        <Suspense fallback={<span className="block min-h-0 flex-1 bg-background/20"><AttachmentPreviewLoader /></span>}>
+          <FileAttachmentPreview key={`${request.cwd}\0${path}`} request={request} />
+        </Suspense>
+        <span className="flex h-7 shrink-0 items-center gap-1.5 px-2 text-caption leading-ui-tight text-foreground">
           <FileTypeIcon path={path} variant="card" className="shrink-0" />
-          <span className="min-w-0 flex-1">
-            <MiddleEllipsis name={name} className="flex text-xs font-medium text-foreground" />
-            <MiddleEllipsis name={dir} className="mt-0.5 flex text-caption leading-ui-tight text-muted-foreground" />
-          </span>
-        </button>
-        <button
-          type="button"
-          aria-label={t('workspace.removeAttachment', { name: label })}
-          onClick={onRemove}
-          className="absolute -right-1.5 -top-1.5 grid size-5 place-items-center rounded-icon text-destructive opacity-0 transition-[opacity,color,background-color] group-hover:opacity-100 hover:bg-destructive/10 focus-visible:opacity-100"
-        >
-          <X className="size-3" />
-        </button>
-      </span>
-    </LabelTooltip>
+          <MiddleEllipsis name={name} className="flex" />
+        </span>
+      </Button>
+    </AttachmentCard>
   )
 }

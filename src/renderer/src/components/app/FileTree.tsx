@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, memo, type ReactNode } from 'react'
 import type { GitChange } from '../../../../shared/git'
+import type { FileDirectoryEntryDTO, FileTreeSearchDTO } from '../../../../shared/types'
 import { FileTreeView, FileTreeFile, FileTreeFolder } from './FileTreeView'
 import { fileTreeGitLabel, indexFileTreeGit } from './FileTreeGit'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/motion/context-menu'
@@ -13,16 +14,44 @@ import { MiddleEllipsis } from './MiddleEllipsis'
 import { useToast } from './ToastProvider'
 
 const entryNames = new Intl.Collator('en', { numeric: true })
+type TreeEntry = Pick<FileDirectoryEntryDTO, 'path' | 'name' | 'directory'>
+
+function searchDirectories(root: string, paths: string[]) {
+  const folders = new Map<string, Map<string, TreeEntry>>()
+  for (const relative of paths) {
+    let parent = root
+    const parts = relative.split('/')
+    parts.forEach((name, index) => {
+      const path = `${parent.replace(/\/$/, '')}/${name}`
+      const siblings = folders.get(parent) ?? new Map<string, TreeEntry>()
+      if (!siblings.has(path)) siblings.set(path, { path, name, directory: index < parts.length - 1 })
+      folders.set(parent, siblings)
+      parent = path
+    })
+  }
+  return new Map([...folders].map(([path, entries]) => [path, [...entries.values()]
+    .sort((a, b) => Number(b.directory) - Number(a.directory) || entryNames.compare(a.name, b.name))]))
+}
 
 /** IO and pagination stay app-owned; beUI owns the actual tree collection,
  * selection, branch motion, roving focus and Arrow/Home/End/Enter behaviour. */
-export const FileTree = memo(function FileTree({ root, projectless, expanded, selected, store, refresh, changes }: {
-  root: string; projectless: boolean; expanded: string[]; selected: string | null; store: FileBrowserStore; refresh: number; changes?: readonly GitChange[]
+export const FileTree = memo(function FileTree({ root, projectless, expanded, selected, store, refresh, changes, query, searchResult }: {
+  root: string; projectless: boolean; expanded: string[]; selected: string | null; store: FileBrowserStore; refresh: number; changes?: readonly GitChange[]; query: string; searchResult?: FileTreeSearchDTO
 }) {
   const { t } = useI18n()
   const active = useFilePreviewActive()
+  const browsing = active && !query
   const contextMenu = useFilePreviewPopup()
   const ref = useRef<HTMLElement>(null)
+  const browseScroll = useRef(0)
+  const [searchCollapsed, setSearchCollapsed] = useState<string[]>([])
+  useEffect(() => {
+    if (!searchResult) setSearchCollapsed(previous => previous.length ? [] : previous)
+  }, [searchResult])
+  useLayoutEffect(() => {
+    if (ref.current) ref.current.scrollTop = query ? 0 : browseScroll.current
+  }, [query, root])
+  const filtered = useMemo(() => searchResult?.paths.length ? searchDirectories(root, searchResult.paths) : undefined, [root, searchResult])
   // One menu for the whole tree: the row under the pointer is resolved from the
   // DOM, so the collection stays untouched (and no per-row wrapper is needed).
   const [menuPath, setMenuPath] = useState<string | null>(null)
@@ -66,7 +95,7 @@ export const FileTree = memo(function FileTree({ root, projectless, expanded, se
     requests.current.delete(path)
   }, [cache, root])
   useEffect(() => {
-    if (!active) return
+    if (!browsing) return
     const request = ++generation.current
     requests.current.clear()
     // Ancestors and restored siblings load concurrently, then enter the native
@@ -82,14 +111,14 @@ export const FileTree = memo(function FileTree({ root, projectless, expanded, se
       })
     })
     return () => { generation.current++; requests.current.clear() }
-  }, [active, cache, root, selected, refresh, store])
+  }, [browsing, cache, root, selected, refresh, store])
   useEffect(() => {
     if (!active) return
     const before = store.getSnapshot().expanded
     if (!before.includes(root)) store.setExpanded([...before, root])
   }, [active, root, store])
   useEffect(() => {
-    if (!active || preparing) return
+    if (!browsing || preparing) return
     const queue = [root]
     for (const path of queue) {
       if (!expanded.includes(path)) continue
@@ -97,7 +126,7 @@ export const FileTree = memo(function FileTree({ root, projectless, expanded, se
       if (!directory) { void load(path); continue }
       for (const entry of directory.entries) if (entry.directory) queue.push(entry.path)
     }
-  }, [active, directories, expanded, load, root, preparing])
+  }, [browsing, directories, expanded, load, root, preparing])
   const git = useMemo(() => changes?.length ? indexFileTreeGit(root, changes) : undefined, [root, changes])
   const { children, folderPaths, missingPaths } = useMemo(() => {
     const folderPaths = new Set<string>()
@@ -105,9 +134,9 @@ export const FileTree = memo(function FileTree({ root, projectless, expanded, se
     const folder = (path: string, name: string, missing = false): ReactNode => {
       folderPaths.add(path)
       if (missing) missingPaths.add(path)
-      const value = directories.get(path)
-      const disk = value?.entries ?? []
-      const removed = git?.missing.get(path)
+      const value = query ? undefined : directories.get(path)
+      const disk = (query ? filtered?.get(path) : value?.entries) ?? []
+      const removed = query ? undefined : git?.missing.get(path)
       const present = removed ? new Set(disk.map(entry => entry.path)) : undefined
       const extra = removed ? [...removed.values()].filter(entry => !present?.has(entry.path)) : []
       const entries = extra.length ? [...disk, ...extra].sort((a, b) => Number(b.directory) - Number(a.directory) || entryNames.compare(a.name, b.name)) : disk
@@ -121,21 +150,26 @@ export const FileTree = memo(function FileTree({ root, projectless, expanded, se
           const decoration = change ? fileTreeGitLabel(entry.name, t, change) : { label: <MiddleEllipsis name={entry.name} /> }
           return <FileTreeFile key={entry.path} value={entry.path} name={entry.name} {...decoration} icon={<FileTypeIcon path={entry.path} className="size-4" />} />
         })}
-        {!missing && !value ? <FileTreeFile value={`loading:${path}`} name={t('files.loading')} disabled icon={<LoaderCircle className="size-3.5 motion-safe:animate-spin" />} /> : null}
+        {!query && !missing && !value ? <FileTreeFile value={`loading:${path}`} name={t('files.loading')} disabled icon={<LoaderCircle className="size-3.5 motion-safe:animate-spin" />} /> : null}
         {!missing && value?.error ? <FileTreeFile value={`retry:${path}`} name={t('files.treeError')} icon={<RefreshCw className="size-3.5" />} /> : null}
         {value && !value.error && !entries.length ? <FileTreeFile value={`empty:${path}`} name={t('files.emptyFolder')} disabled icon={<span />} /> : null}
         {value?.nextOffset !== undefined ? <FileTreeFile value={`more:${path}`} name={t('files.loadMore')} icon={<ChevronDown className="size-3.5" />} /> : null}
       </FileTreeFolder>
     }
-    const children = folder(root, projectless ? t('files.workspace') : basename(root) || root)
+    const children = !query || filtered ? folder(root, projectless ? t('files.workspace') : basename(root) || root) : null
     return { children, folderPaths, missingPaths }
-  }, [directories, root, projectless, git, t])
+  }, [directories, filtered, root, projectless, git, query, t])
+  const expandedIds = useMemo(() => {
+    if (!query) return expanded
+    const collapsed = new Set(searchCollapsed)
+    return [...folderPaths].filter(path => !collapsed.has(path))
+  }, [expanded, folderPaths, query, searchCollapsed])
   const menuMissing = menuPath !== null && missingPaths.has(menuPath)
   useLayoutEffect(() => { revealPending.current = true }, [selected, root, refresh])
   useLayoutEffect(() => {
-    if (!selected || !revealPending.current || preparing) return
+    if (!selected || !revealPending.current || (query ? !filtered : preparing)) return
     const element = ref.current
-    const row = element?.querySelector<HTMLElement>('[role="treeitem"][aria-selected="true"]')
+    const row = element?.querySelector<HTMLElement>('[role="treeitem"][aria-selected="true"]:not(:scope [inert] *)')
     if (!element || !row) return
     // No path animation or intermediate paint: place the selected row before
     // this completed collection appears, even when the tree was remounted.
@@ -143,10 +177,11 @@ export const FileTree = memo(function FileTree({ root, projectless, expanded, se
     for (let node: HTMLElement | null = row; node && node !== element; node = node.offsetParent as HTMLElement | null) top += node.offsetTop
     if (top < element.scrollTop || top + row.offsetHeight > element.scrollTop + element.clientHeight) element.scrollTop = top - (element.clientHeight - row.offsetHeight) / 2
     revealPending.current = false
-  }, [directories, preparing, selected, root, refresh])
+  }, [directories, filtered, preparing, query, selected, root, refresh])
   return <ContextMenu {...contextMenu}>
     <ContextMenuTrigger>
     <nav ref={ref} aria-label={t('files.tree')} data-file-tree className="relative min-h-0 min-w-0 overflow-auto p-1"
+      onScroll={event => { if (!query) browseScroll.current = event.currentTarget.scrollTop }}
       onContextMenu={(event) => {
         const row = (event.target as HTMLElement).closest<HTMLElement>('[role="treeitem"]')
         const value = row?.getAttribute('data-tree-value') ?? null
@@ -155,7 +190,13 @@ export const FileTree = memo(function FileTree({ root, projectless, expanded, se
         setMenuPath(usable ? value : null)
         setMenuFolder(!!row?.hasAttribute('aria-expanded'))
       }}>
-    <FileTreeView value={selected} expandedIds={expanded} onExpandedChange={next => store.setExpanded(next)} ariaLabel={t('files.tree')}
+    {query && !children ? <p role="status" className="p-3 text-xs text-muted-foreground">{t(!searchResult ? 'files.loading' : searchResult.error ? `files.searchError.${searchResult.error}` : 'files.treeNoMatches')}</p> : null}
+    {searchResult?.truncated ? <p role="status" className="px-2 py-1 text-xs text-muted-foreground">{t('files.treeSearchTruncated', { count: searchResult.paths.length })}</p> : null}
+    {children ? <FileTreeView animateBranches={!query} value={selected} expandedIds={expandedIds} onExpandedChange={next => {
+      if (!query) { store.setExpanded(next); return }
+      const open = new Set(next)
+      setSearchCollapsed([...folderPaths].filter(path => !open.has(path)))
+    }} ariaLabel={t('files.tree')}
       onValueChange={value => {
         if (value.startsWith('retry:')) { void load(value.slice(6), false, true); return }
         if (value.startsWith('more:')) { void load(value.slice(5), true); return }
@@ -164,7 +205,7 @@ export const FileTree = memo(function FileTree({ root, projectless, expanded, se
         else store.open(root, { path: value })
       }}>
       {children}
-    </FileTreeView>
+    </FileTreeView> : null}
     </nav>
     </ContextMenuTrigger>
     <ContextMenuContent ariaLabel={t('files.treeMenu')}>

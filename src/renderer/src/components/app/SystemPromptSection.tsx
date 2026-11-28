@@ -62,11 +62,13 @@ export function SystemPromptSection({ sessionPath, revision }: {
                 </span>
                 <CopyAction text={text} label="systemPrompt.copy" copiedLabel="systemPrompt.copied" />
               </div>
-              <FadeScroll role="region" tabIndex={0} aria-labelledby={`${id}-toggle`}
-                className="max-h-[calc(15lh+1.5rem)] min-w-0 rounded-item bg-muted/40 font-mono text-code text-foreground focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-ring"
-                contentClassName="p-3">
-                <pre data-system-prompt-text className="select-text whitespace-pre-wrap wrap-anywhere">{text}</pre>
-              </FadeScroll>
+              <div className="app-input-line-multiline min-w-0">
+                <FadeScroll role="region" tabIndex={0} aria-labelledby={`${id}-toggle`}
+                  className="max-h-[calc(15lh+1.5rem)] min-w-0 font-mono text-code text-foreground outline-none"
+                  contentClassName="p-3">
+                  <pre data-system-prompt-text className="select-text whitespace-pre-wrap wrap-anywhere">{text}</pre>
+                </FadeScroll>
+              </div>
             </>
           )}
         </div>

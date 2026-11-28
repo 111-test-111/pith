@@ -24,9 +24,6 @@ const PROCESS_KEYS: Record<ResourceProcessDTO['kind'], MessageKey> = {
   utility: 'resources.process.utility', other: 'resources.process.other', child: 'resources.process.child'
 }
 
-/** This page's groups read as report headings, not muted fieldset labels. */
-const GROUP_TITLE = 'text-sm text-foreground'
-
 function ByteValue({ bytes, compact = false }: { bytes: number | null; compact?: boolean }) {
   const { t, locale } = useI18n()
   if (bytes === null) return <span className="text-xs text-muted-foreground">{t('resources.unavailable')}</span>
@@ -52,7 +49,7 @@ export function ResourcesSection({ active }: { active: boolean }) {
   const paths = storage?.roots.filter((root, index, roots) => roots.findIndex(other => other.path === root.path) === index) ?? []
   return (
     <div data-resource-settings className="space-y-6">
-      <SettingsGroup title={t('resources.runtime')} titleClassName={GROUP_TITLE} description={t('resources.refreshHint')}>
+      <SettingsGroup title={t('resources.runtime')} description={t('resources.refreshHint')}>
         <SettingsRow label={t('resources.cpu')} description={runtime ? t('resources.cpuHint', { cores: runtime.logicalCores }) : t('resources.loading')}>
           <div className="flex flex-col items-end tabular-nums" data-resource-cpu>
             <span className={cn('font-medium text-foreground', cpuPending ? 'text-xs' : 'text-sm')}>{runtime?.partial ? t('resources.unavailable') : percent(runtime?.cpuPercent)}</span>
@@ -82,7 +79,7 @@ export function ResourcesSection({ active }: { active: boolean }) {
       {runtime ? <p className="text-xs leading-ui text-muted-foreground">{t('resources.runtimeStamp', { time: stamp(runtime.sampledAt) })}{runtime.intervalMs ? ` · ${t('resources.interval', { seconds: number(runtime.intervalMs / 1000) })}` : null}</p> : null}
       {runtimeError || runtime?.partial ? <p role="alert" className="text-xs text-destructive">{t(runtime?.partial ? 'resources.runtimePartial' : 'resources.runtimeError')}</p> : null}
 
-      <SettingsGroup title={t('resources.disk')} titleClassName={GROUP_TITLE} description={t('resources.diskHint')}>
+      <SettingsGroup title={t('resources.disk')} description={t('resources.diskHint')}>
         <SettingsRow label={t('resources.localData')} description={storage ? t('resources.scanStamp', { time: stamp(storage.completedAt), count: number(storage.files) }) : t(scanning ? 'resources.scanning' : 'resources.diskPending')}>
           <Button variant="outline" size="sm" disabled={scanning} onClick={() => void scan()}>
             <RefreshCw className="size-3.5" />{t(scanning ? 'resources.scanning' : 'resources.rescan')}

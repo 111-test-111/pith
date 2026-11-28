@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { PlanApprovalDTO, PlanDocumentDTO, PlanSubmissionRef, SessionMode } from '../../shared/plan'
+import type { PlanApprovalDTO, PlanDocumentDTO, PlanExecutionOpening, PlanSubmissionRef, SessionMode } from '../../shared/plan'
 import { PLAN_MAX_BYTES } from '../../shared/plan'
 
 export const PLAN_MODE_ENTRY = 'pith_plan_mode'
@@ -21,6 +21,7 @@ export interface PlanBranchState {
   planId: string | null
   latest: PlanDocumentDTO | null
   approval: PlanApprovalDTO | null
+  executionOpenings: PlanExecutionOpening[]
   planningTurnEntryId: string | null
   unsupported: boolean
 }
@@ -110,6 +111,7 @@ export function reconstructPlan(branch: readonly unknown[], onSubmission?: (entr
     planId: null,
     latest: null,
     approval: null,
+    executionOpenings: [],
     planningTurnEntryId: null,
     unsupported: false
   }
@@ -152,11 +154,17 @@ export function reconstructPlan(branch: readonly unknown[], onSubmission?: (entr
         const ref = refFrom(data.ref)
         if (!approvalId || !status || !ref) continue
         if (!['requested', 'started', 'failed', 'interrupted'].includes(status)) continue
+        const executionEntryId = text(data.executionEntryId)
+        const submission = state.latest?.ref
+        if (status === 'started' && executionEntryId && executionEntryId === state.planningTurnEntryId &&
+            submission?.submissionEntryId === ref.submissionEntryId && submission.hash === ref.hash) {
+          state.executionOpenings.push({ executionEntryId, ref: submission })
+        }
         state.approval = {
           approvalId,
           ref,
           status: status as PlanApprovalDTO['status'],
-          ...(text(data.executionEntryId) ? { executionEntryId: text(data.executionEntryId) } : {}),
+          ...(executionEntryId ? { executionEntryId } : {}),
           ...(text(data.errorCode) ? { errorCode: text(data.errorCode) } : {})
         }
       }

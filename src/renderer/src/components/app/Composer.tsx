@@ -7,15 +7,14 @@ import {
   useState,
   useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
-  type ClipboardEvent as ReactClipboardEvent,
-  type DragEvent as ReactDragEvent,
   type ReactNode
 } from 'react'
-import { CalendarCheck, Check, Target, ImagePlus, LinkSimple, Loader2, NotebookPen, X } from '@/lib/icons'
+import { Check, Target, Loader2, NotebookPen, X } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
-import { PromptInput } from '@/components/agents/prompt-input'
 import type { PromptEditorHandle } from '@/lib/hooks/use-prompt-editor'
-import { readImageAttachment, resolveAttachmentFile, type AttachmentTarget } from '@/lib/attachments'
+import { useComposerPrediction } from '@/lib/hooks/use-composer-prediction'
+import { hasShortcutLayer } from '@/lib/shortcuts/shortcut-dispatcher'
+import { intakeComposerAttachments, nextAttachmentId, type AttachmentIntakeMode, type RegisterAttachmentUndo } from '@/lib/attachments'
 import {
   otherBehavior,
   useStreamingBehavior,
@@ -33,9 +32,7 @@ import type {
   ThinkingLevel
 } from '../../../../shared/types'
 import { DEFAULT_SANDBOX_MODE, type SandboxMode, type SandboxStatusDTO, type SessionSnapshotDTO } from '../../../../shared/types'
-import { ComposerActions } from './ComposerActions'
-import { ImagePreviewGroup, PreviewThumb } from './ImagePreview'
-import { FileAttachmentCard } from './FileAttachmentCard'
+import { ComposerInput } from './ComposerInput'
 import { ModelPicker } from './ModelPicker'
 import { parsePlanCommand, planErrorKey } from '@/lib/plan-submissions'
 import type { GoalErrorCode } from '../../../../shared/goal'
@@ -91,6 +88,8 @@ interface ComposerProps {
   sandbox?: SandboxStatusDTO | null
   sessionPath?: string | null
   sessionDraft?: ComposerDraft
+  predictionTurn?: string | null
+  predictionText?: string | null
   goalEnabled?: boolean
   goalPending?: boolean
   goalError?: GoalErrorCode | null
@@ -121,9 +120,6 @@ interface ComposerProps {
   appendDraft?: { text: string; seq: number } | null
 }
 
-let attachmentSeq = 0
-const nextId = () => `att-${Date.now()}-${attachmentSeq++}`
-
 const IS_MAC = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
 
 export function Composer({
@@ -148,6 +144,8 @@ export function Composer({
   sandbox = null,
   sessionPath = null,
   sessionDraft,
+  predictionTurn = null,
+  predictionText = null,
   goalEnabled = false,
   goalPending = false,
   goalError = null,
@@ -239,10 +237,14 @@ export function Composer({
   const [localDraft] = useState(() => new ComposerDraft())
   const draft = auxiliary?.draft ?? sessionDraft ?? localDraft
   const { value, images, files } = useSyncExternalStore(draft.subscribe, draft.getSnapshot)
+  const pendingAttachments = useSyncExternalStore(draft.subscribe, draft.hasPendingAttachments)
   const { setValue, setImages, setFiles } = draft
-  const [dragOver, setDragOver] = useState(false)
-  const imageInputRef = useRef<HTMLInputElement>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [composing, setComposing] = useState(false)
+  useEffect(() => { setComposing(false) }, [draft])
+  const prediction = useComposerPrediction(sessionPath, predictionTurn,
+    hasSessionControls && !childComposer && !start && !readOnly && !busy && !initializing &&
+    !goalEnabled && !goalPending && effectiveMode === 'normal' && !modePending &&
+    !composing && !pendingAttachments && !value && !images.length && !files.length, predictionText)
   const editorRef = useRef<PromptEditorHandle | null>(null)
   const [refining, setRefining] = useState(false)
   useEffect(() => {
@@ -256,35 +258,14 @@ export function Composer({
     return () => window.removeEventListener('pith:refine-plan', refine)
   }, [sessionPath, readOnly, plan?.mode, hasSessionControls])
 
-  const addImageFile = useCallback((file: globalThis.File) => {
-    if (readOnly) return
-    void readImageAttachment(file).then((read) => {
-      if (read) setImages((current) => [...current, { id: nextId(), ...read }])
+  /** Hold the source draft from the input event until every selected file
+   * resolves. A rejection or empty lookup releases it without a draft edit. */
+  const attachFiles = (picked: File[], mode: AttachmentIntakeMode, registerUndo?: RegisterAttachmentUndo) => {
+    if (readOnly || !picked.length) return
+    intakeComposerAttachments(picked, mode, {
+      begin: draft.beginAttachmentIntake, update: draft.applyAttachments, registerUndo
     })
-  }, [readOnly, setImages])
-
-  const addFileHit = useCallback((hit: AttachmentTarget) => {
-    if (readOnly) return
-    setFiles((current) =>
-      current.some((f) => f.path === hit.path)
-        ? current
-        : [...current, { id: nextId(), path: hit.path, relPath: hit.relPath, kind: hit.kind, size: hit.size }]
-    )
-  }, [readOnly, setFiles])
-
-  /**
-   * Attach a File from a picker, paste or drop, through the shared intake: the
-   * preload's `webUtils` path for a real file, the workspace index for one with
-   * no local backing.
-   */
-  const addFileAttachment = useCallback(
-    async (file: globalThis.File) => {
-      if (readOnly) return
-      const target = await resolveAttachmentFile(file)
-      if (target) addFileHit(target)
-    },
-    [addFileHit, readOnly]
-  )
+  }
   const removeImage = (id: string) => setImages((c) => c.filter((a) => a.id !== id))
   const removeFile = (id: string) => {
     setFiles((c) => c.filter((a) => a.id !== id))
@@ -304,6 +285,7 @@ export function Composer({
   /** Send when idle; queue against the running turn when busy. The behavior
    * override is how Cmd/Ctrl+Enter submits the inverse of the preference. */
   const dispatch = (sendBehavior: StreamingBehavior) => {
+    if (draft.hasPendingAttachments()) return
     const text = value.trim()
     if (hasSessionControls && parsePlanCommand(text)) {
       if (images.length || files.length) { setModeError('plan-command-attachments'); return }
@@ -359,7 +341,7 @@ export function Composer({
       const restoredImages = items
         .flatMap((item) => item.images)
         .map((image) => ({
-          id: nextId(),
+          id: nextAttachmentId(),
           name: t('composer.recalledImage'),
           dataUrl: `data:${image.mimeType};base64,${image.data}`,
           image
@@ -368,13 +350,13 @@ export function Composer({
       const paths = [...new Set(items.flatMap((item) => item.filePaths))]
       for (const path of paths.slice(0, 12)) {
         try {
-          const preview = await window.pi.readFile(path)
+          const preview = await window.pi.readFile(path, 'metadata')
           setFiles((current) =>
             current.some((f) => f.path === path)
               ? current
               : [
                   ...current,
-                  { id: nextId(), path, relPath: preview.relPath, kind: preview.kind, size: preview.size }
+                  { id: nextAttachmentId(), path, relPath: preview.relPath, kind: preview.kind, size: preview.size }
                 ]
           )
         } catch {
@@ -385,12 +367,12 @@ export function Composer({
     [setFiles, setImages, setValue, t]
   )
 
-  const handleRecall = async () => {
+  const handleRecall = () => draft.trackAttachmentIntake(async () => {
     const items = await onRecallQueue?.()
     if (!items?.length) return
     await mergeRecalled(items)
-    editorRef.current?.focus()
-  }
+    if (currentPath.current === sessionPath) editorRef.current?.focus()
+  })
 
   /**
    * pi TUI parity for Stop ("restoreQueuedMessagesToEditor({abort:true})"):
@@ -405,9 +387,11 @@ export function Composer({
       await stopAuxiliary()
       return
     }
-    const items = await onRecallQueue?.(true)
-    if (items?.length) await mergeRecalled(items)
-  }, [stopAuxiliary, onRecallQueue, mergeRecalled])
+    await draft.trackAttachmentIntake(async () => {
+      const items = await onRecallQueue?.(true)
+      if (items?.length) await mergeRecalled(items)
+    })
+  }, [stopAuxiliary, draft, onRecallQueue, mergeRecalled])
 
   /**
    * Stop on Escape even when focus has left the composer (scrolling the
@@ -438,6 +422,15 @@ export function Composer({
   const handleRemoveQueued = useCallback((kind: 'steering' | 'followUp', index: number) => {
     void window.pi.queueAction({ action: 'remove', kind, index })
   }, [])
+
+  const acceptPrediction = () => {
+    const editor = editorRef.current
+    if (!prediction || draft.hasPendingAttachments() ||
+        document.visibilityState !== 'visible' || hasShortcutLayer(document) ||
+        !editor?.hasEmptyCaret || !editor.replaceRange(0, 0, prediction)) return false
+    // The native input event updates the same persisted draft as typing.
+    return true
+  }
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLSpanElement>) => {
     if (event.nativeEvent.isComposing || event.defaultPrevented) return
@@ -475,27 +468,6 @@ export function Composer({
     editor.replaceRange(start, current.length, start ? `\n\n${text}` : text)
   }, [appendDraft])
 
-  // ---- paste & drag/drop --------------------------------------------------
-  const handlePaste = (event: ReactClipboardEvent<HTMLSpanElement>) => {
-    const pasted = Array.from(event.clipboardData.files)
-    if (!pasted.length) return
-    // A clipboard holding files must not also paste their names as text.
-    event.preventDefault()
-    for (const file of pasted) {
-      if (file.type.startsWith('image/')) addImageFile(file)
-      else void addFileAttachment(file)
-    }
-  }
-
-  const handleDrop = (event: ReactDragEvent<HTMLDivElement>) => {
-    event.preventDefault()
-    setDragOver(false)
-    for (const file of Array.from(event.dataTransfer.files)) {
-      if (file.type.startsWith('image/')) addImageFile(file)
-      else void addFileAttachment(file)
-    }
-  }
-
   // Keep the ordinary draft while a child is open.
   if (childOpen) return childComposer
 
@@ -508,25 +480,36 @@ export function Composer({
       <div className={cn('chat-column', start && 'my-auto py-8')}>
         {start ? <NewSessionHeader {...start} /> : null}
         {approval}
-        <div className="relative w-full" onDragOver={(e) => { e.preventDefault(); setDragOver(true) }} onDragLeave={() => setDragOver(false)} onDrop={handleDrop}>
+        <div>
           {modeError && <p role="alert" className="mb-2 text-xs text-destructive">{t(planErrorKey(modeError))}</p>}
           {goalEnabled && goalError && <p role="alert" data-goal-error="" className="mb-2 text-xs text-destructive">{t(`goal.error.${goalError}`)}</p>}
           {plan?.mode === 'plan' && plan.shellEnforcement !== 'full' && <p className="mb-2 text-xs text-muted-foreground">{t('plan.shellUnavailable')}</p>}
-          {/* A disabled composer explains who owns the session's turns. */}
-          {readOnly ? (
-            <div
-              data-composer-readonly=""
-              className="mb-2 flex items-center gap-2 rounded-control border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground"
-            >
-              <CalendarCheck aria-hidden="true" className="size-3.5 shrink-0" />
-              <span className="min-w-0 flex-1">{t('scheduledTasks.pane.readOnly')}</span>
-            </div>
-          ) : null}
-
-          <div
-            className={cn('rounded-card', dragOver && 'ring-1 ring-primary/60')}
-          >
-            {hasSessionControls && queued ? <QueuePanel
+          <ComposerInput
+            aria-label={t(child ? 'subagent.messageAria' : sideChat ? 'sidebar.chatInput' : 'composer.inputAria')}
+            mainComposer={!inRail}
+            submitLabel={child ? t('subagent.sendMessage') : sideChat ? t('sidebar.chatSend') : undefined}
+            stopLabel={child ? t('subagent.stop') : sideChat ? t('sidebar.chatStop') : undefined}
+            minRows={start ? 3 : 2}
+            value={readOnly ? t('scheduledTasks.pane.readOnly') : value}
+            suggestion={prediction ? { text: prediction, description: t('composer.predictionDescription', { text: prediction }), accept: acceptPrediction } : undefined}
+            inputRef={editorRef}
+            editorKey={draft.editorKey}
+            onValueChange={readOnly ? undefined : setValue}
+            onKeyDown={handleKeyDown}
+            onCompositionStart={hasSessionControls ? () => setComposing(true) : undefined}
+            onCompositionEnd={hasSessionControls ? () => setComposing(false) : undefined}
+            loading={busy || goalPending}
+            submitDisabled={pendingAttachments || initializing || readOnly || child?.submitDisabled || pendingMode !== null || modePending || goalPending}
+            disabled={readOnly}
+            onStop={!auxiliary || stopAuxiliary ? () => void handleStop() : undefined}
+            onSubmit={() => dispatch(behavior)}
+            onQueueSubmit={onQueue ? () => dispatch(behavior) : undefined}
+            images={images}
+            files={files}
+            onAttach={attachFiles}
+            onRemoveImage={removeImage}
+            onRemoveFile={removeFile}
+            beforeInput={hasSessionControls && queued ? <QueuePanel
               key={sessionPath}
               steering={queued.steering}
               followUp={queued.followUp}
@@ -535,224 +518,128 @@ export function Composer({
               onRemove={handleRemoveQueued}
               onRecall={() => void handleRecall()}
             /> : null}
-            <PromptInput
-              aria-label={t(child ? 'subagent.messageAria' : sideChat ? 'sidebar.chatInput' : 'composer.inputAria')}
-              mainComposer={!inRail}
-              submitLabel={child ? t('subagent.sendMessage') : sideChat ? t('sidebar.chatSend') : undefined}
-              stopLabel={child ? t('subagent.stop') : sideChat ? t('sidebar.chatStop') : undefined}
-              className="composer-surface"
-              minRows={start ? 3 : 2}
-              value={value}
-              inputRef={editorRef}
-              onValueChange={setValue}
-              onKeyDown={handleKeyDown}
-              onPaste={handlePaste}
-              loading={busy || goalPending}
-              submitDisabled={initializing || readOnly || child?.submitDisabled || pendingMode !== null || modePending || goalPending}
-              disabled={readOnly}
-              onStop={!auxiliary || stopAuxiliary ? () => void handleStop() : undefined}
-              onSubmit={() => dispatch(behavior)}
-              onQueueSubmit={onQueue ? () => dispatch(behavior) : undefined}
-              maxRows={8}
-              attachments={
-                images.length || files.length ? (
-                  <ImagePreviewGroup>
-                    {images.map((attachment) => (
-                      <span key={attachment.id} className="group relative">
-                        <PreviewThumb
-                          src={attachment.dataUrl}
-                          alt={attachment.name}
-                          framed
-                          className="h-14 w-14 rounded-xl"
-                          imageClassName="h-full w-full object-cover"
-                        />
-                        <button
-                          type="button"
-                          aria-label={t('workspace.removeAttachment', { name: attachment.name })}
-                          onClick={() => removeImage(attachment.id)}
-                          className="absolute -right-1.5 -top-1.5 grid size-5 place-items-center rounded-icon text-destructive opacity-0 transition-[opacity,color,background-color] group-hover:opacity-100 hover:bg-destructive/10 focus-visible:opacity-100"
-                        >
-                          <X className="size-3" />
-                        </button>
-                      </span>
-                    ))}
-                    {files.map((attachment) => (
-                      <FileAttachmentCard
-                        key={attachment.id}
-                        path={attachment.path}
-                        label={attachment.relPath}
-                        size={attachment.size}
-                        onRemove={() => removeFile(attachment.id)}
-                      />
-                    ))}
-                  </ImagePreviewGroup>
-                ) : undefined
+            placeholder={
+              readOnly ? '' : child ? t('subagent.messagePlaceholder') : sideChat ? t('sidebar.chatPlaceholder') : busy
+                ? t(behavior === 'steer' ? 'composer.hintSteer' : 'composer.hintFollowUp', {
+                    modifier: IS_MAC ? '⌘' : 'Ctrl'
+                  })
+                : t(refining ? 'plan.refinePrompt' : goalEnabled ? 'composer.goalPlaceholder' : start ? 'newSession.placeholder' : 'composer.placeholder')
+            }
+            sessionPath={sessionPath}
+            initializing={initializing}
+            actionsDisabled={readOnly || (hasSessionControls && busy) || goalPending}
+            onSkillSelect={hasSessionControls ? selectSkill : undefined}
+            actions={[
+              ...(hasSessionControls ? [{
+                value: 'toggle-plan',
+                label: (
+                  <span className="flex w-full items-center justify-between gap-2">
+                    <span>{t('composer.planMode')}</span>
+                    {effectiveMode === 'plan' ? <Check aria-hidden="true" className="size-3.5 shrink-0 text-primary" /> : null}
+                  </span>
+                ),
+                icon: <NotebookPen />,
+                disabled: readOnly || busy || modePending || !sessionPath || (plan?.blockers.switch.some((blocker) => blocker !== 'initializing') ?? false)
+              }] : []),
+              ...(onGoalModeChange ? [{
+                value: 'toggle-goal',
+                label: <span className="flex w-full items-center justify-between gap-2"><span>{t('composer.goalMode')}</span>
+                  {goalEnabled ? <Check aria-hidden="true" className="size-3.5 shrink-0 text-primary" /> : null}</span>,
+                icon: <Target />,
+                disabled: readOnly || goalPending || !sessionPath || (!goalEnabled && busy)
+              }] : [])
+            ]}
+            onAction={action => {
+              if (action === 'toggle-plan') {
+                editorRef.current?.focus({ preventScroll: true })
+                void changeMode(effectiveMode === 'plan' ? 'normal' : 'plan')
+              } else if (action === 'toggle-goal') {
+                editorRef.current?.focus({ preventScroll: true })
+                onGoalModeChange?.(!goalEnabled)
               }
-              placeholder={
-                child ? t('subagent.messagePlaceholder') : sideChat ? t('sidebar.chatPlaceholder') : busy
-                  ? t(behavior === 'steer' ? 'composer.hintSteer' : 'composer.hintFollowUp', {
-                      modifier: IS_MAC ? '⌘' : 'Ctrl'
-                    })
-                  : t(refining ? 'plan.refinePrompt' : goalEnabled ? 'composer.goalPlaceholder' : start ? 'newSession.placeholder' : 'composer.placeholder')
-              }
-              leadingAction={
-                <span className="flex min-w-0 items-center gap-1">
-                  <ComposerActions
-                    sessionPath={sessionPath}
-                    initializing={initializing}
-                    disabled={readOnly || (hasSessionControls && busy) || goalPending}
-                    onSkillSelect={hasSessionControls ? selectSkill : undefined}
-                    actions={[
-                      ...(hasSessionControls ? [{
-                        value: 'toggle-plan',
-                        label: (
-                          <span className="flex w-full items-center justify-between gap-2">
-                            <span>{t('composer.planMode')}</span>
-                            {effectiveMode === 'plan' ? <Check aria-hidden="true" className="size-3.5 shrink-0 text-primary" /> : null}
-                          </span>
-                        ),
-                        icon: <NotebookPen />,
-                        disabled: readOnly || busy || modePending || !sessionPath || (plan?.blockers.switch.some((blocker) => blocker !== 'initializing') ?? false)
-                      }] : []),
-                      ...(onGoalModeChange ? [{
-                        value: 'toggle-goal',
-                        label: <span className="flex w-full items-center justify-between gap-2"><span>{t('composer.goalMode')}</span>
-                          {goalEnabled ? <Check aria-hidden="true" className="size-3.5 shrink-0 text-primary" /> : null}</span>,
-                        icon: <Target />,
-                        disabled: readOnly || goalPending || !sessionPath || (!goalEnabled && busy)
-                      }] : []),
-                      {
-                        value: 'attach-image',
-                        label: t('composer.attachImage'),
-                        icon: <ImagePlus />
-                      },
-                      {
-                        value: 'attach-file',
-                        label: t('composer.attachFile'),
-                        icon: <LinkSimple />
-                      }
-                    ]}
-                    onAction={(action) => {
-                      if (action === 'toggle-plan') {
-                        editorRef.current?.focus({ preventScroll: true })
-                        void changeMode(effectiveMode === 'plan' ? 'normal' : 'plan')
-                      } else if (action === 'toggle-goal') {
-                        editorRef.current?.focus({ preventScroll: true })
-                        onGoalModeChange?.(!goalEnabled)
-                      } else if (action === 'attach-image') imageInputRef.current?.click()
-                      else if (action === 'attach-file') fileInputRef.current?.click()
+            }}
+            leadingAction={
+              <>
+                <ModelPicker
+                  models={models}
+                  value={model ? `${model.providerId}/${model.id}` : auxiliary?.modelKey ?? null}
+                  unknownModelLabel={auxiliary?.modelKey ?? undefined}
+                  thinkingLevel={thinkingLevel}
+                  availableThinkingLevels={availableThinkingLevels}
+                  onChange={onModelChange}
+                  onThinkingLevelChange={onThinkingLevelChange}
+                  portal={inRail}
+                  panelId={auxiliary ? modelPanelId : undefined}
+                  className={auxiliary ? 'min-w-0' : undefined}
+                  triggerClassName={auxiliary ? 'max-w-full' : undefined}
+                  disabled={(busy && !allowMidRunChanges) || initializing || readOnly || child?.submitDisabled}
+                />
+                {child?.onOpenParent ? (
+                  <Button type="button" variant="ghost" size="sm" className="h-8 shrink-0 text-xs"
+                    onClick={child.onOpenParent}>
+                    {t('subagent.openParent')}
+                  </Button>
+                ) : null}
+                {effectiveMode === 'plan' ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    data-plan-mode-control=""
+                    aria-label={t('plan.exit')}
+                    aria-pressed="true"
+                    disabled={readOnly || busy || modePending || !sessionPath || (plan?.blockers.switch.some((blocker) => blocker !== 'initializing') ?? false)}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      editorRef.current?.focus({ preventScroll: true })
+                      void changeMode('normal')
                     }}
-                  />
-                  <ModelPicker
-                    models={models}
-                    value={model ? `${model.providerId}/${model.id}` : auxiliary?.modelKey ?? null}
-                    unknownModelLabel={auxiliary?.modelKey ?? undefined}
-                    thinkingLevel={thinkingLevel}
-                    availableThinkingLevels={availableThinkingLevels}
-                    onChange={onModelChange}
-                    onThinkingLevelChange={onThinkingLevelChange}
-                    portal={inRail}
-                    panelId={auxiliary ? modelPanelId : undefined}
-                    className={auxiliary ? 'min-w-0' : undefined}
-                    triggerClassName={auxiliary ? 'max-w-full' : undefined}
-                    disabled={(busy && !allowMidRunChanges) || initializing || readOnly || child?.submitDisabled}
-                  />
-                  {child?.onOpenParent ? (
-                    <Button type="button" variant="ghost" size="sm" className="h-8 shrink-0 text-xs"
-                      onClick={child.onOpenParent}>
-                      {t('subagent.openParent')}
-                    </Button>
-                  ) : null}
-                  {effectiveMode === 'plan' ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      data-plan-mode-control=""
-                      aria-label={t('plan.exit')}
-                      aria-pressed="true"
-                      disabled={readOnly || busy || modePending || !sessionPath || (plan?.blockers.switch.some((blocker) => blocker !== 'initializing') ?? false)}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => {
-                        editorRef.current?.focus({ preventScroll: true })
-                        void changeMode('normal')
-                      }}
-                      className="group h-8 gap-1.5 px-2 text-xs text-primary hover:bg-muted hover:text-primary"
-                    >
-                      <span aria-hidden="true" className="relative size-4 shrink-0">
-                        <NotebookPen className="absolute inset-0 size-4 transition-opacity group-hover:opacity-0" />
-                        <X className="absolute inset-0 size-4 opacity-0 transition-opacity group-hover:opacity-100" />
-                      </span>
-                      <span>{t('plan.plan')}</span>
-                    </Button>
-                  ) : null}
-                  {goalEnabled ? <Button type="button" variant="ghost" size="sm" data-goal-mode-control=""
-                    aria-label={t('goal.exit')} aria-pressed="true" disabled={readOnly || goalPending || !sessionPath}
-                    onMouseDown={event => event.preventDefault()} onClick={() => { editorRef.current?.focus({ preventScroll: true }); onGoalModeChange?.(false) }}
-                    className="group h-8 gap-1.5 px-2 text-xs text-primary hover:bg-muted hover:text-primary">
+                    className="group h-8 gap-1.5 px-2 text-xs text-primary hover:bg-muted hover:text-primary"
+                  >
                     <span aria-hidden="true" className="relative size-4 shrink-0">
-                      <Target className="absolute inset-0 size-4 transition-opacity group-hover:opacity-0" />
+                      <NotebookPen className="absolute inset-0 size-4 transition-opacity group-hover:opacity-0" />
                       <X className="absolute inset-0 size-4 opacity-0 transition-opacity group-hover:opacity-100" />
                     </span>
-                    <span>{t('goal.title')}</span>
-                  </Button> : null}
-                </span>
-              }
-              contextIndicator={
-                <span className="flex items-center gap-1">
-                  {/* The permission stays readable (and deliberately disabled)
-                      under a plan. The picker's mode is the session's own
-                      stored choice — the snapshot's sandboxMode carries the
-                      EFFECTIVE value, which plan overlays with read-only, so
-                      the stored one comes from the plan DTO (which every plan
-                      state refresh carries, transition or not). */}
-                  {hasSessionControls ? <SandboxModePicker
-                    mode={plan?.configuredSandboxMode ?? sandboxMode}
-                    status={sandbox}
-                    sessionPath={sessionPath}
-                    disabled={(busy && !allowMidRunChanges) || initializing || readOnly}
-                    planRestricted={effectiveMode === 'plan'}
-                    onSnapshot={(snapshot) => onSandboxSnapshot?.(snapshot)}
-                  /> : null}
-                  {initializing ? (
-                    <LabelTooltip content={t('composer.initializing')}>
-                      <span role="status" aria-label={t('composer.initializing')} className="grid size-7 place-items-center text-muted-foreground">
-                        <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
-                      </span>
-                    </LabelTooltip>
-                  ) : <ContextRing usage={contextUsage ?? null} onOpen={onOpenContext} compact={child !== undefined} />}
-                </span>
-              }
-            />
-          </div>
-
-          {dragOver ? (
-            <div className="pointer-events-none absolute inset-0 grid place-items-center rounded-2xl bg-background/70 text-sm font-medium text-primary">
-              {t('composer.dropImages')}
-            </div>
-          ) : null}
-
-          <input
-            ref={imageInputRef}
-            type="file"
-            accept="image/*"
-            multiple
-            hidden
-            onChange={(event) => {
-              Array.from(event.target.files ?? []).forEach(addImageFile)
-              event.target.value = ''
-            }}
-          />
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            hidden
-            onChange={async (event) => {
-              const picked = Array.from(event.target.files ?? [])
-              for (const file of picked) await addFileAttachment(file)
-              event.target.value = ''
-            }}
+                    <span>{t('plan.plan')}</span>
+                  </Button>
+                ) : null}
+                {goalEnabled ? <Button type="button" variant="ghost" size="sm" data-goal-mode-control=""
+                  aria-label={t('goal.exit')} aria-pressed="true" disabled={readOnly || goalPending || !sessionPath}
+                  onMouseDown={event => event.preventDefault()} onClick={() => { editorRef.current?.focus({ preventScroll: true }); onGoalModeChange?.(false) }}
+                  className="group h-8 gap-1.5 px-2 text-xs text-primary hover:bg-muted hover:text-primary">
+                  <span aria-hidden="true" className="relative size-4 shrink-0">
+                    <Target className="absolute inset-0 size-4 transition-opacity group-hover:opacity-0" />
+                    <X className="absolute inset-0 size-4 opacity-0 transition-opacity group-hover:opacity-100" />
+                  </span>
+                  <span>{t('goal.title')}</span>
+                </Button> : null}
+              </>
+            }
+            contextIndicator={
+              <span className="flex items-center gap-1">
+                {/* The permission stays readable (and deliberately disabled)
+                    under a plan. The picker's mode is the session's own
+                    stored choice — the snapshot's sandboxMode carries the
+                    EFFECTIVE value, which plan overlays with read-only, so
+                    the stored one comes from the plan DTO (which every plan
+                    state refresh carries, transition or not). */}
+                {hasSessionControls ? <SandboxModePicker
+                  mode={plan?.configuredSandboxMode ?? sandboxMode}
+                  status={sandbox}
+                  sessionPath={sessionPath}
+                  disabled={(busy && !allowMidRunChanges) || initializing || readOnly}
+                  planRestricted={effectiveMode === 'plan'}
+                  onSnapshot={(snapshot) => onSandboxSnapshot?.(snapshot)}
+                /> : null}
+                {initializing ? (
+                  <LabelTooltip content={t('composer.initializing')}>
+                    <span role="status" aria-label={t('composer.initializing')} className="grid size-7 place-items-center text-muted-foreground">
+                      <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+                    </span>
+                  </LabelTooltip>
+                ) : <ContextRing usage={contextUsage ?? null} onOpen={onOpenContext} compact={child !== undefined} />}
+              </span>
+            }
           />
         </div>
       </div>

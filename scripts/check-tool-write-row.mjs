@@ -7,11 +7,10 @@
  * This check pins the four states apart from each other:
  *
  *   denied write    -> error row, the denial text, never a diff or a "+n" count
- *   applied write   -> diff row with its counts and the "applied" glyph
+ *   applied write   -> diff row with its counts and the shared success mark
  *   running write   -> plain "Writing file…" row, no diff (content is not a file
  *                      until the result says so)
- *   denied edit     -> error row (the control: `edit` reads its diff only from
- *                      `details.patch`, which a denial does not carry)
+ *   denied edit     -> error row, even if the live run had a partial patch
  *
  * Uses an isolated Electron profile, a fake tool call per case and no SDK, real
  * sessions, model calls or test framework. Requires a graphical session.
@@ -36,7 +35,9 @@ import {createRoot} from 'react-dom/client';
 import {ToolCallView} from '/src/components/app/ToolCallView.tsx';
 import {I18nProvider} from '/src/i18n/index.tsx';
 import '/src/styles.css';
+localStorage.setItem('pi-app:locale','en');
 const CONTENT = 'const value = 1;';
+const PARTIAL_EDIT = ['--- a/src/denied.ts', '+++ b/src/denied.ts', '@@ -1 +1 @@', '-a', '+b'].join('\\n');
 window.__errors = [];
 window.addEventListener('error', event => window.__errors.push(String(event.message)));
 window.addEventListener('unhandledrejection', event => window.__errors.push(String(event.reason)));
@@ -57,7 +58,7 @@ const cases = [
   {id:'denied-edit', tool:'edit',
    call:{type:'toolCall',id:'e-denied',name:'edit',arguments:{path:'src/denied.ts',oldText:'a',newText:'b'}},
    result:{role:'toolResult',toolCallId:'e-denied',toolName:'edit',content:[{type:'text',text:DENIAL}],details:{},isError:true,timestamp:now},
-   run:{toolCallId:'e-denied',toolName:'edit',args:{},status:'error',partial:undefined,startedAt:now-40,endedAt:now}}
+   run:{toolCallId:'e-denied',toolName:'edit',args:{},status:'error',partial:{content:[],details:{patch:PARTIAL_EDIT}},startedAt:now-40,endedAt:now}}
 ];
 window.checkRoot = createRoot(document.getElementById('root'));
 window.renderFixture = () => window.checkRoot.render(React.createElement(I18nProvider,null,
@@ -165,12 +166,12 @@ app.on('window-all-closed',()=>app.quit());`)
 
   /** Everything the row claims about itself, read from the DOM. */
   const row = id => evaluate(`(()=>{const c=document.querySelector('[data-case="${id}"]');
-    const body=c.querySelector('[data-tool-body]');
+    const mark=c.querySelector('[data-status-ring]');
     return {state:c.querySelector('div[data-state]')?.dataset.state ?? null,
       busy:!!c.querySelector('[aria-busy="true"]'),
       diff:!!c.querySelector('[data-slot="file-diff-viewport"]'),
-      applied:!!c.querySelector('[aria-label="Changes applied"]'),
-      spinning:!!c.querySelector('[aria-label="Applying changes"]'),
+      mark:mark?.dataset.statusRing ?? null,
+      glyph:mark?.dataset.appIcon ?? null,
       counts:(c.textContent.match(/\\+\\d+/)||[])[0] ?? null,
       status:c.querySelector('.sr-only')?.textContent ?? null,
       expanded:c.querySelector('button[aria-expanded]')?.getAttribute('aria-expanded') ?? null,
@@ -184,7 +185,7 @@ app.on('window-all-closed',()=>app.quit());`)
   const deniedCollapsed = await row('denied-write')
   assert.equal(deniedCollapsed.state, 'error', 'a denied write is an error row')
   assert.equal(deniedCollapsed.diff, false, 'a denied write shows no diff body')
-  assert.equal(deniedCollapsed.applied, false, 'a denied write never claims its changes were applied')
+  assert.equal(deniedCollapsed.mark, 'error', 'a denied write shows the error mark')
   assert.equal(deniedCollapsed.counts, null, 'a denied write shows no +n count for a file it never wrote')
   assert.equal(deniedCollapsed.expanded, 'false', 'the denied write starts collapsed')
   assert.deepEqual(deniedCollapsed.diff && deniedCollapsed.text.includes('const value = 1;'), false,
@@ -204,8 +205,9 @@ app.on('window-all-closed',()=>app.quit());`)
   // An applied write IS its diff row — there is no ToolResult wrapper — so its
   // state is the diff's own settled one, and never `streaming`.
   assert.equal(appliedCollapsed.state, 'complete', 'an applied write is a settled diff row')
-  assert.equal(appliedCollapsed.applied, true, 'an applied write carries the applied glyph')
-  assert.equal(appliedCollapsed.spinning, false, 'a settled diff never spins')
+  assert.equal(appliedCollapsed.mark, 'success', 'an applied write shows the success mark')
+  assert.equal(appliedCollapsed.glyph, 'CircleCheck', 'the success mark uses the shared circled check')
+  assert.equal(appliedCollapsed.status, 'Completed', 'the success mark has a readable label')
   assert.equal(appliedCollapsed.counts, '+1', 'an applied write counts its inserted line')
   await expand('applied-write')
   await pause(240)
@@ -218,26 +220,27 @@ app.on('window-all-closed',()=>app.quit());`)
   //    streaming diff artifacts (auto-open, auto-scroll, deferred colors).
   const runningCollapsed = await row('running-write')
   assert.equal(runningCollapsed.diff, false, 'a running write shows no diff body')
-  assert.equal(runningCollapsed.applied, false, 'a running write never claims its changes were applied')
+  assert.equal(runningCollapsed.mark, 'running', 'a running write shows the waiting mark')
   assert.equal(runningCollapsed.counts, null, 'a running write shows no +n count')
   assert.equal(runningCollapsed.busy, true, 'a running write still reports itself as busy')
   await expand('running-write')
   await pause(240)
   const runningOpen = await row('running-write')
   assert.equal(runningOpen.diff, false, 'opening a running write still shows no diff')
-  assert.equal(runningOpen.spinning, false, 'a running write has no streaming diff spinner')
   assert.deepEqual(runningOpen.text.includes('const value = 1;'), false, 'the streamed content stays out of the row')
   assert.ok(runningOpen.text.trim().length > 0, 'a running write shows its own placeholder')
 
-  // 4. The control: `edit` reads its diff only from `details.patch`, so a
-  //    denial already landed on the error row before this fix.
+  // 4. A failed `edit` can retain a partial patch from the live run.
   const deniedEdit = await row('denied-edit')
   assert.equal(deniedEdit.state, 'error', 'a denied edit is an error row')
+  assert.equal(deniedEdit.mark, 'error', 'the partial patch does not claim success')
   assert.equal(deniedEdit.diff, false, 'a denied edit shows no diff body')
   assert.equal(deniedEdit.counts, null, 'a denied edit shows no changed-line count')
   await expand('denied-edit')
   await pause(240)
-  assert.ok((await row('denied-edit')).text.includes('file access denied under read-only mode'),
+  const deniedEditOpen = await row('denied-edit')
+  assert.equal(deniedEditOpen.diff, false, 'opening a denied edit shows no partial diff')
+  assert.ok(deniedEditOpen.text.includes('file access denied under read-only mode'),
     'a denied edit explains itself too')
 
   await evaluate('window.checkRoot.unmount()')

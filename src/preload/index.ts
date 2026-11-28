@@ -3,11 +3,15 @@ import type { ImageReplayRequest, ImageReplaySnapshot } from '../shared/image-re
 import type { GoalActionRequest, GoalActionResult } from '../shared/goal'
 import type { VisionModelSelection, PromptAdmissionDTO } from '../shared/vision'
 import type { SessionNamingModelSelection } from '../shared/session-naming'
+import type { ComposerPredictionRequest } from '../shared/composer-prediction'
+import type { ComposerDraftUpdate } from '../shared/composer-draft'
+import type { WebsiteFaviconPage } from '../shared/website-favicon'
 import type { SshEvent, SshOutputDTO, SshOutputRequest, SshPanelRequest, SshPanelResult, SshSessionDTO } from '../shared/ssh'
 import type { GitBranch, GitChange, GitCommitDetails, GitCommitFile, GitDiff, GitDiffRequest, GitDiscardPreview, GitGraph, GitGraphRequest, GitHistory, GitHistoryRequest, GitMutation, GitMutationReceipt, GitRepository, GitResult, GitWorkspaceRequest } from '../shared/git'
 import type { AskUserAnswer } from '../shared/ask-user'
 import type { ResourceResult, ResourceRuntimeDTO, ResourceStorageDTO } from '../shared/resources'
 import type { BinaryPreviewRequest, PreviewResult } from '../shared/file-preview'
+import type { OfficePreviewRequest, OfficePreviewResult } from '../shared/office-preview'
 import type { JevSettingsDTO, JevSettingsUpdate, JevActionResult, JevEvaluationDTO, JevTraceDTO, JevTracePageDTO } from '../shared/types'
 import type {
   BrowserDownloadInfo,
@@ -56,12 +60,16 @@ import type {
   CustomModelDTO,
   DefaultModelDTO,
   DiscoveredModelDTO,
+  DockUnreadCountDTO,
   FileHitDTO,
   FilePreviewDTO,
+  AttachmentPreviewDTO,
   FileBrowserRequest,
   FileActionResultDTO,
   FileDefaultAppDTO,
   FileDirectoryDTO,
+  FileTreeSearchDTO,
+  FileTreeSearchRequest,
   FileDocumentDTO,
   HtmlPreviewDTO,
   HtmlPreviewLinkDTO,
@@ -76,7 +84,10 @@ import type {
   ModelDTO,
   ModelsConfigDTO,
   McpConfigScope,
+  McpConfigWriteBase,
   McpServerDetailDTO,
+  McpSignInRequest,
+  McpSignInResult,
   McpStateDTO,
   McpStatusPushDTO,
   McpUpsertServerPayload,
@@ -115,6 +126,7 @@ import type {
   TerminalEvent,
   ToolCatalogDTO,
   UsageStatsDTO,
+  WindowFocusDTO,
   WindowTheme
 } from '../shared/types'
 
@@ -142,16 +154,16 @@ const api = {
   rewindRestore: (request: RewindRequest): Promise<RewindResult<RewindCommitDTO>> => ipcRenderer.invoke('rewind:restore', request),
   rewindRecover: (path: string, operationId: string): Promise<RewindResult<RewindCommitDTO>> => ipcRenderer.invoke('rewind:recover', path, operationId),
 
-  // Scheduled tasks: preload unwraps ScheduledTaskResult so call sites catch
-  // ordinary Errors (with .status preserved for conflict handling).
+  // The editor receives update failures as data so the revision status survives
+  // the context bridge. The other operations expose their unwrapped values.
   scheduledSnapshot: (): Promise<ScheduledTasksSnapshotDTO> => ipcRenderer.invoke('scheduled:snapshot').then(scheduledUnwrap<ScheduledTasksSnapshotDTO>),
   scheduledRunOutput: (runId: string): Promise<ScheduledRunOutputDTO> =>
     ipcRenderer.invoke('scheduled:runOutput', runId).then(scheduledUnwrap<ScheduledRunOutputDTO>),
   scheduledGet: (id: string): Promise<{ task: ScheduledTask; runs: ScheduledTaskRun[] }> =>
     ipcRenderer.invoke('scheduled:get', id).then(scheduledUnwrap<{ task: ScheduledTask; runs: ScheduledTaskRun[] }>),
   scheduledCreate: (input: unknown): Promise<ScheduledTask> => ipcRenderer.invoke('scheduled:create', input).then(scheduledUnwrap<ScheduledTask>),
-  scheduledUpdate: (id: string, patch: Record<string, unknown>, revision?: number): Promise<ScheduledTask> =>
-    ipcRenderer.invoke('scheduled:update', id, patch, revision).then(scheduledUnwrap<ScheduledTask>),
+  scheduledUpdate: (id: string, patch: Record<string, unknown>, revision?: number): Promise<ScheduledTaskResult<ScheduledTask>> =>
+    ipcRenderer.invoke('scheduled:update', id, patch, revision),
   scheduledDelete: (id: string, revision?: number): Promise<void> =>
     ipcRenderer.invoke('scheduled:delete', id, revision).then(scheduledUnwrap<void>),
   scheduledRunNow: (id: string, revision?: number): Promise<ScheduledTaskRun> =>
@@ -160,6 +172,8 @@ const api = {
     ipcRenderer.invoke('scheduled:cancelRun', runId).then(scheduledUnwrap<ScheduledTaskRun>),
   scheduledMarkRead: (runId: string): Promise<ScheduledTaskRun> =>
     ipcRenderer.invoke('scheduled:markRead', runId).then(scheduledUnwrap<ScheduledTaskRun>),
+  scheduledMarkUnread: (runId: string): Promise<ScheduledTaskRun> =>
+    ipcRenderer.invoke('scheduled:markUnread', runId).then(scheduledUnwrap<ScheduledTaskRun>),
   scheduledDeleteRuns: (ids: string[]): Promise<{ deleted: number }> =>
     ipcRenderer.invoke('scheduled:deleteRuns', ids).then(scheduledUnwrap<{ deleted: number }>),
   /** Folder dialog for the scheduled-task editor; unlike pickDirectory it never
@@ -190,6 +204,12 @@ const api = {
   setStartup: (mode: StartupSessionMode): Promise<StartupSessionMode> =>
     ipcRenderer.invoke('app:setStartup', mode),
   setWindowTheme: (theme: WindowTheme): void => ipcRenderer.send('window:setTheme', theme),
+  observeWindowFocus: (listener: (state: WindowFocusDTO) => void): (() => void) => {
+    const off = subscribe('window:focusState', listener)
+    ipcRenderer.send('window:requestFocusState')
+    return off
+  },
+  setDockUnreadCount: (update: DockUnreadCountDTO): void => ipcRenderer.send('app:setDockUnreadCount', update),
 setAlwaysOnTop: (flag: boolean): Promise<boolean> => ipcRenderer.invoke('window:setAlwaysOnTop', flag),
   openPictureInPicture: (request: PictureInPictureOpenRequest): Promise<boolean> => ipcRenderer.invoke('window:pipOpen', request),
   pictureInPicturePreferences: (): Promise<PictureInPicturePreferencesDTO> => ipcRenderer.invoke('window:pipPreferences'),
@@ -314,6 +334,10 @@ setAlwaysOnTop: (flag: boolean): Promise<boolean> => ipcRenderer.invoke('window:
     ipcRenderer.invoke('subagents:setProfileDefaults', filePath, defaults),
   appInfo: (): Promise<AppInfoDTO> => ipcRenderer.invoke('app:info'),
   setAutoNameSessions: (enabled: boolean): Promise<boolean> => ipcRenderer.invoke('app:setAutoNameSessions', enabled),
+  setComposerPredictions: (enabled: boolean): Promise<boolean> => ipcRenderer.invoke('app:setComposerPredictions', enabled),
+  officePreviewEnabled: (): Promise<boolean> => ipcRenderer.invoke('app:officePreviewEnabled'),
+  setOfficePreviewEnabled: (enabled: boolean): Promise<boolean> => ipcRenderer.invoke('app:setOfficePreviewEnabled', enabled),
+  onOfficePreviewEnabledChanged: (listener: (enabled: boolean) => void) => subscribe('app:officePreviewEnabledChanged', listener),
   setContextFiles: (enabled: boolean): Promise<boolean> =>
     ipcRenderer.invoke('app:setContextFiles', enabled),
   pickDirectory: (): Promise<{ cwd: string } | { cancelled: true }> =>
@@ -347,6 +371,11 @@ setAlwaysOnTop: (flag: boolean): Promise<boolean> => ipcRenderer.invoke('window:
    */
   sideChatAsk: (payload: SideChatAskPayload): Promise<SideChatAskResult> =>
     ipcRenderer.invoke('pi:sideChatAsk', payload),
+  composerPrediction: (request: ComposerPredictionRequest): Promise<string | null> =>
+    ipcRenderer.invoke('pi:composerPrediction', request),
+  cancelComposerPrediction: (request: ComposerPredictionRequest): Promise<void> =>
+    ipcRenderer.invoke('pi:cancelComposerPrediction', request),
+  saveComposerDraft: (update: ComposerDraftUpdate): void => ipcRenderer.send('pi:updateComposerDraft', update),
   sideChatAbort: (exchangeId: string): Promise<{ accepted: boolean }> =>
     ipcRenderer.invoke('pi:sideChatAbort', exchangeId),
   clearQueue: (stopping = false): Promise<{ steering: RecalledItemDTO[]; followUp: RecalledItemDTO[] }> =>
@@ -405,12 +434,16 @@ setAlwaysOnTop: (flag: boolean): Promise<boolean> => ipcRenderer.invoke('window:
   toolsCatalog: (): Promise<ToolCatalogDTO> => ipcRenderer.invoke('pi:toolsCatalog'),
   // ---- Settings → MCP (Pi native config files and observed SDK tools) ----
   mcpState: (): Promise<McpStateDTO> => ipcRenderer.invoke('pi:mcpState'),
-  mcpWriteConfig: (scope: McpConfigScope, content: string): Promise<McpStateDTO> =>
-    ipcRenderer.invoke('pi:mcpWriteConfig', scope, content),
+  mcpWriteConfig: (scope: McpConfigScope, content: string, base?: McpConfigWriteBase): Promise<McpStateDTO> =>
+    ipcRenderer.invoke('pi:mcpWriteConfig', scope, content, base),
   mcpSetServerDisabled: (name: string, disabled: boolean): Promise<McpStateDTO> =>
     ipcRenderer.invoke('pi:mcpSetServerDisabled', name, disabled),
   mcpServerDetail: (name: string): Promise<McpServerDetailDTO> =>
     ipcRenderer.invoke('pi:mcpServerDetail', name),
+  mcpSignIn: (request: McpSignInRequest): Promise<McpSignInResult> =>
+    ipcRenderer.invoke('pi:mcpSignIn', request),
+  mcpCancelSignIn: (requestId: string): Promise<boolean> =>
+    ipcRenderer.invoke('pi:mcpCancelSignIn', requestId),
   mcpUpsertServer: (payload: McpUpsertServerPayload): Promise<McpStateDTO> =>
     ipcRenderer.invoke('pi:mcpUpsertServer', payload),
   mcpDeleteServer: (path: string, name: string): Promise<McpStateDTO> =>
@@ -437,11 +470,17 @@ setAlwaysOnTop: (flag: boolean): Promise<boolean> => ipcRenderer.invoke('window:
   recordRecentFile: (request: FileBrowserRequest): Promise<void> => ipcRenderer.invoke('files:recordRecent', request),
   clearRecentFiles: (cwd: string): Promise<void> => ipcRenderer.invoke('files:clearRecent', cwd),
   onRecentFilesChanged: (listener: () => void) => subscribe('files:recentChanged', listener),
-  readFile: (path: string): Promise<FilePreviewDTO> => ipcRenderer.invoke('files:read', path),
+  readFile: (path: string, mode?: 'metadata'): Promise<FilePreviewDTO> => ipcRenderer.invoke('files:read', path, mode),
   listFileDirectory: (request: FileBrowserRequest, offset?: number): Promise<FileDirectoryDTO> => ipcRenderer.invoke('files:directory', request, offset),
+  searchFileTree: (request: FileTreeSearchRequest): Promise<FileTreeSearchDTO> => ipcRenderer.invoke('files:searchTree', request),
+  cancelFileTreeSearch: (id: string): void => ipcRenderer.send('files:cancelTreeSearch', id),
   readFileDocument: (request: FileBrowserRequest): Promise<FileDocumentDTO> => ipcRenderer.invoke('files:document', request),
+  readAttachmentPreview: (request: FileBrowserRequest): Promise<AttachmentPreviewDTO | null> => ipcRenderer.invoke('files:attachmentPreview', request),
   fileDefaultApp: (request: FileBrowserRequest): Promise<FileDefaultAppDTO | null> => ipcRenderer.invoke('files:defaultApp', request),
   htmlPreview: (request: FileBrowserRequest): Promise<HtmlPreviewDTO> => ipcRenderer.invoke('files:htmlPreview', request),
+  prepareOfficePreview: (request: OfficePreviewRequest): Promise<OfficePreviewResult> => ipcRenderer.invoke('files:officePreview', request),
+  officePdfRange: (id: string, begin: number, end: number): Promise<Uint8Array> => ipcRenderer.invoke('files:officePdfRange', id, begin, end),
+  releaseOfficePreview: (id: string): void => ipcRenderer.send('files:releaseOfficePreview', id),
   onHtmlPreviewLink: (listener: (link: HtmlPreviewLinkDTO) => void) => subscribe('files:htmlLink', listener),
   onHtmlPreviewFind: (listener: (webContentsId: number) => void) => subscribe('files:htmlFind', listener),
   readFileGitDiff: (request: FileBrowserRequest): Promise<FileGitDiffDTO> => ipcRenderer.invoke('files:gitDiff', request),
@@ -482,6 +521,8 @@ setAlwaysOnTop: (flag: boolean): Promise<boolean> => ipcRenderer.invoke('window:
 
   // ---- Embedded browser (shared/browser.ts; the service lives in main) ----
   browserStatus: (): Promise<BrowserStatusDTO> => ipcRenderer.invoke('browser:status'),
+  browserFaviconPage: (url: string): Promise<WebsiteFaviconPage | null> => ipcRenderer.invoke('browser:favicon-page', url),
+  browserFaviconImage: (url: string): Promise<string | null> => ipcRenderer.invoke('browser:favicon-image', url),
   /** Ensures the browser service's CDP connection exists (idempotent, cheap
    *  once connected). Local-row restore must await this BEFORE materializing
    *  marker webviews — a guest that predates the connection can never be
@@ -565,7 +606,7 @@ function subscribe<T>(channel: string, listener: (payload: T) => void): () => vo
   return () => ipcRenderer.removeListener(channel, wrapped as never)
 }
 
-/** Unwrap the scheduled tasks IPC result; the error keeps its status code. */
+/** Unwrap scheduled task replies whose callers consume the value directly. */
 function scheduledUnwrap<T>(result: ScheduledTaskResult<T>): T {
   if (!result.ok) throw Object.assign(new Error(result.error), { status: result.status })
   return result.value

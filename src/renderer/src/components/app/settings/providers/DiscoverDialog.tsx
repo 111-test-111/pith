@@ -6,7 +6,7 @@ import { Checkbox } from '@/components/motion/checkbox'
 import { useI18n } from '@/i18n'
 import type { CustomProviderDTO, DiscoveredModelDTO } from '../../../../../../shared/types'
 import type { ModelsConfigMutate } from './use-models-config'
-import { ProviderDialog, ProviderNotice, PROVIDER_INPUT_CLASS_NAMES } from './ProviderUi'
+import { ProviderDialog, ProviderNotice } from './ProviderUi'
 
 const MAX_SHOWN = 300
 
@@ -100,11 +100,12 @@ export function DiscoverDialog({
     <ProviderDialog open={open} onClose={onClose}
       busy={importing}
       title={t('settings.discoverTitle', { name: providerName })}
-      description={t('settings.discoverHint')}
       initialFocusRef={searchRef}
+      headerDivider={false}
+      className="max-h-[min(760px,calc(100dvh-6rem))]"
       toolbar={<div className="space-y-2">
         <Input ref={searchRef} value={query} onChange={setQuery} leftIcon={<Search />}
-          placeholder={t('settings.discoverSearch')} aria-label={t('settings.discoverSearch')} classNames={PROVIDER_INPUT_CLASS_NAMES} />
+          placeholder={t('settings.discoverSearch')} aria-label={t('settings.discoverSearch')} />
         {models.length > 0 ? <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs text-muted-foreground">{t('settings.providerModelCount', { count: matched.length })}</span>
           <div className="flex items-center gap-1">
@@ -129,7 +130,7 @@ export function DiscoverDialog({
     >
       <div className="space-y-3">
         {loading ? (
-          <div className="flex items-center justify-center gap-2 py-10 text-xs text-muted-foreground">
+          <div className="flex items-center justify-center gap-2 py-10 text-muted-foreground">
             <Loader2 className="size-4 animate-spin" />{t('settings.discoverLoading')}
           </div>
         ) : error || saveBlocked ? (
@@ -152,19 +153,19 @@ export function DiscoverDialog({
                   <div className="flex min-w-0 flex-1 flex-col items-stretch">
                     <Checkbox checked={added || selectedSet.has(model.id)} disabled={added || importing}
                       label={model.name ?? model.id}
-                      className="w-full min-w-0 [&>span]:truncate [&>span]:text-xs"
+                      className="w-full min-w-0 [&>span]:truncate"
                       aria-label={t('settings.providerSelectModel', { name: model.name ?? model.id })}
                       onCheckedChange={checked => toggle(model.id, checked)} />
-                    {model.name && model.name !== model.id ? <p className="mt-0.5 truncate pl-6.5 font-mono text-caption text-muted-foreground">{model.id}</p> : null}
+                    {model.name && model.name !== model.id ? <p className="mt-0.5 truncate pl-6.5 font-mono text-xs text-muted-foreground">{model.id}</p> : null}
                   </div>
                   {added ? <span className="shrink-0 text-caption text-muted-foreground">{t('settings.discoverAlreadyAdded')}</span> : null}
                 </div>
               )
             })}
-            {shown.length === 0 ? <p className="px-3 py-8 text-center text-xs text-muted-foreground">{t('settings.discoverNoMatch')}</p> : null}
+            {shown.length === 0 ? <p className="px-3 py-8 text-center text-muted-foreground">{t('settings.discoverNoMatch')}</p> : null}
           </div>
           {matched.length > MAX_SHOWN ? <p className="text-caption text-muted-foreground">{t('settings.discoverCapped', { shown: MAX_SHOWN, total: matched.length })}</p> : null}
-        </> : !loading && !error && !saveBlocked ? <p className="py-8 text-center text-xs text-muted-foreground">{t('settings.discoverEmpty')}</p> : null}
+        </> : !loading && !error && !saveBlocked ? <p className="py-8 text-center text-muted-foreground">{t('settings.discoverEmpty')}</p> : null}
       </div>
     </ProviderDialog>
   )

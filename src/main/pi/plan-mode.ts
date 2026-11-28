@@ -470,6 +470,7 @@ export class PlanController {
       latest: this.branchState.latest?.ref ?? null,
       revisionPending: isRevisionPending(this.branchState),
       approval: this.branchState.approval,
+      executionOpenings: this.branchState.executionOpenings,
       // Read from the live branch: the assistant message this maps to lands
       // after the approval entry, so it cannot come from the folded state.
       executionTurnId: this.branchState.approval?.status === 'started'

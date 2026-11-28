@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { AlertCircle, ArrowLeft, CalendarCheck, Pencil, Plus, Search, X, Zap } from '@/lib/icons'
+import { AlertCircle, ArrowLeft, CalendarCheck, Plus, Search } from '@/lib/icons'
 import { EASE_OUT } from '@/lib/ease'
 import { Button } from '@/components/motion/button'
 import { Input } from '@/components/motion/input'
@@ -10,8 +10,10 @@ import { FadeScroll } from '../FadeScroll'
 import { WindowTitlebar } from '../WindowTitlebar'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { ScheduledTaskEditor } from './ScheduledTaskEditor'
+import { ScheduledTaskDetail } from './ScheduledTaskDetail'
+import { SCHEDULED_DETAIL_BODY, ScheduledDetailHeader } from './ScheduledDetailLayout'
 import { groupScheduledRunsByDate, sortScheduledRuns, type RunSortOrder } from './history-groups'
-import { formatDateTime, scheduleDetailText, scheduleText, taskNextRunText } from './schedule-text'
+import { formatDateTime, scheduleText, taskNextRunText } from './schedule-text'
 import { useScheduledTasks, scheduledTaskActions, refreshScheduledTasks, scheduledErrorStatus } from '@/state/scheduled-tasks-store'
 import { useI18n } from '@/i18n'
 import { Markdown } from '@/lib/markdown'
@@ -42,26 +44,6 @@ export interface ScheduledTasksViewProps {
 type StatusFilter = 'all' | ScheduledTask['status']
 type RunFilter = 'all' | 'unread' | 'active' | ScheduledTaskRun['status']
 const RUN_PAGE_SIZE = 40
-
-/** The run-status → ring color mapping stays textual (status-ring is chat-owned). */
-function RunStatusDot({ status }: { status: ScheduledTaskRun['status'] }) {
-  const color =
-    status === 'succeeded'
-      ? 'bg-emerald-500'
-      : status === 'failed'
-        ? 'bg-destructive'
-        : status === 'cancelled' || status === 'interrupted'
-          ? 'bg-muted-foreground/60'
-          : status === 'waiting'
-            ? 'bg-amber-500'
-            : 'bg-primary'
-  return (
-    <span
-      aria-hidden="true"
-      className={cn('mt-1.5 size-2 shrink-0 rounded-full', color, (status === 'running' || status === 'queued') && 'animate-pulse')}
-    />
-  )
-}
 
 export const ScheduledTasksView = memo(function ScheduledTasksView({
   open,
@@ -119,19 +101,27 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
   }, [tasks, query, statusFilter])
 
   const selected = useMemo(() => filtered.find((task) => task.id === selectedId) ?? filtered[0] ?? null, [filtered, selectedId])
-  const filteredRuns = useMemo(() => {
+  const matchingRuns = useMemo(() => {
     const needle = query.trim().toLowerCase()
     return runs.filter((run) => {
-      if (runFilter === 'unread' && (isScheduledTaskRunActive(run) || !!run.readAt)) return false
+      if (runFilter === 'unread' && isScheduledTaskRunActive(run)) return false
       if (runFilter === 'active' && !isScheduledTaskRunActive(run)) return false
       if (runFilter !== 'all' && runFilter !== 'unread' && runFilter !== 'active' && run.status !== runFilter) return false
       return !needle || [run.taskName, run.summary ?? '', run.error ?? '', run.cwd ?? ''].some((value) => value.toLowerCase().includes(needle))
     })
   }, [runs, runFilter, query])
+  const filteredRuns = useMemo(() => runFilter === 'unread' ? matchingRuns.filter((run) => !run.readAt) : matchingRuns, [matchingRuns, runFilter])
   const orderedRuns = useMemo(() => sortScheduledRuns(filteredRuns, runSort), [filteredRuns, runSort])
   const visibleRuns = useMemo(() => orderedRuns.slice(0, historyLimit), [orderedRuns, historyLimit])
   const runGroups = useMemo(() => groupScheduledRunsByDate(visibleRuns, locale), [visibleRuns, locale])
-  const selectedRun = useMemo(() => visibleRuns.find((run) => run.id === selectedRunId) ?? visibleRuns[0] ?? null, [visibleRuns, selectedRunId])
+  const selectedRun = useMemo(() => {
+    const visible = visibleRuns.find((run) => run.id === selectedRunId)
+    // Reading a run removes its row from the unread filter. Keep the opened detail.
+    const readInPlace = runFilter === 'unread' && selectedRunId
+      ? matchingRuns.find((run) => run.id === selectedRunId && run.readAt)
+      : undefined
+    return visible ?? readInPlace ?? visibleRuns[0] ?? null
+  }, [visibleRuns, matchingRuns, runFilter, selectedRunId])
 
   useEffect(() => {
     if (view !== 'history' || !selectedRun) return
@@ -155,6 +145,20 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
         scheduledErrorStatus(cause) === 409 ? t('scheduledTasks.conflict') : cause instanceof Error ? cause.message : String(cause)
       )
     }
+  }
+
+  const openHistoryRun = (run: ScheduledTaskRun) => {
+    setSelectedRunId(run.id)
+    setMobileDetail(true)
+    void runAction(scheduledTaskActions.setRunRead(run, true))
+  }
+
+  const changeRunFilter = (value: string) => {
+    if (value === 'unread' && runFilter !== 'unread') {
+      setSelectedRunId(selectedRun && !isScheduledTaskRunActive(selectedRun) && !selectedRun.readAt ? selectedRun.id : null)
+    }
+    setRunFilter(value as RunFilter)
+    setHistoryLimit(RUN_PAGE_SIZE)
   }
 
   const openEditor = (task: ScheduledTask | null, draft?: Partial<ScheduledTask>) => {
@@ -188,72 +192,16 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
   ]
 
   const detail = selected ? (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="shrink-0 px-5 pb-3 pt-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="truncate text-sm font-semibold text-foreground">{selected.name}</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              {scheduleText(selected.schedule, t)} · {scheduleDetailText(selected, t, locale)}
-              {selected.model ? ` · ${selected.model.provider}/${selected.model.modelId}` : ''}
-              {selected.permissionMode ? ` · ${t(`scheduledTasks.mode.${selected.permissionMode}`)}` : ''}
-              {selected.target.type === 'new_session' ? ` · ${t(selected.target.environment === 'worktree' ? 'scheduledTasks.editor.environmentWorktree' : 'scheduledTasks.editor.environmentLocal')}` : ''}
-            </p>
-            <p className="mt-0.5 text-caption text-muted-foreground">
-              {t(`scheduledTasks.status.${selected.status}`)}
-              {taskNextRunText(selected, t, locale) ? ` · ${taskNextRunText(selected, t, locale)}` : ''}
-            </p>
-          </div>
-          <div className="flex shrink-0 flex-wrap justify-end gap-1.5">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="gap-1.5"
-              onClick={() => void runAction(scheduledTaskActions.runNow(selected.id, selected.revision))}
-            >
-              <Zap aria-hidden="true" className="size-3.5" />
-              {t('scheduledTasks.runNow')}
-            </Button>
-            {selected.status !== 'completed' ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() =>
-                  void runAction(
-                    scheduledTaskActions.update(selected.id, { status: selected.status === 'paused' ? 'active' : 'paused' }, selected.revision)
-                  )
-                }
-              >
-                {t(selected.status === 'paused' ? 'scheduledTasks.resume' : 'scheduledTasks.pause')}
-              </Button>
-            ) : null}
-            <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => openEditor(selected)}>
-              <Pencil aria-hidden="true" className="size-3.5" />
-              {t('scheduledTasks.edit')}
-            </Button>
-            <Button variant="destructive" size="sm" className="gap-1.5" onClick={() => setConfirm({ kind: 'deleteTask', task: selected })}>
-              <X aria-hidden="true" className="size-3.5" />
-              {t('scheduledTasks.delete')}
-            </Button>
-          </div>
-        </div>
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col px-5 pb-4">
-        <FadeScroll
-          key={`${selected.id}:${selected.revision}`}
-          data-scheduled-prompt
-          data-file-markdown
-          role="region"
-          aria-label={t('scheduledTasks.editor.prompt')}
-          tabIndex={0}
-          className="min-h-0 flex-1 rounded-item focus-visible:outline-1 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-        >
-          <div className="rounded-item bg-muted/50 px-3 py-2">
-            <Markdown>{selected.prompt}</Markdown>
-          </div>
-        </FadeScroll>
-      </div>
-    </div>
+    <ScheduledTaskDetail
+      key={selected.id}
+      task={selected}
+      onRunNow={() => void runAction(scheduledTaskActions.runNow(selected.id, selected.revision))}
+      onTogglePause={() => void runAction(scheduledTaskActions.update(
+        selected.id, { status: selected.status === 'paused' ? 'active' : 'paused' }, selected.revision
+      ))}
+      onEditConfig={() => openEditor(selected)}
+      onDelete={() => setConfirm({ kind: 'deleteTask', task: selected })}
+    />
   ) : (
     <div className="grid flex-1 place-items-center">
       <p className="text-xs text-muted-foreground">{t('scheduledTasks.emptyTitle')}</p>
@@ -264,21 +212,10 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
   const runOutputLoading = selectedRun !== null && runOutput?.runId !== selectedRun.id
   const historyDetail = selectedRun ? (
     <div className="flex min-h-0 flex-1 flex-col" data-scheduled-run-detail={selectedRun.id}>
-      <div className="shrink-0 border-b border-border/60 px-5 pb-3 pt-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="truncate text-sm font-semibold text-foreground">{selectedRun.taskName}</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              {t(`scheduledTasks.run.status.${selectedRun.status}`)} · {t(`scheduledTasks.run.trigger.${selectedRun.trigger}`)}
-            </p>
-            <p className="mt-0.5 text-caption tabular-nums text-muted-foreground">
-              {t('scheduledTasks.run.scheduledFor', { time: formatDateTime(selectedRun.scheduledFor, locale) })}
-              {selectedRun.startedAt ? ` · ${t('scheduledTasks.run.startedAt', { time: formatDateTime(selectedRun.startedAt, locale) })}` : ''}
-              {selectedRun.finishedAt ? ` · ${t('scheduledTasks.run.finishedAt', { time: formatDateTime(selectedRun.finishedAt, locale) })}` : ''}
-            </p>
-            {selectedRun.cwd ? <p className="mt-0.5 break-all text-caption text-muted-foreground">{selectedRun.cwd}</p> : null}
-          </div>
-          <div className="flex shrink-0 flex-wrap justify-end gap-1.5">
+      <ScheduledDetailHeader
+        title={selectedRun.taskName}
+        notice={selectedRun.error ? <p role="alert" className="mt-2 whitespace-pre-wrap text-xs leading-ui text-destructive">{selectedRun.error}</p> : null}
+        actions={<>
             {selectedRun.sessionPath ? (
               <Button variant="ghost" size="sm" onClick={() => void runAction(onOpenRunSession(selectedRun.sessionPath!))}>
                 {t('scheduledTasks.run.open')}
@@ -289,9 +226,12 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
                 {t('scheduledTasks.run.cancel')}
               </Button>
             ) : null}
-            {!isScheduledTaskRunActive(selectedRun) && !selectedRun.readAt ? (
-              <Button variant="ghost" size="sm" onClick={() => void runAction(scheduledTaskActions.markRead(selectedRun.id))}>
-                {t('scheduledTasks.run.markRead')}
+            {!isScheduledTaskRunActive(selectedRun) ? (
+              <Button variant="ghost" size="sm" onClick={() => {
+                setSelectedRunId(selectedRun.id)
+                void runAction(scheduledTaskActions.setRunRead(selectedRun, !selectedRun.readAt))
+              }}>
+                {t(selectedRun.readAt ? 'scheduledTasks.run.markUnread' : 'scheduledTasks.run.markRead')}
               </Button>
             ) : null}
             {!isScheduledTaskRunActive(selectedRun) ? (
@@ -299,12 +239,16 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
                 {t('scheduledTasks.run.delete')}
               </Button>
             ) : null}
-          </div>
-        </div>
-        {selectedRun.error ? <p role="alert" className="mt-2 whitespace-pre-wrap text-xs leading-ui text-destructive">{selectedRun.error}</p> : null}
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col px-5 pb-4 pt-3">
-        <h3 className="mb-2 shrink-0 text-xs font-medium text-foreground">{t('scheduledTasks.run.output')}</h3>
+        </>}
+      >
+        <p className="mt-0.5 text-caption tabular-nums text-muted-foreground">
+          {t('scheduledTasks.run.scheduledFor', { time: formatDateTime(selectedRun.scheduledFor, locale) })}
+          {selectedRun.startedAt ? ` · ${t('scheduledTasks.run.startedAt', { time: formatDateTime(selectedRun.startedAt, locale) })}` : ''}
+          {selectedRun.finishedAt ? ` · ${t('scheduledTasks.run.finishedAt', { time: formatDateTime(selectedRun.finishedAt, locale) })}` : ''}
+        </p>
+        {selectedRun.cwd ? <p className="mt-0.5 break-all text-caption text-muted-foreground">{selectedRun.cwd}</p> : null}
+      </ScheduledDetailHeader>
+      <div className={SCHEDULED_DETAIL_BODY}>
         <FadeScroll
           key={selectedRun.id}
           data-scheduled-run-output
@@ -312,13 +256,12 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
           role="region"
           aria-label={t('scheduledTasks.run.output')}
           tabIndex={0}
-          className="min-h-0 flex-1 rounded-item focus-visible:outline-1 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          className="min-h-0 flex-1 outline-none focus-visible:outline-1 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          contentClassName="px-1 py-2"
         >
-          <div className="rounded-item bg-muted/50 px-3 py-2">
-            {selectedRunOutput
-              ? <Markdown>{selectedRunOutput}</Markdown>
-              : <p className="text-xs text-muted-foreground">{t(runOutputLoading ? 'scheduledTasks.run.outputLoading' : isScheduledTaskRunActive(selectedRun) ? 'scheduledTasks.run.outputPending' : 'scheduledTasks.run.outputEmpty')}</p>}
-          </div>
+          {selectedRunOutput
+            ? <Markdown>{selectedRunOutput}</Markdown>
+            : <p className="text-xs text-muted-foreground">{t(runOutputLoading ? 'scheduledTasks.run.outputLoading' : isScheduledTaskRunActive(selectedRun) ? 'scheduledTasks.run.outputPending' : 'scheduledTasks.run.outputEmpty')}</p>}
         </FadeScroll>
       </div>
     </div>
@@ -375,7 +318,7 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
                   {t('scheduledTasks.views.tasks')} · {tasks.length}
                 </TabsTrigger>
                 <TabsTrigger value="history" className="h-8 min-h-0" aria-current={view === 'history' ? 'page' : undefined}>
-                  {t('scheduledTasks.views.history')}{snapshot?.unreadCount ? ` · ${snapshot.unreadCount}` : ''}
+                  {t('scheduledTasks.views.history')} · {runs.length}
                 </TabsTrigger>
               </TabsList>
             </Tabs>
@@ -399,7 +342,7 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
                 <div className="flex shrink-0 flex-col gap-1.5 px-3 py-2.5">
                   <Input value={query} onChange={(value) => { setQuery(value); setHistoryLimit(RUN_PAGE_SIZE) }} placeholder={t('scheduledTasks.history.search')} aria-label={t('scheduledTasks.history.search')} className="w-full min-w-0"  />
                   <div className="flex gap-1.5">
-                    <Select value={runFilter} onValueChange={(value) => { setRunFilter(value as RunFilter); setHistoryLimit(RUN_PAGE_SIZE) }} className="min-w-0 flex-1">
+                    <Select value={runFilter} onValueChange={changeRunFilter} className="min-w-0 flex-1">
                       <SelectTrigger aria-label={t('scheduledTasks.history.filter')} className="h-8 min-w-0 flex-1 whitespace-nowrap text-xs"><SelectValue /></SelectTrigger>
                       <SelectContent portal>
                         {(['all', 'unread', 'active', 'waiting', 'succeeded', 'failed', 'interrupted', 'cancelled'] as const).map((value) => (
@@ -426,18 +369,15 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
                             key={run.id}
                             type="button"
                             data-scheduled-run={run.id}
-                            onClick={() => { setSelectedRunId(run.id); setMobileDetail(true) }}
-                            className={cn('flex w-full items-start gap-2 rounded-control px-2.5 py-2 text-left transition-colors hover:bg-accent/60', selectedRun?.id === run.id && 'bg-accent')}
+                            onClick={() => openHistoryRun(run)}
+                            className={cn('block w-full rounded-control px-2.5 py-2 text-left transition-colors hover:bg-accent/60', selectedRun?.id === run.id && 'bg-accent')}
                           >
-                            <RunStatusDot status={run.status} />
-                            <span className="min-w-0 flex-1">
-                              <span className="flex items-center gap-1.5">
-                                <span className="truncate text-xs font-medium text-foreground">{run.taskName}</span>
-                                {!isScheduledTaskRunActive(run) && !run.readAt ? <span aria-label={t('scheduledTasks.unread', { count: 1 })} className="size-1.5 shrink-0 rounded-full bg-primary" /> : null}
-                              </span>
-                              <span className="mt-0.5 block truncate text-caption text-muted-foreground">
-                                {formatDateTime(run.startedAt ?? run.scheduledFor, locale)} · {t(`scheduledTasks.run.status.${run.status}`)}
-                              </span>
+                            <span className="flex items-center gap-1.5">
+                              <span className="truncate text-xs font-medium text-foreground">{run.taskName}</span>
+                              {!isScheduledTaskRunActive(run) && !run.readAt ? <span aria-label={t('scheduledTasks.unread', { count: 1 })} className="size-1.5 shrink-0 rounded-full bg-primary" /> : null}
+                            </span>
+                            <span className="mt-0.5 block truncate text-caption text-muted-foreground">
+                              {formatDateTime(run.startedAt ?? run.scheduledFor, locale)} · {t(`scheduledTasks.run.status.${run.status}`)}
                             </span>
                           </button>
                         ))}
@@ -455,7 +395,7 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
                 <CalendarCheck aria-hidden="true" className="size-8 text-muted-foreground/50" />
                 <div>
                   <h2 className="text-sm font-semibold text-foreground">{t('scheduledTasks.emptyTitle')}</h2>
-                  <p className="mt-1.5 text-xs leading-ui text-muted-foreground">{t('scheduledTasks.emptyBody')}</p>
+                  <p className="mt-1.5 text-sm leading-ui text-muted-foreground">{t('scheduledTasks.emptyBody')}</p>
                 </div>
                 <div className="flex items-center justify-center gap-2">
                   {exampleDrafts.map((example) => (

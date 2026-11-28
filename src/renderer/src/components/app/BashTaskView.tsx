@@ -6,6 +6,7 @@ import { ToolIcon } from '@/lib/tool-icons'
 import { bashTaskLive, bashTaskStatus, useBashTask, useBashTaskAvailable } from '@/lib/bash-tasks'
 import { useI18n } from '@/i18n'
 import { useCappedListFade } from '@/lib/hooks/use-capped-list-fade'
+import { TRANSCRIPT_ROW_WIDTH } from '@/lib/transcript-rhythm'
 import type { BashTaskDTO } from '../../../../shared/types'
 
 /**
@@ -110,7 +111,7 @@ export function BashTaskRow({ task: fallback, completion = false, inset = false 
     // row like the call it reports, so it takes the same tightened gap beside
     // its neighbours. The panel's `inset` rows are not transcript rows and are
     // left untagged.
-    <div className={inset ? 'px-1.5' : ''} data-row={inset ? undefined : 'process'} data-bash-task-id={task.id} data-bash-task-status={expired ? 'unavailable' : task.status}>
+    <div className={inset ? 'px-1.5' : TRANSCRIPT_ROW_WIDTH} data-row={inset ? undefined : 'process'} data-bash-task-id={task.id} data-bash-task-status={expired ? 'unavailable' : task.status}>
       <ToolResult animateChanges={false} lazyContent open={open} onOpenChange={setOpen}
         title={completion ? t('bashTask.completedCommand', { command: firstLine }) : `bash · ${firstLine}`}
         status={expired ? 'cancelled' : bashTaskStatus(task)} icon={<ToolIcon name="bash" />}

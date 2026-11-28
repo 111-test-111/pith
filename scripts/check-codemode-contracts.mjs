@@ -94,8 +94,8 @@ createCodemodeExtension()({
   registerTool: definition => { sdkDefinition = definition },
   getSettings: () => ({}), getAllTools: () => []
 })
-assert(onlyLoadout.descriptions.codemode.includes(sdkDefinition.description),
-  'the app retains the complete native compact runtime and model API reference')
+assert(onlyLoadout.descriptions.codemode.includes(sdkDefinition.description.slice(sdkDefinition.description.indexOf('\n'))),
+  'the app retains the native runtime guidance and model API reference')
 
 const onlyFixture = await createPlanFixture({
   sdkSettings: { defaultTools: ['+codemode'], codemode: { mode: 'only' } }
@@ -107,7 +107,11 @@ try {
   await writeFile(join(project, filename), contents)
   const assertOnlyDeclarations = () => {
     const tools = requestTools(requests.at(-1))
-    assert(tools.has('codemode'))
+    const codemode = tools.get('codemode')
+    assert(codemode)
+    assert.deepEqual(codemode.parameters.required, ['description', 'code'])
+    assert.equal(codemode.parameters.properties.description.type, 'string')
+    assert.notEqual(codemode.constrainedSampling?.type, 'grammar', 'both arguments must reach models with raw grammar support')
     assert(!tools.has('read'), 'Normal mode should hide the direct read declaration')
   }
   const checkPlanRead = async fixture => {
@@ -145,9 +149,25 @@ try {
   const reopened = await reopen(onlyFixture)
   await checkPlanRead(reopened)
   await setMode('normal')
-  const result = await runTool(reopened, 'codemode', { code: `text((await tools.read({path:${JSON.stringify(filename)}})).data.text);` })
+  const result = await runTool(reopened, 'codemode', {
+    description: 'Read the fixture file',
+    code: `text((await tools.read({path:${JSON.stringify(filename)}})).data.text);`
+  })
   assert(result.content.some(block => block.type === 'text' && block.text.includes(contents)))
   assertOnlyDeclarations()
+
+  const invalidDescriptions = [{}, { description: ' \t' }, { description: 42 }]
+  const next = requests.length + 1
+  reopened.setRespond(i => i === next ? invalidDescriptions.map((args, index) => ({
+    type: 'toolCall', id: `invalid-codemode-${index}`, name: 'codemode', arguments: { ...args, code: 'text("unexpected")' }
+  })) : [{ type: 'text', text: 'Done' }])
+  await reopened.session.prompt('Reject scripts without a description')
+  const rejected = reopened.session.messages.filter(message => message.role === 'toolResult' && message.toolCallId.startsWith('invalid-codemode-'))
+  assert.equal(rejected.length, invalidDescriptions.length)
+  for (const result of rejected) {
+    assert(result.isError)
+    assert.match(result.content[0].text, /description/)
+  }
 
   const runtime = reopened.managed.resourceLoader.getExtensions().runtime
   runtime.setActiveTools(runtime.getActiveTools().filter(name => name !== 'codemode'))
@@ -221,7 +241,7 @@ try {
   fixture.session.agent.state.tools = currentTools
   assert.equal(prepareCalls, beforeAssignment, 'filtering an SDK state assignment never reruns prepareLoadout hooks')
   assert.notEqual(fixture.session.agent.state.tools, currentTools, 'the public tools accessor still copies its assigned array')
-  const run = code => runTool(fixture, 'codemode', { code })
+  const run = code => runTool(fixture, 'codemode', { description: 'Check the codemode result contract', code })
   const nested = await run(`
 text(await describeTool('write'));
 await tools.write({path:'permission-nested.txt',content:'nested',sandbox_permissions:'null',justification:[]});

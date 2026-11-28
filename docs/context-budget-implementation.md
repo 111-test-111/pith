@@ -12,7 +12,7 @@ Under pressure, shorten older tool-result text only, in creation order:
 
 - Protect the recent suffix and the current user turn's latest complete tool-call/result batch.
 - Preserve users, assistant text/thinking, tool calls, images, ordering, IDs and unmatched results.
-- Preserve state-bearing `todo_write`, `submit_plan`, `present` and `scheduled_task` results.
+- Preserve state-bearing `todo_write`, `submit_plan`, `present`, `scheduled_task` and `wait` results.
 - Results over 2048 UTF-16 units retain a bounded head/tail plus an explicit omission marker. Multiple text blocks share the allowance; surrogate pairs are not split.
 
 The inspector's `contextBudget` reports before/after estimates, omitted UTF-16 units and residual overflow. `protected-over-budget` means protected input still exceeds the estimate; no instructions or pairs are silently dropped. Diagnostics are app metadata, never billed usage or a provider payload field.
@@ -22,6 +22,18 @@ The inspector's `contextBudget` reports before/after estimates, omitted UTF-16 u
 `src/main/pi/image-safety.ts` validates tool images before new persistence. An undecodable image becomes a bounded text note, preserving other blocks. Historical malformed images are repaired only in the request copy. Text-only models receive text notes instead of image blocks; valid images for image-capable models remain byte-for-byte intact.
 
 Calls flow **Plan → vision bridge → text-only image guard → presentation metadata guard → budget → trajectory → provider**. The [vision bridge](vision-bridge.md) supplies image evidence only for text-only sessions; native image requests pass through unchanged. Install wrappers in the corresponding reverse nesting order and dispose in reverse installation order. Plan instructions and vision evidence count toward overhead before budgeting; trajectory records the actual transformed request. The original tool output remains available independently.
+
+## Composer predictions
+
+The opt-in next-message suggestion is a separate, no-tools completion. It reads the selected SDK projection, keeps compaction and branch summaries, and sizes text for the actual routed model. It does not reuse the primary request or its tool results.
+
+Successful suggestions are saved in a bounded, profile-local cache outside the transcript. Reopening the same reply and context restores the preview without calling a provider, even if startup selects a different model. The snapshot supplies saved preview text even when a draft temporarily hides it, so clearing the draft does not wait on prediction IPC. Missing or stale entries are never regenerated from history; opting out clears the preview cache.
+
+Every chat has a separate unsent draft file, whether text was typed or inserted from a suggestion. It stores text, image bytes (including clipboard images) and file-chip references, not copies of attached documents. Partial changes are coalesced and flushed on quit; clearing or sending removes the consumed draft. Read-only scheduled conversations do not have a writable draft. Disabling suggestions does not remove drafts.
+
+The New Chat landing page reopens the unsubmitted draft for the chosen project, or the separate independent-task draft when there is no project. Switching projects parks the current draft instead of carrying it over. After the first message is committed, the chat is no longer that project's pending landing page.
+
+User text is eligible only when the SDK records that composer prose survived input and template processing with its attachment boundaries intact. The predictor discards the inline file suffix and expanded skill body. It omits unverified legacy or rewritten user text because an expansion can copy a file argument without its surrounding tags. The marker contains no copy of the input and does not alter the primary prompt.
 
 ## Verification
 
@@ -33,6 +45,7 @@ node scripts/check-plan-mode.mjs
 node scripts/check-todos.mjs
 node scripts/check-present-trajectory.mjs
 node scripts/check-session-replay.mjs
+npm test -- --suite composer-prediction,composer-prediction-ui
 ```
 
 Checks include protected parallel batches, old batches, Todo reminders, Unicode/images, unknown windows, wrapper restoration and real SDK persistence without changing historical output.

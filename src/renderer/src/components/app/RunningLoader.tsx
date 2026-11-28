@@ -1,3 +1,4 @@
+import { PresenceContext } from 'motion/react'
 import { Loader, type LoaderProps } from '@/components/motion/loader'
 import { useRunningMotionClass } from '@/lib/reduce-motion'
 import { cn } from '@/lib/utils'
@@ -25,5 +26,11 @@ import { cn } from '@/lib/utils'
 export function RunningLoader({ variant = 'spinner', className, ...props }: LoaderProps) {
   const spin = useRunningMotionClass()
   const keepAlive = variant?.includes('dither') ? '' : spin
-  return <Loader variant={variant} className={cn(className, keepAlive)} {...props} />
+  // An AnimatePresence with initial={false} can suppress the loop even when
+  // the loader mounts later, such as after the child transcript loads.
+  return (
+    <PresenceContext.Provider value={null}>
+      <Loader variant={variant} className={cn(className, keepAlive)} {...props} />
+    </PresenceContext.Provider>
+  )
 }

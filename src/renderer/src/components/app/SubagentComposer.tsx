@@ -111,7 +111,7 @@ export function SubagentComposer({ store, models, draft, onSent, onOpenParent, e
         main,
         submitDisabled: !run || sending,
         modelKey: activeModelKey,
-        draft: draft?.input,
+        draft: draft?.input ?? store.composerDraftFor(sessionPath),
         onStop: canStop ? stop : undefined,
         onOpenParent: onOpenParent && subagentParentPath ? () => onOpenParent(subagentParentPath) : undefined
       }}

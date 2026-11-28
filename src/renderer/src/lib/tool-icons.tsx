@@ -19,7 +19,7 @@ import {
   Keyboard,
   Layers,
   ListChecks,
-  MessageSquareText,
+  MessageOutgoing,
   MousePointer2,
   MousePointerClick,
   NotebookPen,
@@ -63,10 +63,11 @@ import { cn } from '@/lib/utils'
 const TOOL_ICONS: Record<string, IconComponent> = {
   vision_analyze: ScanSearch,
   // Built-in file + shell tools. The shell rows use the plain `Terminal` glyph;
-  // the terminal *category* group keeps the boxed `SquareTerminal` (see
+  // the terminal *category* group wears the `CommandLine` glyph (see
   // lib/tool-categories.ts), so a folded run and its rows are distinguishable.
   bash: Terminal,
   bash_task: Terminal,
+  wait: Timer,
   ssh_connect: Terminal,
   ssh_session: Terminal,
   // A submitted plan wears the plan mode's own control glyph, so the tool row
@@ -86,11 +87,9 @@ const TOOL_ICONS: Record<string, IconComponent> = {
   jev_decide: Gavel,
   ask_user_question: CircleHelp,
   agent: Subagent,
-  // Subagent communications (Settings → Subagents): the parent steering a
-  // running child is a send; a child's message up to its parent is the
-  // text-filled speech bubble.
+  // The parent steers a running child; the child sends a message back up.
   agent_steer: Send,
-  message_parent: MessageSquareText,
+  message_parent: MessageOutgoing,
   // The DAP debugger's row glyph (Settings → General enables the tool).
   debug: Bug,
   powershell: Terminal,

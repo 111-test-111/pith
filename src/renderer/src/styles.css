@@ -137,6 +137,67 @@
   .chat-gutter { --chat-gutter: 1.25rem; }
 }
 
+:where(.chat-gutter, .chat-turn-navigation) {
+  --chat-turn-rail-width: 2.5rem;
+  --chat-turn-rail-gap: 1.25rem;
+  --chat-turn-rail-inset: 0.5rem;
+  --chat-turn-rail-edge: 0.75rem;
+  --scrubber-tick-rest: 0.75rem;
+  --chat-turn-rail-clearance: calc(var(--chat-turn-rail-inset) + var(--chat-turn-rail-width) + var(--chat-turn-rail-gap));
+  /* Use the centered column's margin when it already clears the rail. */
+  --chat-turn-column-start: max(
+    var(--chat-turn-rail-clearance),
+    calc((100% - var(--chat-column-width)) / 2)
+  );
+}
+@container chat (max-width: 33rem) {
+  :where(.chat-gutter, .chat-turn-navigation) {
+    --chat-turn-rail-width: 2rem;
+    --chat-turn-rail-gap: 1rem;
+  }
+}
+@container chat (min-width: 40rem) {
+  :where(.chat-gutter, .chat-turn-navigation) {
+    --chat-turn-rail-width: 3rem;
+    --chat-turn-rail-gap: 1.5rem;
+    --scrubber-tick-rest: 0.875rem;
+  }
+}
+.chat-turn-navigation > [data-slot='preview-rail-nav'] {
+  position: absolute;
+  inset-block: var(--chat-turn-rail-edge);
+  inset-inline-start: var(--chat-turn-rail-inset);
+  inline-size: var(--chat-turn-rail-width);
+  block-size: max-content;
+  max-block-size: calc(100% - 2 * var(--chat-turn-rail-edge));
+  margin-block: auto;
+}
+.chat-turn-navigation > [data-slot='preview-rail-overlay'] {
+  inset-block: var(--chat-turn-rail-edge);
+  inset-inline: calc(var(--chat-turn-rail-clearance) - 0.25rem) var(--chat-gutter);
+}
+.chat-gutter[data-turn-navigation],
+.chat-layout:has(.chat-turn-navigation) .chat-gutter {
+  /* Composer and request cards share both edges with the transcript. */
+  padding-inline-start: var(--chat-turn-column-start);
+  padding-inline-end: max(var(--chat-gutter), calc(100% - var(--chat-turn-column-start) - var(--chat-column-width)));
+}
+
+[data-appearance='scrubber'] [data-slot='preview-rail-tick'] {
+  /* Four rows of raised-cosine falloff, driven by the same two springs. */
+  --tick-distance: min(4, abs(var(--scrubber-index) - var(--scrubber-pointer, 0)));
+  --tick-rise: calc(var(--scrubber-strength, 0) * (1 + cos(var(--tick-distance) * 45deg)) / 2);
+  --tick-rest: var(--scrubber-tick-rest, 0.875rem);
+  --tick-opacity: 0.22;
+  inline-size: calc(var(--tick-rest) + (100% - var(--tick-rest)) * var(--tick-rise));
+  opacity: calc(var(--tick-opacity) + (1 - var(--tick-opacity)) * var(--tick-rise));
+  scale: 1 calc(1 + var(--tick-rise) * 0.4);
+}
+[data-appearance='scrubber'] [aria-current] [data-slot='preview-rail-tick'] {
+  --tick-opacity: 0.7;
+  color: var(--primary);
+}
+
 /* The editor has its own fill so muted hover fills remain visible inside it.
  * Focusing the native editor keeps the same frame, color and geometry. */
 .composer-surface {
@@ -144,6 +205,22 @@
   border: 0;
   box-shadow: none;
   transition: none;
+}
+
+/* Hover and focus fills inside the editor track its own fill: the page-level
+ * --muted sits almost on top of a lighter editor in dark mode, where every
+ * raised tone is only a few steps apart. Controls never paint --muted as a
+ * resting surface here, so the swap stays local to interaction feedback. */
+.dark .composer-surface {
+  --muted: #343434;
+}
+
+.composer-attachment {
+  --composer-attachment-size: 7.5rem;
+}
+
+@media (max-height: 640px) {
+  .composer-attachment { --composer-attachment-size: 6rem; }
 }
 
 [data-queue-panel] {
@@ -179,6 +256,11 @@
   --popover-foreground: #000000;
   --muted: oklch(0.955 0.006 264);
   --composer-background: oklch(0.93 0.006 264);
+  /* Tiles inside the composer's own fill (file cards) need a surface of their
+   * own: one perceptual step toward the raised surface keeps them lighter than
+   * the input and follows any change to the fill. Dark names that step
+   * explicitly — its ramp is too narrow for the mix to stay visible. */
+  --composer-tile: color-mix(in oklab, var(--composer-background) 35%, var(--popover));
   --muted-foreground: oklch(0.52 0.02 264);
   --secondary: oklch(0.955 0.006 264);
   --secondary-foreground: #000000;
@@ -262,7 +344,11 @@
   --popover: #323232;
   --popover-foreground: #ffffff;
   --muted: #2c2c2c;
-  --composer-background: #242424;
+  --composer-background: #2a2a2a;
+  /* The composer fill already sits near the raised surfaces, so the tile names
+   * its own step instead of deriving one: one raised tone above the fill and
+   * above the editor's own hover fills. */
+  --composer-tile: #343434;
   --muted-foreground: #a6a6a6;
   --secondary: #2c2c2c;
   --secondary-foreground: #ffffff;
@@ -522,6 +608,7 @@
 }
 
 @theme inline {
+  --color-modal-scrim: rgb(0 0 0 / 0.20);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -534,6 +621,8 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-composer-tile: var(--composer-tile);
+  --color-composer-attachment-remove: color-mix(in oklab, var(--primary) 20%, var(--background));
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
@@ -608,9 +697,31 @@
   corner-shape: inherit;
 }
 
-/* Text fields keep their focus outline without repainting their frame. */
-@utility field-highlight {
-  @apply border-transparent ring-1 ring-ring/40;
+/* One straight edge identifies a text field or read-only preview. Its fixed
+ * width keeps hover, focus and validation from moving the contents. */
+.app-input-line,
+.app-input-line-multiline {
+  --input-line-color: color-mix(in oklab, var(--foreground) 28%, transparent);
+  --input-line-highlight: var(--ring);
+  background-color: transparent;
+  border: 0 solid var(--input-line-color);
+  border-radius: 0;
+  transition: border-color 150ms ease-out;
+}
+.app-input-line { border-bottom-width: 1px; }
+.app-input-line-multiline { border-left-width: 1px; }
+
+:is(.app-input-line, .app-input-line-multiline):where(
+  [data-state='error'], [aria-invalid='true'], :has(:is(input, textarea)[aria-invalid='true'])
+) {
+  --input-line-color: color-mix(in oklab, var(--destructive) 80%, transparent);
+  --input-line-highlight: var(--destructive);
+}
+
+:is(.app-input-line, .app-input-line-multiline):not(
+  :disabled, [data-disabled], [aria-disabled='true'], :has(> input:disabled, > textarea:disabled)
+):is(:hover, :focus-within) {
+  --input-line-color: var(--input-line-highlight);
 }
 
 /* Small UI annotations inherit their parent's leading, just like the former
@@ -640,7 +751,8 @@
 [data-file-json] [data-json-value='boolean'] { color: var(--terminal-magenta); }
 
 /* Action surfaces do not paint their own border. Selection controls and
- * attachment previews retain their frame so they remain visible at rest. */
+ * attachment tiles keep one whenever they draw it: both read as objects rather
+ * than as actions. */
 :where(button:not([role='checkbox']):not([role='radio']):not([data-attachment-frame]), a[href], [role='button'], [role='tab'], [role='option'], [role='menuitem'], [role='treeitem']) {
   border-color: transparent;
 }
@@ -966,6 +1078,92 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) .window-titlebar {
   vertical-align: calc((var(--markdown-cap-height) - 1cap) / 2);
 }
 
+[data-markdown-table] {
+  container-type: inline-size;
+  min-inline-size: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+}
+[data-markdown-table]:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
+}
+[data-markdown-table] > table {
+  inline-size: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: calc(1em - 1px);
+  line-height: 1.6;
+}
+[data-markdown-table] > table :is(th, td) {
+  --markdown-cell-padding: clamp(3px, 1.25cqi, 12px);
+  --markdown-cell-readable-width: 3.5em;
+  padding-block: 8px;
+  padding-inline: var(--markdown-cell-padding);
+  /* GFM gives each row the same column count. Capping the preferred width
+   * of each long cell leaves room for short labels at their natural width. */
+  max-inline-size: clamp(
+    calc(var(--markdown-cell-readable-width) + 2 * var(--markdown-cell-padding)),
+    calc(75cqi / max(1, sibling-count() - 1)),
+    36rem
+  );
+  overflow-wrap: anywhere;
+  text-align: start;
+  vertical-align: baseline;
+}
+[data-markdown-table] > table :is(th, td) > div {
+  /* Keep compact values at their natural width and give longer cells enough
+   * space to read when many columns push the table into horizontal scrolling. */
+  min-inline-size: calc-size(max-content, min(size, var(--markdown-cell-readable-width)));
+}
+[data-markdown-table] > table th {
+  font-weight: 600;
+}
+[data-markdown] hr,
+[data-markdown-table] > table > tbody > tr > td {
+  border-block-start: 1px solid var(--border);
+}
+[data-markdown-table] > table > tbody > tr + tr > td {
+  border-block-start-color: color-mix(in oklab, var(--border) 50%, transparent);
+}
+
+[data-markdown-task-checkbox] {
+  position: relative;
+  display: inline-block;
+  margin-inline-end: 0.15em;
+  /* The inline box's baseline is its bottom edge. Center it on the prose cap height. */
+  vertical-align: calc((1cap - 1em) / 2);
+}
+[data-markdown-task-checkbox] > input {
+  appearance: none;
+  display: block;
+  inline-size: 1em;
+  block-size: 1em;
+  border: 1px solid color-mix(in oklab, var(--primary) 70%, var(--muted-foreground));
+  border-radius: var(--app-radius-capsule);
+  corner-shape: round;
+  background-color: color-mix(in oklab, var(--primary) 6%, transparent);
+}
+[data-markdown-task-checkbox] > input:checked {
+  border-color: var(--primary);
+  background-color: var(--primary);
+}
+[data-markdown-task-checkbox] > svg {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  /* Match the standalone checkbox's 9px mark in a 14px frame. */
+  inline-size: calc(9em / 14);
+  block-size: auto;
+  color: var(--primary-foreground);
+  pointer-events: none;
+}
+[data-markdown-task-checkbox] > svg[data-icon-family='remix'] {
+  /* The filled Remix mark uses a slightly larger canvas. */
+  inline-size: calc(10em / 14);
+}
+
 .mermaid-measure {
   position: fixed;
   top: 0;
@@ -980,12 +1178,13 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) .window-titlebar {
 [data-markdown] a {
   text-decoration: none;
 }
-/* Include the trailing gap in the image's native selection box. */
-[data-markdown-file-icon] > img {
+/* Align the icons to the prose cap height and include the trailing gap in the selection box. */
+[data-markdown-link-icon] > img {
   display: inline;
   box-sizing: content-box;
   inline-size: 1em;
   block-size: 1em;
+  object-fit: contain;
   padding-inline-end: 0.25em;
   vertical-align: calc((1cap - 1em) / 2);
 }

@@ -3,13 +3,8 @@
 // beui.dev/components/agents/chat-app
 
 // local patch (pi-app): use the shared UI icon adapter.
-import {
-  Check,
-  ChevronDown,
-  FileCode2,
-  LoaderCircle,
-} from "@/lib/icons";
-import { motion, useReducedMotion } from "motion/react";
+import { FileCode2 } from "@/lib/icons";
+import { useReducedMotion } from "motion/react";
 import {
   Fragment,
   type CSSProperties,
@@ -29,8 +24,9 @@ import {
   useAgentCodeTokens,
 } from "@/components/agents/agent-code";
 import { AgentDisclosure } from "@/components/agents/agent-disclosure";
+// local patch (pi-app): tool results and diff headers share their trailing indicators.
+import { ToolResultIndicators } from "@/components/agents/tool-result";
 import { useI18n } from "@/i18n";
-import { SPRING_SWAP } from "@/lib/ease";
 import { cn } from "@/lib/utils";
 // local patch (pi-app): bounded row DOM for scrollable diff previews.
 import { useDiffWindow } from "@/lib/hooks/use-diff-window";
@@ -128,7 +124,7 @@ function ChangeCount({ value, type }: { value: number; type: "added" | "removed"
   return (
     <span
       className={cn(
-        "font-mono text-xs tabular-nums",
+        "transcript-label text-xs tabular-nums",
         type === "added"
           ? "text-emerald-600 dark:text-emerald-400"
           : "text-rose-600 dark:text-rose-400",
@@ -207,6 +203,7 @@ export function FileDiff({
   const maskImage = edgeFade ? fadeMaskImage : undefined;
   const fade = !edgeFade ? "none" : fadeEdges.top && fadeEdges.bottom ? "both" : fadeEdges.bottom ? "bottom" : fadeEdges.top ? "top" : "none";
   const streaming = status === "streaming";
+  const toolStatus = streaming ? "running" : "success";
   const additions = additionsProp ?? parsedLines.filter((line) => line.type === "added").length;
   const deletions = deletionsProp ?? parsedLines.filter((line) => line.type === "removed").length;
   // local patch (pi-app): plain previews need no joined copy of a large file on
@@ -343,7 +340,7 @@ export function FileDiff({
       data-state={status}
       data-diff-layout={layout}
       aria-busy={streaming}
-      className={cn("w-full text-sm", hasHeaderAction && "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1", className)}
+      className={cn("w-full text-sm", hasHeaderAction && "grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-2", className)}
     >
       {headerless ? null : (
         <>
@@ -355,46 +352,31 @@ export function FileDiff({
           aria-expanded={currentOpen}
           aria-controls={contentId}
           onClick={() => setOpen(!currentOpen)}
-          // local patch (pi-app): transcript disclosures stay unfilled on hover.
-          className="group flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md py-1 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-        >
-          {icon ?? (
-            <FileCode2
-              aria-hidden="true"
-              className="size-4 shrink-0 text-muted-foreground"
-            />
+          // local patch (pi-app): leave a track for independent controls while
+          // keeping the status and chevron at the trailing edge in both states.
+          className={cn(
+            "group min-h-9 w-full min-w-0 items-center gap-2 rounded-control py-1 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+            hasHeaderAction ? "col-span-full row-start-1 grid grid-cols-subgrid" : "flex",
           )}
-          {/* local patch (pi-app): the app's tool rows are prose labels
-              (`edit · file — path`), not code, so they use the same UI font,
-              size and muted chrome color as the ToolResult title. */}
-          {/* local patch (pi-app): share tool/reasoning label type alignment. */}
-          <span className="transcript-label min-w-0 truncate font-medium text-muted-foreground">
-            {file}
+        >
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            <span aria-hidden="true" className="grid size-4 shrink-0 place-items-center text-muted-foreground">
+              {icon ?? <FileCode2 className="size-4" />}
+            </span>
+            <span className="flex min-w-0 items-baseline gap-2">
+              <span className="transcript-label min-w-0 truncate font-medium text-foreground">
+                {file}
+              </span>
+              {additions || deletions ? <span data-diff-counts className="flex shrink-0 items-baseline gap-2">
+                <ChangeCount value={additions} type="added" />
+                <ChangeCount value={deletions} type="removed" />
+              </span> : null}
+            </span>
           </span>
-          {additions || deletions ? <span data-diff-counts className="flex shrink-0 items-center gap-2">
-            <ChangeCount value={additions} type="added" />
-            <ChangeCount value={deletions} type="removed" />
-          </span> : null}
-          <span className="ml-auto grid size-4 shrink-0 place-items-center text-muted-foreground/60">
-            {streaming ? (
-              <LoaderCircle
-                aria-label="Applying changes"
-                className={cn("size-3.5", !reduce && "animate-spin")}
-              />
-            ) : (
-              <Check aria-label="Changes applied" className="size-3.5" />
-            )}
-          </span>
-          <motion.span
-            aria-hidden="true"
-            animate={{ rotate: currentOpen ? 180 : 0 }}
-            transition={reduce ? { duration: 0 } : SPRING_SWAP}
-            className="shrink-0 text-muted-foreground/45 transition-colors group-hover:text-muted-foreground"
-          >
-            <ChevronDown className="size-3.5" />
-          </motion.span>
+          <ToolResultIndicators status={toolStatus} label={t(`tool.status.${toolStatus}`)} open={currentOpen} reduce={reduce}
+            className={hasHeaderAction ? "col-start-3" : undefined} />
         </button>
-        {headerAction}
+        {hasHeaderAction ? <div className="relative col-start-2 row-start-1">{headerAction}</div> : null}
         </>
       )}
 
@@ -404,7 +386,7 @@ export function FileDiff({
         id={contentId}
         role={headerless ? undefined : "region"}
         aria-labelledby={headerless ? undefined : triggerId}
-        className={hasHeaderAction ? 'col-span-2' : undefined}
+        className={hasHeaderAction ? "col-span-full" : undefined}
         open={currentOpen}
       >
         {lazyContent && !currentOpen ? null : (

@@ -1,3 +1,4 @@
+import { WAIT_TOOL, waitReceipt } from '../../../shared/wait.ts'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { SessionManager } from '@earendil-works/pi-coding-agent'
@@ -12,6 +13,7 @@ import { SubagentError } from './errors.ts'
 import {
   applyRunToRoster,
   currentDiskRun,
+  diskRunToDTO,
   readDiskSubagentRuns,
   slimRunForRoster,
   SUBAGENT_COMPLETION_TYPE,
@@ -327,6 +329,26 @@ function runMessages(manager: SessionManagerType, startEntryId: string | undefin
     if (entry.type === 'message') messages.push(entry.message as ChatMessage)
   }
   return messages
+}
+
+/** Resolve an exact, parent-owned run after process restart. An unpaired run
+ * can still have successful writes before its crash or a subsequent resume. */
+export function readOwnedSubagentResult(child: Pick<SubagentRunDTO, 'sessionId' | 'sessionPath' | 'parentToolCallId'>,
+  parentPath: string, runId: string): SubagentRunDTO {
+  if (!existsSync(child.sessionPath)) throw new SubagentError('The child run record is unavailable')
+  const manager = SessionManager.open(child.sessionPath)
+  if (manager.getHeader()?.parentSession !== parentPath || manager.getSessionId() !== child.sessionId) {
+    throw new SubagentError('Unknown subagent in this session')
+  }
+  const record = readDiskSubagentRuns(manager.getBranch()).find(({ start }) =>
+    start.runId === runId && start.parentSessionPath === parentPath && start.parentToolCallId === child.parentToolCallId)
+  if (!record) throw new SubagentError('Unknown subagent run in this session')
+  const run = diskRunToDTO(record, child.sessionId, child.sessionPath)
+  if (!run.writtenFiles) {
+    run.writtenFiles = extractSubagentWrittenFiles(runMessages(manager, record.startEntryId, record.resultEntryId), manager.getCwd())
+    run.writtenFilesScope = 'run'
+  }
+  return run
 }
 
 /** The single subagent engine. One instance per app, held by PiManager. */
@@ -762,11 +784,20 @@ export class SubagentRuntime {
     // deleted or is unreadable, and it is what keeps one missing file from
     // making the whole rewind preview fail.
     for (const entry of branch.slice(anchor + 1)) {
-      if (entry.type !== 'message') continue
-      const message = entry.message as ChatMessage & { details?: unknown }
-      const completion = message.role === 'custom' && message.customType === SUBAGENT_COMPLETION_TYPE
-      if (!completion && !(message.role === 'toolResult' && message.toolName === SUBAGENT_TOOL_NAME)) continue
-      const run = (message.details as { subagent?: SubagentRunDTO } | undefined)?.subagent
+      // SDK custom notices are custom_message entries on disk; older fixtures
+      // also carry them as messages. A waited result persists on the parent.
+      const message = entry.type === 'message' ? entry.message as ChatMessage : undefined
+      if (message?.role === 'toolResult' && message.toolName === WAIT_TOOL) {
+        for (const item of waitReceipt(message.details)?.results ?? []) {
+          if (item.kind !== 'subagent') continue
+          for (const file of item.subagent.writtenFiles ?? []) if (file.filePath) paths.add(file.filePath)
+        }
+        continue
+      }
+      const details = entry.type === 'custom_message' && entry.customType === SUBAGENT_COMPLETION_TYPE ? entry.details
+        : message?.role === 'custom' && message.customType === SUBAGENT_COMPLETION_TYPE ||
+          message?.role === 'toolResult' && message.toolName === SUBAGENT_TOOL_NAME ? message.details : undefined
+      const run = (details as { subagent?: SubagentRunDTO } | undefined)?.subagent
       for (const written of run?.writtenFiles ?? []) if (written?.filePath) paths.add(written.filePath)
     }
     // 2) The children's own branches: the only source for runs the parent never
@@ -954,6 +985,7 @@ export class SubagentRuntime {
     const onExternalAbort = () => { void this.haltLiveRun(state, live).catch(() => {}) }
     externalSignal?.addEventListener('abort', onExternalAbort, { once: true })
     // Register ownership before even a cancelled/empty prompt can complete.
+    let backgroundResult: SubagentRunDTO | undefined
     const completion = Promise.resolve().then(async (): Promise<SubagentRunDTO> => {
       let promptError: string | undefined
       if (launchSignal?.aborted || externalSignal?.aborted || live.userAborted) {
@@ -1031,12 +1063,7 @@ export class SubagentRuntime {
         tokens,
         toolUses
       })
-      // Only a USER stop (or a branch operation) suppresses delivery; a run the
-      // runtime itself ended — including one whose record could not be written
-      // — still reports to the parent.
-      if (!live.suppressNotify && !live.userAborted && identity.runInBackground) {
-        state.notifications?.complete(finished)
-      }
+      if (identity.runInBackground) backgroundResult = finished
       return finished
     }).finally(async () => {
       unsubscribe()
@@ -1045,6 +1072,9 @@ export class SubagentRuntime {
       try { await child.release() } finally {
         state.runs.delete(runId)
         releaseRunLease()
+        // Both delivery paths now see a reusable child. Stop can still
+        // suppress the outbox while teardown releases the child's resources.
+        if (backgroundResult && !live.suppressNotify && !live.userAborted) state.notifications?.complete(backgroundResult)
       }
     })
     live.completion = completion

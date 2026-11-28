@@ -253,7 +253,7 @@ function SkillDetail({
         {readError ? (
           <p className="text-xs text-destructive">{t('settings.skillReadFailed')}</p>
         ) : content ? (
-          <div className="grow basis-96 overflow-y-auto rounded-xl border border-border/70 bg-card px-4 py-3">
+          <div className="app-input-line-multiline grow basis-96 overflow-y-auto px-4 py-3 outline-none">
             <Markdown>{body}</Markdown>
             {content.truncated ? (
               <p className="mt-2 text-xs text-muted-foreground/70">

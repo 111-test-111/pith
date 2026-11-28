@@ -34,6 +34,12 @@ import { SettingsGroup, SettingsRow } from './SettingsRow'
 const SUBAGENT_MIN_CONCURRENT = 1
 const SUBAGENT_MAX_CONCURRENT = 16
 
+// Keep both limits aligned and leave room for the localized placeholder as the UI text grows.
+const DELEGATION_LIMIT_FIELD = {
+  className: 'w-[max(4rem,6em)] text-xs',
+  classNames: { input: 'px-0.5 text-center' }
+}
+
 /** The in-progress tool edit for one profile. `null` means the editor shows
  * the profile's saved state. */
 interface ToolsDraft {
@@ -282,8 +288,7 @@ export function SubagentsSection() {
             inputMode="numeric"
             disabled={!subagentsEnabled || savingSubagents || savingConcurrent}
             aria-label={t('subagent.concurrency')}
-            className="w-16"
-            classNames={{ input: 'text-center' }}
+            {...DELEGATION_LIMIT_FIELD}
           />
         </SettingsRow>
         {concurrentError ? (
@@ -300,8 +305,7 @@ export function SubagentsSection() {
               placeholder={t('subagent.maxTurnsUnlimited')}
               disabled={!subagentsEnabled || savingSubagents || savingMaxTurns}
               aria-label={t('subagent.maxTurns')}
-              className="w-28"
-              classNames={{ input: 'text-center' }}
+              {...DELEGATION_LIMIT_FIELD}
             />
           </SettingsRow>
           {maxTurnsError ? (
@@ -695,7 +699,7 @@ function ProfileDetail({
         <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
           {t('subagent.systemPrompt')}
         </p>
-        <div className="max-h-96 overflow-y-auto rounded-xl border border-border/70 bg-card px-4 py-3">
+        <div className="app-input-line-multiline max-h-96 overflow-y-auto px-4 py-3 outline-none">
           {profile.systemPrompt ? (
             <Markdown>{profile.systemPrompt}</Markdown>
           ) : (
@@ -937,7 +941,7 @@ function ToolOption({
   return (
     <div data-subagent-tool={option.label} className="flex items-center gap-2 py-0.5">
       <Checkbox
-        mark="square"
+        mark="point"
         checked={checked}
         disabled={disabled}
         onCheckedChange={(value) => onToggle(option, value === true)}
@@ -983,7 +987,7 @@ function ToolFamily({
     <div data-subagent-tool-family={prefix} data-family-state={all ? 'all' : chosen > 0 ? 'some' : 'none'}>
       <div className="flex items-center gap-2 py-0.5">
         <Checkbox
-          mark="square"
+          mark="point"
           checked={all}
           indeterminate={!all && chosen > 0}
           disabled={disabled}

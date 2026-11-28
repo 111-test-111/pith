@@ -22,20 +22,100 @@ export interface ImageAttachmentParts {
   image: ImageContent
 }
 
+export type ComposerImageAttachment = ImageAttachmentParts & { id: string }
+/** Sent file references have a path but no saved byte count. */
+export type ComposerFileAttachment = Pick<AttachmentTarget, 'path' | 'relPath'> & { id: string; size?: number }
+export type AttachmentIntakeMode = 'images' | 'files' | 'mixed'
+export type RegisterAttachmentUndo = (action: (applied: boolean) => void) => void
+
+export interface ComposerAttachmentList<FileAttachment = ComposerFileAttachment> {
+  images: ComposerImageAttachment[]
+  files: FileAttachment[]
+}
+
+export type ResolvedAttachments = ComposerAttachmentList<AttachmentTarget & { id: string }>
+
+let attachmentSeq = 0
+export const nextAttachmentId = () => `att-${Date.now()}-${attachmentSeq++}`
+
+/** Resolve a picker/paste/drop as one batch; a failed read doesn't drop its siblings. */
+async function readComposerAttachments(picked: readonly File[], mode: AttachmentIntakeMode): Promise<ResolvedAttachments> {
+  const resolved = await Promise.all(picked.map(async file => {
+    try {
+      return mode === 'images' || (mode === 'mixed' && file.type.startsWith('image/'))
+        ? { image: await readImageAttachment(file) }
+        : { target: await resolveAttachmentFile(file) }
+    } catch { return null }
+  }))
+  return {
+    images: resolved.flatMap(result => result?.image ? [{ id: nextAttachmentId(), ...result.image }] : []),
+    files: resolved.flatMap(result => result?.target ? [{ id: nextAttachmentId(), ...result.target }] : [])
+  }
+}
+
+function appendAttachmentFiles<T extends ComposerFileAttachment>(current: T[], picked: readonly T[]): T[] {
+  const seen = new Set(current.map(file => file.path))
+  const added = picked.filter(file => !seen.has(file.path) && seen.add(file.path))
+  return added.length ? [...current, ...added] : current
+}
+
+function removeAttachments<T extends { id: string }>(current: T[], removed: readonly T[]): T[] {
+  if (!removed.length) return current
+  const ids = new Set(removed.map(attachment => attachment.id))
+  const remaining = current.filter(attachment => !ids.has(attachment.id))
+  return remaining.length === current.length ? current : remaining
+}
+
+export function updateComposerAttachments<T extends ComposerFileAttachment>(
+  current: ComposerAttachmentList<T>, batch: ComposerAttachmentList<NoInfer<T>>, applied: boolean
+): ComposerAttachmentList<T> {
+  const images = applied
+    ? batch.images.length ? [...current.images, ...batch.images] : current.images
+    : removeAttachments(current.images, batch.images)
+  const files = applied ? appendAttachmentFiles(current.files, batch.files) : removeAttachments(current.files, batch.files)
+  return images === current.images && files === current.files ? current : { images, files }
+}
+
+/** Register at paste time so lookup completion cannot reorder the undo steps. */
+export function intakeComposerAttachments(picked: readonly File[], mode: AttachmentIntakeMode, {
+  begin, update, registerUndo
+}: {
+  begin: () => () => void
+  update: (attachments: ResolvedAttachments, applied: boolean) => void
+  registerUndo?: RegisterAttachmentUndo
+}): void {
+  let batch: ResolvedAttachments | undefined
+  let finish: (() => void) | undefined = begin()
+  const release = () => {
+    const done = finish
+    finish = undefined
+    done?.()
+  }
+  registerUndo?.(applied => {
+    if (batch) update(batch, applied)
+    else if (applied) finish = begin()
+    else release()
+  })
+  void readComposerAttachments(picked, mode).then(resolved => {
+    batch = resolved
+    if (finish) update(resolved, true)
+  }).finally(release)
+}
+
 /**
  * Resolve a File from a picker, a paste or a drop to its workspace document.
  *
  * Electron removed the non-standard `File.path` in v32, so the backing path
  * only comes through the preload's `webUtils` bridge; a File with no local
  * backing (dragged out of a browser page) falls back to a name search in the
- * workspace index. Both attachment intakes share this — the edit dialog was
- * written later without it and silently attached nothing for a pasted file.
+ * workspace index. The shared composer uses the same resolution in both
+ * the chat and the edit-and-resend dialog.
  */
 export async function resolveAttachmentFile(file: File): Promise<AttachmentTarget | null> {
   const path = window.pi.pathForFile(file)
   if (path) {
     try {
-      const preview = await window.pi.readFile(path)
+      const preview = await window.pi.readFile(path, 'metadata')
       return { path: preview.path, relPath: preview.relPath, kind: preview.kind, size: preview.size }
     } catch {
       // Unreadable or already deleted — the name search below may still find it.

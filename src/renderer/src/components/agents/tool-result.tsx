@@ -13,8 +13,9 @@ import {
   SquareTerminal,
   Wrench,
 } from "@/lib/icons";
-// local patch (pi-app): the row's status mark is app-drawn, not a pack glyph.
-import { StatusRing } from "@/lib/status-ring";
+// local patch (pi-app): use the shared status artwork and labels.
+import { StatusRing, type StatusRingStatus } from "@/lib/status-ring";
+import { useI18n } from "@/i18n";
 import { motion, useReducedMotion } from "motion/react";
 import {
   type ReactNode,
@@ -39,7 +40,7 @@ import { cn } from "@/lib/utils";
 // local patch (pi-app): output caps follow whole lines at the code size.
 import { codeLineHeight, useCodeFontSize } from "@/lib/typography";
 
-export type ToolResultStatus = "running" | "success" | "error" | "cancelled";
+export type ToolResultStatus = StatusRingStatus;
 export type ToolResultKind = "terminal" | "request" | "custom";
 
 export interface ToolResultProps {
@@ -88,13 +89,6 @@ export interface ToolResultOutputProps {
   className?: string;
 }
 
-function getStatusLabel(status: ToolResultStatus) {
-  if (status === "running") return "Running";
-  if (status === "success") return "Completed";
-  if (status === "error") return "Failed";
-  return "Cancelled";
-}
-
 function getSwapKey(value: ReactNode, fallback: string) {
   return typeof value === "string" || typeof value === "number"
     ? String(value)
@@ -120,19 +114,36 @@ function KindIcon({ kind }: { kind: ToolResultKind }) {
   return <Wrench className="size-4" />;
 }
 
-// local patch (pi-app): the status mark is the task strip's shared circle
-// (`lib/status-ring`): the icon adapter's own `circle-check` / `circle-x` /
-// `ban` artwork for a settled row, and the drawn spinning 3/4 arc while it
-// runs. Both are the marks the todo rows and the sidebar's live spin already
-// draw, so one glance reads all three panels the same way.
-function StatusIcon({
+// local patch (pi-app): tool results and diff headers share their trailing indicators.
+export function ToolResultIndicators({
   status,
+  label,
+  open,
   reduce,
+  className,
 }: {
   status: ToolResultStatus;
+  label: string;
+  open: boolean;
   reduce: boolean;
+  className?: string;
 }) {
-  return <StatusRing status={status} reduce={reduce} className="size-3" />;
+  return (
+    <span className={cn("relative flex shrink-0 items-center gap-2", className)}>
+      <span className={getStatusClass(status)}>
+        <StatusRing status={status} reduce={reduce} className="size-3" />
+        <span className="sr-only">{label}</span>
+      </span>
+      <motion.span
+        aria-hidden="true"
+        animate={{ rotate: open ? 180 : 0 }}
+        transition={reduce ? { duration: 0 } : SPRING_SWAP}
+        className="shrink-0 text-muted-foreground/50 transition-colors group-hover:text-muted-foreground"
+      >
+        <ChevronDown className="size-3.5" />
+      </motion.span>
+    </span>
+  );
 }
 
 function ToolResultAction({
@@ -217,6 +228,7 @@ export function ToolResult({
   header,
   bare = false,
 }: ToolResultProps) {
+  const { t } = useI18n();
   const reduce = useReducedMotion() ?? false;
   const rowHeight = codeLineHeight(useCodeFontSize());
   const viewportHeight = maxHeight === undefined
@@ -239,7 +251,7 @@ export function ToolResult({
   const titleKey = getSwapKey(title, status);
   const metaKey = getSwapKey(meta, `${status}-meta`);
   const toolKey = getSwapKey(tool, `${status}-tool`);
-  const statusLabel = getStatusLabel(status);
+  const statusLabel = t(`tool.status.${status}`);
 
   const setOpen = useCallback(
     (next: boolean) => {
@@ -313,7 +325,7 @@ export function ToolResult({
         aria-controls={contentId}
         onClick={() => setOpen(!currentOpen)}
         // local patch (pi-app): transcript disclosures stay unfilled on hover.
-        className="group flex min-h-9 w-full items-center gap-2 rounded-md py-1 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        className="group flex min-h-9 w-full items-center gap-2 rounded-control py-1 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
         <span
           aria-hidden="true"
@@ -335,7 +347,13 @@ export function ToolResult({
             )}
           </span>
           {meta ? (
-            <span data-tool-result-meta="" className="transcript-label shrink-0 text-xs text-muted-foreground/60">
+            <span
+              data-tool-result-meta=""
+              className={cn(
+                "transcript-label shrink-0 text-xs tabular-nums text-muted-foreground/60",
+                typeof meta === "string" && "max-w-1/2 truncate",
+              )}
+            >
               {animateChanges ? (
                 <ActionSwapRollText value={metaKey}>{meta}</ActionSwapRollText>
               ) : (
@@ -348,7 +366,7 @@ export function ToolResult({
               the width the title needs. Render it only when a caller supplies
               one (beUI previews still do). */}
           {tool ? (
-            <span className="transcript-label min-w-0 truncate font-mono text-caption text-muted-foreground/55">
+            <span className="transcript-label min-w-0 truncate text-xs text-muted-foreground/60">
               {animateChanges ? (
                 <ActionSwapRollText value={toolKey}>{tool}</ActionSwapRollText>
               ) : (
@@ -357,27 +375,7 @@ export function ToolResult({
             </span>
           ) : null}
         </span>
-        {/* local patch (pi-app): the trailing status word was removed — the row
-            now reads from the glyph alone (spinner = running, check = done, x =
-            failed), keeping the header quiet and the title roomy. The word
-            stays for screen readers. */}
-        <span
-          className={cn(
-            "inline-flex shrink-0 items-center text-caption font-medium",
-            getStatusClass(status),
-          )}
-        >
-          <StatusIcon status={status} reduce={reduce} />
-          <span className="sr-only">{statusLabel}</span>
-        </span>
-        <motion.span
-          aria-hidden="true"
-          animate={{ rotate: currentOpen ? 180 : 0 }}
-          transition={reduce ? { duration: 0 } : SPRING_SWAP}
-          className="shrink-0 text-muted-foreground/50 transition-colors group-hover:text-muted-foreground"
-        >
-          <ChevronDown className="size-3.5" />
-        </motion.span>
+        <ToolResultIndicators status={status} label={statusLabel} open={currentOpen} reduce={reduce} />
       </button>
 
       <AgentDisclosure

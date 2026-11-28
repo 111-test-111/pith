@@ -37,13 +37,18 @@ app.whenReady().then(()=>{
  const model={providerId:'deepseek',providerName:'DeepSeek',id:'fixture',name:'DeepSeek V4.1 Flash',reasoning:true,input:['text'],contextWindow:128000,maxTokens:8192,available:true,costInputPerM:0,costOutputPerM:0};
  const labels=['统一窗口标题栏与页面布局','梳理项目结构与入口','实现一个新的工具面板','检查最近的界面改动'];
  const sessions=labels.map((label,i)=>({id:'chat-'+i,path:'/fixture/chat-'+i,cwd:'/workspace/pi-app',projectless:false,label,created:new Date().toISOString(),modified:new Date().toISOString(),messageCount:2}));
- const snapshot=(cwd='/workspace/pi-app')=>({sessionId:'fixture',sessionPath:'/fixture/chat-0',cwd,projectless:scenario==='projectless',messages:scenario==='long'?[{role:'user',content:'Please review the layout.',timestamp:1},{role:'assistant',content:[{type:'text',text:'The window controls and workspace now share one title row.'}],timestamp:2,stopReason:'stop'}]:[],model,thinkingLevel:'high',availableThinkingLevels:['off','high'],isStreaming:running,queue,compactionQueue});
+ const longMessages=Array.from({length:4},(_,index)=>[
+  {role:'user',content:'Please review layout step '+(index+1)+'.',timestamp:2*index+1},
+  {role:'assistant',content:[{type:'text',text:'The window controls and workspace share one title row.\\n\\n'.repeat(8)}],timestamp:2*index+2,stopReason:'stop'}
+ ]).flat();
+ const snapshot=(cwd='/workspace/pi-app')=>({sessionId:'fixture',sessionPath:'/fixture/chat-0',cwd,projectless:scenario==='projectless',messages:scenario==='long'?longMessages:[],model,thinkingLevel:'high',availableThinkingLevels:['off','high'],isStreaming:running,queue,compactionQueue});
  ipcMain.handle('app:info',()=>({cwd:'/workspace/pi-app',folders:['/workspace/pi-app','/workspace/piws'],version:'fixture',contextFiles:true,bashMaxWaitMs:10000,startup:startupChoice}));
  ipcMain.handle('app:setStartup',(_,mode)=>{startupChoices.push(mode);startupChoice=mode;return mode});
  ipcMain.handle('pi:init',()=>snapshot(scenario==='projectless'?'/internal/private-workspace':'/workspace/pi-app'));
  ipcMain.handle('pi:newSession',(_,cwd)=>{scenario=cwd?'project':'projectless';return snapshot(cwd??'/internal/private-workspace')});
  ipcMain.handle('pi:listSessions',()=>scenario==='long'?[{...sessions[0],label:'A very long session title / 很长的会话标题 '.repeat(12)},...sessions.slice(1)]:sessions);
  ipcMain.handle('pi:openSession',(_,path)=>{opens.push(path);return snapshot()});ipcMain.handle('pi:models',()=>[model]);ipcMain.handle('bash:list',()=>[]);ipcMain.handle('pi:providers',()=>[]);
+ ipcMain.handle('rewind:list',()=>({value:{checkpoints:[],operations:[],pending:[],enabled:true,busy:false,bytes:0}}));
  ipcMain.handle('pi:reload',(_,sessionPath)=>{reloads.push(sessionPath);return snapshot()});
  ipcMain.handle('pi:compact',(_,sessionPath)=>{
   compacts.push(sessionPath);
@@ -249,7 +254,7 @@ app.whenReady().then(()=>{
     'all later actions are in the pocket'
   )
   assert.equal(await evaluate(`document.querySelector('[data-titlebar-action="picture-in-picture"] svg[data-app-icon]').dataset.appIcon`), 'PictureInPicture2')
-  assert.equal(await evaluate(`Boolean(document.querySelector('[data-titlebar-overflow] [data-titlebar-action="rewind"]'))`), true, 'the checkpoint entry is one of them')
+  assert.equal(await evaluate(`document.querySelector('[data-titlebar-overflow] [data-titlebar-action="rewind"] svg')?.dataset.appIcon`), 'Rewind', 'the healthy checkpoint entry uses its dedicated glyph')
   assert.notEqual(unfolded.glyph, unfolded.compactGlyph, 'fullscreen and summarize no longer share one glyph')
   assert.equal(unfolded.action.width, 32, 'the revealed button keeps its full size')
   assert.equal(unfolded.compact.width, 32)
@@ -497,9 +502,8 @@ app.whenReady().then(()=>{
   assert.equal(await evaluate(`document.querySelector('[data-prompt-editor]').textContent`), '保留这份草稿 / keep this draft')
   await click('button[aria-label="搜索会话"]')
   await waitFor(`document.querySelector('[aria-modal="true"]')`)
-  // The "exclude tools, files and thinking" filter is a square point-select
-  // box, not a switch, it is CHECKED by default (details excluded unless the
-  // user asks), and it is sized to the row's own 12px text.
+  // The "exclude tools, files and thinking" filter starts checked and uses
+  // a square check-mark box sized to the row's text.
   const detailsBox = await evaluate(`(()=>{const dialog=document.querySelector('[aria-modal="true"]');const box=dialog.querySelector('[role="checkbox"]');if(!box)return null;const label=document.querySelector('label[for="'+box.id+'"]');const r=box.getBoundingClientRect();return {switches:dialog.querySelectorAll('[role="switch"]').length,checked:box.getAttribute('aria-checked'),label:label?label.innerText.trim():null,width:r.width,radius:getComputedStyle(box).borderTopLeftRadius}})()`)
   assert.ok(detailsBox, 'the search filter renders a checkbox')
   assert.equal(detailsBox.switches, 0, 'and no switch next to it')
@@ -554,6 +558,36 @@ app.whenReady().then(()=>{
   await toggleFull()
   assert.equal((await railGeometry()).fullscreen, false, 'fullscreen exits under reduced motion too')
   await click(railToggle)
+
+  const turnNav = '[data-pip-source="conversation"] [data-slot="preview-rail-nav"]'
+  const turnPreview = '[data-pip-source="conversation"] [data-slot="preview-rail-card"]'
+  const turnNavPosition = () => evaluate(`(()=>{
+    const nav=document.querySelector('${turnNav}').getBoundingClientRect();
+    const sidebar=document.querySelector('aside[data-slot="sidebar"]').getBoundingClientRect();
+    const column=document.querySelector('[data-pip-source="conversation"] [role="log"]').getBoundingClientRect();
+    return {left:nav.left,right:nav.right,seam:sidebar.right,bodyLeft:column.left};
+  })()`)
+  await waitFor(`document.querySelector('${turnNav} button')`)
+  const narrowTurnNav = await turnNavPosition()
+  await evaluate(`fixture.resize(1320,880)`)
+  await waitFor('innerWidth > 1200')
+  await send('Page.captureScreenshot')
+  const expandedTurnNav = await turnNavPosition()
+  const inset = expandedTurnNav.left - expandedTurnNav.seam
+  assert(inset >= 0 && inset < 16, 'the turn rail stays next to the session sidebar on wide windows')
+  assert(Math.abs(narrowTurnNav.left - narrowTurnNav.seam - inset) < 1, 'resizing keeps the same inset from the sidebar')
+  assert(expandedTurnNav.bodyLeft - expandedTurnNav.left > narrowTurnNav.bodyLeft - narrowTurnNav.left, 'the reading column can move independently of the rail')
+  await click('[data-slot="sidebar-trigger"]')
+  const collapsedTurnNav = await turnNavPosition()
+  assert(Math.abs(collapsedTurnNav.left - inset) < 1, 'collapsing docks the turn rail at the same inset from the window edge')
+  const turnTickPoint = await evaluate(`(()=>{const r=document.querySelector('${turnNav} button').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...turnTickPoint })
+  await waitFor(`document.querySelector('${turnPreview}')`)
+  const previewGap = await evaluate(`document.querySelector('${turnPreview}').getBoundingClientRect().left - ${collapsedTurnNav.right}`)
+  assert(previewGap >= 0 && previewGap < 28, 'the preview stays next to the turn rail at the window edge')
+  await screenshot('light-turn-navigation-collapsed')
+  await click('[data-slot="sidebar-trigger"]')
+
   await send('Emulation.setEmulatedMedia', { features: [] })
   await evaluate(`fixture.scenario('projectless')`)
   await reload()

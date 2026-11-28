@@ -19,7 +19,8 @@ Start with [README](../README.md) for the product, setup and development command
 | [Rewind](rewind-implementation.md) | Before-turn checkpoints, raw-byte transactions, partial/single-file restore |
 | [Git workbench](git-workbench.md) | Repository status, safe staging/discard, commits, branches, history, multi-branch graph and remote operations |
 | [Subagents](subagents-implementation.md) | Role grants, persisted runs, notifications and recovery |
-| [Native MCP / codemode](native-mcp-codemode.md) | SDK MCP configuration, scripts and result contracts |
+| [Background wait](background-wait.md) | Collecting command and child results in the current run, steering and notification delivery |
+| [Native MCP / codemode](native-mcp-codemode.md) | SDK configuration, settings catalog, scripts and result contracts |
 | [DAP debug](debug-implementation.md) | Target ownership, stopped references, native/core inspection |
 | [Persistent SSH](ssh-implementation.md) | Model-owned remote PTYs, credential references, tmux reconnect, sidebar observation and cleanup |
 | [Embedded browser](architecture/embedded-browser.md) | webview/CDP hosting, tools, trust boundaries and cleanup |
@@ -41,7 +42,7 @@ Start with [README](../README.md) for the product, setup and development command
 | [Session replay](session-replay-implementation.md) | Offline SDK/provider-boundary replay |
 | [Long-session benchmark](long-session-benchmarks.md) | Reproducible performance measurement and interpretation |
 | [Sidebar panes](sidebar-pane-layout.md) | Container layouts and state preservation |
-| [File previews](file-preview.md) | Bounded archive/data readers, structured trees, automatic text decoding, cached diffs and worker lifetimes |
+| [File previews](file-preview.md) | Office-to-PDF conversion, bounded archive/data readers, structured trees, automatic text decoding and cached diffs |
 | [Session sidebar](session-sidebar.md) | Projects, custom groups, timeline, archive and presentation preferences |
 | [Floating surface motion](overlay-motion.md) | Shared picker, menu, tooltip and dialog entrances, exits and reduced motion |
 | [Typography](typography.md) | Independent interface/content/code sizes, text ownership, line metrics and persistence |

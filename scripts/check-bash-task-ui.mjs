@@ -86,8 +86,13 @@ window.startControlFixture=()=>{
  window.task={...window.task,id:'silent-stopped',toolCallId:'silent-call',status:'cancelled',outputChars:0,startedAt:1000,endedAt:66500,lastOutputAt:66500};
  window.pi.bashTaskOutput=async()=>({task:window.task,output:'',cursor:0,truncated:false});
  const calls=['list','status','output','stop'].map(action=>({type:'toolCall',id:'control-'+action,name:'bash_task',arguments:{action,taskId:window.task.id}}));
- const results=new Map(calls.map(call=>[call.id,{role:'toolResult',toolName:'bash_task',toolCallId:call.id,timestamp:2,isError:false,content:[{type:'text',text:'snapshot'}],details:{bashTask:{...window.task,status:call.arguments.action==='stop'?'cancelled':'running'}}}]));
- const runs=Object.fromEntries(calls.map(call=>[call.id,{toolCallId:call.id,toolName:'bash_task',status:'success',startedAt:1000,endedAt:1001}]));
+ const measuredDurations={status:999,output:1000};
+ const timestampDurations={list:900,status:2000,output:1,stop:1250};
+ const results=new Map(calls.map(call=>[call.id,{role:'toolResult',toolName:'bash_task',toolCallId:call.id,timestamp:2,isError:false,
+   durationMs:measuredDurations[call.arguments.action],content:[{type:'text',text:'snapshot'}],
+   details:{bashTask:{...window.task,status:call.arguments.action==='stop'?'cancelled':'running'}}}]));
+ const runs=Object.fromEntries(calls.map(call=>[call.id,{toolCallId:call.id,toolName:'bash_task',status:'success',startedAt:1000,
+   endedAt:1000+timestampDurations[call.arguments.action]}]));
  function Controls(){const {setLocale}=useI18n();window.setLocale=setLocale;return React.createElement(BashTasksProvider,{sessionPath:'/ui/session'},
   React.createElement('div',{id:'silent-task'},React.createElement(BashTaskRow,{task:window.task})),
   React.createElement('div',{id:'controls-group'},React.createElement(ToolGroupView,{category:TOOL_CATEGORIES[1],calls,toolResults:results,toolRuns:runs})),
@@ -117,11 +122,17 @@ window.startForegroundFixture=()=>{
  const longTask={...task,id:'foreground-long',toolCallId:longCall.id,command:longCommand};
  const longResult={...result,toolCallId:longCall.id,details:{bashTask:longTask},content:[{type:'text',text:JSON.stringify({...envelope,id:'foreground-long',toolCallId:longCall.id,command:longCommand,output:'long stdout'})}]};
  const row=(id,props)=>React.createElement('div',{id},React.createElement(ToolCallView,props));
+ const targets=[{kind:'bash',taskId:'command-id'},{kind:'subagent',runId:'run-id'}];
+ const waitCall={...call,id:'joined',name:'wait',arguments:{targets,mode:'all'}};
+ const waitResult={...result,toolCallId:'joined',toolName:'wait',details:{kind:'pi-app-wait',outcome:'ready',mode:'all',pending:[],delivered:[],
+   results:[{kind:'bash',output:{task:{...task,id:'command-id',status:'failed',exitCode:9},output:'build check output'}},
+    {kind:'subagent',subagent:{runId:'run-id',status:'completed',description:'Docs check',result:'docs check output'}}]}};
  flushSync(()=>window.checkRoot.render(React.createElement(I18nProvider,{key:'foreground-fixture'},React.createElement('div',{id:'foreground-fixture',style:{width:800,margin:'20px auto'}},
   React.createElement(BashTasksProvider,{sessionPath:'/ui/session'},
    row('foreground-success',{call,result}),row('foreground-error',{call:errorCall,result:errorResult}),
    row('foreground-timeout',{call:timeoutCall,result:timeoutResult}),row('foreground-json',{call:plainCall,result:plainResult}),
    row('foreground-long',{call:longCall,result:longResult}),
+   row('joined',{call:waitCall,result:waitResult}),
    row('foreground-live',{call:liveCall,run}))))));
 };
 window.startTurnFixture=(locale='en')=>{
@@ -356,6 +367,7 @@ try {
     {runId:'run-b',sessionId:'child-b',sessionPath:'/ui/children/b.jsonl',parentSessionPath:'/ui/session',profile:'explore',model:'gpt-mini',description:'Summarize module B',task:'Summarize module B',status:'running',runInBackground:true,createdAt:'2025-01-01T00:00:05.000Z',tokens:300,toolUses:1},
     {runId:'run-c',sessionId:'child-c',sessionPath:'/ui/children/c.jsonl',parentSessionPath:'/ui/session',profile:'explore',model:'gpt-mini',description:'Summarize module C',task:'Summarize module C',status:'interrupted',runInBackground:true,createdAt:'2025-01-01T00:00:05.000Z',completedAt:'2025-01-01T00:00:07.000Z'}])`)
   await pause(250)
+  assert.equal(await evaluate(`document.querySelector('[data-task-trigger=agents] svg[data-app-icon="Subagent"]')?.dataset.iconFamily`), 'remix', 'the Subagents task trigger uses the library glyph in the default square style')
   await evaluate(`document.querySelector('[data-task-trigger=agents]').click()`)
   await pause(300)
   const agentRhythm = await evaluate(rhythm)
@@ -366,6 +378,8 @@ try {
   assert.ok(todoRhythm.list < bashRhythm.list,'a short list grows row by row instead of holding the cap: ' + JSON.stringify(todoRhythm))
   assert.deepEqual([todoRhythm.panel-todoRhythm.list,agentRhythm.panel-agentRhythm.list],[bashRhythm.panel-bashRhythm.list,bashRhythm.panel-bashRhythm.list],'one header height across the three panels')
   await assertToolMetaAlignment(['[data-subagents-list] [data-subagent-id=child-a]'], 'subagent panel rows')
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-subagents-list] [data-tool-result-title]')].map(node=>node.textContent)`),
+    ['Summarize module A', 'Summarize module B', 'Summarize module C'], 'panel entries start directly with their descriptions')
   // Open-session is an entry-level link, not a disclosure control: every
   // collapsed row shows it with no resting surface, and it holds the header's
   // own 36px line — which is what keeps the shared
@@ -620,8 +634,7 @@ try {
   assert.equal(await evaluate('window.stops'), 1)
   assert.equal(await evaluate(`document.querySelector('#original [data-bash-task-id]').dataset.bashTaskStatus`), 'cancelled')
   assert.match(await evaluate(`document.querySelector('#group').innerText`), /1 已完成，0 失败.*1 个已取消/s)
-  assert.match(await evaluate(`document.querySelector('#original').innerText`), /Cancelled/)
-  assert.doesNotMatch(await evaluate(`document.querySelector('#original').innerText`), /Failed/)
+  assert.equal(await evaluate(`document.querySelector('#original [data-agent-trigger] .sr-only').textContent`), '已取消', 'the cancelled status follows the active locale')
   await evaluate(`document.querySelector('#original button[aria-expanded]').click()`)
   const stoppedReads = await evaluate('window.outputReads')
   await pause(1200)
@@ -636,14 +649,16 @@ try {
   assert.doesNotMatch(await evaluate(`document.querySelector('#silent-task').innerText`),/Failed|Output .* ago/,'legacy empty decoder timestamps are not displayed as output')
   assert.match(await evaluate(`document.querySelector('#controls-group').innerText`),/4 completed, 0 failed/)
   assert.doesNotMatch(await evaluate(`document.querySelector('#controls-group').innerText`),/unavailable/,'successful control queries remain available even when their snapshots refer to a running process')
-  for(const [action,label] of [['list','List tasks'],['status','Check status'],['output','Read output'],['stop','Stop task']]){
+  const controlDuration = action => evaluate(`document.querySelector('#control-${action} [data-tool-result-meta]')?.textContent ?? null`)
+  for(const [action,label,duration] of [['list','List tasks',null],['status','Check status',null],['output','Read output','1.0s'],['stop','Stop task','1.3s']]){
     assert.match(await evaluate(`document.querySelector('#control-${action}').innerText`),new RegExp(label))
-    assert.match(await evaluate(`document.querySelector('#control-${action}').innerText`),/0.1s|0.1 s/,'control duration is independent of the process lifetime')
+    assert.equal(await controlDuration(action),duration,`${action}: show the tool's duration from one second onward`)
   }
   await evaluate(`window.setLocale('zh-CN')`)
   await pause(100)
   assert.match(await evaluate(`document.querySelector('#control-status').innerText`),/查看状态/)
   assert.match(await evaluate(`document.querySelector('#control-output').innerText`),/读取输出/)
+  assert.equal(await controlDuration('output'),'1.0 秒','the one-second duration follows the active locale')
   assert.match(await evaluate(`document.querySelector('#control-stop').innerText`),/停止任务/)
   assert.match(await evaluate(`document.querySelector('#silent-task').innerText`),/已运行 65 秒/)
   assert.doesNotMatch(await evaluate(`document.querySelector('#silent-task').innerText`),/65\.5/,'elapsed time reads whole seconds only')
@@ -655,6 +670,7 @@ try {
   for (const id of ['success', 'error', 'timeout', 'json', 'long', 'live']) {
     await evaluate(`document.querySelector('#foreground-${id} button[aria-expanded]').click()`)
   }
+  await evaluate(`document.querySelector('#joined button[aria-expanded]').click()`)
   await pause(200)
   const foregroundText = await evaluate(`document.querySelector('#foreground-fixture').innerText`)
   assert.doesNotMatch(foregroundText, /Task |Open log|Stop task|foreground-task|failed-task|timeout-task|logPath|toolCallId/)
@@ -665,6 +681,11 @@ try {
   assert.match(foregroundText, /streaming stdout/)
   assert.equal(await evaluate(`document.querySelectorAll('#foreground-fixture [data-bash-task-id]').length`), 0)
   assert.equal(await evaluate('window.outputReads'), foregroundReads, 'foreground history and partials never fetch task logs')
+  const joined = await evaluate(`document.getElementById('joined').innerText`)
+  assert.match(joined, /Wait for all 2 tasks/)
+  assert.match(joined, /Exit code 9[\s\S]*build check output/)
+  assert.match(joined, /Docs check[\s\S]*Completed[\s\S]*docs check output/)
+  assert.doesNotMatch(joined, /pi-app-wait|toolCallId/)
   await evaluate('window.promoteForeground()')
   await pause(100)
   assert.equal(await evaluate(`document.querySelector('#foreground-live [data-bash-task-id]')?.dataset.bashTaskId`), 'live-task')
@@ -716,11 +737,8 @@ try {
   assert.equal(turnState.notices, 1, 'task completion belongs inside folded process')
   assert.match(turnState.paths[0], /a.ts/)
 
-  // The "Task finished · <command>" row is fit-width inside an `items-start`
-  // column, so a long command used to give the ROW a max-content width: it
-  // grew past the column and the transcript's horizontal clip cut its trailing
-  // status mark and disclosure off with the overflow. Every row is capped at
-  // the column now, and the title absorbs the length by truncating.
+  // A long completion command truncates inside the transcript column, leaving
+  // its status mark and disclosure visible.
   await evaluate('window.resetTurn()')
   await step(`{type:'agent_start',changeScopeId:'scope-a'}`)
   await step(`{type:'message_end',message:window.longNotice(30)}`)
@@ -729,14 +747,14 @@ try {
     const trigger=root.querySelector('[data-agent-trigger]');
     const column=trigger.closest('.overflow-x-clip');
     const title=root.querySelector('[data-tool-result-title]');
-    const marks=[...trigger.children].filter(node=>node!==trigger.firstElementChild&&/shrink-0/.test(String(node.className)));
     const box=(node)=>{const r=node.getBoundingClientRect();return {right:Math.round(r.right*10)/10,width:Math.round(r.width*10)/10}};
+    const marks=Array.from(trigger.querySelectorAll('[data-status-ring], [data-app-icon="ChevronDown"]'),box);
     return {column:box(column),row:box(trigger),titleTruncated:title.scrollWidth>title.clientWidth+1,
-      marks:marks.map(node=>({...(box(node)),text:node.textContent.slice(0,10)}))};
+      marks};
   })()`)
   assert.ok(longRow.row.width <= longRow.column.width + 0.5, 'a long completion title does not widen the row: ' + JSON.stringify(longRow))
   assert.equal(longRow.titleTruncated, true, 'the command truncates inside the row: ' + JSON.stringify(longRow))
-  assert.ok(longRow.marks.length >= 2, 'the row keeps its status mark and disclosure: ' + JSON.stringify(longRow))
+  assert.equal(longRow.marks.length, 2, 'the row keeps its status mark and disclosure: ' + JSON.stringify(longRow))
   assert.ok(
     longRow.marks.every((mark) => mark.width > 0 && mark.right <= longRow.column.right + 0.5),
     'and both stay inside the clipped column: ' + JSON.stringify(longRow)

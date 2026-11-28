@@ -35,7 +35,7 @@ try {
 export { SessionListIndex } from './src/main/pi/session-list';
 export { CheckoutCoordinator } from './src/main/rewind/coordinator';
 export { loadSettings, saveSettings } from './src/main/settings';
-export { SubagentRuntime, SubagentParentState } from './src/main/pi/subagents/runtime';
+export { SubagentRuntime, SubagentParentState, readOwnedSubagentResult } from './src/main/pi/subagents/runtime';
 export * from './src/main/pi/subagents/protocol';
 export { installSubagentResultHook } from './src/main/pi/subagents/tools';
 export { createManagedBashTools } from './src/main/pi/bash-tools';
@@ -59,7 +59,7 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
       builder.onResolve({ filter: /^proper-lockfile$|^@resvg\/resvg-js$|^ssh2$|^@xterm\/headless$/ }, args => ({ path: fileURLToPath(import.meta.resolve(args.path)), external: true }))
       builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: `export const app={getPath(){return ${JSON.stringify(temporary)}}}; export const shell={};` }))
     } }] })
-  const { PiManager, SessionListIndex, CheckoutCoordinator, loadSettings, saveSettings, SubagentRuntime, SubagentParentState, PiStore, buildTurns, collectChangeScopes, BashTaskManager, TaskNotifications, createManagedBashTools,
+  const { PiManager, SessionListIndex, CheckoutCoordinator, loadSettings, saveSettings, SubagentRuntime, SubagentParentState, readOwnedSubagentResult, PiStore, buildTurns, collectChangeScopes, BashTaskManager, TaskNotifications, createManagedBashTools,
     ChangeScopes, extractTurnWrittenFiles, extractReviewTurns, installSubagentResultHook, currentDiskRun, readDiskSubagentRuns, SUBAGENT_RUN_TYPE, SUBAGENT_RESULT_TYPE, SUBAGENT_DISPATCH_TYPE,
     SUBAGENT_MESSAGE_TYPE } = await import(pathToFileURL(bundle))
 
@@ -104,6 +104,15 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
       'failed result preserves writes; duplicate tool/notice delivery counts once')
     const resumed = { ...completion, timestamp: 6, details: { subagent: { ...run, runId: 'r2' } } }
     assert.equal(extractTurnWrittenFiles(rounds, new Map(), temporary, [completion, resumed])[0].added, 2, 'distinct resumes contribute their own writes')
+    const waitCall = { ...assistant([call('wait-runs', 'wait', {})]), timestamp: 6 }
+    const waited = { role: 'toolResult', toolName: 'wait', toolCallId: 'wait-runs', isError: false, timestamp: 7, content: [],
+      details: { kind: 'pi-app-wait', outcome: 'ready', mode: 'all', pending: [], delivered: [], results: [
+        { kind: 'subagent', subagent: { ...run, status: 'failed' } },
+        { kind: 'subagent', subagent: { ...run, runId: 'r2', status: 'aborted' } }
+      ] } }
+    const waitMessages = [messages[0], waitCall, waited, completion]
+    assert.equal(extractReviewTurns(waitMessages, temporary)[0].files[0].added, 2,
+      'Review keeps both runs’ committed writes and deduplicates repeated delivery after reopen')
     const legacy = { ...run, writtenFilesScope: undefined }
     assert.equal(extractTurnWrittenFiles(rounds, new Map(), temporary,
       [{ ...completion, details: { subagent: legacy } }, { ...resumed, details: { subagent: legacy } }])[0].added, 1, 'legacy cumulative results remain deduplicated')
@@ -268,6 +277,17 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
     assert.equal(e.leases.size, 1)
     e.settle(); await completion
   }
+  {
+    const releaseEntered = deferred(), releaseGate = deferred(), delivered = []
+    const e = makeRuntime({ releaseEntered, releaseGate })
+    e.state.notifications = { complete(run) { delivered.push(run); assert.equal(e.leases.size, 0) } }
+    const { completion } = await e.runtime.start(e.state, { ...request, runInBackground: true })
+    await releaseEntered.promise
+    assert.equal(delivered.length, 0, 'a queued report cannot make wait return during child cleanup')
+    releaseGate.resolve()
+    const finished = await completion
+    assert.deepEqual(delivered, [finished])
+  }
   console.log('PASS: rejected admission, creation cancellation, human Steer ownership, async cleanup and child completion handoff.')
 
   // Actual PiManager and SDK with only provider I/O replaced by local streams.
@@ -306,6 +326,21 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
   const result = (runId, status) => ({ version: 1, runId, status, completedAt: new Date().toISOString(), result: 'not sidebar data' })
   child.appendCustomEntry(SUBAGENT_RUN_TYPE, initial)
   child.appendCustomEntry(SUBAGENT_RESULT_TYPE, result('initial', 'completed'))
+  {
+    const cold = SessionManager.create(temporary, join(temporary, 'wait-recovery'), { parentSession: parentPath })
+    await materialize(cold)
+    for (const runId of ['lost-run', 'later-resume']) {
+      cold.appendCustomEntry(SUBAGENT_RUN_TYPE, { ...initial, runId })
+      cold.appendMessage(assistant([call(runId, 'write', { path: runId + '.txt', content: 'saved' })]))
+      cold.appendMessage({ role: 'toolResult', toolCallId: runId, toolName: 'write', isError: false, content: text('saved'), timestamp: ++timestamp })
+    }
+    const ref = { sessionId: cold.getSessionId(), sessionPath: cold.getSessionFile(), parentToolCallId: 'call' }
+    const recovered = readOwnedSubagentResult(ref, parentPath, 'lost-run')
+    assert.equal(recovered.status, 'interrupted')
+    assert.deepEqual(recovered.writtenFiles.map(file => file.displayPath), ['lost-run.txt'])
+    assert.equal(recovered.writtenFilesScope, 'run')
+    assert.throws(() => readOwnedSubagentResult(ref, '/different-parent', 'lost-run'), /Unknown subagent/)
+  }
   const addDiskChild = async (name, overrides = {}, dispatchPath) => {
     const manager = SessionManager.create(temporary, sessionsDir, { parentSession: parentPath }); await materialize(manager)
     manager.appendCustomEntry(SUBAGENT_RUN_TYPE, { ...initial, parentDispatch: true, runId: name, description: name, ...overrides })
@@ -517,6 +552,20 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
       'the same open rail receives both sends across managed child lifetimes')
       expectedRunId = result.runId
     }
+
+    const originalRuntime = app.runtime
+    const modelLookup = deferred()
+    app.runtime = () => modelLookup.promise
+    const pendingPeek = app.peekSession(childPath)
+    app.runtime = originalRuntime
+    const reopenedChild = await app.ensureManagedSessionHeadless(childPath).finally(() => modelLookup.resolve(modelRuntime))
+    try {
+      const snapshot = await pendingPeek
+      assert.ok(snapshot.plan, 'a child opened during model lookup returns the live snapshot')
+      assert.equal(app.activeSession, coldParent, 'peeking at a child leaves its parent active')
+    } finally {
+      await app.disposeManaged(reopenedChild)
+    }
   } finally {
     app.emit = originalEmit
     app.routeEvent = originalRoute
@@ -651,7 +700,8 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
     const { session: drainSession } = await createAgentSessionFromServices({ services: bashServices, sessionManager: drainChild,
       tools: ['bash'], customTools: [...createManagedBashTools({ tasks, services: bashServices,
         sessionId: drainChild.getSessionId(), sessionPath: drainChild.getSessionFile(),
-        maxWaitMs: () => 0, sandboxMode: () => 'danger-full-access', canStart: () => notifications?.canStart ?? false })] })
+        maxWaitMs: () => 0, sandboxMode: () => 'danger-full-access', isWaitDeclared: () => drainSession.isToolDeclared('wait'),
+        canStart: () => notifications?.canStart ?? false })] })
     sessions.push(drainSession)
     notifications = new TaskNotifications(drainSession, tasks)
     notifications.onWake = () => {}
@@ -685,6 +735,9 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
     assert.equal(drainState.roster.get(drained.run.sessionId).status, 'running')
     await drainRuntime.steer(drainState, drained.run.sessionId, 'check the background work', drained.run.runId)
     const completion = await drained.completion
+    const receipt = JSON.parse(drainSession.messages.find(m => m.role === 'toolResult' && m.toolCallId === 'bash-1').content[0].text)
+    assert.equal(receipt.waitTarget, undefined, 'a bash-only child receives the automatic completion path')
+    assert.match(receipt.guidance, /automatically/)
     assert.equal(rounds, 4, 'a human message reaches the child during drain before the background completion wakes it')
     assert.ok(drainChild.getBranch().some(entry => entry.type === 'message' && entry.message.role === 'user' &&
       entry.message.content.some(part => part.type === 'text' && part.text === 'check the background work')))
@@ -703,7 +756,8 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
     const { session: stopSession } = await createAgentSessionFromServices({ services: bashServices, sessionManager: stopChild,
       tools: ['bash'], customTools: [...createManagedBashTools({ tasks: tasks2, services: bashServices,
         sessionId: stopChild.getSessionId(), sessionPath: stopChild.getSessionFile(),
-        maxWaitMs: () => 0, sandboxMode: () => 'danger-full-access', canStart: () => notifications2?.canStart ?? false })] })
+        maxWaitMs: () => 0, sandboxMode: () => 'danger-full-access', isWaitDeclared: () => stopSession.isToolDeclared('wait'),
+        canStart: () => notifications2?.canStart ?? false })] })
     sessions.push(stopSession)
     notifications2 = new TaskNotifications(stopSession, tasks2)
     notifications2.onWake = () => {}

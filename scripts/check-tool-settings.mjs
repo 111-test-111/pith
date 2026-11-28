@@ -97,9 +97,23 @@ const REORDERED_CATALOG = {
   skillDiagnostics: []
 }
 
+const waitTool = tool('wait', 'Wait for selected background results.', {
+  source: { kind: 'builtin', label: 'built-in' },
+  exposure: 'model-only',
+  parameters: {
+    type: 'object',
+    required: ['targets'],
+    properties: {
+      targets: { type: 'array', items: { type: 'object' }, description: 'Select bash tasks or subagent runs.' },
+      mode: { enum: ['any', 'all'], description: 'Wait for any or all selected results.' }
+    }
+  }
+})
+
 const ACCESS_CATALOG = {
   tools: [
     tool('read', 'Read a file.', { source: { kind: 'builtin', label: 'built-in' }, parameters: {}, exposure: 'direct' }),
+    waitTool,
     tool('mcp__beui__get_component', 'Get a beUI component.', { source: { kind: 'extension', label: 'MCP' }, active: false, exposure: 'codemode' }),
     tool('mcp__context7__resolve_library_id', 'Resolve a library.', { source: { kind: 'extension', label: 'MCP' }, active: false, exposure: 'deferred' }),
     tool('mcp__hidden__secret', 'Unavailable tool.', { source: { kind: 'extension', label: 'MCP' }, active: false, exposure: 'hidden' }),
@@ -582,6 +596,15 @@ app.on('window-all-closed',()=>app.quit());`)
   await pause(100)
   assert.deepEqual(await accessOf('mcp__beui__get_component'), ['codemode', '可在 Codemode 中调用'], 'Chinese UI describes callable codemode exposure')
   await screenshot('expanded-dark-zh')
+
+  await clickTool('wait')
+  await frame()
+  assert.equal((await descriptionCard()).label, '描述')
+  assert.equal(await evaluate("document.querySelector('[data-tool-description]').textContent.trim()"), waitTool.description)
+  const parameterRows = await evaluate(`Array.from(document.querySelectorAll('[data-tool-parameters] > div'),
+    row => [row.querySelector('code').textContent, row.lastElementChild.querySelector('p').textContent])`)
+  assert.deepEqual(parameterRows, Object.entries(waitTool.parameters.properties).map(([name, field]) => [name, field.description]),
+    'the Chinese settings page shows the English wait parameter descriptions supplied by the catalog')
 
   assert.deepEqual(exceptions, [], 'no renderer exceptions')
 

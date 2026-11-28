@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion, PresenceContext, useReducedMotion } from 'motion/react'
-import { ArrowLeft, Bell, ChartAnalysis, Gavel, Globe, Keyboard, KeyRound, Monitor, Palette, PictureInPicture2, Plug, Puzzle, Settings2, Skills, Subagent, TextAlignCenter, Wrench } from '@/lib/icons'
+import { Appearance, ArrowLeft, ChartAnalysis, Gavel, Globe, Keyboard, Mcp, Monitor, Notifications, Palette, PictureInPicture2, Providers, Puzzle, Settings2, SkillsMark, Subagent, TextAlignCenter, Tools } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/motion/tabs'
 import { EASE_OUT } from '@/lib/ease'
@@ -22,15 +22,27 @@ import { SkillsSection } from './SkillsSection'
 import { BrowserSection } from './BrowserSection'
 import { UsageSection } from './UsageSection'
 import { JevSection } from './JevSection'
+import { FadeScroll } from '../FadeScroll'
 import { WindowTitlebar } from '../WindowTitlebar'
 import { ResourcesSection } from './ResourcesSection'
+import { SettingsHeader } from './SettingsHeader'
 
 interface SectionProps {
   active: boolean
+  selectSection: (id: string) => void
   accent: string
   onAccentChange: (accent: string) => void
   uiStyle: UiStyle
   onUiStyleChange: (style: UiStyle) => void
+}
+
+// AnimatePresence retains the exiting page's props. A live value outside that
+// boundary lets MCP cancel as soon as Settings closes, not after the animation.
+const SettingsOpenContext = createContext(false)
+
+function McpPanel({ active, selectSection }: Pick<SectionProps, 'active' | 'selectSection'>) {
+  const open = useContext(SettingsOpenContext)
+  return <McpSection active={open && active} onOpenProviders={() => selectSection('providers')} />
 }
 
 /**
@@ -63,7 +75,7 @@ const SECTIONS: {
     id: 'appearance',
     labelKey: 'settings.appearance',
     descriptionKey: 'settings.appearanceDesc',
-    icon: <Palette className="size-[18px]" />,
+    icon: <Appearance className="size-[18px]" />,
     render: (props) => (
       <AppearanceSection
         accent={props.accent}
@@ -77,7 +89,7 @@ const SECTIONS: {
     id: 'notifications',
     labelKey: 'settings.notifications',
     descriptionKey: 'settings.notificationsDesc',
-    icon: <Bell className="size-[18px]" />,
+    icon: <Notifications className="size-[18px]" />,
     render: () => <NotificationsSection />
   },
   {
@@ -113,14 +125,14 @@ const SECTIONS: {
     ownsHeading: true,
     labelKey: 'settings.providers',
     descriptionKey: 'settings.providersDesc',
-    icon: <KeyRound className="size-[18px]" />,
+    icon: <Providers className="size-[18px]" />,
     render: () => <ProvidersSection />
   },
   {
     id: 'tools',
     labelKey: 'settings.tools',
     descriptionKey: 'settings.toolsDesc',
-    icon: <Wrench className="size-[18px]" />,
+    icon: <Tools className="size-[18px]" />,
     render: () => <ToolsSection />
   },
   {
@@ -141,14 +153,15 @@ const SECTIONS: {
     id: 'mcp',
     labelKey: 'settings.mcp',
     descriptionKey: 'settings.mcpDesc',
-    icon: <Plug className="size-[18px]" />,
-    render: () => <McpSection />
+    ownsHeading: true,
+    icon: <Mcp className="size-[18px]" />,
+    render: ({ active, selectSection }) => <McpPanel active={active} selectSection={selectSection} />
   },
   {
     id: 'skills',
     labelKey: 'settings.skills',
     descriptionKey: 'settings.skillsDesc',
-    icon: <Skills className="size-[18px]" />,
+    icon: <SkillsMark className="size-[18px]" />,
     render: () => <SkillsSection />
   },
   {
@@ -175,7 +188,7 @@ const SECTIONS: {
   }
 ]
 
-interface SettingsPageProps extends Omit<SectionProps, 'active'> {
+interface SettingsPageProps extends Omit<SectionProps, 'active' | 'selectSection'> {
   open: boolean
   onBack: () => void
   requestedSection?: string | null
@@ -211,6 +224,7 @@ export function SettingsPage({ open, onBack, requestedSection, ...sectionProps }
   }, [open, requestedSection])
 
   return (
+    <SettingsOpenContext.Provider value={open}>
     <AnimatePresence initial={false}>
       {open ? (
         <motion.div
@@ -240,27 +254,31 @@ export function SettingsPage({ open, onBack, requestedSection, ...sectionProps }
             variant="pill"
             className="flex min-h-0 flex-1"
           >
-            <TabsList className="my-4 ml-4 mr-2 flex w-60 shrink-0 flex-col items-stretch gap-1 self-stretch rounded-2xl p-1.5">
-              {SECTIONS.map((entry) => (
-                <TabsTrigger
-                  key={entry.id}
-                  value={entry.id}
-                  className="group w-full justify-start gap-2.5 rounded-control px-3.5 py-2.5"
-                >
-                  {entry.icon}
-                  {t(entry.labelKey)}
-                  {entry.badgeKey ? (
-                    // Keep the tag readable on the selected tab's theme tint.
-                    <span
-                      data-tab-badge
-                      className="ml-auto shrink-0 rounded-control bg-muted px-1.5 py-px text-micro font-medium leading-3.5 text-muted-foreground group-aria-selected:bg-muted-foreground/10 group-aria-selected:text-foreground"
+            <div className="my-4 ml-4 mr-2 flex w-60 shrink-0 flex-col rounded-card bg-card">
+              <FadeScroll className="min-h-0 overscroll-contain" contentClassName="p-1.5">
+                <TabsList className="flex flex-col items-stretch bg-transparent p-0">
+                  {SECTIONS.map((entry) => (
+                    <TabsTrigger
+                      key={entry.id}
+                      value={entry.id}
+                      className="group w-full justify-start gap-2.5 rounded-control px-3.5 py-2.5 focus-visible:ring-1 focus-visible:ring-ring"
                     >
-                      {t(entry.badgeKey)}
-                    </span>
-                  ) : null}
-                </TabsTrigger>
-              ))}
-            </TabsList>
+                      {entry.icon}
+                      {t(entry.labelKey)}
+                      {entry.badgeKey ? (
+                        // Keep the tag readable on the selected tab's theme tint.
+                        <span
+                          data-tab-badge
+                          className="ml-auto shrink-0 rounded-control bg-muted px-1.5 py-px text-micro font-medium leading-3.5 text-muted-foreground group-aria-selected:bg-muted-foreground/10 group-aria-selected:text-foreground"
+                        >
+                          {t(entry.badgeKey)}
+                        </span>
+                      ) : null}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </FadeScroll>
+            </div>
             {SECTIONS.map((entry) => (
               // `min-w-0`: the panel is a flex item, so its automatic minimum is
               // the content's min-content width — the `max-w-5xl` column plus its
@@ -271,14 +289,9 @@ export function SettingsPage({ open, onBack, requestedSection, ...sectionProps }
               <TabsContent key={entry.id} value={entry.id} className="mt-0 min-h-0 min-w-0 flex-1">
                 <div data-settings-scrollport className="h-full overflow-y-auto overscroll-contain px-6 py-7 md:px-10">
                   <div className="mx-auto w-full max-w-5xl">
-                    {!entry.ownsHeading ? <><h2 className="text-base font-semibold tracking-tight text-foreground">
-                      {t(entry.labelKey)}
-                    </h2>
-                    <p className="mt-1.5 text-sm leading-ui text-muted-foreground">
-                      {t(entry.descriptionKey)}
-                    </p></> : null}
-                    <div className={entry.ownsHeading ? undefined : 'mt-7'}>
-                      {mounted.has(entry.id) ? entry.render({ ...sectionProps, active: open && section === entry.id }) : null}
+                    {!entry.ownsHeading ? <SettingsHeader title={t(entry.labelKey)} description={t(entry.descriptionKey)} /> : null}
+                    <div className={entry.ownsHeading ? undefined : 'mt-6'}>
+                      {mounted.has(entry.id) ? entry.render({ ...sectionProps, active: open && section === entry.id, selectSection }) : null}
                     </div>
                   </div>
                 </div>
@@ -289,5 +302,6 @@ export function SettingsPage({ open, onBack, requestedSection, ...sectionProps }
         </motion.div>
       ) : null}
     </AnimatePresence>
+    </SettingsOpenContext.Provider>
   )
 }

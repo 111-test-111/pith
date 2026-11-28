@@ -59,7 +59,13 @@ async function run(job: TableRequest) {
     let value: TableResultValue
     if (job.type === 'delimited') value = parseDelimitedRows(job.text, job.delimiter)
     else if (job.type === 'workbook') value = { sheets: (await workbookFor(job)).sheets } satisfies TableWorkbookValue
-    else value = await (await workbookFor(job)).readSheet(sourceFor(job.id, job.size), job.sheet, XLSX_MAX_ROWS)
+    else {
+      const source = sourceFor(job.id, job.size)
+      const workbook = job.maxRows === undefined ? await workbookFor(job) : await Workbook.open(source)
+      const sheet = job.sheet ?? workbook.sheets[0]?.path
+      if (!sheet) throw new Error('Missing worksheet')
+      value = await workbook.readSheet(source, sheet, job.maxRows ?? XLSX_MAX_ROWS)
+    }
     if (record.cancelled) return
     post({ type: 'result', id: job.id, value })
   } catch (error) {

@@ -1,3 +1,4 @@
+import { WAIT_TOOL, waitKey, resultTarget, waitReceipt } from '../../../shared/wait.ts'
 import { createHash } from 'node:crypto'
 import { isUtf8 } from 'node:buffer'
 import { readFile, stat } from 'node:fs/promises'
@@ -164,14 +165,31 @@ export function createEvidenceIndex(cwd: string, context: ReturnType<typeof evid
       tool = e.customType; output = typeof e.content === 'string' ? e.content : e.content.filter(c => c.type === 'text').map(c => c.text).join('\n')
       details = record(e.details); args = {}
     } else return
+    const receipt = tool === WAIT_TOOL && !isError ? waitReceipt(details) : undefined
+    if (receipt) {
+      for (const item of receipt.results) {
+        const id = `${e.id}:${waitKey(resultTarget(item))}`
+        if (item.kind === 'bash') {
+          appendOutput(e, index, id, tool, item.output.output, { bashTask: item.output.task }, {}, item.output.task.status !== 'succeeded')
+        } else {
+          const run = item.subagent
+          appendOutput(e, index, id, tool, [run.result, run.error].filter(Boolean).join('\n'), { subagent: run }, {}, run.status !== 'completed')
+        }
+      }
+      return
+    }
+    appendOutput(e, index, e.id, tool, output, details, args, isError)
+  }
+  function appendOutput(e: Entry, index: number, id: string, tool: string, output: string, details: Record<string, any> | undefined,
+    args: Record<string, any>, isError: boolean): void {
     if (tool === 'todo_write' || options.excludedTools?.includes(tool)) return
-    const parsed = json(output) ?? (tool === BASH_COMPLETION_TYPE ? json(output.slice(output.indexOf('\n') + 1)) : undefined)
+    const parsed = tool === WAIT_TOOL ? undefined : json(output) ?? (tool === BASH_COMPLETION_TYPE ? json(output.slice(output.indexOf('\n') + 1)) : undefined)
     const task = record(details?.bashTask) ?? record(parsed?.task) ?? (typeof parsed?.command === 'string' ? parsed : undefined)
     const path = typeof args.path === 'string' ? filePath(args.path) : undefined
     const command = typeof task?.command === 'string' ? task.command : typeof args.command === 'string' ? args.command : undefined
     const changed = !isError && ['edit', 'write'].includes(tool)
     if (changed) {
-      mutate(e.id)
+      mutate(id)
       if (path) files.set(path, { generation, ...(tool === 'write' && typeof args.content === 'string' ? { expected: fileHash(args.content) } : {}) })
     }
     // Child change evidence is preserved even if a delegation itself failed.
@@ -184,7 +202,7 @@ export function createEvidenceIndex(cwd: string, context: ReturnType<typeof evid
       childChanges.add(identity)
       const childPath = filePath(child.filePath)
       mutate(identity); files.set(childPath, { generation })
-      add({ id: `${e.id}:${digest(child.filePath)}`, key: `change:${childPath}`, kind: 'change', tool, path: childPath,
+      add({ id: `${id}:${digest(child.filePath)}`, key: `change:${childPath}`, kind: 'change', tool, path: childPath,
         status: 'success', generation, excerpt: jevExcerpt(typeof child.patch === 'string' ? child.patch : 'Child recorded a file change.', 2400) }, e.id)
     }
     const ask = tool === ASK_USER_TOOL_NAME && isAskUserToolDetails(details) ? details :
@@ -195,12 +213,13 @@ export function createEvidenceIndex(cwd: string, context: ReturnType<typeof evid
     const patch = typeof details?.patch === 'string' ? details.patch : typeof details?.diff === 'string' ? details.diff : undefined
     const inspection = ['read', 'grep', 'find', 'ls'].includes(tool)
     const key = changed ? `change:${path ?? e.id}` : command ? `command:${digest(command)}`
+      : tool === WAIT_TOOL && typeof childRun?.runId === 'string' ? `subagent:${childRun.runId}`
       : inspection ? `${tool}:${digest(JSON.stringify(args))}` : `${tool}:${digest(output)}`
     let goalCheck: string | undefined
     let order: number | undefined
     if (options.goal && command && !changed) {
       const taskId = typeof task?.id === 'string' ? task.id : typeof details?.taskId === 'string' ? details.taskId : undefined
-      if (tool === 'bash_task' || tool === BASH_COMPLETION_TYPE) {
+      if (tool === 'bash_task' || tool === BASH_COMPLETION_TYPE || tool === WAIT_TOOL) {
         const origin = taskId ? taskOrders.get(taskId) : undefined
         order = origin?.order ?? index
         goalCheck = origin?.label
@@ -214,7 +233,7 @@ export function createEvidenceIndex(cwd: string, context: ReturnType<typeof evid
       }
     }
     if (path && !files.has(path)) files.set(path, { generation })
-    add({ id: e.id, key, kind: changed ? 'change' : command ? 'check' : inspection ? 'inspection' : 'result', tool,
+    add({ id, key, kind: changed ? 'change' : command ? 'check' : inspection ? 'inspection' : 'result', tool,
       ...(path ? { path } : {}), ...(command ? { command: jevExcerpt(command, 1400) } : {}), status, generation,
       ...(typeof task?.exitCode === 'number' || task?.exitCode === null ? { exitCode: task.exitCode } : {}),
       ...(goalCheck ? { goalCheck } : {}),

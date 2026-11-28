@@ -100,6 +100,7 @@ for await (const line of lines) {
   const next = fixture.requests.length + 1
   fixture.setRespond((index) => index === next
     ? [{ type: 'toolCall', id: 'native-codemode-1', name: 'codemode', arguments: {
+      description: 'Discover and call the fixture echo tool',
       code: `const matches = await searchTools('Echo fixture text', { limit: 4 });
 const names = ALL_TOOLS.map(tool => tool.name);
 const namespace = await describeNamespace('fixture-server');
@@ -214,7 +215,10 @@ text(result.content[0].text)`
   const readTools = tools.filter(tool => tool.name.startsWith('mcp__fixture_server__read_file'))
   assert.equal(readTools.length, 2, 'colliding raw tool names both receive definitions')
   assert.equal(new Set(readTools.map(tool => tool.name)).size, 2, 'normalization never merges two server tools')
-  const readResults = await run(fixture.session, 'codemode', { code: readTools.map(tool => `text((await tools.${tool.name}({})).content[0].text);`).join('\n') })
+  const readResults = await run(fixture.session, 'codemode', {
+    description: 'Call both fixture read tools',
+    code: readTools.map(tool => `text((await tools.${tool.name}({})).content[0].text);`).join('\n')
+  })
   const readText = readResults.content.filter(part => part.type === 'text').map(part => part.text).join('\n')
   assert.match(readText, /read-file/)
   assert.match(readText, /read_file/)

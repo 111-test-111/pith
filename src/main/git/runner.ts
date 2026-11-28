@@ -1,37 +1,10 @@
-import { spawn, type ChildProcess } from 'node:child_process'
-import { join } from 'node:path'
+import { spawn } from 'node:child_process'
+import { terminateProcessTree } from '../process-tree'
 import { GitFailure } from './errors'
 
 const LOCAL_TIMEOUT = 15_000
 const NETWORK_TIMEOUT = 120_000
 const MAX_OUTPUT = 8 * 1024 * 1024
-const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
-
-/** Only processes created by this owner are terminated; no persisted PIDs. */
-async function terminate(child: ChildProcess): Promise<void> {
-  if (!child.pid) return
-  if (process.platform === 'win32') {
-    if (child.exitCode !== null || child.signalCode !== null) return
-    await new Promise<void>((resolve, reject) => {
-      const killer = spawn(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
-      const timer = setTimeout(() => { killer.kill(); reject(new Error('Git process cleanup timed out')) }, 3000)
-      killer.once('error', error => { clearTimeout(timer); reject(error) })
-      killer.once('close', code => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error('Git process cleanup failed')) })
-    })
-    return
-  }
-  const signal = (value: NodeJS.Signals | 0): boolean => {
-    try { process.kill(-child.pid!, value); return true }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false; if ((error as NodeJS.ErrnoException).code === 'EPERM') return true; throw error }
-  }
-  if (!signal('SIGTERM')) return
-  let deadline = Date.now() + 500
-  while (signal(0) && Date.now() < deadline) await delay(20)
-  if (!signal(0)) return
-  signal('SIGKILL'); deadline = Date.now() + 1500
-  while (signal(0) && Date.now() < deadline) await delay(20)
-  if (signal(0)) throw new Error('Git process group did not exit')
-}
 
 export class GitRunner {
   private closing = false
@@ -52,7 +25,7 @@ export class GitRunner {
       let bytes = 0, failure: GitFailure | null = null, stopping: Promise<void> | null = null
       const stop = (code: GitFailure['code']) => {
         failure ??= new GitFailure(code)
-        stopping ??= terminate(child).catch(() => { this.fence(cwd); failure = new GitFailure('busy') })
+        stopping ??= terminateProcessTree(child).catch(() => { this.fence(cwd); failure = new GitFailure('busy') })
       }
       cancel = () => stop('cancelled')
       options.signal?.addEventListener('abort', cancel, { once: true })
@@ -68,14 +41,14 @@ export class GitRunner {
       child.once('exit', () => {
         clearTimeout(timer)
         // Drain hook descendants on exit; waiting for close can deadlock on inherited pipes.
-        if (process.platform !== 'win32') stopping ??= terminate(child).catch(() => { this.fence(cwd); failure = new GitFailure('busy') })
+        if (process.platform !== 'win32') stopping ??= terminateProcessTree(child).catch(() => { this.fence(cwd); failure = new GitFailure('busy') })
       })
       child.once('close', async code => {
         clearTimeout(timer)
         options.signal?.removeEventListener('abort', cancel)
         // A successful hook can leave descendants behind after Git exits.
         // Keep admission fenced until their owned process group is drained.
-        try { if (stopping) await stopping; else if (process.platform !== 'win32') await terminate(child) }
+        try { if (stopping) await stopping; else if (process.platform !== 'win32') await terminateProcessTree(child) }
         catch { this.fence(cwd); failure = new GitFailure('busy') }
         const stdout = Buffer.concat(output).toString('utf8'), stderr = Buffer.concat(errors).toString('utf8')
         if (failure) reject(failure)

@@ -195,7 +195,8 @@ export function CommandPalette({
               {...backdrop}
               {...gate}
               onClick={() => setOpen(false)}
-              className="pointer-events-auto fixed inset-0 z-[100] bg-background/5 [backdrop-filter:blur(12px)_saturate(140%)] [-webkit-backdrop-filter:blur(12px)_saturate(140%)]"
+              // local patch (pi-app): dim the page without filtering it.
+              className="pointer-events-auto fixed inset-0 z-[100] bg-modal-scrim"
             />
           )}
         </PresenceGate>
@@ -220,9 +221,11 @@ export function CommandPalette({
                 {...overlay}
                 {...gate}
                 onKeyDown={onKeyDown}
-                className="pointer-events-auto w-full max-w-xl overflow-hidden rounded-2xl border border-border bg-card shadow-overlay"
+                // local patch (pi-app): match the borderless modal surfaces.
+                className="pointer-events-auto w-full max-w-xl overflow-hidden rounded-2xl bg-card shadow-overlay"
               >
-                <div className={cn("flex items-center gap-2 border-b border-border", SINGLE_LINE_INPUT_PADDING_X)}>
+                {/* local patch (pi-app): highlight the search field's shared baseline. */}
+                <div className={cn("app-input-line flex items-center gap-2", SINGLE_LINE_INPUT_PADDING_X)}>
                   <Search className="h-4 w-4 text-muted-foreground" />
                   <input
                     ref={inputRef}

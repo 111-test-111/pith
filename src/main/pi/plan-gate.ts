@@ -28,6 +28,7 @@
 import type { AgentSession, ExtensionActions, ToolDefinition } from '@earendil-works/pi-coding-agent'
 import { createReadOnlyTools } from '@earendil-works/pi-coding-agent'
 import { createAppReadTool } from './read-tool'
+import { WAIT_TOOL } from '../../shared/wait.ts'
 import { APP_BASH_TOOL_NAMES } from './bash-tools'
 import { TODO_TOOL_NAME } from './todo-protocol'
 import { JEV_TOOL_NAME } from './jev/protocol'
@@ -119,7 +120,7 @@ type BeforeResult = Awaited<ReturnType<BeforeHook>>
 /** App tools the Plan ceiling may expose, by name, once identity is proven. */
 const PLAN_APP_TOOLS: ReadonlySet<string> = new Set([
   'get_goal',
-  ...APP_BASH_TOOL_NAMES,
+  ...APP_BASH_TOOL_NAMES, WAIT_TOOL,
   ASK_USER_TOOL_NAME,
   TODO_TOOL_NAME,
   JEV_TOOL_NAME,
@@ -147,7 +148,7 @@ const CHILD_FORBIDDEN_TOOLS: ReadonlySet<string> = new Set([
  * deliverable is the returned preview, which a nested call would flatten into a
  * script result. */
 const MODEL_ONLY_APP_TOOLS: ReadonlySet<string> = new Set([
-  'update_goal',
+  'update_goal', WAIT_TOOL,
   PRESENT_TOOL_NAME,
   IMAGE_TOOL_NAME,
   VISION_TOOL_NAME,

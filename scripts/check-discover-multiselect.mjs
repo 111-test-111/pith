@@ -1,6 +1,7 @@
 /**
  * The real discovery dialog supports direct keyboard selection, cross-search
  * selections, searching beyond the display cap and duplicate-safe imports.
+ * Its compact header and bounded, non-chaining scroll frame keep the panel fixed.
  * Runs in isolated Electron with synthetic provider responses.
  */
 import assert from 'node:assert/strict'
@@ -74,6 +75,40 @@ try {
   await waitFor('window.fixtureReady && document.querySelectorAll("[data-discovered-model]").length === 300')
   assert.equal(await evaluate('window.flushCalls'), 1, 'opening flushes pending connection edits')
   assert.equal(await evaluate('document.querySelector("[data-discovered-model=added-4] [role=checkbox]").disabled'), true, 'an already-added ID cannot be selected')
+
+  // The discovery dialog uses session search's title-only header and capped,
+  // centered frame. The outer portal layer must have no scroll slack, and the
+  // inner list must contain wheel overscroll at both list edges.
+  const layout = await evaluate(`(()=>{
+    const dialog=document.querySelector('[role=dialog]');
+    const header=dialog.querySelector('h2').parentElement;
+    const toolbar=header.nextElementSibling;
+    const list=dialog.querySelector('[data-fade-scroll]');
+    const outer=dialog.parentElement.parentElement;
+    const style=getComputedStyle(dialog);
+    return {
+      maxHeight:parseFloat(style.maxHeight),
+      height:parseFloat(style.height),
+      viewport:innerHeight,
+      rem:parseFloat(getComputedStyle(document.documentElement).fontSize),
+      headerBorder:getComputedStyle(header).borderBottomWidth,
+      toolbarBorder:getComputedStyle(toolbar).borderBottomWidth,
+      overscroll:getComputedStyle(list).overscrollBehaviorY,
+      outerScroll:outer.scrollHeight-outer.clientHeight,
+      describedBy:dialog.getAttribute('aria-describedby'),
+      hint:dialog.textContent.includes('Search and select models to add to this connection.')
+    }
+  })()`)
+  const cappedHeight = Math.min(760, layout.viewport - 6 * layout.rem)
+  assert(Math.abs(layout.maxHeight - cappedHeight) <= 1, 'the panel has a reduced max height that fits the centered portal layer')
+  assert(Math.abs(layout.height - cappedHeight) <= 1, 'a full model list reaches that reduced cap')
+  assert(layout.outerScroll <= 1, 'the centered portal layer has no independent vertical scroll range')
+  assert.equal(layout.headerBorder, '0px', 'the title-only header has no divider')
+  assert.notEqual(layout.toolbarBorder, '0px', 'the search toolbar retains its divider')
+  assert.equal(layout.describedBy, null, 'the removed hint is no longer an accessible description')
+  assert.equal(layout.hint, false, 'the removed hint is not visible')
+  assert.equal(layout.overscroll, 'contain', 'the model list contains wheel overscroll')
+
   const toggle = async id => {
     await evaluate(`document.querySelector('[data-discovered-model="' + ${JSON.stringify(id)} + '"] [role=checkbox]').click()`)
     await pause(100)
@@ -113,6 +148,35 @@ try {
     compare(await settledHeights(), 'cleared')
   }
   await assertHeightsHold('beta-2', 'at rest')
+  // The panel has finished its opening scale by the time row heights settle.
+  // A real wheel at either boundary must neither scroll the portal layer nor
+  // move the dialog, even when the user keeps scrolling past the list edge.
+  const frameState = () => evaluate(`(()=>{
+    const dialog=document.querySelector('[role=dialog]');
+    const list=dialog.querySelector('[data-fade-scroll]');
+    return {top:dialog.getBoundingClientRect().top,outerScroll:dialog.parentElement.parentElement.scrollTop,listScroll:list.scrollTop}
+  })()`)
+  const wheelAtEdge = async (edge, deltaY) => {
+    const point = await evaluate(`(()=>{
+      const dialog=document.querySelector('[role=dialog]');
+      const list=dialog.querySelector('[data-fade-scroll]');
+      list.scrollTop=${edge === 'bottom' ? 'list.scrollHeight' : '0'};
+      dialog.parentElement.parentElement.scrollTop=0;
+      const rect=list.getBoundingClientRect();
+      return {x:rect.left+rect.width/2,y:rect.top+rect.height/2}
+    })()`)
+    await pause(50)
+    const before = await frameState()
+    await send('Input.dispatchMouseEvent', { type:'mouseWheel', x:point.x, y:point.y, deltaX:0, deltaY })
+    await pause(150)
+    const after = await frameState()
+    assert(Math.abs(after.top - before.top) <= 0.5, `scrolling past the ${edge} leaves the dialog fixed`)
+    assert.equal(after.outerScroll, 0, `scrolling past the ${edge} leaves the portal layer at rest`)
+    assert(Math.abs(after.listScroll - before.listScroll) <= 0.5, `the list stays at its ${edge} edge`)
+  }
+  await wheelAtEdge('top', -120)
+  await wheelAtEdge('bottom', 120)
+  await evaluate('document.querySelector("[role=dialog] [data-fade-scroll]").scrollTop=0')
   await toggle('alpha-1')
   assert.equal(await evaluate('document.querySelector("[data-discovered-model=alpha-1] [role=checkbox]").getAttribute("aria-checked")'), 'true')
   await evaluate('document.querySelector("[data-discovered-model=gamma-3] [role=checkbox]").focus()')
@@ -145,7 +209,7 @@ try {
   ], 'imports include only selected new IDs and preserve provider names')
 
   assert.deepEqual(exceptions, [], 'no uncaught renderer exceptions')
-  console.log('PASS: provider discovery — keyboard selection, cross-search retention, capped search and duplicate-safe saved import')
+  console.log('PASS: provider discovery — compact header, fixed bounded scroll frame, keyboard selection, cross-search retention, capped search and duplicate-safe saved import')
 } finally {
   ws?.close()
   if (child && child.exitCode === null) { const exited = new Promise((r) => child.once('exit', r)); child.kill(); await exited }

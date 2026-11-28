@@ -15,7 +15,7 @@ import {
   useState,
   type ReactNode
 } from 'react'
-import { ArrowLeftFromLine, ArrowRight, Brain, ChevronDown, GitFork, Pencil, RefreshCw } from '@/lib/icons'
+import { ArrowRight, Brain, ChevronDown, GitFork, Pencil, RefreshCw, Rewind } from '@/lib/icons'
 import { AgentActivity } from '@/components/agents/agent-activity'
 import { AgentDisclosure } from '@/components/agents/agent-disclosure'
 import {
@@ -35,7 +35,7 @@ import { cn } from '@/lib/utils'
 import { ToolIcon } from '@/lib/tool-icons'
 import { formatTime, formatTokenCount, basename } from '@/lib/format'
 import { extractTurnWrittenFiles } from '@/lib/turn-written-files'
-import { isTurnSteer, type TurnInsertion, type TurnSteer } from '@/lib/chat-turns'
+import { isTurnSteer, type PlanExecutionPhase, type TurnInsertion } from '@/lib/chat-turns'
 import { extractUserDisplay } from '@/lib/user-message'
 import { continuationTarget } from '../../../../shared/continuation'
 import type {
@@ -45,6 +45,7 @@ import type {
   BranchSummaryMsg,
   CompactionSummaryMsg,
   CustomMsg,
+  PlanSubmissionRef,
   SubagentRunDTO,
   ToolResultMsg,
   UserMsg
@@ -62,6 +63,7 @@ import {
 } from '@/lib/tool-runs'
 import { useI18n } from '@/i18n'
 import type { MessageKey } from '@/i18n/locales/en'
+import { useShowFileChanges } from '@/lib/show-file-changes'
 import { useShowReasoning } from '@/lib/show-reasoning'
 import { useToolGrouping } from '@/lib/tool-grouping'
 import { frontierStepContext, frontierWaitingOnUser } from '@/lib/spinner-verbs'
@@ -199,7 +201,7 @@ export const UserItem = memo(function UserItem({
   const actions = showActions ? (
     <MessageActions alwaysVisible={actionsAlwaysVisible} overlay={steer}>
       {text ? <CopyAction text={text} /> : null}
-      {onRewind ? <MessageAction label={t('rewind.title')} onClick={() => onRewind(message)}><ArrowLeftFromLine className="size-3.5" /></MessageAction> : null}
+      {onRewind ? <MessageAction label={t('rewind.title')} onClick={() => onRewind(message)}><Rewind className="size-3.5" /></MessageAction> : null}
       {onEdit ? (
         <MessageAction label={t('chat.messageResend')} onClick={() => onEdit(message)}>
           <Pencil className="size-3.5" />
@@ -246,13 +248,13 @@ export const UserItem = memo(function UserItem({
               ) : null}
               {images.length ? (
                 <ImagePreviewGroup>
-                <div className="mt-2 flex flex-wrap gap-2">
+                <div className="mt-2 flex flex-wrap items-center gap-2">
                   {images.map((image, index) => (
                     <PreviewThumb
                       key={index}
                       src={`data:${image.mimeType};base64,${image.data}`}
                       alt={t('imagePreview.attachment', { index: index + 1 })}
-                      className="max-w-64 rounded-lg"
+                      className="max-w-64 rounded-item"
                       imageClassName="max-h-44 w-auto max-w-full object-cover"
                     />
                   ))}
@@ -418,6 +420,8 @@ interface AssistantPartsProps extends ToolContext {
    * indices stay absolute, so `toolPlan` lookups are unaffected. */
   blocksFrom?: number
   blocksTo?: number
+  /** The turn renders this submission between its process sections. */
+  visiblePlanId?: string
 }
 
 /** One assistant model round (thinking + tool calls + text) inside a merged group. */
@@ -437,6 +441,7 @@ const AssistantParts = memo(function AssistantParts({
   toolPlan,
   blocksFrom,
   blocksTo,
+  visiblePlanId,
   toolResults,
   toolRuns,
 }: AssistantPartsProps) {
@@ -517,7 +522,10 @@ const AssistantParts = memo(function AssistantParts({
           // block that continues a run an earlier block already rendered stays
           // out of the DOM entirely.
           const planRows = toolPlan.get(toolPlanKey(messageIndex, index))
-          const submissions = block.parts.flatMap(call => { const ref = submittedPlanRef(toolResults.get(call.id)); return ref ? [ref] : [] })
+          const submissions = block.parts.flatMap(call => {
+            const ref = submittedPlanRef(toolResults.get(call.id))
+            return ref && ref.submissionEntryId !== visiblePlanId ? [ref] : []
+          })
           if (planRows === null && !submissions.length) return null
           const rows = planRows ?? splitByToolCategory(block.parts)
           return (
@@ -643,11 +651,7 @@ function sameInsertions(prev: TurnInsertion[] | undefined, next: TurnInsertion[]
   return true
 }
 
-/**
- * Whether the tool results these messages read changed. The store rebuilds the
- * whole map on every transcript change, so its identity says nothing about a
- * given round: compare the entries that round actually renders.
- */
+/** Compare the results used by this turn; the global map changes on every transcript update. */
 function sameToolResults(
   messages: readonly AssistantMsg[],
   prev: ReadonlyMap<string, ToolResultMsg>,
@@ -677,25 +681,27 @@ function assistantPartsPropsEqual(prev: AssistantPartsProps, next: AssistantPart
     prev.onFork !== next.onFork ||
     prev.messageIndex !== next.messageIndex ||
     prev.blocksFrom !== next.blocksFrom ||
-    prev.blocksTo !== next.blocksTo
+    prev.blocksTo !== next.blocksTo ||
+    prev.visiblePlanId !== next.visiblePlanId
   ) {
     return false
   }
-  if (!sameToolResults([prev.message], prev.toolResults, next.toolResults)) return false
-  // Plans are rebuilt (new Map identity) whenever any round changes, so compare
-  // by value — an untouched round must keep its memo.
-  if (!sameToolPlan(prev.toolPlan, next.toolPlan, prev.message, prev.messageIndex)) return false
-  if (prev.toolRuns === next.toolRuns) return true
-  for (const part of prev.message.content) {
-    if (part.type === 'toolCall' && prev.toolRuns[part.id] !== next.toolRuns[part.id]) return false
-  }
-  return true
+  const sameCallState = prev.toolResults === next.toolResults && prev.toolRuns === next.toolRuns
+    ? undefined
+    : (id: string) => prev.toolResults.get(id) === next.toolResults.get(id) && prev.toolRuns[id] === next.toolRuns[id]
+  // The first block in a merged run hosts the later rounds' rows, so their
+  // execution updates must invalidate the host even when its own calls are unchanged.
+  if (!sameToolPlan(prev.toolPlan, next.toolPlan, prev.message, prev.messageIndex, sameCallState)) return false
+  // The round also reads its own calls for Plan submissions and ungrouped rows.
+  return !sameCallState || prev.message.content.every(part => part.type !== 'toolCall' || sameCallState(part.id))
 }
 
 export interface AssistantGroupProps extends ToolContext {
   continueFrom?: AssistantMsg
   onContinue?: (message: AssistantMsg) => void
   insertions?: TurnInsertion[]
+  planExecution?: PlanExecutionPhase
+  planningPrompt?: UserMsg
   /** Committed rounds and child outputs from the cumulative scope. */
   writtenMessages?: readonly AssistantMsg[]
   writtenCompletions?: readonly CustomMsg[]
@@ -752,6 +758,9 @@ function assistantGroupPropsEqual(prev: AssistantGroupProps, next: AssistantGrou
   if (
     prev.continueFrom !== next.continueFrom ||
     prev.onContinue !== next.onContinue ||
+    prev.planExecution?.firstRound !== next.planExecution?.firstRound ||
+    prev.planExecution?.ref.submissionEntryId !== next.planExecution?.ref.submissionEntryId ||
+    prev.planningPrompt !== next.planningPrompt ||
     prev.writtenReviewId !== next.writtenReviewId ||
     prev.showWrittenFiles !== next.showWrittenFiles ||
     prev.streamingIndex !== next.streamingIndex ||
@@ -804,14 +813,27 @@ interface TurnBoundary {
   block: number
 }
 
-function replyBoundary(messages: AssistantMsg[], results: Map<string, ToolResultMsg>, incomplete: boolean, afterSteer: number): TurnBoundary {
-  for (let round = afterSteer; round < messages.length; round++) {
+function planBoundary(
+  messages: AssistantMsg[], results: Map<string, ToolResultMsg>, firstRound: number, execution?: PlanExecutionPhase
+): (TurnBoundary & { ref: PlanSubmissionRef }) | undefined {
+  const end = execution?.firstRound ?? messages.length
+  for (let round = firstRound; round < end; round++) {
     const blocks = groupContent(messages[round].content)
-    const block = blocks.findIndex(b => b.kind === 'tool' && b.parts.some(call => submittedPlanRef(results.get(call.id))))
-    if (block >= 0) return { round, block }
+    for (let block = 0; block < blocks.length; block++) {
+      const candidate = blocks[block]
+      if (candidate.kind !== 'tool') continue
+      for (const call of candidate.parts) {
+        const ref = submittedPlanRef(results.get(call.id))
+        if (ref && (!execution || ref.submissionEntryId === execution.ref.submissionEntryId)) return { round, block, ref }
+      }
+    }
   }
+  return undefined
+}
+
+function replyBoundary(messages: AssistantMsg[], incomplete: boolean, firstRound: number): TurnBoundary {
   if (incomplete) return { round: messages.length, block: 0 }
-  for (let round = messages.length - 1; round >= afterSteer; round--) {
+  for (let round = messages.length - 1; round >= firstRound; round--) {
     const blocks = groupContent(messages[round].content)
     for (let block = blocks.length - 1; block >= 0; block--) {
       const candidate = blocks[block]
@@ -826,12 +848,13 @@ function replyBoundary(messages: AssistantMsg[], results: Map<string, ToolResult
 function foldedRoundRenders(
   message: AssistantMsg,
   index: number,
+  blocksFrom: number,
   blocksTo: number | undefined,
   plan: ToolPlan,
   showReasoning: boolean
 ): boolean {
-  return groupContent(message.content).slice(0, blocksTo).some((block, blockIndex) => {
-    if (block.kind === 'tool') return Boolean(plan.get(toolPlanKey(index, blockIndex))?.length)
+  return groupContent(message.content).slice(blocksFrom, blocksTo).some((block, offset) => {
+    if (block.kind === 'tool') return Boolean(plan.get(toolPlanKey(index, blocksFrom + offset))?.length)
     return block.kind === 'text' ? textBlockRenders(block) : showReasoning
   })
 }
@@ -896,6 +919,8 @@ export const AssistantGroup = memo(function AssistantGroup({
   onContinue,
   messages,
   insertions,
+  planExecution,
+  planningPrompt,
   writtenMessages = messages,
   writtenCompletions,
   writtenReviewId,
@@ -927,6 +952,7 @@ export const AssistantGroup = memo(function AssistantGroup({
   // Grouping preference: off turns the plan into one singleton row per call,
   // restoring the pre-grouping transcript without touching the render path.
   const [toolGrouping] = useToolGrouping()
+  const [showFileChanges] = useShowFileChanges()
   const [openProcessAt, setOpenProcessAt] = useState<number | null>(null)
   const processId = useId()
   const live = streamingIndex >= 0 || pending
@@ -934,7 +960,8 @@ export const AssistantGroup = memo(function AssistantGroup({
   const turnTimestamp = messages[0]?.timestamp ?? insertions?.[0]?.message.timestamp ?? 0
   // A new settlement gets its own closed fold. A late, older round leaves the
   // fold's anchor intact.
-  const foldAnchor = lastRound?.timestamp ?? turnTimestamp
+  const foldLastRound = live && planExecution ? messages[planExecution.firstRound - 1] : lastRound
+  const foldAnchor = foldLastRound?.timestamp ?? turnTimestamp
   const processOpen = openProcessAt === foldAnchor
   // Frontier step of the live turn, for the waiting row's spinner verb: the
   // newest content part of the newest round — the tool call that is running, or
@@ -943,20 +970,29 @@ export const AssistantGroup = memo(function AssistantGroup({
   // A pending ask_user_question suspends the turn on the user's answer: the
   // waiting row then states that instead of playing a work verb.
   const waitingUser = live ? frontierWaitingOnUser(messages) : false
-  // Nothing folds while the turn runs — the rows the user is watching stay put,
-  // and the fold appears in the same frame the turn settles. Settled, the
-  // boundary is the turn's own final reply block, so every block before it is
-  // process — including the reasoning the reply's own round emitted first.
+  // Keep the planning fold in place while execution is live. Once the execution
+  // settles, the same disclosure controls the process on both sides of the card.
   const latestSteer = insertions?.findLast(isTurnSteer)
-  const incomplete = Boolean(interruption || continuationTarget(messages))
-  const boundary = live ? { round: 0, block: 0 } : replyBoundary(messages, toolResults, incomplete, latestSteer?.beforeRound ?? 0)
+  const afterSteer = latestSteer?.beforeRound ?? 0
+  const executionStart = planExecution?.firstRound ?? 0
+  const incomplete = Boolean(interruption || continuationTarget(planExecution ? messages.slice(executionStart) : messages))
+  const promoted = new Set<string>()
+  for (const message of messages) {
+    for (const part of message.content) {
+      if (part.type === 'toolCall' && submittedPlanRef(toolResults.get(part.id))) promoted.add(part.id)
+    }
+  }
+  const plan = promoted.size ? planBoundary(messages, toolResults, planExecution ? 0 : afterSteer, planExecution) : undefined
+  const foldProcess = !live || Boolean(planExecution && plan)
+  let boundary: TurnBoundary = { round: 0, block: 0 }
+  if (plan && (planExecution ? live : !live)) boundary = plan
+  else if (!live) boundary = replyBoundary(messages, incomplete, Math.max(afterSteer, executionStart))
   const tailMessages = messages.slice(boundary.round)
   // Plan runs per sequence: the folded process and the visible tail never merge
   // across the fold, which is a deliberate UI break. The boundary round goes
   // into the folded plan as well, so the blocks it contributes there keep their
   // run continuations resolved.
   const insertionBoundaries = new Set(insertions?.map((insertion) => insertion.beforeRound))
-  const promoted = new Set([...toolResults].filter(([, result]) => submittedPlanRef(result)).map(([id]) => id))
   const foldedToolPlan = buildToolPlan(
     messages.slice(0, boundary.round + 1),
     0,
@@ -988,10 +1024,13 @@ export const AssistantGroup = memo(function AssistantGroup({
     items.push(insertion)
     betweenRounds.set(beforeRound, items)
   }
-  const turnDuration = useMemo(
-    () => turnDurationMs(messages, toolResults, retryFrom, latestSteer?.message),
-    [messages, toolResults, retryFrom, latestSteer?.message]
-  )
+  const turnDuration = useMemo(() => {
+    if (executionStart === 0) return turnDurationMs(messages, toolResults, retryFrom, latestSteer?.message)
+    const planning = turnDurationMs(messages.slice(0, executionStart), toolResults, planningPrompt)
+    const executionSteer = afterSteer >= executionStart ? latestSteer?.message : undefined
+    const execution = live ? 0 : turnDurationMs(messages.slice(executionStart), toolResults, retryFrom, executionSteer)
+    return planning + execution
+  }, [messages, toolResults, retryFrom, latestSteer, afterSteer, executionStart, planningPrompt, live])
   // Copy/feedback actions (and the turn timestamp beside them) belong to the
   // turn's final prose only: phase text that precedes tool calls must stay
   // chrome-free, and an unfinished tool round has no completed answer to act
@@ -1017,7 +1056,7 @@ export const AssistantGroup = memo(function AssistantGroup({
   const deliveredFiles = useMemo(() => !live && showWrittenFiles ? presentedFiles(writtenMessages, toolResults) : [], [live, showWrittenFiles, writtenMessages, toolResults])
   const writtenFiles = useMemo(
     () => {
-      if (live || !showWrittenFiles) return []
+      if (live || !showWrittenFiles || !showFileChanges) return []
       // Background subagent completions land in this display group as turn
       // notices (the wake continues the scope here); their written-file
       // payloads belong in the same cumulative list as direct edit/write calls.
@@ -1025,7 +1064,7 @@ export const AssistantGroup = memo(function AssistantGroup({
         .filter((message): message is CustomMsg => message.role === 'custom' && message.customType === 'subagent_completion')
       return extractTurnWrittenFiles(writtenMessages, toolResults, cwd, completions)
     },
-    [live, showWrittenFiles, writtenMessages, writtenCompletions, toolResults, cwd, insertions]
+    [live, showWrittenFiles, showFileChanges, writtenMessages, writtenCompletions, toolResults, cwd, insertions]
   )
   /**
    * The list belongs between the answer and the completion-actions row, so it
@@ -1049,7 +1088,7 @@ export const AssistantGroup = memo(function AssistantGroup({
       </div>
     ) : null
   const writtenFilesInFooter = showTurnActions && Boolean(writtenFilesNode)
-  const showStandaloneActions = !live && showActions && !showTurnActions && Boolean(
+  const showStandaloneActions = !live && showActions && !showTurnActions && (!plan || Boolean(interruption || continueFrom)) && Boolean(
     continueFrom || (onResend && retryFrom) || (onFork && forkAt)
   )
 
@@ -1066,15 +1105,17 @@ export const AssistantGroup = memo(function AssistantGroup({
         </RowReveal>
       : <CustomItem key={key} message={message} />
   }
-  const renderRound = (message: AssistantMsg, index: number, folded: boolean) => {
+  const renderRound = (message: AssistantMsg, index: number, folded: boolean, blocksFrom?: number, blocksTo?: number) => {
     const final = !folded && showTurnActions && index === messages.length - 1
+    const visiblePlanId = plan?.round === index ? plan.ref.submissionEntryId : undefined
     return (
       <AssistantParts
-        key={`${message.timestamp}-${index}-${folded ? 'process' : 'reply'}`}
+        key={`${message.timestamp}-${index}-${folded ? 'process' : 'reply'}${visiblePlanId ? `-${blocksFrom ?? 0}` : ''}`}
         message={message}
         messageIndex={index}
-        blocksFrom={!folded && index === boundary.round ? boundary.block : undefined}
-        blocksTo={folded && index === boundary.round ? boundary.block : undefined}
+        blocksFrom={blocksFrom}
+        blocksTo={blocksTo}
+        visiblePlanId={visiblePlanId}
         toolPlan={folded ? foldedToolPlan : tailToolPlan}
         streaming={!folded && index === streamingIndex}
         showActions={final}
@@ -1092,23 +1133,35 @@ export const AssistantGroup = memo(function AssistantGroup({
     )
   }
 
-  // One disclosure controls the process on both sides of every steer. The
-  // bubbles are siblings of those sections, so folding never hides or remounts them.
+  // Steers and the submitted plan stay visible between sections of one fold.
+  const planCard = plan ? <SubmissionCard key={`plan:${plan.ref.submissionEntryId}`} reference={plan.ref} /> : null
   const rows: ReactNode[] = []
-  if (!live) {
-    const sections: { steer?: TurnSteer; rows: ReactNode[] }[] = [{ rows: [] }]
+  if (foldProcess) {
+    const sections: { visible?: ReactNode; rows: ReactNode[] }[] = [{ rows: [] }]
     let section = sections[0]
+    const startSection = (visible: ReactNode) => {
+      section = { visible, rows: [] }
+      sections.push(section)
+    }
+    const appendProcess = (index: number, from: number, to: number | undefined) => {
+      const message = messages[index]
+      if (message && foldedRoundRenders(message, index, from, to, foldedToolPlan, showReasoning)) {
+        section.rows.push(renderRound(message, index, true, from, to))
+      }
+    }
     for (let index = 0; index <= boundary.round; index++) {
       betweenRounds.get(index)?.forEach((insertion, position) => {
-        if (isTurnSteer(insertion)) {
-          section = { steer: insertion, rows: [] }
-          sections.push(section)
-        } else section.rows.push(renderInsertion(insertion, position))
+        const row = renderInsertion(insertion, position)
+        if (isTurnSteer(insertion)) startSection(row)
+        else section.rows.push(row)
       })
-      const message = messages[index]
       const blocksTo = index === boundary.round ? boundary.block : undefined
-      if (message && foldedRoundRenders(message, index, blocksTo, foldedToolPlan, showReasoning)) {
-        section.rows.push(renderRound(message, index, true))
+      if (plan?.round === index && (blocksTo === undefined || plan.block < blocksTo)) {
+        appendProcess(index, 0, plan.block)
+        startSection(planCard)
+        appendProcess(index, plan.block, blocksTo)
+      } else {
+        appendProcess(index, 0, blocksTo)
       }
     }
     section.rows.push(...lateDeliveries.map(renderInsertion))
@@ -1140,13 +1193,20 @@ export const AssistantGroup = memo(function AssistantGroup({
       </div>
     )
     for (let index = 1; index < sections.length; index++) {
-      rows.push(renderInsertion(sections[index].steer!, 0), processBody(index))
+      rows.push(sections[index].visible, processBody(index))
     }
   }
   for (let index = boundary.round; index <= messages.length; index++) {
-    if (live || index > boundary.round) rows.push(...(betweenRounds.get(index)?.map(renderInsertion) ?? []))
+    if (!foldProcess || index > boundary.round) rows.push(...(betweenRounds.get(index)?.map(renderInsertion) ?? []))
     const message = messages[index]
-    if (message) rows.push(renderRound(message, index, false))
+    if (!message) continue
+    const from = index === boundary.round ? boundary.block : 0
+    if (plan?.round === index && plan.block >= from) {
+      if (plan.block > from) rows.push(renderRound(message, index, false, from, plan.block))
+      rows.push(planCard, renderRound(message, index, false, plan.block))
+    } else {
+      rows.push(renderRound(message, index, false, from))
+    }
   }
 
   // A superseded attempt without visible content has no row or footer.
@@ -1175,7 +1235,7 @@ export const AssistantGroup = memo(function AssistantGroup({
             timestamp stays rightmost). A turn that ended on tools or an error
             renders no such row, so keep the standalone actions row for it.
             Actions own one fixed leading gap, whether the preceding row is
-            the interruption note, a card or the collapsed process itself. */}
+            the interruption note or the collapsed process itself. */}
         {interruption || showStandaloneActions ? (
           <div data-turn-ending data-transcript-gap-before={interruption ? 'roomy' : 'actions'} className="flex w-full flex-col">
             {interruption ? <TurnInterruptionBlock {...interruption} /> : null}

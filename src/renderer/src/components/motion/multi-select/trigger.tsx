@@ -34,6 +34,7 @@ export function MultiSelectTrigger({
       ref={context.triggerRef}
       id={context.triggerId}
       data-state={context.open ? "open" : "closed"}
+      data-disabled={context.disabled || undefined}
       onPointerDown={(event) => {
         const target = event.target as HTMLElement;
         if (
@@ -48,13 +49,10 @@ export function MultiSelectTrigger({
         context.setOpen(true);
       }}
       className={cn(
-        // local patch (pi-app): pointer hover fills the picker without a
-        // highlighted frame; focus remains visible for keyboard entry.
-        // local patch (pi-app): match single-line field insets, including empty pickers.
-        "relative z-20 flex w-full min-w-52 cursor-text items-center gap-2 rounded-xl border border-transparent bg-transparent text-foreground transition-colors",
+        // local patch (pi-app): the editable picker shares single-line field chrome.
+        "app-input-line relative z-20 flex w-full min-w-52 cursor-text items-center gap-2 text-foreground",
         SINGLE_LINE_INPUT_TEXT,
         SINGLE_LINE_INPUT_PADDING,
-        "hover:bg-muted focus-within:ring-1 focus-within:ring-ring",
         context.disabled && "pointer-events-none opacity-50",
         className,
       )}

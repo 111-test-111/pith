@@ -106,7 +106,7 @@ try {
   await bashPrompt
   const bashResult = f.session.messages.findLast(m => m.role === 'toolResult' && m.toolCallId === 'outer-bash')
   assert.equal(bashResult.isError, true)
-  assert.deepEqual(bashResult.details.piAppNestedBashCalls, { version: 1, ids: ['outer-bash/1'] })
+  assert.deepEqual(bashResult.details.piAppNestedBashCalls, { version: 1, ids: ['outer-bash/1'], taskIds: { 'outer-bash/1': bashTaskId } })
   for (let i = 0; i < 200 && !f.events.some(e => e.type === 'message_end' && e.message?.customType === 'bash_task_completion'); i++) {
     await new Promise(resolve => setTimeout(resolve, 10))
   }
