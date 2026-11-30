@@ -6,11 +6,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/motion/ta
 import { FadeScroll } from '@/components/app/FadeScroll'
 import { useI18n } from '@/i18n'
 import type { MessageKey } from '@/i18n/locales/en'
-import { refreshCatalog, useToolCatalog } from '@/lib/extensions-catalog'
+import { refreshCatalog, refreshInvalidatedCatalog, useToolCatalog } from '@/lib/extensions-catalog'
 import { buildToolList, extensionLabelOf, groupPrefixOf } from '@/lib/tool-groups'
 import { getToolParameterFields } from '@/lib/tool-schema'
 import { ToolIcon } from '@/lib/tool-icons'
 import { cn } from '@/lib/utils'
+import { MEMORY_SEARCH_TOOL, MEMORY_TOOL_LIST_LIMIT, MEMORY_TOOL_SEARCH_LIMIT } from '../../../../../shared/memory'
 import type { ToolInfoDTO } from '../../../../../shared/types'
 
 const BASH_PARAMETERS: Record<string, MessageKey> = {
@@ -18,11 +19,18 @@ const BASH_PARAMETERS: Record<string, MessageKey> = {
   timeout: 'bashTask.parameterTimeout', action: 'bashTask.parameterAction', taskId: 'bashTask.parameterId',
   cursor: 'bashTask.parameterCursor', maxChars: 'bashTask.parameterMaxChars'
 }
+const MEMORY_PARAMETERS: Record<string, MessageKey> = {
+  query: 'memory.toolQuery', limit: 'memory.toolLimit', offset: 'memory.toolOffset'
+}
 
 /** `active` is the model-facing declaration set, not the SDK's callable set.
  * Native MCP defaults to codemode exposure and is callable while inactive. */
 function toolAccess(tool: ToolInfoDTO): { key: MessageKey; available: boolean; state: string } {
   if (tool.disabledByExtension) return { key: 'settings.toolInactive', available: false, state: 'inactive' }
+  if (tool.source.kind === 'builtin' && tool.name === MEMORY_SEARCH_TOOL) {
+    return tool.active ? { key: 'memory.toolActive', available: true, state: 'active' }
+      : { key: 'memory.toolInactive', available: false, state: 'inactive' }
+  }
   if (tool.active) return { key: 'settings.toolActive', available: true, state: 'active' }
   if (tool.exposure === 'codemode') return { key: 'settings.toolCodemode', available: true, state: 'codemode' }
   if (tool.exposure === 'deferred') return { key: 'settings.toolDeferred', available: true, state: 'deferred' }
@@ -56,6 +64,7 @@ export function ToolsSection() {
 
   useEffect(() => {
     void refreshCatalog()
+    return window.pi.onMemoryChanged?.(() => { void refreshInvalidatedCatalog() })
   }, [])
 
   // Active tools first; disabled-extension tools sink to the bottom. Grouping
@@ -206,9 +215,16 @@ function ToolDetail({ tool }: { tool: ToolInfoDTO }) {
   const { t } = useI18n()
   const access = toolAccess(tool)
   const managedBash = tool.source.kind === 'builtin' && (tool.name === 'bash' || tool.name === 'bash_task')
-  const description = tool.source.kind === 'builtin' && tool.name === 'todo_write' ? t('todo.toolDescription') : managedBash ? t(tool.name === 'bash' ? 'bashTask.toolDescription' : 'bashTask.controlDescription') : tool.description
-  const fields = getToolParameterFields(tool.parameters).map((field) =>
-    managedBash && BASH_PARAMETERS[field.name] ? { ...field, description: t(BASH_PARAMETERS[field.name]) } : field)
+  const managedMemory = tool.source.kind === 'builtin' && tool.name === MEMORY_SEARCH_TOOL
+  const description = managedMemory ? t('memory.toolDescription')
+    : managedBash ? t(tool.name === 'bash' ? 'bashTask.toolDescription' : 'bashTask.controlDescription')
+      : tool.source.kind === 'builtin' && tool.name === 'todo_write' ? t('todo.toolDescription') : tool.description
+  const fields = getToolParameterFields(tool.parameters).map(field => {
+    const key = managedMemory ? MEMORY_PARAMETERS[field.name] : managedBash ? BASH_PARAMETERS[field.name] : undefined
+    return key ? { ...field, description: t(key, managedMemory ? {
+      searchLimit: MEMORY_TOOL_SEARCH_LIMIT, listLimit: MEMORY_TOOL_LIST_LIMIT
+    } : undefined) } : field
+  })
   const sourceLabel =
     tool.source.kind === 'builtin' ? t('settings.toolSourceBuiltin') : tool.source.label
 
@@ -234,6 +250,10 @@ function ToolDetail({ tool }: { tool: ToolInfoDTO }) {
           {t(access.key)}
         </span>
       </div>
+
+      {tool.memoryUnavailable ? (
+        <p className="text-sm leading-ui text-muted-foreground">{t(`memory.toolUnavailable.${tool.memoryUnavailable}`)}</p>
+      ) : null}
 
       {description ? (
         <section>

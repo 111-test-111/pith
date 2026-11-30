@@ -1,5 +1,6 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react'
 import { localFileTarget, type FileTarget } from '../../../shared/file-links'
+import { useOpenWebLink, type LinkModifiers } from '@/lib/browser/open-link'
 import type { FileView } from '@/state/file-browser-store'
 
 export { localFileTarget, fileDirname } from '../../../shared/file-links'
@@ -19,10 +20,11 @@ export function FileNavigationProvider({ cwd, openFile, children }: FileNavigati
 export function useFileNavigation() {
   const navigation = useContext(FileNavigationContext)
   const base = useContext(FileBaseDirectory)
+  const openWebLink = useOpenWebLink()
   return useMemo(() => {
-    const open = (href: string, view?: FileView) => {
+    const open = (href: string, view?: FileView, modifiers?: LinkModifiers) => {
       const target = localFileTarget(href, base ?? navigation?.cwd ?? '')
-      if (!target) { void window.pi.openExternal(href); return }
+      if (!target) { void openWebLink(href, modifiers); return }
       if (navigation) navigation.openFile(target, view)
       else void window.pi.openPath(target.path)
     }
@@ -37,5 +39,5 @@ export function useFileNavigation() {
        * navigation, landed on the diff view instead of source. */
       openDiff: (path: string) => open(hrefFor(path), 'diff')
     }
-  }, [navigation, base])
+  }, [navigation, base, openWebLink])
 }

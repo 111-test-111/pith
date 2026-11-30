@@ -56,8 +56,8 @@ import {
   DEVICE_SIZE_MIN, findDevicePreset,
 } from '../src/renderer/src/lib/browser/device.ts'
 import {
-  BROWSER_OPEN_LINK_EVENT, drainPendingBrowserOpenLinks, getOpenLinksInBrowserPref,
-  requestBrowserOpenLink, setOpenLinksInBrowser,
+  BROWSER_OPEN_LINK_EVENT, drainPendingBrowserOpenLinks, getLinkOpenMode, openWebLink,
+  requestBrowserOpenLink, setLinkOpenMode,
 } from '../src/renderer/src/lib/browser/open-link.ts'
 import { BROWSER_DOWNLOADS_LIMIT, BrowserStore } from '../src/renderer/src/lib/browser/store.ts'
 import { getBrowserRestoreTabsPref, setBrowserRestoreTabs } from '../src/renderer/src/lib/browser/restore-tabs.ts'
@@ -1965,15 +1965,50 @@ test("popup: missing window.pi degrades safely; subscribed events forward and un
   })
 })
 
-test("open-link: preference reads the same synchronous store, defaults on and updates immediately", () => {
+const linkPreferenceKey = 'pi-app:open-links-in-browser'
+
+test("open-link: mode changes save and immediately route links by view", () => {
   withWindowShim(({ store }) => {
-    assert.equal(getOpenLinksInBrowserPref(), true, "Missing preference defaults on")
-    setOpenLinksInBrowser(false)
-    assert.equal(getOpenLinksInBrowserPref(), false)
-    assert.equal(store.get('pi-app:open-links-in-browser'), 'false')
-    setOpenLinksInBrowser(true)
-    assert.equal(getOpenLinksInBrowserPref(), true, "Synchronous getter observes the updated preference")
+    const external = []
+    globalThis.window.pi = { openExternal: async url => { external.push(url) } }
+    const conversation = 'https://a.dev/conversation'
+    const other = 'http://b.dev/settings'
+    assert.equal(getLinkOpenMode(), 'contextual', 'a missing preference defaults to By view')
+
+    for (const [mode, embeddedUrls, systemUrls] of [
+      ['system', [], [conversation, other]],
+      ['contextual', [conversation], [other]],
+      ['embedded', [conversation, other], []],
+    ]) {
+      setLinkOpenMode(mode)
+      assert.equal(getLinkOpenMode(), mode)
+      assert.equal(store.get(linkPreferenceKey), mode)
+      void openWebLink(conversation, 'conversation')
+      void openWebLink(other, 'other')
+      assert.deepEqual(drainPendingBrowserOpenLinks(), embeddedUrls)
+      assert.deepEqual(external.splice(0), systemUrls)
+    }
+
+    const mail = 'mailto:hello@example.invalid'
+    void openWebLink(mail, 'conversation')
+    for (const modifier of ['metaKey', 'ctrlKey', 'shiftKey', 'altKey']) {
+      void openWebLink(conversation, 'conversation', { [modifier]: true })
+    }
+    assert.deepEqual(drainPendingBrowserOpenLinks(), [])
+    assert.deepEqual(external, [mail, conversation, conversation, conversation, conversation])
   })
+})
+
+test("open-link: startup restores explicit modes and reads legacy on and off settings", async () => {
+  for (const [stored, expected] of [
+    ['true', 'embedded'], ['false', 'system'], ['embedded', 'embedded'], ['system', 'system'], ['contextual', 'contextual'],
+  ]) {
+    const { getLinkOpenMode } = await import(`../src/renderer/src/lib/browser/open-link.ts?stored=${stored}`)
+    withWindowShim(({ store }) => {
+      store.set(linkPreferenceKey, stored)
+      assert.equal(getLinkOpenMode(), expected)
+    })
+  }
 })
 
 test("popup: onPopup runs after enqueue; omitted callbacks preserve behavior", () => {
@@ -1997,29 +2032,6 @@ test("popup: onPopup runs after enqueue; omitted callbacks preserve behavior", (
     assert.equal(plain.getState().popups.length, 1, "Missing onPopup preserves existing behavior")
     stop2()
   })
-})
-
-test("markdown source pin: modifiers, HTTP and preference gates precede navigation.open", () => {
-  const source = readFileSync(
-    new URL('../src/renderer/src/lib/markdown.tsx', import.meta.url),
-    'utf8',
-  )
-  const fnAt = source.indexOf('function isBrowserOpenLinkClick')
-  assert.ok(fnAt !== -1, "Locate isBrowserOpenLinkClick; update this pin if its structure changes")
-  const fn = source.slice(fnAt, source.indexOf('type MarkdownComponents', fnAt))
-  for (const key of ['metaKey', 'ctrlKey', 'shiftKey', 'altKey']) {
-    assert.ok(fn.includes(key), `Check ${key} to preserve modified-click external navigation`)
-  }
-  assert.ok(fn.includes('https?:'), "Gate HTTP(S); other schemes retain their existing route")
-  assert.ok(fn.includes('getOpenLinksInBrowserPref()'), "Read the synchronous preference so disablement preserves existing behavior")
-  const anchorAt = source.indexOf("} else if (isBrowserOpenLinkClick(href, event)) {")
-  const queueAt = source.indexOf('requestBrowserOpenLink(href)')
-  const fallthroughAt = source.indexOf('} else navigation.open(href)')
-  const fragmentAt = source.indexOf("if (href.startsWith('#'))")
-  assert.ok(anchorAt !== -1 && queueAt !== -1 && fallthroughAt !== -1 && fragmentAt !== -1,
-    "Anchor branch structure must retain fragment, interception and fallback order")
-  assert.ok(fragmentAt < anchorAt, "Fragment navigation precedes interception")
-  assert.ok(queueAt < fallthroughAt, "Queue internal browser navigation before the external fallback")
 })
 
 // Popup rows share marker hosting; service navigation owns the first destination.

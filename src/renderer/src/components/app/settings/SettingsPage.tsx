@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion, PresenceContext, useReducedMotion } from 'motion/react'
-import { Appearance, ArrowLeft, ChartAnalysis, Gavel, Globe, Keyboard, Mcp, Monitor, Notifications, Palette, PictureInPicture2, Providers, Puzzle, Settings2, SkillsMark, Subagent, TextAlignCenter, Tools } from '@/lib/icons'
+import { Appearance, ArrowLeft, Brain, ChartAnalysis, Gavel, Globe, Keyboard, Mcp, Monitor, Notifications, Palette, PictureInPicture2, Providers, Puzzle, Settings2, SkillsMark, Subagent, TextAlignCenter, Tools } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/motion/tabs'
 import { EASE_OUT } from '@/lib/ease'
@@ -26,6 +26,8 @@ import { FadeScroll } from '../FadeScroll'
 import { WindowTitlebar } from '../WindowTitlebar'
 import { ResourcesSection } from './ResourcesSection'
 import { SettingsHeader } from './SettingsHeader'
+import { MemorySection } from './MemorySection'
+import type { MemorySourceLocation } from '../../../../../shared/memory'
 
 interface SectionProps {
   active: boolean
@@ -34,6 +36,7 @@ interface SectionProps {
   onAccentChange: (accent: string) => void
   uiStyle: UiStyle
   onUiStyleChange: (style: UiStyle) => void
+  onOpenMemorySource?: (source: MemorySourceLocation) => Promise<void>
 }
 
 // AnimatePresence retains the exiting page's props. A live value outside that
@@ -43,6 +46,11 @@ const SettingsOpenContext = createContext(false)
 function McpPanel({ active, selectSection }: Pick<SectionProps, 'active' | 'selectSection'>) {
   const open = useContext(SettingsOpenContext)
   return <McpSection active={open && active} onOpenProviders={() => selectSection('providers')} />
+}
+
+function MemoryPanel({ active, onOpenMemorySource }: Pick<SectionProps, 'active' | 'onOpenMemorySource'>) {
+  const open = useContext(SettingsOpenContext)
+  return <MemorySection active={open && active} onOpenSource={onOpenMemorySource} />
 }
 
 /**
@@ -98,6 +106,13 @@ const SECTIONS: {
     descriptionKey: 'settings.promptDesc',
     icon: <TextAlignCenter className="size-[18px]" />,
     render: () => <PromptSection />
+  },
+  {
+    id: 'memory',
+    labelKey: 'memory.settings',
+    descriptionKey: 'memory.settingsHint',
+    icon: <Brain className="size-[18px]" />,
+    render: props => <MemoryPanel active={props.active} onOpenMemorySource={props.onOpenMemorySource} />
   },
   {
     id: 'shortcuts',

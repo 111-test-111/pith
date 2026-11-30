@@ -4,7 +4,7 @@ import { WAIT_TOOL, waitReceipt } from '../../../../shared/wait'
 import { submittedPlanRef } from '@/lib/plan-submissions'
 import { useBashTask, bashTaskStatus } from '@/lib/bash-tasks'
 import { BashCommandHeader, BashTaskRow } from './BashTaskView'
-import { memo, useContext, useMemo, useState, type ReactNode } from 'react'
+import { memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { FileDiff } from '@/components/agents/file-diff'
 import { DiffLayoutButton, DiffWrapButton } from './DiffControls'
 import { ToolResult, ToolResultOutput, type ToolResultStatus } from '@/components/agents/tool-result'
@@ -15,9 +15,10 @@ import { displayToolDir, resolveFromCwd } from '@/lib/tool-path'
 import { useFileNavigation } from '@/lib/file-navigation'
 import { ToolIcon } from '@/lib/tool-icons'
 import { cn } from '@/lib/utils'
-import { TRANSCRIPT_ROW, TRANSCRIPT_ROW_WIDTH } from '@/lib/transcript-rhythm'
+import { TRANSCRIPT_ROW_WIDTH } from '@/lib/transcript-rhythm'
 import { firstAskUserQuestionText, isAskUserToolDetails, askUserRecordKind } from '../../../../shared/ask-user'
-import { AskUserKindChip, AskUserRecordsContext } from './AskUserRecordList'
+import { AskUserKindChip, AskUserRecordsContext, ASK_USER_KIND_STATUS, askUserRecordDetails } from './AskUserRecordList'
+import { AskUserAnswers } from './AskUserPanel'
 import { ImagePreviewGroup, PreviewThumb } from './ImagePreview'
 import { ImageGenerationResult } from './ImageGenerationResult'
 import { ToolFileOutput } from './ToolFileOutput'
@@ -26,6 +27,7 @@ import type { ImageContent, ToolCallContent, ToolResultMsg, ReadRangeDTO } from 
 import type { DebugSessionDTO } from '../../../../shared/types'
 import type { ToolRun } from '@/state/pi-store'
 import { useI18n } from '@/i18n'
+import { MEMORY_SEARCH_TOOL, type MemoryRecord, type MemoryRef } from '../../../../shared/memory'
 
 interface ToolCallViewProps {
   call: ToolCallContent
@@ -327,21 +329,85 @@ function askUserDetails(result: ToolResultMsg | undefined, run: ToolRun | undefi
   return null
 }
 
+/**
+ * The ask_user_question row: while it waits it names the question, and it opens
+ * into the same question/answer pairs the Q&A record panel lists — the pairs
+ * alone, because the row's own chip already carries how the question ended.
+ */
 function AskUserRow({ call, result, run }: Pick<ToolCallViewProps, 'call' | 'result' | 'run'>) {
   const { t } = useI18n()
+  const [open, setOpen] = useState(false)
   // An async result remains a pending receipt. Its later outcome lives in the
   // branch record, which must also update this row through memoized parents.
-  const details = useContext(AskUserRecordsContext).get(call.id) ?? askUserDetails(result, run)
+  const record = useContext(AskUserRecordsContext).get(call.id)
+  const details = record ? askUserRecordDetails(record) : askUserDetails(result, run)
   const firstQuestion = firstAskUserQuestionText(call.arguments)
   const title = [t('askUser.rowVerb'), firstQuestion].filter(Boolean).join(' · ')
+  const kind = details ? askUserRecordKind(details) : 'pending'
   return (
-    <div
-      data-ask-user-row
-      className={cn(TRANSCRIPT_ROW, TRANSCRIPT_ROW_WIDTH, 'flex-row items-center gap-2')}
-    >
-      <ToolIcon name="ask_user_question" className="size-4 text-muted-foreground" />
-      <span className="transcript-label min-w-0 flex-1 truncate text-sm font-medium text-foreground">{title}</span>
-      <AskUserKindChip kind={details ? askUserRecordKind(details) : 'pending'} />
+    <div data-ask-user-row className={TRANSCRIPT_ROW_WIDTH}>
+      <ToolResult
+        animateChanges={false}
+        lazyContent
+        open={open}
+        onOpenChange={setOpen}
+        title={title}
+        // A settled call draws its recorded outcome; one that never produced
+        // Q&A details is still the tool's own result, so it keeps that status.
+        status={details ? ASK_USER_KIND_STATUS[kind] : statusOf(result, run)}
+        icon={<ToolIcon name="ask_user_question" />}
+        meta={<AskUserKindChip kind={kind} />}
+        collapseOnComplete={false}
+      >
+        {details ? (
+          <AskUserAnswers details={details} />
+        ) : (
+          <p className="whitespace-pre-wrap text-sm text-muted-foreground">
+            {resultText(result ?? run) || t('tool.noOutput')}
+          </p>
+        )}
+      </ToolResult>
+    </div>
+  )
+}
+
+function MemorySearchResults({ refs, summary }: { refs: MemoryRef[]; summary: string }) {
+  const { t } = useI18n()
+  const [loaded, setLoaded] = useState<{ refs: MemoryRef[]; records: (MemoryRecord | null)[] }>()
+
+  useEffect(() => {
+    let generation = 0
+    const refresh = () => {
+      const request = ++generation
+      setLoaded(undefined)
+      // Resolve the recorded revisions on demand so the transcript only stores references.
+      void Promise.all(refs.map(ref => window.pi.memoryGet(ref).catch(() => null))).then(records => {
+        if (request === generation) setLoaded({ refs, records })
+      })
+    }
+    const unsubscribe = window.pi.onMemoryChanged(refresh)
+    refresh()
+    return () => { generation++; unsubscribe() }
+  }, [refs])
+
+  const records = loaded?.refs === refs ? loaded.records : undefined
+  return (
+    <div aria-busy={!records}>
+      <p className="text-xs text-muted-foreground">{summary}</p>
+      {records ? (
+        <ul className="mt-2 space-y-2 text-content [overflow-wrap:anywhere]">
+          {records.map((record, index) => (
+            <li key={record?.id ?? index}>
+              {record ? (
+                <>
+                  <p className="font-medium">{record.title}</p>
+                  <p className="whitespace-pre-wrap">{record.body}</p>
+                </>
+              ) : <p className="text-muted-foreground">{t('memory.matchUnavailable')}</p>}
+            </li>
+          ))}
+        </ul>
+      ) : <p className="mt-2 text-content text-muted-foreground">{t('memory.matchesLoading')}</p>}
     </div>
   )
 }
@@ -454,6 +520,21 @@ export const ToolCallView = memo(function ToolCallView({ call, result, run, cwd 
           : status === 'running' ? t('tool.runningPlaceholder') : output || placeholder(t('tool.noOutput')))}
       </ToolResult>
     }
+    case MEMORY_SEARCH_TOOL: {
+      const listing = args.query === undefined
+      const query = typeof args.query === 'string' ? args.query.trim() : ''
+      const receipt = status === 'success' ? result?.details?.memoryRefs : undefined
+      const refs: MemoryRef[] | undefined = Array.isArray(receipt) ? receipt : undefined
+      const summary = refs && (listing ? t('memory.listReceipt', { count: refs.length })
+        : refs.length ? t('memory.searchReceipt', { count: refs.length }) : t('memory.searchNoMatches'))
+      const fallback = status === 'running' ? t('tool.runningPlaceholder') : output.slice(0, 4000) || placeholder(t('tool.noOutput'))
+      return <ToolResult animateChanges={false} lazyContent open={open} onOpenChange={setOpen}
+        title={t(listing ? 'memory.toolList' : 'memory.tool')} status={status} icon={<ToolIcon name={call.name} />}
+        meta={[query, meta].filter(Boolean).join(' · ') || undefined}
+        collapseOnComplete={false} contentClassName={WRAP_OUTPUT}>
+        {refs?.length && summary ? <MemorySearchResults refs={refs} summary={summary} /> : renderOutput(summary ?? fallback)}
+      </ToolResult>
+    }
     case 'image':
       return <ToolResult animateChanges={false} lazyContent open={open} onOpenChange={setOpen}
         title={t(args.action === 'edit' ? 'imageGeneration.edit' : 'imageGeneration.generate')}
@@ -472,8 +553,7 @@ export const ToolCallView = memo(function ToolCallView({ call, result, run, cwd 
     case 'ask_user_question':
       // The row names the question instead of the bare tool name — the first
       // question is what the user needs to recognize while it waits for them —
-      // and stops there: the Q&A record itself lives in the strip's own panel
-      // (`AskUserRecordList`), never in the transcript.
+      // and opens into the Q&A pairs the record panel lists.
       return <AskUserRow call={call} result={result} run={run} />
     case 'present': {
       return <ToolResult animateChanges={false} lazyContent title={t('present.tool')} status={status} icon={<ToolIcon name="present" />} meta={meta} open={open} onOpenChange={setOpen} collapseOnComplete={false} contentClassName={WRAP_OUTPUT}>

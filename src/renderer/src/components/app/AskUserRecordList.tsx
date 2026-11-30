@@ -33,7 +33,7 @@ const KIND_LABEL: Record<AskUserRecordKind, MessageKey> = {
 }
 
 /** Waiting spins, answered checks, the three cancels stop — the outcome glyph. */
-const KIND_STATUS: Record<AskUserRecordKind, ToolResultStatus> = {
+export const ASK_USER_KIND_STATUS: Record<AskUserRecordKind, ToolResultStatus> = {
   answered: 'success',
   dismissed: 'cancelled',
   timeout: 'cancelled',
@@ -65,6 +65,22 @@ export function AskUserKindChip({ kind }: { kind: AskUserRecordKind }) {
   )
 }
 
+/**
+ * A branch record in the shape the Q&A cards render. The record keeps the
+ * outcome and drops the tool's `kind`, so every consumer rebuilds it here
+ * rather than each one reshaping the same five fields.
+ */
+export function askUserRecordDetails(record: AskUserRecordDTO): AskUserToolDetails {
+  return {
+    kind: ASK_USER_KIND,
+    status: record.status,
+    questions: record.questions,
+    answers: record.answers,
+    ...(record.mode ? { mode: record.mode } : {}),
+    ...(record.reason ? { reason: record.reason } : {})
+  }
+}
+
 export function AskUserRecordList({ records }: { records: readonly AskUserRecordDTO[] }) {
   const { t } = useI18n()
   const [openId, setOpenId] = useState<string | null>(null)
@@ -83,14 +99,7 @@ export function AskUserRecordList({ records }: { records: readonly AskUserRecord
       {ordered.map((record) => {
         const kind = askUserRecordKind(record)
         const open = openId === record.toolCallId
-        const details: AskUserToolDetails = {
-          kind: ASK_USER_KIND,
-          status: record.status,
-          questions: record.questions,
-          answers: record.answers,
-          ...(record.mode ? { mode: record.mode } : {}),
-          ...(record.reason ? { reason: record.reason } : {})
-        }
+        const details = askUserRecordDetails(record)
         return (
           <div
             key={record.toolCallId}
@@ -104,7 +113,7 @@ export function AskUserRecordList({ records }: { records: readonly AskUserRecord
               open={open}
               onOpenChange={(next) => setOpenId(next ? record.toolCallId : null)}
               title={record.questions[0]?.question ?? ''}
-              status={KIND_STATUS[kind]}
+              status={ASK_USER_KIND_STATUS[kind]}
               icon={<CircleHelp aria-hidden="true" className="size-4" />}
               meta={
                 <span className="inline-flex shrink-0 items-center gap-1.5">

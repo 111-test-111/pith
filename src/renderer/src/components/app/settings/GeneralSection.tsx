@@ -7,6 +7,7 @@ import { Input } from '@/components/motion/input'
 import { Checkbox } from '@/components/motion/checkbox'
 import { RadioGroup, RadioGroupItem } from '@/components/motion/radio'
 import { useI18n } from '@/i18n'
+import { useOpenWebLink } from '@/lib/browser/open-link'
 import { FileText, FolderOpen } from '@/lib/icons'
 import { setOfficePreviewEnabled, useOfficePreviewEnabled } from '@/lib/office-preview-setting'
 import { useStreamingBehavior, type StreamingBehavior } from '@/lib/streaming-behavior'
@@ -26,6 +27,7 @@ function sanitizeSeconds(raw: string) {
 /** App behavior and data: session behavior, timeouts, security, storage, about. */
 export function GeneralSection() {
   const { t } = useI18n()
+  const openWebLink = useOpenWebLink()
   const toast = useToast()
   const [agentStoragePaths, setAgentStoragePaths] = useState<AppInfoDTO['agentStoragePaths']>()
   const openStoragePath = async (path: string | undefined) => {
@@ -427,7 +429,7 @@ export function GeneralSection() {
             variant="ghost"
             size="sm"
             aria-label={t('settings.openProjectPage')}
-            onClick={() => void window.pi.openExternal('https://github.com/111-test-111/pith')}
+            onClick={() => void openWebLink('https://github.com/111-test-111/pith')}
           >
             {t('settings.openProjectPage')}
           </Button>

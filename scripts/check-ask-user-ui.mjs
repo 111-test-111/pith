@@ -241,11 +241,20 @@ window.clickRecord = (id) => {
   trigger.click();
   return true;
 };
-// The transcript's own ask row: a name and an outcome chip, never the record.
+// The transcript's own ask row: a name, an outcome chip and the Q&A it opens
+// into — never the record panel's card.
 window.probeRow = () => {
   const row = document.querySelector('[data-ask-user-row]');
   if (!row) return null;
-  return { text: row.textContent, hasCard: !!row.querySelector('[data-ask-user-result]') };
+  const trigger = row.querySelector('button[aria-expanded]');
+  const answers = row.querySelector('[data-ask-user-answers]');
+  return {
+    text: row.textContent,
+    expanded: trigger?.getAttribute('aria-expanded') === 'true',
+    hasAnswers: !!answers,
+    answers: answers?.textContent ?? null,
+    hasCard: !!row.querySelector('[data-ask-user-result]')
+  };
 };
 
 const h = React.createElement;
@@ -763,7 +772,7 @@ app.on('window-all-closed',()=>app.quit());`
     'clicking it again closes it'
   )
 
-  // --- the transcript's ask row names the question and stops there
+  // --- the transcript's ask row names the question and opens into its Q&A
   await load('?panel=row')
   await pause(150)
   const askRow = await evaluate('window.probeRow()')
@@ -771,7 +780,20 @@ app.on('window-all-closed',()=>app.quit());`
   assert.match(askRow.text, /Ask user/, 'naming the tool')
   assert.match(askRow.text, /Which database should the migration target/, 'and the first question')
   assert.match(askRow.text, /Answered/, 'with the outcome chip')
-  assert.equal(askRow.hasCard, false, 'but never the Q&A record itself')
+  assert.equal(askRow.expanded, false, 'collapsed until the reader opens it')
+  assert.equal(askRow.hasAnswers, false, 'a collapsed row mounts no Q&A')
+  const clickAskRow = () => evaluate("document.querySelector('[data-ask-user-row] button[aria-expanded]').click()")
+  await clickAskRow()
+  await frame()
+  const openedAskRow = await evaluate('window.probeRow()')
+  assert.equal(openedAskRow.expanded, true, 'clicking the row opens it')
+  assert.equal(openedAskRow.hasAnswers, true, 'and mounts the question/answer pairs')
+  assert.match(openedAskRow.answers, /Which database should the migration target/, 'the question it asked')
+  assert.match(openedAskRow.answers, /Yes/, 'and the answer it got')
+  assert.equal(openedAskRow.hasCard, false, 'without the record panel card around them')
+  await clickAskRow()
+  await frame()
+  assert.equal((await evaluate('window.probeRow()')).expanded, false, 'clicking it again closes it')
 
   // --- async answers update the existing transcript row, with the original
   //     receipt still pending; other calls and sessions keep their own state.

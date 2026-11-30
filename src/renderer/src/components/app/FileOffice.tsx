@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/motion/button'
 import { useI18n } from '@/i18n'
+import { useOpenWebLink } from '@/lib/browser/open-link'
 import { useFilePreviewActive } from '@/lib/file-preview-activity'
 import { FileText, LoaderCircle } from '@/lib/icons'
 import { useOfficePreviewEnabled } from '@/lib/office-preview-setting'
@@ -72,9 +73,10 @@ function OfficeDocument({ tab, manualRefresh, onOpenFile }: Props) {
 
 function OfficePreviewStatus({ error }: { error?: 'converterMissing' | 'conversionFailed' }) {
   const { t } = useI18n()
+  const openWebLink = useOpenWebLink()
   const toast = useToast()
   const install = () => {
-    void window.pi.openExternal(LIBREOFFICE_DOWNLOAD).catch(() => toast.error({ title: t('files.actionError') }))
+    void openWebLink(LIBREOFFICE_DOWNLOAD).catch(() => toast.error({ title: t('files.actionError') }))
   }
   return (
     <div data-office-preview={error ?? 'loading'} className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-5 text-center text-xs leading-ui text-muted-foreground">

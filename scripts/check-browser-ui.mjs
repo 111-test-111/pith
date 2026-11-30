@@ -316,6 +316,9 @@ try {
   await new Promise((r) => fixture.listen(0, '127.0.0.1', r))
   server = fixture
   const fixtureUrl = `http://127.0.0.1:${fixture.address().port}/`
+  const chatLinkUrl = `${fixtureUrl}chat-link`
+  const previewLinkUrl = `${fixtureUrl}preview-link`
+  const previewFile = 'browser-preview.md'
 
   // ---- Isolated profile + patched-launch app tree. `HOME` isolates ~/.pi;
   // the userData/downloads redirection is the fixture-only built-bundle patch
@@ -324,6 +327,7 @@ try {
   await mkdir(home, { recursive: true })
   await mkdir(downloads)
   await mkdir(project, { recursive: true })
+  await writeFile(join(project, previewFile), `# Preview fixture\n\n[Open preview link](${previewLinkUrl})\n`)
   const appTree = join(temporary, 'out')
   // Fail HERE, loudly, if the build is missing: without the renderer entry the
   // app boots to ERR_FILE_NOT_FOUND and the check dies 30s later on "timed out
@@ -351,12 +355,19 @@ try {
   await writeFile(mainEntry, original.replace(NEEDLE, `app.setPath("userData", ${JSON.stringify(profile)});\napp.setPath("downloads", ${JSON.stringify(downloads)});`))
   const sessionDir = join(agentDir, 'sessions', '--browser-fixture--')
   await mkdir(sessionDir, { recursive: true })
-  const makeChat = (label) => {
+  const makeChat = (label, reply) => {
     const session = SessionManager.create(project, sessionDir)
-    session.appendMessage({ role: 'user', content: label, timestamp: Date.now() })
+    const timestamp = Date.now()
+    session.appendMessage({ role: 'user', content: label, timestamp })
+    if (reply) session.appendMessage({
+      role: 'assistant', content: [{ type: 'text', text: reply }], timestamp: timestamp + 1,
+      api: 'openai-completions', provider: 'fixture', model: 'fixture', stopReason: 'stop',
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }
+    })
     return { id: session.getSessionId(), path: session.getSessionFile() }
   }
-  const originalChat = makeChat('Browser fixture A')
+  const originalChat = makeChat('Browser fixture A', `[Open chat link](${chatLinkUrl}) · [Open preview file](${previewFile})`)
   const secondChat = makeChat('Browser fixture B')
   await writeFile(join(profile, 'app-settings.json'), JSON.stringify({
     cwd: project, folders: [project], startup: 'resume', startupSession: originalChat.path,
@@ -1308,21 +1319,47 @@ try {
   assert.equal(await evaluate('document.querySelector("[data-browser-page] webview")?.getAttribute("data-keepalive-probe")'), '1', 'the SAME webview element survives (an inner remount would lose the probe attribute)')
   pass('ui', 'keep-alive: switching rail tabs keeps the browser layer mounted — the identical webview node persists in the hidden layer')
 
-  // ================= Link interception (ui, documented substitution) =========
-  // requestBrowserOpenLink and its pending-URL queue are module-private, so
-  // the click→enqueue half cannot be driven from outside the bundle; the
-  // routing from markdown links is asserted structurally, and the downstream
-  // reaction (the event opens/reveals the browser rail tab) is driven live
-  // through the exact window event the interceptor dispatches.
-  await assertSource(
-    'markdown link → requestBrowserOpenLink routing',
-    ['src/renderer/src/lib/markdown.tsx'],
-    /getOpenLinksInBrowserPref[\s\S]*?requestBrowserOpenLink\(href\)/
-  )
-  trims.push('link interception: the event→tab-open reaction is live; the markdown click→requestBrowserOpenLink→queue half is source-asserted (module-private queue)')
-  await evaluate('window.dispatchEvent(new CustomEvent("pith:browser-open-link"))')
-  await eventually(() => evaluate('Boolean(document.querySelector(\'[data-sidebar-tab="browser"] [role=tab][aria-selected="true"]\'))'), 'browser tab re-activated by the open-link event', 10_000)
-  pass('ui', 'link interception downstream: the pith:browser-open-link event re-activates the browser rail tab (Workspace listener)')
+  // ================= Link destinations =======================================
+  const modePicker = 'button[aria-label="Open web links in"]'
+  const setLinkMode = async (before, label, mode) => {
+    await click('button[aria-label="Settings"]')
+    const settingsBrowser = `[...document.querySelectorAll('.z-40 [role=tab]')].find(el => el.textContent.trim() === 'Browser')`
+    await eventually(() => evaluate(`Boolean(${settingsBrowser})`), 'browser settings tab')
+    await evaluate(`${settingsBrowser}.click()`)
+    await eventually(() => evaluate(`document.querySelector('${modePicker}')?.textContent.trim() === ${JSON.stringify(before)}`), 'current link destination')
+    await click(modePicker)
+    const choices = `Array.from(document.querySelectorAll('[role=listbox][aria-hidden=false] [role=option]'))`
+    await eventually(() => evaluate(`${choices}.length === 3`), 'three link destinations')
+    assert.deepEqual(await evaluate(`${choices}.map(el => el.textContent.trim())`), ['Embedded browser', 'System browser', 'By view'])
+    await evaluate(`${choices}.find(el => el.textContent.trim() === ${JSON.stringify(label)}).click()`)
+    assert.equal(await evaluate(`localStorage.getItem('pi-app:open-links-in-browser')`), mode)
+    await click('button[aria-label="Back to chat"]')
+    await eventually(() => evaluate('!document.querySelector(".z-40")'), 'settings closed after choosing link destination')
+  }
+  const openLinkAndCheckPage = async (selector, url) => {
+    await eventually(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`), 'rendered web link')
+    await click(selector)
+    await eventually(() => evaluate('Boolean(document.querySelector(\'[data-sidebar-tab="browser"] [role=tab][aria-selected="true"]\'))'), 'browser rail selected by the link')
+    const page = await eventually(() => evaluate(`window.pi.browserStatus().then(status => status.pages.find(page => page.url === ${JSON.stringify(url)}))`), 'linked page loaded in the embedded browser')
+    await click(`[data-browser-tab=${JSON.stringify(page.id)}] button[aria-label="Close page"]`)
+  }
+  assert.equal(await evaluate(`localStorage.getItem('pi-app:open-links-in-browser')`), null)
+  await openLinkAndCheckPage(`[data-transcript-rows] a[href="${chatLinkUrl}"]`, chatLinkUrl)
+  await click(`[data-transcript-rows] a[href="${previewFile}"]`)
+  await openLinkAndCheckPage(`[data-sidebar-file-preview="active"] a[href="${previewLinkUrl}"]`, previewLinkUrl)
+  await click(`[data-sidebar-tabs] button[aria-label="Close ${previewFile}"]`)
+  pass('ui', 'the By view default opens links from the transcript and the sidebar Markdown preview in real embedded pages')
+
+  await setLinkMode('By view', 'Embedded browser', 'embedded')
+  const scheduledLinkUrl = `${fixtureUrl}scheduled-link`
+  await evaluate(`window.pi.scheduledCreate(${JSON.stringify({
+    name: 'Browser link fixture', prompt: `[Open scheduled link](${scheduledLinkUrl})`, status: 'paused',
+    target: { type: 'new_session', cwd: project, environment: 'local' }, schedule: { type: 'interval', minutes: 60 }
+  })})`)
+  await click('button[aria-label="Scheduled tasks"]')
+  await openLinkAndCheckPage(`[data-scheduled-prompt] a[href="${scheduledLinkUrl}"]`, scheduledLinkUrl)
+  await eventually(() => evaluate('!document.querySelector("[data-scheduled-tasks-view]")'), 'embedded browser exposed above the scheduled task page')
+  pass('ui', 'Embedded browser opens a scheduled task link in a real page and reveals the workspace')
 
   // ================= Iron rule 7 (live): pre-connect guest invisibility ======
   // A SECOND playwright connection must NOT see the already-existing guests in

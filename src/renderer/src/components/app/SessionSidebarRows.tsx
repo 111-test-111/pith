@@ -49,7 +49,9 @@ export function SessionSidebarGroupLabel({ id, kind, displayName, path, count, c
   id: string; kind: string; displayName: string; path?: string; count: number; children: ReactElement
 }) {
   const project = kind === 'project'
-  const trailingChevron = kind === 'chats' || kind === 'projects'
+  // The top-level section headings — Pinned, Tasks, Projects — put their
+  // disclosure arrow after the label, where it trails the word it folds.
+  const trailingChevron = kind === 'chats' || kind === 'projects' || kind === 'pinned'
   const chevron = <ChevronRight aria-hidden="true" data-section-chevron={trailingChevron || undefined}
     className="size-3.5 shrink-0 transition-transform group-aria-expanded/resource:rotate-90 motion-reduce:transition-none" />
   return <>

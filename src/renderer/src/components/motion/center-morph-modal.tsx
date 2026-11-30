@@ -201,6 +201,7 @@ export function CenterMorphModalContent({
   backdropClassName,
 }: CenterMorphModalContentProps) {
   const context = useCenterMorphModalContext("CenterMorphModalContent");
+  const { open, setOpen, triggerId } = context;
   const overlay = useOverlayMotion();
   const backdrop = useOverlayMotion("backdrop");
   const [mounted, setMounted] = useState(false);
@@ -214,20 +215,30 @@ export function CenterMorphModalContent({
 
   useModalScrollLock(context.open);
 
+  // local patch (pi-app): initial and restored focus belong to the open
+  // lifecycle. Editing a controlled form can replace its dismissal callback.
   useEffect(() => {
-    if (!context.open) return;
+    if (!open) return;
 
     const focusFrame = requestAnimationFrame(() => {
       if (suspendedRef.current) return;
       const [firstFocusable] = getFocusableElements(panelRef.current);
       (initialFocusRef?.current ?? firstFocusable ?? panelRef.current)?.focus({ preventScroll: true });
     });
+    return () => {
+      cancelAnimationFrame(focusFrame);
+      document.getElementById(triggerId)?.focus({ preventScroll: true });
+    };
+  }, [open, triggerId, initialFocusRef]);
+
+  useEffect(() => {
+    if (!open) return;
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (suspendedRef.current || event.defaultPrevented) return;
       if (event.key === "Escape" && dismissible) {
         event.preventDefault();
-        context.setOpen(false);
+        setOpen(false);
         return;
       }
 
@@ -251,12 +262,8 @@ export function CenterMorphModalContent({
     };
 
     window.addEventListener("keydown", onKeyDown);
-    return () => {
-      cancelAnimationFrame(focusFrame);
-      window.removeEventListener("keydown", onKeyDown);
-      document.getElementById(context.triggerId)?.focus();
-    };
-  }, [context, dismissible, initialFocusRef]);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, dismissible, setOpen]);
 
   if (!mounted) return null;
 

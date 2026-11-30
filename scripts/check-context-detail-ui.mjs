@@ -1,9 +1,9 @@
 /**
  * The right rail's context pane in isolated Electron; no model calls, no user
  * data. Mounts the real `SidebarPanel` (its registry has to know the pane) with
- * isolated statistics and prompt reads. Statistics follow the live ring,
- * retain the last good readout on failure, and never load message bodies.
- * The system text is fetched on demand and scoped to the selected session.
+ * isolated statistics, prompt and memory reads. Statistics follow the live
+ * ring, retain the last good readout on failure, and never load message bodies.
+ * The prompt is lazy, and the selected session's memory read drives visibility.
  */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -32,7 +32,7 @@ const DETAIL={sessionId:'fixture',sessionPath:'/ui/session',title:'Context pane 
  provider:'anthropic',model:'claude-sonnet-4-5',thinkingLevel:'high',createdAt:1781622135000,lastActivity:1781622255000,
  userMessages:1,assistantMessages:19,toolCalls:12,toolResults:12,totalMessages:32,
  tokens:{input:821,output:206,reasoning:503,cacheRead:52224,cacheWrite:0,total:53454},cost:1.2345,
- usage:{tokens:53754,contextWindow:200000,percent:26.877,sessionCost:1.2345,cacheHitRate:0.9301},
+ usage:{tokens:53754,contextWindow:200000,percent:26.877,sessionCost:1.2345,cacheHitRate:0.9301,branchRevision:1},
  projectionEstimate:78000,
  categories:[{kind:'system',tokens:3500,items:[{name:'rules',tokens:2016},{name:'tools',tokens:644},{name:'addendum',tokens:489},{name:'docs',tokens:315},{name:'preamble',tokens:26},{name:'cwd',tokens:10}],omittedItems:0},
  {kind:'projectFiles',tokens:1000,items:[{name:'/fixture/project/AGENTS.md',tokens:1000}],omittedItems:0},
@@ -45,12 +45,15 @@ const DETAIL={sessionId:'fixture',sessionPath:'/ui/session',title:'Context pane 
  breakdown:{user:108,assistant:2000,toolResults:20000,other:31646,total:53754}};
 DETAIL.request={id:'request-fixture',startedAt:1781622245000,provider:'anthropic',model:'fixture-physical-model',payloadCaptured:true,inputTokens:53000,breakdown:DETAIL.breakdown,categories:DETAIL.categories};
 window.DETAIL=DETAIL;
-window.calls=[];window.promptCalls=[];window.failMode=false;
+window.calls=[];window.promptCalls=[];window.memoryCalls=[];window.failMode=false;
 window.pi={
  contextDetail:()=>new Promise((res,rej)=>{window.calls.push({res,rej})}),
- systemPrompt:path=>new Promise((res,rej)=>{window.promptCalls.push({path,res,rej})})
+ systemPrompt:path=>new Promise((res,rej)=>{window.promptCalls.push({path,res,rej})}),
+ contextMemories:path=>new Promise((res,rej)=>{window.memoryCalls.push({path,res,rej})})
 };
 window.fixturePrompt=['You are a coding assistant running inside pi.', '', '<rules>', '- Follow project guidance.', '</rules>', '', '<project_context>', '/fixture/'+('long-directory-name'.repeat(24)), '</project_context>'].join(String.fromCharCode(10));
+window.fixtureMemories=[{id:'second',title:'Zebra <b>notes</b>',excerpt:['First line', '<b>Literal text</b>', '# Not markdown', 'long'.repeat(95), ...Array(16).fill('Another line')].join(String.fromCharCode(10))},
+ {id:'first',title:'Alpha notes',excerpt:'Another observed excerpt'}];
 Object.defineProperty(navigator,'clipboard',{value:{writeText:text=>{window.copiedPrompt=text;return Promise.resolve()}}});
 window.answer=()=>{const calls=window.calls.splice(0);for(const call of calls){if(window.failMode)call.rej(new Error('fixture failure'));else call.res(JSON.parse(JSON.stringify(DETAIL)))}};
 const listeners=new Set();
@@ -139,11 +142,16 @@ try {
   const promptSection = "document.querySelector('#rail-wrap [data-context-system-prompt]')"
   const promptToggle = `${promptSection}?.querySelector('button[aria-expanded]')`
   const promptBody = `${promptSection}?.querySelector('[data-system-prompt-text]')`
-  for (let i = 0; i < 200; i++) { if (await evaluate(`!!(${promptToggle}) && window.calls.length === 1`)) break; await pause(50) }
+  const memorySection = "document.querySelector('#rail-wrap [data-context-memory]')"
+  const memoryToggle = `${memorySection}?.querySelector('button[aria-expanded]')`
+  const memoryBody = `${memorySection}?.querySelector('[role=region]')`
+  const memoryStats = `${memorySection}?.querySelector('[data-context-disclosure-stats]')`
+  for (let i = 0; i < 200; i++) { if (await evaluate(`!!(${promptToggle}) && window.calls.length === 1 && window.memoryCalls.length === 1`)) break; await pause(50) }
+  const memoryChars = await evaluate(`window.fixtureMemories.reduce((n, m) => n + m.title.length + m.excerpt.length, 0)`)
   await evaluate(`document.fonts.ready`)
   await pause(200)
 
-  // 1. The prompt is available while statistics are pending and reads only on expansion.
+  // 1. The prompt and any acquired memory are available while statistics are pending.
   assert.equal(await evaluate(`window.calls.length`), 1, 'opening the tab reads the context once')
   assert.equal(
     await evaluate(`document.querySelectorAll('#rail-wrap [data-context-stat], #rail-wrap p, #rail-wrap button[aria-label="Retry"]').length`),
@@ -152,6 +160,20 @@ try {
   )
   assert.equal(await evaluate(`(${promptToggle}).getAttribute('aria-expanded')`), 'false')
   assert.equal(await evaluate('window.promptCalls.length'), 0, 'the collapsed section makes no prompt read')
+  assert.equal(await evaluate('window.memoryCalls[0]?.path'), '/ui/session', 'opening the pane checks the selected session for memory')
+  assert.equal(await evaluate(`Boolean(${memorySection})`), false, 'no disclosure while memory availability is unknown')
+  await evaluate(`window.memoryCalls.shift().res([])`)
+  await pause(100)
+  assert.equal(await evaluate(`Boolean(${memorySection})`), false, 'empty memory stays hidden')
+  await evaluate(`window.moveRing({...window.DETAIL.usage,revision:'first-recall'})`)
+  await pause(100)
+  assert.equal(await evaluate('window.memoryCalls.length'), 1, 'a new request checks for memory even if the disclosure was hidden')
+  await evaluate(`window.memoryCalls.shift().res(window.fixtureMemories)`)
+  await pause(100)
+  assert.equal(await evaluate(`${promptSection}.nextElementSibling===${memorySection}`), true, 'From memory is immediately below System prompt, even before statistics arrive')
+  assert.equal(await evaluate(`(${memoryToggle}).getAttribute('aria-expanded')`), 'false')
+  assert.equal(await evaluate(`(${memoryToggle}).textContent.trim()`), 'From memory')
+  assert.equal(await evaluate(`Boolean(${memoryStats})`), false, 'memory statistics appear only on expansion')
   await evaluate(`window.press(${promptToggle})`)
   await pause(100)
   assert.equal(await evaluate('window.promptCalls[0]?.path'), '/ui/session')
@@ -165,6 +187,33 @@ try {
   assert.equal(await evaluate(`${promptBody}?.textContent`), await evaluate('window.fixturePrompt'))
   await evaluate(`window.press(${promptSection}?.querySelector('button[aria-label="Copy"]'))`)
   assert.equal(await evaluate('window.copiedPrompt'), await evaluate('window.fixturePrompt'), 'Copy copies the complete prompt')
+
+  await evaluate(`window.press(${memoryToggle})`)
+  await pause(250)
+  assert.equal(await evaluate('window.memoryCalls.length'), 0, 'opening either disclosure does not re-fetch memory')
+  assert.equal(await evaluate(`(${promptToggle}).getAttribute('aria-expanded')`), 'true', 'the two disclosures expand independently')
+  const memoryText = await evaluate(`(()=>{const body=${memoryBody},prompt=(${promptBody}).closest('[data-fade-scroll]');const first=body.querySelector('li');
+    const stats=${memoryStats},promptStats=${promptSection}.querySelector('[data-context-disclosure-stats]');return {
+    entries:[...body.querySelectorAll('li')].map(li=>[...li.children].map(p=>p.textContent)),
+    parsed:!!body.querySelector('pre,code,b'),font:getComputedStyle(first).fontFamily,mono:getComputedStyle(prompt).fontFamily,
+    sizes:[first.firstElementChild,first.lastElementChild,${promptBody}].map(n=>getComputedStyle(n).fontSize),
+    stats:stats.textContent,statsPosition:stats.parentElement.nextElementSibling===body.parentElement &&
+      promptStats.parentElement.nextElementSibling===prompt.parentElement && stats.className===promptStats.className &&
+      stats.parentElement.className===promptStats.parentElement.className,
+    whitespace:getComputedStyle(first.lastElementChild).whiteSpace,wrap:getComputedStyle(first.lastElementChild).overflowWrap,
+    bounded:body.scrollHeight>body.clientHeight,chrome:body.parentElement.className===prompt.parentElement.className,
+    labelled:body.getAttribute('aria-labelledby')===(${memoryToggle}).id,focusable:body.tabIndex===0}})()`)
+  const expectedMemoryText = await evaluate(`window.fixtureMemories.map(m=>[m.title,m.excerpt])`)
+  assert.deepEqual(memoryText.entries, expectedMemoryText, 'all titles and excerpts keep backend order, markup literals, and line breaks')
+  assert.equal(memoryText.parsed, false, 'memory excerpts are plain text, not code or markup')
+  assert.doesNotMatch(memoryText.font, /monospace|mono\b/i, 'memories use proportional text')
+  assert.notEqual(memoryText.font, memoryText.mono, 'memory and the code-styled system prompt have different fonts')
+  assert.deepEqual(memoryText.sizes, Array(3).fill(memoryText.sizes[2]), 'memory title and body use the same font size as the system prompt')
+  assert.equal(memoryText.stats, `2 memories · ${memoryChars.toLocaleString('en')} chars`, 'count the displayed memories and characters in titles and excerpts')
+  assert.equal(memoryText.statsPosition, true, 'the stats row shares the prompt position and style')
+  assert.equal(memoryText.whitespace, 'pre-wrap', 'line breaks are rendered and wrapped')
+  assert.equal(memoryText.wrap, 'anywhere', 'long unbroken excerpt text can wrap')
+  assert(memoryText.bounded && memoryText.chrome && memoryText.labelled && memoryText.focusable, 'memory uses the prompt’s bounded, labelled, keyboard-scrollable body chrome')
 
   await evaluate('window.answer()')
   await pause(250)
@@ -231,6 +280,7 @@ try {
   assert.notEqual(rowHover.hover.background, rowHover.rest.background, 'the category row still paints a hover fill: ' + JSON.stringify(rowHover))
   for (const [label, selector] of [
     ['system prompt', '#rail-wrap [data-context-system-prompt] button[aria-expanded]'],
+    ['from memory', '#rail-wrap [data-context-memory] button[aria-expanded]'],
     ['estimate notes', '#rail-wrap [data-context-estimate-toggle]']
   ]) {
     const toggle = await hoverStyles(selector)
@@ -308,6 +358,7 @@ try {
   }
   assert.equal(await evaluate('window.calls.length'), 0, 'resize/style/locale changes do not fetch context')
   assert.equal(await evaluate('window.promptCalls.length'), 0, 'resize/style/locale changes do not fetch the prompt again')
+  assert.equal(await evaluate('window.memoryCalls.length'), 0, 'resize/style/locale changes do not fetch memory again')
   if (screenshots) {
     for (const [locale, width, dark] of [['en', 1200, false], ['en', 400, false], ['zh-CN', 1200, true], ['zh-TW', 1200, false]]) {
       await evaluate(`window.setLocale(${JSON.stringify(locale)});document.documentElement.classList.toggle('dark',${dark});document.documentElement.dataset.corners='square';window.resizeRail(${width});document.querySelector('#rail-wrap').style.height='900px';window.contextExpandedNode.click();window.contextExpandedNode.blur()`)
@@ -326,6 +377,8 @@ try {
   }
   await evaluate(`window.setLocale('en');document.documentElement.classList.remove('dark');window.resizeRail(420)`)
   await evaluate(`window.press(${promptToggle})`)
+  assert.equal(await evaluate(`(${memoryToggle}).getAttribute('aria-expanded')`), 'true', 'closing the prompt leaves memory open')
+  await evaluate(`window.press(${memoryToggle})`)
 
   await evaluate(`window.press(document.querySelector('[data-context-estimate-toggle]'))`)
   await pause(250)
@@ -342,8 +395,9 @@ try {
     'the breakdown note explains the estimate: ' + JSON.stringify(notes)
   )
 
-  // 4. Collapsing releases the prompt body. Statistics never render message text.
+  // 4. Collapsing releases the prompt and memory bodies. Statistics never render message text.
   assert.equal(await evaluate(`Boolean(${promptBody})`), false, 'the collapsed prompt does not retain the text in the DOM')
+  assert.equal(await evaluate(`Boolean(${memoryBody})`), false, 'collapsed memory does not retain any excerpts in the DOM')
   assert.equal(await evaluate(`!!document.querySelector('#rail-wrap [data-context-section] pre')`), false, 'no raw message JSON in the statistics')
 
   // 5. The breakdown bar is proportional to its own estimate total: the
@@ -358,7 +412,7 @@ try {
   // 6. It follows the ring: main's 2s readout moving re-reads the pane, so the
   //    numbers here are never a snapshot of a session that has moved on.
   const callsBefore = await evaluate('window.calls.length')
-  await evaluate(`window.moveRing({tokens:100000,contextWindow:200000,percent:50,sessionCost:2.5,totalFromProvider:true,cacheHitRate:0.5})`)
+  await evaluate(`window.moveRing({...window.DETAIL.usage,tokens:100000,contextWindow:200000,percent:50,sessionCost:2.5,totalFromProvider:true,cacheHitRate:0.5})`)
   await pause(150)
   assert.equal(await evaluate('window.calls.length'), callsBefore + 1, 'a new ring readout triggers exactly one re-read')
   await evaluate('window.answer()')
@@ -371,7 +425,9 @@ try {
   await evaluate(`window.moveRing({...window.DETAIL.usage,revision:'metadata-only'})`)
   await pause(150)
   assert.equal(await evaluate('window.calls.length'), 1, 'a request revision refetches even when usage numbers stay equal')
-  await evaluate('window.answer()')
+  assert.equal(await evaluate('window.memoryCalls.length'), 1, 'a changed request revision refreshes collapsed memory')
+  assert.equal(await evaluate(`(${memoryToggle})?.getAttribute('aria-expanded')`), 'false', 'the collapsed disclosure stays visible while refreshing')
+  await evaluate('window.answer();window.memoryCalls.shift().res(window.fixtureMemories)')
   await pause(150)
   assert.equal(await evaluate(`window.contextExpandedNode.getAttribute('aria-expanded')`), 'true', 'polling keeps the open category')
 
@@ -382,10 +438,13 @@ try {
   await pause(250)
   assert.equal(await evaluate(`!!document.querySelector('#rail-wrap [data-context-error]')`), true, 'a failed refresh is reported')
   assert.equal(await evaluate(`window.stat('Provider')`), 'anthropic', 'and the last good readout stays on screen')
-  await evaluate('window.failMode=false')
+  await evaluate(`window.memoryCalls.shift().rej(new Error('fixture memory failure'));window.failMode=false`)
   await evaluate(`window.press(document.querySelector('#rail-wrap [data-context-error] button'))`)
   await evaluate('window.answer()')
-  await pause(250)
+  await pause(100)
+  assert.equal(await evaluate('window.memoryCalls.length'), 1, 'pane refresh checks memory even when collapsed')
+  await evaluate('window.memoryCalls.shift().res(window.fixtureMemories)')
+  await pause(150)
   assert.equal(await evaluate(`!!document.querySelector('#rail-wrap [data-context-error]')`), false, 'retrying clears the notice')
 
   // 8. The locale reaches every label, notes included.
@@ -397,10 +456,16 @@ try {
   assert.match(zh, /整个会话的累计值/, 'and the cumulative note')
   assert.equal(await evaluate(`window.stat('消息数')`), '32', 'the grid is translated too')
   assert.match(zh, /请求报告输入量/)
+  assert.equal(await evaluate(`(${memoryToggle}).textContent.trim()`), '来自记忆')
+  await evaluate(`window.press(${memoryToggle})`)
+  await pause(100)
+  assert.equal(await evaluate(`${memoryStats}?.textContent`), `2 条记忆 · ${memoryChars.toLocaleString('zh-CN')} 字符`)
   await evaluate(`window.setLocale('zh-TW')`)
   await pause(150)
   assert.match(await evaluate(`document.querySelector('#rail-wrap').textContent`), /請求回報輸入量/)
-  await evaluate(`window.setLocale('en')`)
+  assert.equal(await evaluate(`(${memoryToggle}).textContent.trim()`), '來自記憶')
+  assert.equal(await evaluate(`${memoryStats}?.textContent`), `2 條記憶 · ${memoryChars.toLocaleString('zh-TW')} 字元`)
+  await evaluate(`window.press(${memoryToggle});window.setLocale('en')`)
   await pause(150)
 
   // 9. The picker still lists the pane under its own label and open callback.
@@ -411,24 +476,52 @@ try {
     'the rail picker opens the context pane: ' + JSON.stringify(await evaluate('window.opened'))
   )
 
-  // Metadata-only refreshes and switching session must invalidate older loads.
-  await evaluate(`window.press(${promptToggle})`)
+  // Refresh and switching sessions must invalidate older loads.
+  await evaluate(`window.press(${promptToggle});window.press(${memoryToggle})`)
   await pause(100)
   await evaluate(`window.promptCalls.shift().res(window.fixturePrompt)`)
-  await evaluate(`window.moveRing({...window.DETAIL.usage,revision:'older-load'})`)
+  await evaluate(`window.press(document.querySelector('#rail-wrap button[aria-label="Refresh context details"]'))`)
+  await pause(100)
+  assert.equal(await evaluate('window.memoryCalls[0]?.path'), '/ui/session', 'the pane refresh button reloads open memory')
+  await evaluate(`window.answer();window.manualMemory=window.memoryCalls.shift();window.memoryViewport=${memoryBody};
+    window.memoryViewport.focus({preventScroll:true});window.memoryViewport.scrollTop=80;
+    window.memoryScrollTop=window.memoryViewport.scrollTop;window.pushShell({isStreaming:true});
+    window.moveRing({...window.DETAIL.usage,revision:'next-leaf:4'})`)
   await pause(100)
   assert.equal(await evaluate('window.promptCalls[0]?.path'), '/ui/session', 'a changed context revision refreshes the open prompt')
-  await evaluate(`window.staleCall=window.calls.shift();window.stalePrompt=window.promptCalls.shift();window.pushShell({sessionPath:'/ui/another'});void 0`)
+  assert.equal(await evaluate('window.memoryCalls[0]?.path'), '/ui/session', 'a changed context revision refreshes open memory')
+  assert.equal(await evaluate(`(${memoryToggle})?.getAttribute('aria-expanded')`), 'true', 'open memory stays expanded during a live refresh')
+  assert.ok(await evaluate(`(${memoryBody})===window.memoryViewport && document.activeElement===window.memoryViewport &&
+    window.memoryScrollTop>0 && window.memoryViewport.scrollTop===window.memoryScrollTop`), 'a live refresh preserves memory focus and scroll')
+  await evaluate(`window.answer();window.promptCalls.shift().res(window.fixturePrompt);window.memoryCalls.shift().rej(new Error('fixture live memory failure'))`)
+  await pause(100)
+  assert.equal(await evaluate(`(${memoryBody})===window.memoryViewport`), true, 'a failed live refresh keeps the last successful memory')
+  await evaluate(`window.moveRing({...window.DETAIL.usage,revision:'next-leaf:5'})`)
+  await pause(100)
+  await evaluate(`window.answer();window.promptCalls.shift().res(window.fixturePrompt);window.memoryCalls.shift().res([{id:'latest',title:'Latest memory',excerpt:'Latest excerpt'}]);window.manualMemory.res(window.fixtureMemories)`)
+  await pause(100)
+  assert.equal(await evaluate(`${memoryBody}?.querySelector('li p:last-child')?.textContent`), 'Latest excerpt', 'a superseded refresh cannot overwrite the latest memory')
+  await evaluate(`window.moveRing({...window.DETAIL.usage,revision:'earlier-leaf:5',branchRevision:2})`)
+  await pause(100)
+  assert.equal(await evaluate(`Boolean(${memorySection})`), false, 'a changed branch hides the old disclosure while loading')
+  await evaluate(`window.answer();window.promptCalls.shift().res(window.fixturePrompt);window.memoryCalls.shift().res([])`)
+  await pause(100)
+  assert.equal(await evaluate(`Boolean(${memorySection})`), false, 'rewinding to a branch without memories removes the entire section')
+  await evaluate(`window.moveRing({...window.DETAIL.usage,revision:'before-switch'})`)
+  await pause(100)
+  await evaluate(`window.staleCall=window.calls.shift();window.stalePrompt=window.promptCalls.shift();window.staleMemory=window.memoryCalls.shift();window.pushShell({sessionPath:'/ui/another'});void 0`)
   await pause(100)
   const transition = await evaluate(`({shell:window.fixtureShell().sessionPath,pane:document.querySelector('[data-context-pane]').dataset.contextSession,same:document.querySelector('[data-context-category="toolSchemas"] button')===window.contextExpandedNode,oldConnected:window.contextExpandedNode.isConnected,expanded:document.querySelector('[data-context-category="toolSchemas"] button').getAttribute('aria-expanded')})`)
   assert.equal(transition.expanded, 'false', 'selecting a different session resets its expansions before the next readout arrives: '+JSON.stringify(transition))
   assert.equal(await evaluate(`(${promptToggle}).getAttribute('aria-expanded')`), 'false', 'the next session starts with the prompt collapsed')
   assert.equal(await evaluate(`Boolean(${promptBody})`), false, 'the previous prompt is removed as soon as the session changes')
   assert.equal(await evaluate('window.promptCalls.length'), 0, 'the newly selected session keeps its prompt lazy')
+  assert.equal(await evaluate(`Boolean(${memorySection})`), false, 'the next session starts without the previous session’s contents')
+  assert.equal(await evaluate('window.memoryCalls[0]?.path'), '/ui/another', 'new sessions check their own memory')
   await evaluate(`window.press(${promptToggle})`)
   await pause(100)
   assert.equal(await evaluate('window.promptCalls[0]?.path'), '/ui/another')
-  await evaluate(`window.promptCalls.shift().res('Current session prompt');window.stalePrompt.res('Stale session prompt')`)
+  await evaluate(`window.promptCalls.shift().res('Current session prompt');window.stalePrompt.res('Stale session prompt');window.memoryCalls.shift().res([{id:'current',title:'Current session memory',excerpt:'Current excerpt'}]);window.staleMemory.res(window.fixtureMemories)`)
   await evaluate(`window.DETAIL.request=null;window.DETAIL.sessionPath='/ui/another';window.DETAIL.provider='new-provider';window.answer()`)
   await pause(150)
   await evaluate(`window.staleCall.res({...window.DETAIL,provider:'stale-provider'});void 0`)
@@ -438,10 +531,15 @@ try {
   assert.equal(await evaluate(`!!document.querySelector('[data-context-request]')`), false, 'older logs show no fabricated request metadata')
   assert.equal(await evaluate(`document.querySelector('[data-context-category="toolSchemas"] button').getAttribute('aria-expanded')`), 'false', 'a different session starts with its own collapsed categories')
   assert.equal(await evaluate(`${promptBody}?.textContent`), 'Current session prompt', 'an older prompt response cannot reach the new session')
+  assert.equal(await evaluate(`(${memoryToggle}).getAttribute('aria-expanded')`), 'false', 'the next session’s memory starts collapsed')
+  await evaluate(`window.press(${memoryToggle})`)
+  await pause(100)
+  assert.equal(await evaluate(`${memoryBody}?.querySelector('li p:last-child')?.textContent`), 'Current excerpt', 'an older memory response cannot reach the new session')
+  assert.equal(await evaluate(`${memoryStats}?.textContent`), '1 memory · 37 chars')
 
   assert.deepEqual(exceptions, [], 'no renderer exceptions: ' + JSON.stringify(exceptions.map((entry) => entry.exceptionDetails?.exception?.description)))
   assert.deepEqual(consoleErrors, [], 'no renderer errors or invalid React keys: ' + JSON.stringify(consoleErrors))
-  console.log('PASS: context detail pane — distinct live/request/session scopes, compact keyboard-accessible categories, independent wide columns, stable expansions through resizing/refresh, full-precision totals and all three locales.')
+  console.log('PASS: context detail pane — lazy prompt and conditional memory with counts and matching font size, isolated sessions, exact totals, stable expansions and all three locales.')
 } finally {
   ws?.close()
   child?.kill()

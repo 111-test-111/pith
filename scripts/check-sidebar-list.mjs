@@ -1143,6 +1143,20 @@ app.whenReady().then(async()=>{
   await click(row(groupId))
   await menuAction('/fixture/chat-0', '置顶会话')
   assert(await evaluate(`(${preferences}).pinned.includes('/fixture/chat-0')`))
+  // The pinned section is a top-level heading like Tasks and Projects: same
+  // title size, same leading column, and its arrow trails the label.
+  await waitFor(row('section:pinned'))
+  const pinnedHeading = await evaluate(heading('section:pinned'))
+  assert.equal(pinnedHeading.text, '置顶会话')
+  assert.ok(pinnedHeading.gap > 0 && pinnedHeading.gap <= 8 && Math.abs(pinnedHeading.gap - taskHeading.gap) < 1,
+    'the pinned heading arrow follows its text with the Tasks gap: ' + JSON.stringify(pinnedHeading))
+  const pinnedTitle = titleLabel('section:pinned')
+  // The Tasks heading itself is not in the tree in this grouped view, so the
+  // columns it settled on earlier are the reference.
+  assert.equal(await evaluate(`getComputedStyle(${pinnedTitle}).fontSize`), titleSizes[1],
+    'the pinned heading uses the Tasks font size')
+  assert.ok(Math.abs(await evaluate(`(${pinnedTitle}).getBoundingClientRect().left`) - leadingTitles[1]) < 1,
+    'the pinned heading starts on the Tasks column')
   await scrollTo(0); await shoot('groups-light', null)
 
   const archiveState = await evaluate(preferences)

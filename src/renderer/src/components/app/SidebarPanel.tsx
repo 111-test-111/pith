@@ -213,11 +213,13 @@ function SidebarTabStrip({
     else if (tab.right > bounds.right) viewport.scrollLeft += tab.right - bounds.right + 4
   }, [active, tabs])
   return (
-    // Height is content-driven (4px + its 36px tab list + 4px = 44px) plus the
+    // Height is content-driven (6px + its 32px tab list + 6px = 44px) plus the
     // 1px rule, i.e. exactly the recipe of the transcript's task strip above
     // (`px-4 py-1.5` + its 32px buttons). A fixed `h-11` would make this rule
     // 1px higher than that one, because the height would then be border-box —
-    // 44 including the border the other strip adds on top.
+    // 44 including the border the other strip adds on top. The tab box is 32px
+    // for the same reason: it is the hover fill the other strips' tabs paint,
+    // so hovering here no longer draws a 36px block around a 16px label.
     <ContextMenu>
       <ContextMenuTrigger>
         <div inert={!presented} data-sidebar-tabs className="flex shrink-0 items-center gap-1 border-b border-border bg-background pr-1.5"
@@ -225,14 +227,14 @@ function SidebarTabStrip({
             const wrapper = (event.target as HTMLElement).closest<HTMLElement>('[data-sidebar-tab]')
             menuTab.current = (wrapper?.getAttribute('data-sidebar-tab') as SidebarTabId | null) ?? null
           }}>
-      <div ref={scroll} className="min-w-0 flex-1 overflow-x-auto p-1">
+      <div ref={scroll} className="min-w-0 flex-1 overflow-x-auto px-1 py-1.5">
         <Tabs
           value={active ?? ''}
           onValueChange={(value) => onSelect(value as SidebarTabId)}
           variant="underline"
           className="w-max"
         >
-          <TabsList className="h-9 border-b-0 gap-0.5">
+          <TabsList className="h-8 border-b-0 gap-0.5">
             {tabs.map((kind) => {
               const path = filePathForTab(kind)
               const agentPath = agentPathForTab(kind)
@@ -250,7 +252,7 @@ function SidebarTabStrip({
               const isActive = active === kind
               return (
                 <div key={kind} data-sidebar-tab={kind} className="group/tab relative flex items-center">
-                  <LabelTooltip content={path ?? (agentPath ?? scheduledPath ? label : '')}><TabsTrigger value={kind} className="h-9 min-h-0 gap-2 pl-2.5 pr-8">
+                  <LabelTooltip content={path ?? (agentPath ?? scheduledPath ? label : '')}><TabsTrigger value={kind} className="h-8 min-h-0 gap-2 pl-2.5 pr-8">
                     {agentPath ? <SubagentAvatar path={agentPath} className="size-4 shrink-0" /> : scheduledPath ? <CalendarCheck aria-hidden="true" className="size-4 shrink-0" /> : path ? <FileTypeIcon path={path} variant="tab" className="size-4 shrink-0" /> : TabIcon ? <TabIcon aria-hidden="true" className="size-4 shrink-0" /> : null}
                     <MiddleEllipsis name={label} className="max-w-32 text-xs" />
                   </TabsTrigger></LabelTooltip>

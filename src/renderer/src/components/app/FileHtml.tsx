@@ -1,12 +1,12 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { FileText, LoaderCircle } from '@/lib/icons'
 import { basename } from '@/lib/format'
-import { requestBrowserOpenLink } from '@/lib/browser/open-link'
+import { requestBrowserOpenLink, useOpenWebLink } from '@/lib/browser/open-link'
 import { useI18n } from '@/i18n'
 import { useFilePreviewActive } from '@/lib/file-preview-activity'
 import type { FileTab } from '@/state/file-browser-store'
 import type { HtmlPreviewDTO } from '../../../../shared/types'
-import { HTML_PREVIEW_PARTITION } from '../../../../shared/html-preview'
+import { HTML_PREVIEW_PARTITION, isHtmlPreviewUrl } from '../../../../shared/html-preview'
 
 /** No document text enters the shell DOM. The complete file loads as a normal
  * website in a sandboxed guest, with its own nonpersistent browser session. */
@@ -32,12 +32,17 @@ export function FileHtml({ tab, refresh, onFind }: { tab: FileTab; refresh: numb
 
 function HtmlGuest({ url, name, onFind }: { url: string; name: string; onFind: () => void }) {
   const { t } = useI18n()
+  const openWebLink = useOpenWebLink()
   const active = useFilePreviewActive()
   const ref = useRef<HTMLWebViewElement>(null)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const focusFind = useEffectEvent(() => { if (active) onFind() })
-  const openLink = useEffectEvent((url: string) => { if (active) requestBrowserOpenLink(url) })
+  const openLink = useEffectEvent((url: string) => {
+    if (!active) return
+    if (isHtmlPreviewUrl(url)) requestBrowserOpenLink(url)
+    else void openWebLink(url)
+  })
   useEffect(() => {
     if (loading) return
     // A retained guest can finish loading while hidden. Keep its DOM and let

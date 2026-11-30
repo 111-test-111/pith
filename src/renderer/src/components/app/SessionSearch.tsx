@@ -276,6 +276,32 @@ export function SessionSearch({ sessions, activePath, runningPaths, onOpen, open
     }
   }
   const busy = active && (composing || loading || (!value && !error))
+  // The results area falls back to one centered block whenever it has nothing
+  // to list: the wait for a fresh query, a zero-hit search, and the panel's own
+  // start state. The frame keeps the height it had settled on for all of them —
+  // laying the modal out from the block dropped it to its 320px floor, so the
+  // whole panel collapsed and re-expanded around a one-line status.
+  const emptyFrame = !hits.length && !(active && error)
+  /** The panel's last settled height, in layout pixels. */
+  const settledHeight = useRef<number | null>(null)
+  const settleObserver = useRef<ResizeObserver | null>(null)
+  const settleFrame = useCallback((node: HTMLDivElement | null) => {
+    settleObserver.current?.disconnect()
+    settleObserver.current = null
+    if (!node) {
+      // The panel unmounts on close. Dropping the reading with it keeps the
+      // first frame of the next open from freezing a stale height into a panel
+      // whose own content has since changed.
+      settledHeight.current = null
+      return
+    }
+    // offsetHeight, not getBoundingClientRect: the modal's entrance scales the
+    // panel, and a scaled read would freeze the wait at 98% of the frame.
+    const measure = () => { settledHeight.current = node.offsetHeight }
+    measure()
+    settleObserver.current = new ResizeObserver(measure)
+    settleObserver.current.observe(node)
+  }, [])
 
   return (
     <CenterMorphModal open={isOpen} onOpenChange={changeOpen}>
@@ -287,7 +313,11 @@ export function SessionSearch({ sessions, activePath, runningPaths, onOpen, open
         shortcutPassthrough="sessionSearch"
         className="max-w-3xl"
       >
-        <div className="flex max-h-[min(760px,calc(100dvh-96px))] min-h-[min(320px,calc(100dvh-96px))] flex-col" onKeyDown={(event) => {
+        <div ref={settleFrame}
+          // A frozen height is a hint, never a lock: max-h and min-h still clamp
+          // it, so a viewport that shrinks mid-wait keeps the panel on screen.
+          style={emptyFrame && settledHeight.current !== null ? { height: settledHeight.current } : undefined}
+          className="flex max-h-[min(760px,calc(100dvh-96px))] min-h-[min(320px,calc(100dvh-96px))] flex-col" onKeyDown={(event) => {
           // The IME consumes Escape before beUI's window-level dismiss handler.
           if (event.key === 'Escape' && (event.nativeEvent.isComposing || composing)) event.stopPropagation()
         }}>
@@ -339,7 +369,7 @@ export function SessionSearch({ sessions, activePath, runningPaths, onOpen, open
                   cannot override it (Tailwind emits whitespace-nowrap after
                   whitespace-normal), so the wrapping declaration lives on the
                   content itself — inheritance does what specificity won't. */}
-              <Tooltip side="bottom" className="px-3 py-2 text-xs" content={
+              <Tooltip side="bottom" openOnClick openOnHover={false} className="px-3 py-2 text-xs" content={
                 <span className="block w-72 whitespace-normal text-left leading-relaxed">{t('sessionSearch.hint')}</span>
               }>
                 <Button variant="ghost" size="icon" className="size-7 -mr-1.75" aria-label={t('sessionSearch.help')}>
@@ -374,7 +404,7 @@ export function SessionSearch({ sessions, activePath, runningPaths, onOpen, open
           {/* `scroll-pt-10` clears the sticky group header, so scrolling a row
               into view (Tab focus, or a click) parks it below the header
               instead of underneath, where its top would be hidden. */}
-          <div ref={results} role="region" className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pt-10 px-2 pb-2" aria-label={t('sessionSearch.results')} aria-busy={busy}>
+          <div ref={results} role="region" data-search-results="" className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pt-10 px-2 pb-2" aria-label={t('sessionSearch.results')} aria-busy={busy}>
             {/* A failed request must not be presented as a successful zero-hit search. */}
             {!hits.length && !(active && error) ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 px-6 py-6 text-center">
@@ -384,7 +414,7 @@ export function SessionSearch({ sessions, activePath, runningPaths, onOpen, open
                 </div>
                 <div>
                   <p className="text-sm font-medium text-foreground">{t(busy ? 'sessionSearch.searching' : active ? 'sessionSearch.emptyTitle' : 'sessionSearch.startTitle')}</p>
-                  <p className="mt-1 max-w-sm text-xs leading-relaxed text-muted-foreground">{t(busy ? 'sessionSearch.loadingHint' : active ? 'sessionSearch.empty' : 'sessionSearch.startHint')}</p>
+                  {busy ? null : <p className="mt-1 max-w-sm text-xs leading-relaxed text-muted-foreground">{t(active ? 'sessionSearch.empty' : 'sessionSearch.startHint')}</p>}
                 </div>
               </div>
             ) : null}

@@ -109,6 +109,11 @@ window.savedDefaultModels = [];
 window.deferredModelSaves = [];
 window.deferredModelInventories = [];
 window.pi = {
+  memoryList: () => count('memoryList', { records: [], total: 0, enabled: true, pinned: null }),
+  memoryFileLocation: () => count('memoryFileLocation', { filePath: '/fixture/profile/memory.sqlite', directoryPath: '/fixture/profile' }),
+  memoryOrganization: () => count('memoryOrganization', { revision: 0, running: false, lastCompletedAt: null, error: null }),
+  onMemoryOrganizationChanged: () => () => {},
+  onMemoryChanged: () => () => {},
   pictureInPicturePreferences: () => count('pictureInPicturePreferences', pip),
   setPictureInPicturePreferences: (update) => {
     window.calls.push('setPictureInPicturePreferences');
@@ -243,7 +248,8 @@ window.pi = {
 };
 if (!localStorage.getItem('pi-app:locale')) localStorage.setItem('pi-app:locale', 'en');
 
-window.panels = () => [...document.querySelectorAll('[data-settings-scrollport]')].map((p) => ({
+window.panels = () => [...document.querySelectorAll('[data-settings-scrollport]')].map((p, index) => ({
+  label: document.querySelectorAll('[role=tab]')[index]?.textContent.trim(),
   hidden: Boolean(p.closest('[hidden]')),
   inputs: p.querySelectorAll('input[aria-label]').length,
   tools: p.querySelectorAll('[data-tool]').length,
@@ -441,12 +447,14 @@ app.on('window-all-closed',()=>app.quit());`
   //    data reads: General populated, the rest empty.
   await pause(500)
   let panels = await evaluate('window.panels()')
-  assert.equal(panels.length, 16, 'all registered section panels exist in the DOM')
+  assert.equal(panels.length, await evaluate('document.querySelectorAll("[role=tab]").length'), 'all registered section panels exist in the DOM')
   assert.equal(panels.filter((p) => !p.hidden).length, 1, 'exactly one panel is active')
   assert.ok(panels[0].inputs >= 2, 'General (first section) is the mounted one')
   assert.ok(panels.slice(1).every((p) => p.content === 0), 'unvisited panels render no section content (header scaffold only)')
   assert.equal(await evaluate('window.callsOf("toolsCatalog")'), 0, 'no catalog read on open')
   assert.equal(await evaluate('window.callsOf("subagentProfiles")'), 0, 'no subagent profile read on open')
+  assert.equal(await evaluate('window.callsOf("memoryList")'), 0, 'no memory read on open')
+  assert.equal(await evaluate('window.callsOf("memoryFileLocation")'), 0, 'no memory path read on open')
   assert.equal(await evaluate('window.callsOf("usageStats")'), 1, 'one cached snapshot read at shell startup, not a Settings read')
   await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 560, deviceScaleFactor: 1, mobile: false })
   await evaluate('window.scaleInterface(true); new Promise(requestAnimationFrame)')
@@ -478,6 +486,9 @@ app.on('window-all-closed',()=>app.quit());`
   await evaluate('window.pushUsage(72); window.resolveUsageBootstrap()')
   assert.equal(await evaluate('window.callsOf("providers")'), 0, 'no providers read on open')
   await checkFieldLine(`document.querySelector('input[aria-label="${WAIT_LABEL}"]')`, 'bottom')
+  await evaluate(`window.openTab('Memory')`)
+  await waitFor(`window.callsOf('memoryList') === 1 && window.callsOf('memoryFileLocation') === 1 && !!document.querySelector('[data-memory-settings] code')`, 'Memory reads the library and its path on first activation')
+  await evaluate(`window.openTab('General')`)
 
   // Automatic naming is opt-in by default for existing settings, persists
   // through its own bridge, and retains the last value after a failed save.
@@ -507,7 +518,7 @@ app.on('window-all-closed',()=>app.quit());`
   //    stays mounted but no longer carries those controls.
   await evaluate(`window.openTab('Notifications')`)
   panels = await evaluate('window.panels()')
-  assert.ok(!panels[2].hidden && panels[2].content > 0, 'Notifications is a real lazily mounted section')
+  assert.ok(panels.some(panel => panel.label === 'Notifications' && !panel.hidden && panel.content > 0), 'Notifications is a real lazily mounted section')
   assert.ok(panels[0].hidden && panels[0].inputs >= 2, 'General stays mounted while hidden')
   assert.equal(await evaluate('window.waitValue()'), '12.5', 'opening Notifications preserves the General draft')
 
@@ -515,7 +526,7 @@ app.on('window-all-closed',()=>app.quit());`
   assert.equal(await evaluate('window.callsOf("pictureInPicturePreferences")'), 0)
   await evaluate(`window.openTab('Picture in picture')`)
   panels = await evaluate('window.panels()')
-  assert.ok(!panels[6].hidden && panels[6].content > 0, 'Picture in picture is a lazily mounted section')
+  assert.ok(panels.some(panel => panel.label === 'Picture in picture' && !panel.hidden && panel.content > 0), 'Picture in picture is a lazily mounted section')
   assert.equal(await evaluate('window.callsOf("pictureInPicturePreferences")'), 1)
   assert.equal(await evaluate('window.waitValue()'), '12.5', 'the General draft survives Picture in picture')
   if (process.env.PI_PIP_SETTINGS_SCREENSHOT_DIR) {
@@ -542,7 +553,7 @@ app.on('window-all-closed',()=>app.quit());`
   await evaluate(`window.openTab('Tools')`)
   panels = await evaluate('window.panels()')
   assert.equal(panels.filter((p) => !p.hidden).length, 1)
-  assert.ok(panels[8].tools >= 2, 'Tools renders its list once visited')
+  assert.ok(panels.find(panel => panel.label === 'Tools').tools >= 2, 'Tools renders its list once visited')
   assert.ok(panels[0].hidden && panels[0].inputs >= 2, 'General stays mounted while hidden')
   assert.equal(await evaluate('window.callsOf("toolsCatalog")'), 1, 'catalog fetched on first visit')
   assert.equal(await evaluate('window.waitValue()'), '12.5', 'the hidden General draft is intact')
@@ -551,9 +562,10 @@ app.on('window-all-closed',()=>app.quit());`
   //    its catalog refresh rides the SAME catalog read Tools started.
   await evaluate(`window.openTab('Subagents')`)
   panels = await evaluate('window.panels()')
-  assert.ok(!panels[9].hidden, 'Subagents is the active panel')
-  assert.ok(panels[9].inputs >= 1, 'Subagents renders its concurrency field (the toggle is a checkbox button)')
-  assert.ok(panels[9].content > 0, 'Subagents renders its profile list once visited')
+  const subagentsPanel = panels.find(panel => panel.label === 'Subagents')
+  assert.ok(!subagentsPanel.hidden, 'Subagents is the active panel')
+  assert.ok(subagentsPanel.inputs >= 1, 'Subagents renders its concurrency field (the toggle is a checkbox button)')
+  assert.ok(subagentsPanel.content > 0, 'Subagents renders its profile list once visited')
   assert.equal(await evaluate('window.callsOf("subagentProfiles")'), 1, 'profiles fetched on first visit')
   assert.equal(await evaluate('window.callsOf("toolsCatalog")'), 2, 'Subagents shares the catalog: its first visit refreshes it once, like Skills')
   assert.ok(panels[0].hidden && panels[0].inputs >= 2, 'General stays mounted while hidden')
@@ -566,7 +578,7 @@ app.on('window-all-closed',()=>app.quit());`
     'the first Usage frame already contains the cached charts')
   await waitFor(`${requests}?.textContent.includes('72')`, 'a late startup reply cannot revert the pushed snapshot')
   panels = await evaluate('window.panels()')
-  assert.ok(!panels[13].hidden, 'Usage is the active panel')
+  assert.ok(!panels.find(panel => panel.label === 'Usage').hidden, 'Usage is the active panel')
   assert.equal(await evaluate('window.callsOf("usageStats")'), 1, 'opening Usage performs no IPC read')
   await evaluate('window.pushUsage(84)')
   await waitFor(`${requests}?.textContent.includes('84')`, 'an open Usage view updates from background snapshots')
@@ -575,7 +587,7 @@ app.on('window-all-closed',()=>app.quit());`
   assert.equal(await evaluate('window.callsOf("usageStats")'), 1, 'revisits and received updates never request a refresh')
   assert.equal(await evaluate('window.callsOf("toolsCatalog")'), 2, 'a hidden Tools/Subagents panel does not refetch the catalog')
   assert.equal(await evaluate('window.callsOf("subagentProfiles")'), 1, 'a hidden Subagents panel does not refetch profiles')
-  assert.ok(panels[8].tools >= 2, 'the hidden Tools list is still mounted')
+  assert.ok(panels.find(panel => panel.label === 'Tools').tools >= 2, 'the hidden Tools list is still mounted')
 
   // 7b. At the window's minimum width the panel reflows instead of keeping a
   //     min-content width: the settings column used to stay ~1072px wide (the

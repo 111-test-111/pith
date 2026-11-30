@@ -38,7 +38,8 @@ import {
   type AgentSessionServices,
   type Extension,
   type ExtensionAPI,
-  type ResourceLoader
+  type ResourceLoader,
+  type ToolDefinition
 } from '@earendil-works/pi-coding-agent'
 import { NOTHING_TO_COMPACT_MESSAGE } from '../../shared/compaction-errors'
 import type { CompactionQueueUpdateEvent } from '../../shared/compaction'
@@ -47,9 +48,9 @@ import { CompactionProcess, createCompactionProcessExtension } from './compactio
 import { app, shell } from 'electron'
 import { settleWithin, SESSION_DISPOSE_TIMEOUT_MS } from '../shutdown'
 import { homedir } from 'node:os'
-import { open as openFile, stat as statPath } from 'node:fs/promises'
+import { mkdir, open as openFile, stat as statPath, realpath } from 'node:fs/promises'
 import { existsSync, mkdirSync, readFileSync, writeFileSync, openSync, fsyncSync, closeSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { BashTaskManager } from '../bash/manager'
 import { createManagedBashTools, APP_BASH_TOOL_NAMES, bashSandboxNotice } from './bash-tools'
 import { WAIT_TOOL } from '../../shared/wait'
@@ -140,6 +141,12 @@ import { parsePlanSubmission, reconstructPlan } from './plan-protocol'
 import { createPlanSubmissionTool } from './plan-submission'
 import { createPlanContextExtension, installPlanStreamOverlay } from './plan-context'
 import { installContextBudgetOverlay } from './context-budget'
+import { MemoryClient } from './memory/client'
+import { MemoryOrganizationFailure, MemoryOrganizer } from './memory/organizer'
+import { SessionMemoryRuntime, createMemorySearch, memoryCacheExtension } from './memory/runtime'
+import { MEMORY_SEARCH_TOOL, type MemoryFileLocation, type MemoryList, type MemoryListRequest, type MemoryRecord, type MemoryRef, type MemoryResult,
+  type MemoryOrganizationFolder, type MemoryOrganizationState, type MemorySaveRequest, type MemorySourceLocation,
+  type MemoryToolUnavailableReason } from '../../shared/memory'
 import { ImageSafety, installTextOnlyImageOverlay } from './image-safety'
 import { VisionBridge, VisionFailure, createVisionTool, createVisionModelExtension } from './vision'
 import { VISION_TOOL_NAME, normalizeVisionModel, supportsImageInput, type VisionModelSelection, type VisionStateDTO, type PromptAdmissionDTO } from '../../shared/vision'
@@ -192,7 +199,7 @@ import {
   writeModelsConfig
 } from './models-config'
 import { loadSettings, saveSettings } from '../settings'
-import { buildToolCatalog, extensionId, loadPackageResources, type PackageResources } from './catalog'
+import { buildToolCatalog, extensionId, loadPackageResources, memoryCatalogTool, type PackageResources } from './catalog'
 import { setDisableModelInvocation } from './skill-frontmatter'
 import { desktopExtension } from './extension-startup'
 import { bindToolCallBoundary, createToolCallBoundaryExtension } from './tool-call-boundary'
@@ -446,6 +453,8 @@ interface ManagedSession {
   composerPredictionUsage?: ComposerPredictionReceipt[]
   /** Set only by interactive prompt admission, resend or Continue. */
   predictionUserRun?: boolean
+  memory?: SessionMemoryRuntime
+  disposeMemory?: () => void
   vision?: VisionBridge
   disposeVision?: () => void
   visionState?: VisionStateDTO
@@ -1060,6 +1069,164 @@ export class PiManager {
     throw new Error('Pi session is not initialized')
   }
 
+  contextMemories(sessionPath?: string) {
+    const path = sessionPath ?? this.activeSession?.path
+    if (!path) throw new Error('Pi session is not initialized')
+    return this.trajectory.memories(this.trajectoryAccess(path))
+  }
+
+  async memoryList(input: MemoryListRequest): Promise<MemoryList> {
+    return { ...await this.memory.list(input), enabled: this.memoryEnabled }
+  }
+
+  memoryFileLocation(): MemoryFileLocation {
+    return { filePath: this.memoryFilePath, directoryPath: dirname(this.memoryFilePath) }
+  }
+
+  memoryOrganization(): Promise<MemoryOrganizationState> { return this.memoryOrganizer.state() }
+
+  organizeMemory(locale: string): MemoryOrganizationState { return this.memoryOrganizer.start(locale) }
+
+  async openMemoryOrganizationFolder(kind: MemoryOrganizationFolder): Promise<boolean> {
+    if (this.closing || (kind !== 'backup' && kind !== 'logs')) return false
+    const dir = join(dirname(this.memoryFilePath), kind)
+    try {
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      return await shell.openPath(dir) === ''
+    } catch { return false }
+  }
+
+  private async createMemoryOrganizationSession(systemPrompt: string, tools: ToolDefinition[]): Promise<AgentSession> {
+    const cwd = await ensureDefaultWorkspace()
+    const global = SettingsManager.create(cwd, getAgentDir(), { projectTrusted: false }).getGlobalSettings()
+    const settingsManager = SettingsManager.inMemory({ ...global, packages: [], cacheWarming: 'off' }, { projectTrusted: false })
+    this.applyResponseTimeout(settingsManager)
+    const modelRuntime = await this.runtime()
+    const provider = settingsManager.getDefaultProvider()
+    const modelId = settingsManager.getDefaultModel()
+    const model = provider && modelId ? modelRuntime.getModel(canonicalPiProvider(provider), modelId) : undefined
+    // A configured default owns this request. A missing credential must not route the library to another provider.
+    if (provider && modelId && (!model || !modelRuntime.hasConfiguredAuth(model.provider))) throw new MemoryOrganizationFailure('modelUnavailable')
+    const services = await createAgentSessionServices({ cwd, agentDir: cwd, settingsManager, modelRuntime, resourceLoaderOptions: {
+      noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+      systemPrompt, appendSystemPrompt: []
+    } })
+    const { session } = await createAgentSessionFromServices({ services, sessionManager: SessionManager.inMemory(cwd),
+      ...(model ? { model } : {}), tools: tools.map(tool => tool.name), customTools: tools })
+    if (session.model) return session
+    session.dispose()
+    throw new MemoryOrganizationFailure('modelUnavailable')
+  }
+
+  private accountMemoryOrganizationUsage(session: AgentSession): void {
+    const entries: Array<{ provider: string; model: string; usage: Usage }> = []
+    for (const entry of session.sessionManager.getEntries()) {
+      if (entry.type === 'message' && entry.message.role === 'assistant') entries.push(entry.message)
+      else if (entry.type === 'compaction' && entry.usage && session.model) {
+        entries.push({ provider: session.model.provider, model: session.model.id, usage: entry.usage })
+      }
+    }
+    const billed = entries.filter(({ usage }) => usage.totalTokens > 0 || usage.cost.total > 0)
+    if (!billed.length) return
+    // The usage scanner can read this usage-only session without saving the memory text or showing a chat.
+    try {
+      const ledger = SessionManager.create(session.sessionManager.getCwd(), join(getAgentDir(), 'sessions', '--pith-memory-usage--'))
+      this.materializeSession(ledger)
+      for (const { provider, model, usage } of billed) ledger.appendUsage('memory-organization', provider, model, usage)
+    } catch { console.warn('Could not record memory organization usage') }
+  }
+
+  memoryGet(ref: MemoryRef): Promise<MemoryRecord | null> {
+    return this.validMemoryRef(ref) ? this.memory.get(ref) : Promise.resolve(null)
+  }
+
+  private validMemoryRef(ref: MemoryRef | undefined): ref is MemoryRef {
+    return !!ref && typeof ref.id === 'string' && ref.id.length > 0 && ref.id.length <= 64 &&
+      Number.isSafeInteger(ref.revision) && ref.revision > 0
+  }
+
+  private memoryChanged(): void {
+    if (this.closing) return
+    for (const managed of this.sessions.values()) {
+      if (!managed.memory || managed.disposing) continue
+      if (managed.session.isIdle && !managed.initializing) this.refreshMemoryTools(managed)
+    }
+    this.emit('memory:changed', {})
+  }
+
+  private refreshMemoryTools(managed: ManagedSession): void {
+    if (!managed.memory || managed.initializing || managed.disposing) return
+    const active = managed.gate?.activeToolNames() ?? managed.session.getActiveToolNames()
+    if (active.includes(MEMORY_SEARCH_TOOL) === managed.memory.available) return
+    this.applyActiveTools(managed, managed.resourceLoader)
+    this.catalogCache = null
+  }
+
+  async memorySave(input: MemorySaveRequest): Promise<MemoryResult<MemoryRecord>> {
+    if (this.closing) return { ok: false, error: 'unavailable' }
+    if (!input || (input.expected !== undefined && !this.validMemoryRef(input.expected))) return { ok: false, error: 'invalid' }
+    try {
+      const source = !input.expected && input.source ? await this.locateMemorySource(input.source) : undefined
+      if (!input.expected && input.source && !source) return { ok: false, error: 'sourceUnavailable' }
+      const result = await this.memory.save({ title: input.title, body: input.body, pinned: input.pinned, aliases: input.aliases }, input.expected,
+        source ? { entryId: source.entryId, sessionId: source.sessionId, sessionPath: source.sessionPath } : undefined)
+      if (result.ok) this.memoryChanged()
+      return result
+    } catch { return { ok: false, error: 'unavailable' } }
+  }
+
+  async memoryForget(ref: MemoryRef): Promise<MemoryResult<null>> {
+    if (this.closing) return { ok: false, error: 'unavailable' }
+    if (!this.validMemoryRef(ref)) return { ok: false, error: 'invalid' }
+    try {
+      const result = await this.memory.forget(ref)
+      if (result.ok) this.memoryChanged()
+      return result
+    } catch { return { ok: false, error: 'unavailable' } }
+  }
+
+  setMemoryEnabled(enabled: boolean): boolean {
+    if (this.closing || typeof enabled !== 'boolean') return this.memoryEnabled
+    saveSettings({ ...loadSettings(), memoryEnabled: enabled })
+    this.memoryEnabled = enabled
+    this.memoryChanged()
+    return enabled
+  }
+
+  async memorySource(ref: MemoryRef): Promise<MemorySourceLocation | null> {
+    const record = await this.memoryGet(ref)
+    return record?.source ? this.locateMemorySource(record.source) : null
+  }
+
+  private async locateMemorySource(target: { sessionId: string; sessionPath: string; entryId?: string; role?: 'user' | 'assistant'; timestamp?: number }): Promise<MemorySourceLocation | null> {
+    const { sessionId, sessionPath, entryId, role, timestamp } = target
+    if (typeof sessionId !== 'string' || typeof sessionPath !== 'string' || !isAbsolute(sessionPath) || !sessionPath.endsWith('.jsonl') ||
+        (typeof entryId !== 'string' && ((role !== 'user' && role !== 'assistant') || !Number.isFinite(timestamp)))) return null
+    const managed = this.sessions.get(sessionPath)
+    if (managed?.disposing || managed?.subagentChild || managed?.scheduledTask || managed?.recoveryOnly) return null
+    try {
+      let manager = managed?.session.sessionManager
+      if (!manager) {
+        const [root, file] = await Promise.all([realpath(join(getAgentDir(), 'sessions')), realpath(sessionPath)])
+        const rel = relative(root, file)
+        if (!rel || isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`) || !(await statPath(file)).isFile()) return null
+        manager = this.sessions.get(sessionPath)?.session.sessionManager ?? SessionManager.open(file)
+        if (isSubagentSessionFile(file) || scheduledTaskRoleFromEntries(manager.getEntries())) return null
+      }
+      if (manager.getSessionId() !== sessionId || !existsSync(sessionPath)) return null
+      const matches = manager.getBranch().filter(entry => {
+        if (entry.type !== 'message') return false
+        const message = entry.message
+        if (message.role !== 'user' && !(message.role === 'assistant' && message.stopReason === 'stop')) return false
+        if (role !== undefined && message.role !== role) return false
+        return entryId ? entry.id === entryId : message.timestamp === timestamp
+      })
+      const match = matches[0]
+      if (matches.length !== 1 || match.type !== 'message' || (match.message.role !== 'user' && match.message.role !== 'assistant')) return null
+      return { sessionId, sessionPath, entryId: match.id, role: match.message.role, timestamp: match.message.timestamp }
+    } catch { return null }
+  }
+
   /**
    * The latest ordinary provider request's system prompt in this branch.
    * SDK per-turn overrides disappear at settlement, so read the recorder's
@@ -1264,6 +1431,15 @@ export class PiManager {
     }, 250)
   })
   private sessionSearch = new SessionSearch()
+  private readonly memoryFilePath = join(app.getPath('userData'), 'memory.sqlite')
+  private memory = new MemoryClient(this.memoryFilePath)
+  private memoryOrganizer = new MemoryOrganizer({
+    directory: dirname(this.memoryFilePath), client: this.memory,
+    createSession: (systemPrompt, tools) => this.createMemoryOrganizationSession(systemPrompt, tools),
+    accountUsage: session => this.accountMemoryOrganizationUsage(session),
+    changed: state => this.emit('memory:organizationChanged', state), libraryChanged: () => this.memoryChanged()
+  })
+  private memoryEnabled = loadSettings().memoryEnabled
   /** Sidebar listing index — stat-keyed row cache so refreshes skip unchanged files (see session-list.ts). */
   private sessionIndex = new SessionListIndex(join(app.getPath('userData'), 'session-list-cache.json'))
   /** One list refresh at a time; turn-boundary events fire these in bursts. */
@@ -1511,7 +1687,8 @@ export class PiManager {
     planContext?: ReturnType<typeof createPlanContextExtension>,
     compactionProcess?: ReturnType<typeof createCompactionProcessExtension>,
     goalContext?: ReturnType<typeof createGoalContextExtension>,
-    visionContext?: ReturnType<typeof createVisionModelExtension>
+    visionContext?: ReturnType<typeof createVisionModelExtension>,
+    memoryContext?: ReturnType<typeof memoryCacheExtension>
   ): Promise<AgentSessionServices> {
     // A loader owns mutable extension closures and an ExtensionRuntime whose
     // actions bind to ONE session. Sharing it by cwd lets another session's
@@ -1544,6 +1721,7 @@ export class PiManager {
           ...(compactionProcess ? [compactionProcess] : []),
           ...(goalContext ? [goalContext] : []),
           ...(visionContext ? [visionContext] : []),
+          ...(memoryContext ? [memoryContext] : []),
           // Ordered last below: enhance the default without masking a read
           // override, including one registered lazily by another inline factory.
           { name: 'native-read', factory: api => api.registerTool(createAppReadTool(cwd)), hidden: true },
@@ -1654,6 +1832,7 @@ export class PiManager {
     managed.disposeVision?.()
     managed.disposeTextOnlyImages?.()
     managed.disposeImageReplayContext?.()
+    managed.disposeMemory?.()
     managed.disposeContextBudget?.()
     managed.disposeGoalBillingStream?.()
     managed.disposeImageSafety?.()
@@ -2146,7 +2325,8 @@ export class PiManager {
         managed.vision?.cancel()
         this.applyActiveTools(managed, managed.resourceLoader)
         this.catalogCache = null
-      })
+      }),
+      !isChild && !isScheduled && !recoveryOnly ? memoryCacheExtension(() => managed?.memory) : undefined
     )
     const services = { ...fullServices, resourceLoader: this.filterExtensions(fullServices.resourceLoader) }
     let waits: SessionWait
@@ -2205,6 +2385,7 @@ export class PiManager {
     // against this array; it never re-looks-up a same-name definition, so a
     // foreign implementation cannot be laundered into the app ceiling.
     const customTools = [
+      ...(!isChild && !isScheduled && !recoveryOnly ? [createMemorySearch(() => managed?.memory)] : []),
       ...(isScheduled ? [] : createSshTools({ manager: this.sshManager,
         sessionPath: sessionManager.getSessionFile()!, cwd: services.cwd,
         canStart: () => !this.closing && !managed.disposing && !managed.plan.restricted &&
@@ -2448,6 +2629,11 @@ export class PiManager {
       contextUsageKey: null,
       reloadPending: false
     }
+    if (!isChild && !isScheduled && !recoveryOnly) managed.memory = new SessionMemoryRuntime(session, this.memory, {
+      enabled: () => this.memoryEnabled,
+      eligible: () => !this.closing && !managed.disposing && (isDefaultWorkspace(managed.cwd) || session.settingsManager.isProjectTrusted()),
+      interactive: () => managed.predictionUserRun === true
+    })
     managed.disposeImageSafety = new ImageSafety().install(session)
     // Publish ownership before awaiting extension startup, so quitting also
     // finds sessions with a slow session_start handler.
@@ -2586,6 +2772,8 @@ export class PiManager {
           managed.composerPredictionTurn = predictionTurn(session)
         }
         managed.predictionUserRun = false
+        managed.memory?.clearRun()
+        this.refreshMemoryTools(managed)
       }
       if (event.type !== 'message_end') managed.trajectory?.observe(event)
       managed.compactionProcess?.observe(event)
@@ -2596,10 +2784,11 @@ export class PiManager {
       managed.askRecords.observe(event)
       if (event.type === 'agent_start' && managed.continuationRequest && !managed.continuationRequest.signal.aborted) managed.changeScopes.continue()
       const leaf = session.sessionManager.getLeafEntry()
-      const userEntryId = event.type === 'message_end' && event.message.role === 'user' && leaf?.type === 'message' && leaf.message === event.message ? leaf.id : undefined
+      const entryId = event.type === 'message_end' && leaf?.type === 'message' && leaf.message === event.message ? leaf.id : undefined
+      const userEntryId = event.type === 'message_end' && event.message.role === 'user' ? entryId : undefined
       managed.changeScopes.observe(event, userEntryId)
       const message = 'message' in event
-        ? managed.changeScopes.stamp(stampPlanSubmission(session.sessionManager, event.message as ChatMessage), userEntryId)
+        ? managed.changeScopes.stamp(stampPlanSubmission(session.sessionManager, event.message as ChatMessage), entryId)
         : undefined
       const routed = { ...event,
         ...(event.type === 'agent_start' || previousTodos !== managed.todos.snapshot ? { todos: managed.todos.snapshot } : {}),
@@ -2619,11 +2808,13 @@ export class PiManager {
       if (PLAN_FACT_EVENT_TYPES.has(event.type)) managed.plan.refresh()
     }
     const unsubscribeSession = session.subscribe(event => {
-      // Committed user/tool results are routed only after SDK persistence.
-      if (event.type === 'message_end' && (event.message.role === 'user' || event.message.role === 'toolResult')) return
+      // Rows that carry a source or receipt entry ID use the committed event.
+      if (event.type === 'message_end' && (event.message.role === 'user' || event.message.role === 'toolResult' ||
+          (event.message.role === 'assistant' && event.message.stopReason === 'stop'))) return
       observeEvent(event)
     })
     const unsubscribeCommitted = session.agent.subscribe(async event => {
+      if (event.type === 'message_end' && event.message.role === 'assistant' && event.message.stopReason === 'stop') observeEvent(event)
       if (event.type === 'message_end') managed.goalBilling?.flush()
       if (event.type === 'message_end') managed.trajectory?.observe(event)
       if (event.type === 'message_end' && event.message.role !== 'user' && event.message.role !== 'toolResult') await managed.goals?.committed(event)
@@ -2633,6 +2824,7 @@ export class PiManager {
       const leaf = session.sessionManager.getLeafEntry()
       if (leaf?.type !== 'message' || leaf.message !== event.message) throw new Error('plan-message-not-persisted')
       if (event.message.role === 'user') {
+        managed.memory?.commitUser(leaf.id, event.message)
         // A list started at agent_start may have read this session before its
         // first persisted message made it visible.
         this.sessionListRevision += 1
@@ -2659,12 +2851,14 @@ export class PiManager {
         type: 'compaction_process_update', sessionId: session.sessionId, sessionPath: managed.path, compactionProcess
       })
     })
-    managed.trajectory = new TrajectoryRecorder(session, this.trajectory, request => managed.compactionProcess?.request(request))
+    managed.trajectory = new TrajectoryRecorder(session, this.trajectory, request => managed.compactionProcess?.request(request),
+      context => managed.memory?.observe(context))
     // Claim only primary provider requests. A denied/failed visual analysis
     // must not create an uncertain primary-response billing ticket.
     if (isChild) managed.disposeGoalBillingStream = this.installChildBillingStream(managed)
     else managed.disposeGoalBillingStream = managed.goals?.installPrimaryBilling()
     managed.disposeContextBudget = installContextBudgetOverlay(session, model => services.settingsManager.getCompactionSettings(model))
+    managed.disposeMemory = managed.memory?.install()
     managed.disposeImageReplayContext = installImageReplayContextGuard(session)
     managed.disposeTextOnlyImages = installTextOnlyImageOverlay(session)
     managed.vision = new VisionBridge({ session, runtime: services.modelRuntime,
@@ -2722,7 +2916,7 @@ export class PiManager {
       controller: plan,
       appDefinitions: customTools,
       roleCeiling: () => managed.subagentChild?.toolCeiling,
-      toolAvailable: name => name !== VISION_TOOL_NAME || this.visionToolAvailable(managed)
+      toolAvailable: name => name === MEMORY_SEARCH_TOOL ? managed.memory?.available === true : name !== VISION_TOOL_NAME || this.visionToolAvailable(managed)
     })
     managed.disposeToolCallBoundary = bindToolCallBoundary(session, managed.gate, managed.rewind)
     managed.planApproval = new PlanApprovalController({ session, controller: plan, storage: planStorage,
@@ -3075,12 +3269,14 @@ export class PiManager {
     const selected = new Set(managed.gate?.activeToolNames() ?? managed.session.getActiveToolNames())
     const extensionTools = managed.session.getAllTools().filter(tool => {
       if (tool.sourceInfo?.source === 'builtin' || tool.sourceInfo?.source === 'sdk') return false
+      if (tool.name === MEMORY_SEARCH_TOOL && managed.memory) return false
       return selected.has(tool.name) && declarable(tool.name)
     }).map(tool => tool.name)
     this.setActiveTools(managed, [...new Set([
       ...BUILTIN_TOOL_NAMES, ...APP_BASH_TOOL_NAMES, WAIT_TOOL, ...APP_FILE_TOOL_NAMES, TODO_TOOL_NAME, PRESENT_TOOL_NAME, IMAGE_TOOL_NAME,
       ...(managed.scheduledTask ? [] : SSH_TOOL_NAMES),
       ...(this.visionToolAvailable(managed) ? [VISION_TOOL_NAME] : []),
+      ...(managed.memory?.available ? [MEMORY_SEARCH_TOOL] : []),
       ...(managed.subagentChild || managed.scheduledTask ? [] : [GOAL_GET, GOAL_UPDATE]),
       // A scheduled-run session has no human surface: ask_user is disabled at
       // registration AND left out of the active set.
@@ -3519,6 +3715,7 @@ export class PiManager {
       await managed.session.bindExtensions({ mode: 'print', onError: (error) => {
         console.error(`Extension error (${error.extensionPath}): ${error.error}`)
       } })
+      if (managed.memory) await this.memory.initialize().catch(() => {})
       if (this.closing || managed.disposing) return
       this.applyActiveTools(managed, loader)
     } catch (error) {
@@ -4973,6 +5170,7 @@ export class PiManager {
           // one it already rendered.
           managed.eventSequence += 1
           this.clearComposerPrediction(managed)
+          managed.memory?.restoreBranch()
           managed.todos.restore()
           managed.askRecords.restore()
           // The branch moved, so the mode must be re-folded like the todos: the
@@ -5398,11 +5596,20 @@ export class PiManager {
    * through the package manager.
    */
   async catalog(): Promise<ToolCatalogDTO> {
+    let memoryUnavailable: MemoryToolUnavailableReason | undefined
+    if (this.memoryEnabled) {
+      try {
+        await this.memory.initialize()
+        if (!this.memory.hasRecords) memoryUnavailable = 'empty'
+      } catch { memoryUnavailable = 'unavailable' }
+    }
+    if (!this.memoryEnabled) memoryUnavailable = 'disabled'
+    const globalMemory = memoryCatalogTool(memoryUnavailable)
     const managed = this.activeSession
     const cwd = managed?.cwd
     const loader = managed?.resourceLoader
     if (!cwd || !loader) {
-      return { tools: [], extensions: [], skills: [], skillDiagnostics: [] }
+      return { tools: [globalMemory], extensions: [], skills: [], skillDiagnostics: [] }
     }
     await managed.lifecyclePromise
     const session = managed.session
@@ -5422,7 +5629,7 @@ export class PiManager {
       provenance: entry.provenance
     }))
     const { mode, effectiveSandboxMode } = managed.plan.snapshot
-    const key = `${managed.path}\u0000${mode}:${effectiveSandboxMode}\u0000${[...this.disabledExtensions].sort().join('\u0000')}\u0000${registeredTools}\u0000${activeToolNames.join(',')}\u0000${effectiveTools.map((tool) => `${tool.name}:${tool.provenance}`).join(',')}`
+    const key = `${managed.path}\u0000${mode}:${effectiveSandboxMode}\u0000${[...this.disabledExtensions].sort().join('\u0000')}\u0000${registeredTools}\u0000${activeToolNames.join(',')}\u0000${effectiveTools.map((tool) => `${tool.name}:${tool.provenance}`).join(',')}\u0000${memoryUnavailable ?? ''}`
     if (this.catalogCache?.key === key) return this.catalogCache.value
     const packages = await loadPackageResources(cwd, getAgentDir()).catch(
       () => new Map<string, PackageResources>()
@@ -5434,7 +5641,8 @@ export class PiManager {
       this.disabledExtensions,
       packages,
       this.knownExtensionTools,
-      effectiveTools
+      effectiveTools,
+      globalMemory
     )
     this.catalogCache = { key, value }
     return value
@@ -5862,6 +6070,7 @@ export class PiManager {
         // extensions' tools are not re-activated here either.
         this.applyActiveTools(managed, this.filterExtensions(managed.resourceLoader))
         managed.trajectory?.resetSystemPrompt()
+        managed.memory?.restoreBranch()
         // A reload re-derives the session from disk; re-fold the Plan branch so
         // a mode/plan entry written outside this process is adopted (and an
         // unknown version keeps the session restricted).
@@ -6200,6 +6409,7 @@ export class PiManager {
     const file = await openFile(managed.path, 'r')
     try { await file.sync() } finally { await file.close() }
     managed.todos.restore(); managed.askRecords.restore(); managed.changeScopes.restore(); managed.eventSequence += 1
+    managed.memory?.restoreBranch()
     // Same rule as the todos above: the selected branch moved, so re-fold the
     // sandbox mode and the Plan state instead of keeping the abandoned
     // branch's values live.
@@ -6375,7 +6585,8 @@ export class PiManager {
     for (const controller of this.sideChats.values()) controller.abort()
     for (const controller of this.loginAborts.values()) controller.abort()
     this.mcpSignInAttempt?.controller.abort()
-    this.disposePromise = Promise.allSettled([this.disposeAllSessions(), this.commandTasksInstance?.dispose(), this.debugManagerInstance?.dispose(), this.sshManagerInstance?.dispose()]).then(async () => { await this.rewindClient.dispose(); await this.trajectory.dispose() })
+    this.disposePromise = Promise.allSettled([this.disposeAllSessions(), this.commandTasksInstance?.dispose(), this.debugManagerInstance?.dispose(), this.sshManagerInstance?.dispose(),
+      this.memoryOrganizer.dispose().finally(() => this.memory.close())]).then(async () => { await this.rewindClient.dispose(); await this.trajectory.dispose() })
     return this.disposePromise
   }
 }

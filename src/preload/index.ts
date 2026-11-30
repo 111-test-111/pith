@@ -5,6 +5,8 @@ import type { VisionModelSelection, PromptAdmissionDTO } from '../shared/vision'
 import type { SessionNamingModelSelection } from '../shared/session-naming'
 import type { ComposerPredictionRequest } from '../shared/composer-prediction'
 import type { ComposerDraftUpdate } from '../shared/composer-draft'
+import type { MemoryExcerpt, MemoryFileLocation, MemoryList, MemoryListRequest, MemoryOrganizationFolder, MemoryOrganizationState, MemoryRecord,
+  MemoryRef, MemoryResult, MemorySaveRequest, MemorySourceLocation } from '../shared/memory'
 import type { WebsiteFaviconPage } from '../shared/website-favicon'
 import type { SshEvent, SshOutputDTO, SshOutputRequest, SshPanelRequest, SshPanelResult, SshSessionDTO } from '../shared/ssh'
 import type { GitBranch, GitChange, GitCommitDetails, GitCommitFile, GitDiff, GitDiffRequest, GitDiscardPreview, GitGraph, GitGraphRequest, GitHistory, GitHistoryRequest, GitMutation, GitMutationReceipt, GitRepository, GitResult, GitWorkspaceRequest } from '../shared/git'
@@ -356,6 +358,20 @@ setAlwaysOnTop: (flag: boolean): Promise<boolean> => ipcRenderer.invoke('window:
   resourceStorage: (): Promise<ResourceResult<ResourceStorageDTO>> => ipcRenderer.invoke('resources:storage'),
   contextDetail: (sessionPath?: string): Promise<ContextDetailDTO> =>
     ipcRenderer.invoke('pi:contextDetail', sessionPath),
+  contextMemories: (sessionPath?: string): Promise<MemoryExcerpt[]> =>
+    ipcRenderer.invoke('pi:contextMemories', sessionPath),
+  memoryList: (request: MemoryListRequest): Promise<MemoryList> => ipcRenderer.invoke('memory:list', request),
+  memoryFileLocation: (): Promise<MemoryFileLocation> => ipcRenderer.invoke('memory:fileLocation'),
+  memoryOrganization: (): Promise<MemoryOrganizationState> => ipcRenderer.invoke('memory:organization'),
+  organizeMemory: (locale: string): Promise<MemoryOrganizationState> => ipcRenderer.invoke('memory:organize', locale),
+  openMemoryOrganizationFolder: (kind: MemoryOrganizationFolder): Promise<boolean> => ipcRenderer.invoke('memory:openOrganizationFolder', kind),
+  onMemoryOrganizationChanged: (listener: (state: MemoryOrganizationState) => void) => subscribe('memory:organizationChanged', listener),
+  memoryGet: (ref: MemoryRef): Promise<MemoryRecord | null> => ipcRenderer.invoke('memory:get', ref),
+  memorySave: (request: MemorySaveRequest): Promise<MemoryResult<MemoryRecord>> => ipcRenderer.invoke('memory:save', request),
+  memoryForget: (ref: MemoryRef): Promise<MemoryResult<null>> => ipcRenderer.invoke('memory:forget', ref),
+  memorySource: (ref: MemoryRef): Promise<MemorySourceLocation | null> => ipcRenderer.invoke('memory:source', ref),
+  setMemoryEnabled: (enabled: boolean): Promise<boolean> => ipcRenderer.invoke('memory:setEnabled', enabled),
+  onMemoryChanged: (listener: () => void) => subscribe('memory:changed', listener),
   deleteSession: (path: string): Promise<SessionSnapshotDTO | null> =>
     ipcRenderer.invoke('pi:deleteSession', path),
   renameSession: (path: string, name: string): Promise<void> =>

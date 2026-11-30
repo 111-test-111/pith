@@ -9,8 +9,6 @@ import {
   Analytics03Icon,
   AnonymousIcon,
   ArcherIcon,
-  ArchiveArrowDownIcon,
-  ArchiveArrowUpIcon,
   ArrowBigRightDashIcon,
   ArrowDown02Icon,
   ArrowDownToLineIcon,
@@ -91,9 +89,10 @@ import {
   FlowSquareIcon,
   FocusIcon,
   FoldHorizontalIcon,
+  Folder02Icon,
   Folder03Icon,
   FolderAddIcon,
-  FolderClosedIcon,
+  FolderArchiveIcon,
   FolderKanbanIcon,
   FolderPlusIcon,
   FolderSearchIcon,
@@ -117,6 +116,7 @@ import {
   KeyboardIcon,
   LayersIcon,
   LayoutDashboardIcon,
+  LicensePinIcon,
   LightbulbIcon,
   Link02Icon,
   LinkBackwardIcon,
@@ -202,6 +202,7 @@ import {
   ThumbsUpIcon,
   TimerIcon,
   TimeScheduleIcon,
+  Unarchive03Icon,
   Undo02Icon,
   UnfoldHorizontalIcon,
   UnfoldMoreIcon,
@@ -490,8 +491,8 @@ const GLYPHS = {
   ArrowsInLineHorizontal: { rounded: FoldHorizontalIcon, square: RiContractLeftRightLine },
   ArrowsOutLineHorizontal: { rounded: UnfoldHorizontalIcon, square: RiExpandLeftRightLine },
   Article: { rounded: NewspaperIcon, square: RiArticleLine },
-  Archive: { rounded: ArchiveArrowDownIcon, square: RiArchive2Line },
-  ArchiveRestore: { rounded: ArchiveArrowUpIcon, square: RiInboxUnarchiveLine },
+  Archive: { rounded: FolderArchiveIcon, square: RiArchive2Line },
+  ArchiveRestore: { rounded: Unarchive03Icon, square: RiInboxUnarchiveLine },
   Hash: { rounded: HashIcon, square: RiHashtag },
   // The sandbox modes: hands off the filesystem, allowed to edit the workspace.
   // Hugeicons' hand and user-with-pencil carry the rounded styles; the square
@@ -573,7 +574,7 @@ const GLYPHS = {
   Flask: { rounded: FlaskConicalIcon, square: RiFlaskLine },
   FlowSquare: { rounded: FlowSquareIcon, square: RiFlowChart },
   Focus: { rounded: FocusIcon, square: RiFocus3Line },
-  Folder: { rounded: FolderClosedIcon, square: RiFolder3Line },
+  Folder: { rounded: Folder02Icon, square: RiFolder3Line },
   FolderInput: { rounded: FolderAddIcon, square: RiFolderTransferLine },
   FolderKanban: { rounded: FolderKanbanIcon, square: RiFolderChartLine },
   FolderOpen: { rounded: Folder03Icon, square: RiFolder2Line },
@@ -603,6 +604,7 @@ const GLYPHS = {
   KeyArrowDown: { rounded: KEYCAP_ARTWORK.KeyArrowDown, square: null },
   KeyRound: { rounded: KeyRoundIcon, square: RiKey2Line },
   Layers: { rounded: LayersIcon, square: RiStackLine },
+  LicensePin: { rounded: LicensePinIcon, square: sharedArtwork },
   Lightbulb: { rounded: LightbulbIcon, square: RiLightbulbFlashLine },
   Link2: { rounded: Link02Icon, square: RiLink },
   LinkBackward: { rounded: LinkBackwardIcon, square: LinkBackwardSquareArtwork },
@@ -920,6 +922,7 @@ export const KeyArrowUp = /* @__PURE__ */ createIcon('KeyArrowUp', GLYPHS.KeyArr
 export const KeyArrowDown = /* @__PURE__ */ createIcon('KeyArrowDown', GLYPHS.KeyArrowDown)
 export const KeyRound = /* @__PURE__ */ createIcon('KeyRound', GLYPHS.KeyRound)
 export const Layers = /* @__PURE__ */ createIcon('Layers', GLYPHS.Layers)
+export const LicensePin = /* @__PURE__ */ createIcon('LicensePin', GLYPHS.LicensePin)
 export const Lightbulb = /* @__PURE__ */ createIcon('Lightbulb', GLYPHS.Lightbulb)
 export const Link2 = /* @__PURE__ */ createIcon('Link2', GLYPHS.Link2)
 export const LinkBackward = /* @__PURE__ */ createIcon('LinkBackward', GLYPHS.LinkBackward)

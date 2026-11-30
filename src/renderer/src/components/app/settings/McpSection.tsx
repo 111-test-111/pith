@@ -22,6 +22,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/motion/radio'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/motion/select'
 import { Tooltip } from '@/components/motion/tooltip'
 import { useI18n } from '@/i18n'
+import { useOpenWebLink } from '@/lib/browser/open-link'
 import type { MessageKey } from '@/i18n/locales/en'
 import { cn } from '@/lib/utils'
 import { FadeScroll } from '@/components/app/FadeScroll'
@@ -124,6 +125,7 @@ function serverDisplayName(name: string): string {
 
 export function McpSection({ active, onOpenProviders }: { active: boolean; onOpenProviders: () => void }) {
   const { t } = useI18n()
+  const openWebLink = useOpenWebLink()
   const { status, data, error, busy, actionError } = useMcpStore()
   const [editor, setEditor] = useState<EditorState | null>(null)
   const [editorError, setEditorError] = useState<string | null>(null)
@@ -395,7 +397,7 @@ export function McpSection({ active, onOpenProviders }: { active: boolean; onOpe
                 <RefreshCw className="size-4" />
               </Button>
             </Tooltip>
-            <Button variant="ghost" size="sm" onClick={() => void window.pi.openExternal(MCP_DOCS_URL)}>
+            <Button variant="ghost" size="sm" onClick={() => void openWebLink(MCP_DOCS_URL)}>
               {t('mcp.docs')}<ExternalLink className="size-3.5" />
             </Button>
             <Button ref={installButton} variant="primary" size="sm" className="bg-primary/10 hover:bg-primary/15" disabled={Boolean(busy)} onClick={(event) => startNew(event.currentTarget)}>

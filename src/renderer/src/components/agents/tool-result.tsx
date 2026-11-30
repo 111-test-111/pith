@@ -339,7 +339,10 @@ export function ToolResult({
               markers let the shared row geometry regression cover every host. */}
           {/* local patch (pi-app): centre the title and metadata by their type
               area while retaining their shared baseline and truncation. */}
-          <span data-tool-result-title="" className="transcript-label min-w-0 truncate font-medium text-foreground">
+          {/* local patch (pi-app): step titles read at body weight — the row's
+              glyph and status already say what kind of step it is, so a heavier
+              label only made the transcript's steps look like headings. */}
+          <span data-tool-result-title="" className="transcript-label min-w-0 truncate font-normal text-foreground">
             {animateChanges ? (
               <ActionSwapRollText value={titleKey}>{title}</ActionSwapRollText>
             ) : (

@@ -4,7 +4,7 @@ import { BashTasksProvider } from '@/lib/bash-tasks'
 import { ImageReplaysProvider } from '@/lib/image-replays'
 import { SessionTasks } from './SessionTasks'
 import { AskUserRecordsContext } from './AskUserRecordList'
-import { memo, useCallback, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useSyncExternalStore } from 'react'
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useSyncExternalStore } from 'react'
 import { RefreshCw, X } from '@/lib/icons'
 import { MessageGroup } from '@/components/agents/message'
 import { MessageScroller } from '@/components/agents/message-scroller'
@@ -26,6 +26,9 @@ import { extractUserDisplay } from '@/lib/user-message'
 import { AssistantGroup, BashItem, CustomItem, SummaryItem, TurnInterruptionBlock, UserItem, type TurnInterruption } from './MessageItems'
 import { MessageAction, MessageActions } from './MessageActions'
 import { RowReveal } from './RowReveal'
+import { MemoryEditor } from './MemoryEditor'
+import { useToast } from './ToastProvider'
+import type { MemorySourceLocation, MemorySourceTarget } from '../../../../shared/memory'
 import { SummaryDisclosureContext, SummaryRow } from './SummaryRow'
 import { TurnStatus, TurnStatusLabelContext } from './TurnStatus'
 import { TRANSCRIPT_ROW_WIDTH } from '@/lib/transcript-rhythm'
@@ -204,7 +207,9 @@ export const ChatView = memo(function ChatView({
   onFork,
   onReview,
   onOpenSession,
-  onRefinePlan
+  onRefinePlan,
+  memoryLocation,
+  onMemoryLocationHandled
 }: {
   onRefinePlan?: () => void
   store: PiStore
@@ -236,8 +241,13 @@ export const ChatView = memo(function ChatView({
   onReview?: (turnId: number) => void
   /** Open another session file (a subagent child) as the visible chat. */
   onOpenSession?: (path: string, cwd?: string) => void
+  memoryLocation?: MemorySourceLocation | null
+  onMemoryLocationHandled?: (source: MemorySourceLocation) => void
 }) {
   const { t } = useI18n()
+  const toast = useToast()
+  const viewport = useRef<HTMLElement>(null)
+  const [remember, setRemember] = useState<{ source: MemorySourceTarget; text: string; focus: HTMLElement | null } | null>(null)
   const [showTurnNavigation] = useShowTurnNavigation()
   // One menu for the whole transcript. The target row is resolved in a capture
   // handler (the vendored trigger opens on the bubble pass), so every message
@@ -245,6 +255,19 @@ export const ChatView = memo(function ChatView({
   const menuRow = useRef<TranscriptMenuRow | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const state: PiState = useSyncExternalStore(store.subscribe, store.getState)
+  useLayoutEffect(() => {
+    if (!memoryLocation || state.sessionPath !== memoryLocation.sessionPath || state.sessionId !== memoryLocation.sessionId) return
+    const frame = requestAnimationFrame(() => {
+      const selector = memoryLocation.role === 'user' ? `[data-memory-user="${CSS.escape(memoryLocation.entryId)}"]` :
+        `[data-memory-answer-entry="${CSS.escape(memoryLocation.entryId)}"]`
+      const row = viewport.current?.querySelector<HTMLElement>(selector)
+      row?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+      row?.focus({ preventScroll: true })
+      if (!row) toast.error({ title: t('memory.error.sourceUnavailable') })
+      onMemoryLocationHandled?.(memoryLocation)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [memoryLocation, state.sessionPath, state.sessionId, t, toast, onMemoryLocationHandled])
   const summaryDisclosures = useRef(new Map<string, boolean>())
   const toolResults = useMemo(() => {
     const map = new Map<string, ToolResultMsg>()
@@ -475,6 +498,23 @@ export const ChatView = memo(function ChatView({
     }
   }
   const menuTarget = menuOpen ? resolveTranscriptMenu(menuRow.current, displayTurns) : null
+  const menuRemember = !state.subagentChild && !state.scheduledTaskSession && state.sessionPath && state.sessionId && menuTarget
+    ? menuTarget.kind === 'user' ? (menuTarget.message.sessionEntryId && menuTarget.text.trim() ? menuTarget.message : null)
+      : menuTarget.forkAt?.stopReason === 'stop' && menuTarget.copyText.trim() ? menuTarget.forkAt : null
+    : null
+  const rememberMessage = () => {
+    if (!menuRemember || !menuTarget || !state.sessionPath || !state.sessionId) return
+    const entryId = menuRemember.sessionEntryId
+    const selector = menuRemember.role === 'user' ? `[data-memory-user="${CSS.escape(entryId ?? '')}"]` :
+      `[data-memory-answer="${CSS.escape(String(menuRemember.timestamp))}"]`
+    const row = viewport.current?.querySelector<HTMLElement>(selector)
+    const selection = window.getSelection()
+    const selected = selection?.anchorNode && selection.focusNode && row?.contains(selection.anchorNode) && row.contains(selection.focusNode)
+      ? selection.toString().trim() : ''
+    const text = selected || (menuTarget.kind === 'user' ? menuTarget.text : menuTarget.copyText)
+    setRemember({ source: { sessionId: state.sessionId, sessionPath: state.sessionPath, role: menuRemember.role, timestamp: menuRemember.timestamp, entryId },
+      text, focus: row ?? viewport.current })
+  }
   const copyMenuText = (text: string) => {
     if (text) void navigator.clipboard?.writeText(text).catch(() => {})
   }
@@ -596,6 +636,7 @@ export const ChatView = memo(function ChatView({
       onPointerDownCapture={trackMenuRow}
       navigation="scrubber"
       navigationLabel={t('chat.navLabel')}
+      viewportRef={viewport}
       railItems={railItems}
       // local patch (pi-app): bumping the reset key on resend/retry re-runs the
       // scroller's live-edge reset (following = true + scroll to bottom), which
@@ -665,6 +706,7 @@ export const ChatView = memo(function ChatView({
           >
             {t('chat.messageCopy')}
           </ContextMenuItem>
+          {menuRemember && <ContextMenuItem onSelect={rememberMessage}>{t('memory.remember')}</ContextMenuItem>}
           {menuEdit ? (
             <ContextMenuItem onSelect={() => menuEdit(menuTarget.message)}>
               {t('chat.messageResend')}
@@ -684,6 +726,7 @@ export const ChatView = memo(function ChatView({
           >
             {t('chat.copyReply')}
           </ContextMenuItem>
+          {menuRemember && <ContextMenuItem onSelect={rememberMessage}>{t('memory.remember')}</ContextMenuItem>}
           {(menuTarget.retryFrom && menuResend) || (menuTarget.forkAt && menuFork) ? (
             <ContextMenuSeparator />
           ) : null}
@@ -701,6 +744,8 @@ export const ChatView = memo(function ChatView({
       ) : null}
     </ContextMenuContent>
     </ContextMenu>
+    {remember && <MemoryEditor from={remember} returnFocus={remember.focus} onClose={() => setRemember(null)}
+      onSaved={() => toast.success({ title: t('memory.saved') })} />}
       </ImageReplaysProvider>
     </BashTasksProvider>
   )

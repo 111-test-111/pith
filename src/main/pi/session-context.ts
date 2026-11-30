@@ -20,6 +20,25 @@ interface LiveContextDetailSource extends LiveContextSource {
   trajectory?: Pick<TrajectoryRecorder, 'contextRevision' | 'contextStats'>
 }
 
+const branchReadouts = new WeakMap<SessionManager, { leafId: string | null; revision: number }>()
+let branchRevisionSequence = 0
+
+function branchRevisionOf(manager: SessionManager, leafId: string | null): number {
+  const previous = branchReadouts.get(manager)
+  if (previous?.leafId === leafId) return previous.revision
+
+  // Appending messages or compacting preserves captures on the full branch.
+  // Following parent IDs keeps the usual append check proportional to new entries.
+  let ancestor = leafId
+  while (previous?.leafId != null && ancestor !== null && ancestor !== previous.leafId) {
+    ancestor = manager.getEntry(ancestor)?.parentId ?? null
+  }
+  const revision = previous && (previous.leafId === null || ancestor === previous.leafId)
+    ? previous.revision : ++branchRevisionSequence
+  branchReadouts.set(manager, { leafId, revision })
+  return revision
+}
+
 function usageBilling(stats: ContextStatsLike): Pick<ContextUsageDTO, 'sessionCost' | 'totalFromProvider' | 'cacheHitRate'> {
   return {
     sessionCost: stats.cost,
@@ -34,12 +53,14 @@ export function liveContextUsage(
   stats = session.getSessionStats(),
   messages?: ReturnType<SessionManager['buildSessionProjection']>['messages']
 ): ContextUsageDTO {
-  const revision = `${session.sessionManager.getLeafId() ?? ''}:${trajectory?.contextRevision ?? 0}`
+  const manager = session.sessionManager
+  const leafId = manager.getLeafId()
+  const revision = `${leafId ?? ''}:${trajectory?.contextRevision ?? 0}`
   const contextWindow = stats.contextUsage?.contextWindow ?? 0
   let tokens: number | null = null
   if (contextWindow) {
     const reported = stats.contextUsage?.tokens ??
-      compactedContextTokens(messages ?? session.sessionManager.buildSessionProjection().messages)
+      compactedContextTokens(messages ?? manager.buildSessionProjection().messages)
     if (reported !== null) {
       const liveTokens = streaming ? estimateTokens(streaming as Parameters<typeof estimateTokens>[0]) : 0
       tokens = reported + liveTokens
@@ -51,7 +72,8 @@ export function liveContextUsage(
     contextWindow,
     percent: tokens === null ? null : tokens / contextWindow * 100,
     ...usageBilling(stats),
-    revision
+    revision,
+    branchRevision: branchRevisionOf(manager, leafId)
   }
 }
 

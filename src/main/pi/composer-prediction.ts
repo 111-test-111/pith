@@ -79,7 +79,7 @@ function withoutFileSuffix(text: string): string {
   return text.split(/(?:^|\n\n)<file path="/u, 1)[0].trim()
 }
 
-function userProse(message: UserMessage): string {
+export function userProse(message: UserMessage): string {
   const text = prose(message).trim()
   if (!text.startsWith('<skill name="')) return withoutFileSuffix(text)
   // The SDK stores /skill: invocations as the skill file followed by the

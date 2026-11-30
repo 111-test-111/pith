@@ -16,8 +16,6 @@ import electron from 'electron'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const temporary = await mkdtemp(join(tmpdir(), 'pith-scheduled-ui-'))
-const sampleRunOutput = ['## Full output', '', 'A **rendered** run result.', '', ...Array.from({ length: 180 }, (_, index) => `Paragraph ${index + 1}: This complete scheduled run paragraph is retained beyond the shortened history excerpt.`), '', 'FINAL_OUTPUT_SENTINEL'].join('\n\n')
-assert.ok(sampleRunOutput.length > 12_000)
 const runDate = (daysAgo, hour) => {
   const date = new Date()
   date.setHours(hour, 0, 0, 0)
@@ -61,6 +59,8 @@ try {
   await once(faviconSite, 'listening')
   const faviconOrigin = `http://127.0.0.1:${faviconSite.address().port}`
   const website = `${faviconOrigin}/docs`
+  const sampleRunOutput = ['## Full output', '', `A **rendered** run result. [Open run link](${website}).`, '', ...Array.from({ length: 180 }, (_, index) => `Paragraph ${index + 1}: This complete scheduled run paragraph is retained beyond the shortened history excerpt.`), '', 'FINAL_OUTPUT_SENTINEL'].join('\n\n')
+  assert.ok(sampleRunOutput.length > 12_000)
   const samplePrompt = [
     '## Overview', '',
     `A **rendered** task instruction. See ${website} and [the overview](#overview).`, '',
@@ -73,6 +73,7 @@ try {
 import ${JSON.stringify(join(repo, 'out/preload/index.mjs'))};
 contextBridge.exposeInMainWorld('__scheduledFixture',{
   mutationCalls:()=>ipcRenderer.invoke('fixture:mutationCalls'),
+  openedWebLinks:()=>ipcRenderer.invoke('fixture:openedWebLinks'),
   promptUpdates:()=>ipcRenderer.invoke('fixture:promptUpdates'),
   replacePrompt:prompt=>ipcRenderer.invoke('fixture:replacePrompt',prompt)
 });`)
@@ -136,6 +137,9 @@ app.whenReady().then(()=>{
  ipcMain.handle('scheduled:snapshot',()=>({ok:true,value:tasks()}));
  ipcMain.handle('scheduled:runOutput',(_,runId)=>({ok:true,value:{text:runId==='fixture-run'?${JSON.stringify(sampleRunOutput)}:'Older result'}}));
  ipcMain.handle('scheduled:pickDirectory',()=>({path:'/fixture/picked-folder'}));
+ const openedWebLinks=[];
+ ipcMain.handle('shell:openExternal',(_,url)=>{openedWebLinks.push(url)});
+ ipcMain.handle('fixture:openedWebLinks',()=>openedWebLinks);
  ipcMain.handle('files:read',(_,path)=>({path,relPath:path,kind:'text',size:12}));
  const mutations=[];
  ipcMain.handle('fixture:mutationCalls',()=>[...mutations]);
@@ -219,6 +223,9 @@ app.whenReady().then(()=>{
   const favicon = `${siteLink}?.firstElementChild?.querySelector('img')`
   const expectFavicon = theme => waitFor(`${favicon}?.src === ${JSON.stringify(faviconData(theme))} && ${favicon}.naturalWidth > 0`)
   await expectFavicon('light')
+  await click(siteLink)
+  assert.deepEqual(await evaluate('window.__scheduledFixture.openedWebLinks()'), [website], 'the By view default opens a task prompt link in the system browser')
+  assert.ok(await evaluate('Boolean(document.querySelector("[data-scheduled-tasks-view]"))'), 'the task page stays open')
   assert.equal(await evaluate(`${siteLink}.textContent`), website, 'the decorated autolink keeps its label')
   assert.equal(await evaluate(`${promptLink('#overview')}.querySelector('img')`), null, 'a fragment link has no icon')
   const fileLink = promptLink('notes.md')
@@ -590,6 +597,9 @@ app.whenReady().then(()=>{
   await click(`[...document.querySelectorAll('[role="listbox"] button[role="option"]')].find(button=>/^(Newest first|最新优先)$/.test(button.textContent?.trim()??''))`)
   await waitFor(`document.querySelector('[data-scheduled-run-group]')?.getAttribute('data-scheduled-run-group')===${JSON.stringify(localDateKey(runDates.latest))}`)
   await waitFor(`document.querySelector('[data-scheduled-run-output]')?.textContent?.includes('FINAL_OUTPUT_SENTINEL')`)
+  const runLink = `document.querySelector('[data-scheduled-run-output] a')`
+  await evaluate(`${runLink}.click()`)
+  assert.deepEqual(await evaluate('window.__scheduledFixture.openedWebLinks()'), [website, website], 'the By view default opens a rendered run output link in the system browser')
   const historyFacts = await evaluate(`(()=>{const row=document.querySelector('[data-scheduled-run="fixture-run"]'),detail=document.querySelector('[data-scheduled-run-detail="fixture-run"]'),output=detail?.querySelector('[data-scheduled-run-output]'),a=row?.getBoundingClientRect(),b=detail?.getBoundingClientRect();return{row:!!row,detail:!!detail,split:!!a&&!!b&&a.right<=b.left+1,heading:output?.querySelector('h2')?.textContent,strong:output?.querySelector('strong')?.textContent,full:output?.textContent?.includes('FINAL_OUTPUT_SENTINEL'),scroll:output?.scrollHeight,client:output?.clientHeight}})()`)
   assert.ok(historyFacts.row && historyFacts.detail && historyFacts.split && historyFacts.heading === 'Full output' && historyFacts.strong === 'rendered' && historyFacts.full && historyFacts.scroll > historyFacts.client, `history uses list/detail layout and full markdown output: ${JSON.stringify(historyFacts)}`)
   assert.deepEqual(await detailLayout('[data-scheduled-run-detail="fixture-run"]'), taskLayout, 'task and run details share the separator and content spacing')
@@ -728,26 +738,27 @@ app.whenReady().then(()=>{
 
   const requestsBeforeReload = faviconRequests.length
   faviconOffline = true
-  await evaluate('window.__beforeFaviconReload = true')
   await send('Emulation.clearDeviceMetricsOverride')
-  await send('Page.reload')
-  await waitFor(`!window.__beforeFaviconReload && ${scheduledButton}`)
-  await emulateTheme('light')
-  await evaluate(`(() => {
-    window.__firstScheduledFavicon = null;
-    const observer = new MutationObserver(() => {
-      if (!${siteLink}) return;
-      window.__firstScheduledFavicon = ${favicon}?.src ?? '';
-      observer.disconnect();
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
-  })()`)
-  await click(scheduledButton)
-  await waitFor(`window.__firstScheduledFavicon !== null`)
-  assert.equal(await evaluate('window.__firstScheduledFavicon'), faviconData('light'), 'the cached icon is present in the first render after reloading the app')
-  await expectFavicon('light')
-  await emulateTheme('dark')
-  await expectFavicon('dark')
+  // The live media change is exercised above. Select each app theme at startup
+  // here so the offline cache check uses the same theme from the first render.
+  for (const theme of ['light', 'dark']) {
+    await evaluate(`localStorage.setItem('theme', ${JSON.stringify(theme)}); window.__beforeFaviconReload = true`)
+    await send('Page.reload')
+    await waitFor(`!window.__beforeFaviconReload && ${scheduledButton}`)
+    await evaluate(`(() => {
+      window.__firstScheduledFavicon = null;
+      const observer = new MutationObserver(() => {
+        if (!${siteLink}) return;
+        window.__firstScheduledFavicon = ${favicon}?.src ?? '';
+        observer.disconnect();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    })()`)
+    await click(scheduledButton)
+    await waitFor(`window.__firstScheduledFavicon !== null`)
+    assert.equal(await evaluate('window.__firstScheduledFavicon'), faviconData(theme), `the cached ${theme} icon is present in the first render after reloading the app`)
+    await expectFavicon(theme)
+  }
   assert.equal(faviconRequests.length, requestsBeforeReload, 'cached light and dark images render offline without rereading the site')
 
   assert.deepEqual(exceptions, [], 'no renderer exception while opening editor and dropdowns')

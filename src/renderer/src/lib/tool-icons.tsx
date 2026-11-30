@@ -1,6 +1,7 @@
 import {
   ArrowDownUp,
   BookOpenCheck,
+  Brain,
   Bug,
   CalendarCheck,
   Camera,
@@ -61,6 +62,7 @@ import { cn } from '@/lib/utils'
  * promise cheap to hold.
  */
 const TOOL_ICONS: Record<string, IconComponent> = {
+  pith_memory_search: Brain,
   vision_analyze: ScanSearch,
   // Built-in file + shell tools. The shell rows use the plain `Terminal` glyph;
   // the terminal *category* group wears the `CommandLine` glyph (see

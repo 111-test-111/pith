@@ -216,6 +216,8 @@ export const UserItem = memo(function UserItem({
       from="user"
       data-row="text"
       data-rail-id={railId}
+      data-memory-user={message.sessionEntryId}
+      tabIndex={message.sessionEntryId ? -1 : undefined}
       data-turn-steer={steer || undefined}
       className={cn(spaced && 'mt-4', steer && 'group/steer relative')}
     >
@@ -574,6 +576,9 @@ const AssistantParts = memo(function AssistantParts({
             key={`text-${index}`}
             variant="ghost"
             data-row="text"
+            data-memory-answer={!streaming && isFinalBlock && message.stopReason === 'stop' ? message.timestamp : undefined}
+            data-memory-answer-entry={!streaming && isFinalBlock && message.stopReason === 'stop' ? message.sessionEntryId : undefined}
+            tabIndex={!streaming && isFinalBlock && message.stopReason === 'stop' ? -1 : undefined}
             // One row height, content centred: a one-line reply then occupies the
             // same box as a tool row, so the space around it matches every other
             // row (a longer reply simply grows past the minimum).

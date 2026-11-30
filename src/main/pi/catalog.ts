@@ -2,6 +2,8 @@ import { WAIT_TOOL } from '../../shared/wait.ts'
 import { APP_BASH_TOOL_NAMES } from './bash-tools'
 import { SSH_TOOL_NAMES } from '../../shared/ssh'
 import { VISION_TOOL_NAME } from '../../shared/vision'
+import { MEMORY_SEARCH_TOOL, type MemoryToolUnavailableReason } from '../../shared/memory'
+import { memorySearchToolInfo } from './memory/runtime'
 import { APP_BROWSER_TOOL_NAMES } from '../browser/tools'
 import { TODO_TOOL_NAME } from './todo-protocol'
 import { IMAGE_TOOL_NAME } from '../../shared/image'
@@ -27,7 +29,7 @@ import type {
   ToolInfoDTO
 } from '../../shared/types'
 
-const APP_TOOL_NAMES: readonly string[] = [...APP_BASH_TOOL_NAMES, WAIT_TOOL, ...SSH_TOOL_NAMES, 'debug', 'present', IMAGE_TOOL_NAME, VISION_TOOL_NAME, TODO_TOOL_NAME, JEV_TOOL_NAME, 'get_goal', 'update_goal', ...APP_BROWSER_TOOL_NAMES]
+const APP_TOOL_NAMES: readonly string[] = [...APP_BASH_TOOL_NAMES, WAIT_TOOL, ...SSH_TOOL_NAMES, 'debug', 'present', IMAGE_TOOL_NAME, VISION_TOOL_NAME, MEMORY_SEARCH_TOOL, TODO_TOOL_NAME, JEV_TOOL_NAME, 'get_goal', 'update_goal', ...APP_BROWSER_TOOL_NAMES]
 /** Hidden SDK factories are not listed as user-managed extensions, but their
  * tools still need a useful source name in Settings → Tools. Match their exact
  * factory identity so third-party inline extensions keep their own source. */
@@ -224,6 +226,13 @@ function toolDTO(
   }
 }
 
+export function memoryCatalogTool(memoryUnavailable?: MemoryToolUnavailableReason): ToolInfoDTO {
+  return {
+    ...toolDTO(MEMORY_SEARCH_TOOL, memorySearchToolInfo, { kind: 'builtin', label: 'builtin' }, !memoryUnavailable, false),
+    ...(memoryUnavailable ? { memoryUnavailable } : {})
+  }
+}
+
 function setTool(
   map: Map<string, Map<string, ToolInfoDTO>>,
   id: string,
@@ -268,7 +277,8 @@ export function buildToolCatalog(
   disabledExtensions: Set<string>,
   packages: Map<string, PackageResources>,
   knownTools: Map<string, ToolInfoDTO[]>,
-  effectiveTools: readonly EffectiveCatalogTool[] = []
+  effectiveTools: readonly EffectiveCatalogTool[] = [],
+  globalMemory?: ToolInfoDTO
 ): ToolCatalogDTO {
   const extensions = loader.getExtensions().extensions.filter((extension) => !extension.hidden)
   const active = new Set(activeToolNames)
@@ -383,6 +393,12 @@ export function buildToolCatalog(
     )
   }
 
+  if (globalMemory) {
+    const index = tools.findIndex(tool => tool.name === MEMORY_SEARCH_TOOL)
+    if (index < 0) tools.push(globalMemory)
+    else if (tools[index].source.kind === 'builtin') tools[index] = globalMemory
+  }
+
   for (const info of infos.values()) {
     info.toolNames = [...(perExtension.get(info.id)?.keys() ?? [])]
   }
@@ -391,7 +407,7 @@ export function buildToolCatalog(
   // replacement is not the extension/builtin definition that shares its name.
   const effective = new Map(effectiveTools.map((tool) => [tool.name, tool]))
   for (const dto of tools) {
-    if (!dto.active) continue
+    if (!dto.active || dto === globalMemory) continue
     const view = effective.get(dto.name)
     if (!view) continue
     dto.description = view.description ?? dto.description

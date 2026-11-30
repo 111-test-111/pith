@@ -72,9 +72,9 @@ assert.deepEqual(glyphs.filter(({ name }) => name === 'MessageIncoming' || name 
   { name: 'MessageOutgoing', glyph: 'MailReply02Icon', square: 'RiChatUploadLine' }
 ], 'subagent messages have distinct incoming and outgoing glyphs in both icon families')
 assert.deepEqual(glyphs.filter(({ name }) => name === 'Archive' || name === 'ArchiveRestore'), [
-  { name: 'Archive', glyph: 'ArchiveArrowDownIcon', square: 'RiArchive2Line' },
-  { name: 'ArchiveRestore', glyph: 'ArchiveArrowUpIcon', square: 'RiInboxUnarchiveLine' }
-], 'archive actions use down/up arrows in rounded styles and keep their square artwork')
+  { name: 'Archive', glyph: 'FolderArchiveIcon', square: 'RiArchive2Line' },
+  { name: 'ArchiveRestore', glyph: 'Unarchive03Icon', square: 'RiInboxUnarchiveLine' }
+], 'archive actions use the folder-archive and unarchive glyphs in rounded styles and keep their square artwork')
 assert.deepEqual(glyphs.find(glyph => glyph.name === 'BookOpenCheck'), {
   name: 'BookOpenCheck', glyph: 'FileTextIcon', square: 'RiBookOpenLine'
 }, 'the read tool uses the document glyph in rounded styles and keeps its square book artwork')
@@ -89,7 +89,7 @@ assert.deepEqual(glyphs.find(glyph => glyph.name === 'MessageMultiple'), {
   name: 'MessageMultiple', glyph: 'MessageMultiple02Icon', square: 'RiChat4Line'
 }, 'search session rows use the multiple-message glyph in rounded styles')
 assert.deepEqual(glyphs.filter(({ name }) => name === 'Folder' || name === 'FolderOpen'), [
-  { name: 'Folder', glyph: 'FolderClosedIcon', square: 'RiFolder3Line' },
+  { name: 'Folder', glyph: 'Folder02Icon', square: 'RiFolder3Line' },
   { name: 'FolderOpen', glyph: 'Folder03Icon', square: 'RiFolder2Line' }
 ], 'closed and expanded folders use the requested rounded artwork and keep their square artwork')
 assert.ok(new Set(glyphs.map(glyph => glyph.glyph)).size > 150, 'the vocabulary draws from the whole family')

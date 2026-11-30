@@ -15,7 +15,7 @@ import { BrowserWorkspaces } from './workspaces'
 
 export function useWorkspaceBrowsers(
   store: PiStore, panes: WorkspacePanes, scope: WorkspacePaneSession,
-  sessions: SessionSummaryDTO[], hasBrowserTab: boolean, railOpen: boolean
+  sessions: SessionSummaryDTO[], hasBrowserTab: boolean, railOpen: boolean, onOpenLink: () => void
 ) {
   const { browserKeepAlive } = useBrowserKeepAlivePref()
   const [browsers] = useState(() => new BrowserWorkspaces())
@@ -90,7 +90,10 @@ export function useWorkspaceBrowsers(
     const openLinks = () => {
       const browser = browsers.get(store.getShell().sessionId)
       const urls = drainPendingBrowserOpenLinks()
-      if (urls.length) browser.pushLinks(urls)
+      if (urls.length) {
+        browser.pushLinks(urls)
+        onOpenLink()
+      }
       reveal(browser, true)
     }
     window.addEventListener(BROWSER_OPEN_LINK_EVENT, openLinks)
@@ -103,7 +106,7 @@ export function useWorkspaceBrowsers(
       offFocus?.()
       window.removeEventListener(BROWSER_OPEN_LINK_EVENT, openLinks)
     }
-  }, [applyStatus, browsers, ownerScope, reveal, store])
+  }, [applyStatus, browsers, onOpenLink, ownerScope, reveal, store])
 
   const hasHosts = hosts.length > 0
   const { resolvedTheme } = useTheme()

@@ -54,6 +54,10 @@ export interface TooltipProps {
   disabled?: boolean;
   /** local patch (pi-app): allow an informational control to pin this readout. */
   openOnClick?: boolean;
+  /** local patch (pi-app): let a click-only readout ignore the pointer. A tips
+   * bubble its control opens on click must not also appear while the pointer
+   * merely passes over that control. Keyboard focus still shows it. */
+  openOnHover?: boolean;
   className?: string;
   /** Classes for the outer wrapper span. Use to fix baseline / fill parent. */
   wrapperClassName?: string;
@@ -175,6 +179,7 @@ export function Tooltip({
   delay = 120,
   disabled: disabledProp = false,
   openOnClick = false,
+  openOnHover = true,
   className,
   wrapperClassName,
 }: TooltipProps) {
@@ -331,7 +336,9 @@ export function Tooltip({
         // mouseenter/mouseleave that carry no pointerType, which raced the tap
         // path into opening and closing the same label.
         onPointerEnter={(event: PointerEvent) => {
-          if (hover.enter(event)) show();
+          // A click-only readout still records the pointer, then skips the
+          // show: hovering it is not a request for the bubble.
+          if (hover.enter(event) && openOnHover) show();
         }}
         onPointerLeave={(event: PointerEvent) => {
           if (hover.leave(event) && !pinned.current) hide();

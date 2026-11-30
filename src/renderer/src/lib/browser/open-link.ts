@@ -1,6 +1,6 @@
-import { useSyncExternalStore } from 'react'
+import { createContext, useCallback, useContext, useSyncExternalStore } from 'react'
 
-/** A window CustomEvent and pending queue route web links from chat/Markdown into the embedded browser. Events carry no URL: an unmounted pane can miss synchronous dispatch, then drain the queue on mount; mounted panes drain on delivery. Ported from pi-web under the pith event namespace. */
+/** The workspace drains link requests into its browser store, where they wait for pane mount and consent. */
 export const BROWSER_OPEN_LINK_EVENT = 'pith:browser-open-link'
 
 const pendingUrls: string[] = []
@@ -15,55 +15,65 @@ export function drainPendingBrowserOpenLinks(): string[] {
   return pendingUrls.splice(0, pendingUrls.length)
 }
 
-// Open-links-in-browser preference: localStorage, default enabled; only false disables.
+export const LINK_OPEN_MODES = ['embedded', 'system', 'contextual'] as const
+type LinkOpenMode = typeof LINK_OPEN_MODES[number]
+type WebLinkView = 'conversation' | 'other'
+export type LinkModifiers = Pick<MouseEvent, 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>
+export const WebLinkViewContext = createContext<WebLinkView>('other')
 
 const OPEN_LINKS_PREF_KEY = 'pi-app:open-links-in-browser'
+const listeners = new Set<() => void>()
+let linkOpenMode: LinkOpenMode | undefined
 
-// Markdown routing and Settings share one subscribed store.
-const openLinksListeners = new Set<() => void>()
+function isLinkOpenMode(value: string | null): value is LinkOpenMode {
+  return LINK_OPEN_MODES.some((mode) => mode === value)
+}
 
-// Boolean snapshots are inherently stable; cache them to avoid repeated storage reads.
-let openLinksCache: boolean | null = null
-
-export function subscribeOpenLinksInBrowser(cb: () => void): () => void {
-  openLinksListeners.add(cb)
+function subscribe(cb: () => void): () => void {
+  listeners.add(cb)
   return () => {
-    openLinksListeners.delete(cb)
+    listeners.delete(cb)
   }
 }
 
-/** Synchronous preference reader for non-React Markdown click callbacks. */
-export function getOpenLinksInBrowserPref(): boolean {
-  if (openLinksCache === null) {
+export function getLinkOpenMode(): LinkOpenMode {
+  if (linkOpenMode === undefined) {
+    let stored: string | null = null
     try {
-      openLinksCache = window.localStorage.getItem(OPEN_LINKS_PREF_KEY) !== 'false'
-    } catch {
-      openLinksCache = true
-    }
+      stored = window.localStorage.getItem(OPEN_LINKS_PREF_KEY)
+    } catch { /* use the default if storage is unavailable */ }
+    // Migrate an explicit choice from the old boolean switch.
+    if (stored === 'true') stored = 'embedded'
+    else if (stored === 'false') stored = 'system'
+    linkOpenMode = isLinkOpenMode(stored) ? stored : 'contextual'
   }
-  return openLinksCache
+  return linkOpenMode
 }
 
-/** Apply immediately: persist with silent storage fallback, then notify subscribers. */
-export function setOpenLinksInBrowser(value: boolean): void {
-  if (value === getOpenLinksInBrowserPref()) return
-  openLinksCache = value
+export function setLinkOpenMode(value: string): void {
+  if (!isLinkOpenMode(value) || value === getLinkOpenMode()) return
+  linkOpenMode = value
   try {
-    window.localStorage.setItem(OPEN_LINKS_PREF_KEY, value ? 'true' : 'false')
-  } catch {
-    // ignore storage errors (private mode, quota, etc.)
-  }
-  for (const cb of openLinksListeners) cb()
+    window.localStorage.setItem(OPEN_LINKS_PREF_KEY, value)
+  } catch { /* retain the in-memory setting */ }
+  for (const cb of listeners) cb()
 }
 
-/** Shared open-links-in-browser hook for Settings and Markdown routing. */
-export function useOpenLinksInBrowserPref(): {
-  openLinksInBrowser: boolean
-  setOpenLinksInBrowser: (value: boolean) => void
-} {
-  const openLinksInBrowser = useSyncExternalStore(
-    subscribeOpenLinksInBrowser,
-    getOpenLinksInBrowserPref,
-  )
-  return { openLinksInBrowser, setOpenLinksInBrowser }
+export function useLinkOpenMode() {
+  return { linkOpenMode: useSyncExternalStore(subscribe, getLinkOpenMode), setLinkOpenMode }
+}
+
+export async function openWebLink(url: string, view: WebLinkView, modifiers?: LinkModifiers): Promise<void> {
+  const mode = getLinkOpenMode()
+  const modified = modifiers?.metaKey || modifiers?.ctrlKey || modifiers?.shiftKey || modifiers?.altKey
+  if (/^https?:\/\//i.test(url) && !modified && (mode === 'embedded' || (mode === 'contextual' && view === 'conversation'))) {
+    requestBrowserOpenLink(url)
+    return
+  }
+  await window.pi.openExternal(url)
+}
+
+export function useOpenWebLink() {
+  const view = useContext(WebLinkViewContext)
+  return useCallback((url: string, modifiers?: LinkModifiers) => openWebLink(url, view, modifiers), [view])
 }

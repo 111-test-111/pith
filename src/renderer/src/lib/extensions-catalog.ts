@@ -67,6 +67,11 @@ export function refreshCatalog(): Promise<void> {
   return inflight
 }
 
+/** An in-flight snapshot can predate a change, so read again after it returns. */
+export function refreshInvalidatedCatalog(): Promise<void> {
+  return inflight ? inflight.then(refreshCatalog) : refreshCatalog()
+}
+
 /** Persist one extension's enabled state; the main process returns the fresh catalog. */
 export async function setExtensionEnabled(id: string, enabled: boolean): Promise<void> {
   try {

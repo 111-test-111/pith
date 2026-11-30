@@ -9,6 +9,7 @@ import {
 } from 'react'
 import { isNothingToCompactError } from '../../../../shared/compaction-errors'
 import { goalCanBeReplaced } from '../../../../shared/goal'
+import type { MemorySourceLocation } from '../../../../shared/memory'
 import { optimisticEchoText } from '@/lib/attachments'
 import {
   ArrowsInLineHorizontal,
@@ -105,6 +106,7 @@ import {
 import { watchSshTerminals } from '@/state/terminal-store'
 import { DebugStore } from '@/state/debug-store'
 import { WorkspacePanes, paneSessionKey } from '@/state/workspace-panes'
+import { WebLinkViewContext } from '@/lib/browser/open-link'
 import { useWorkspaceBrowsers } from '@/lib/browser/use-workspace-browsers'
 import type { FileView } from '@/state/file-browser-store'
 import { FileNavigationProvider, type FileTarget } from '@/lib/file-navigation'
@@ -220,6 +222,7 @@ export function Workspace({ store, accent, onAccentChange, uiStyle, onUiStyleCha
   const [composerPredictions, setComposerPredictions] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsSection, setSettingsSection] = useState<string | null>(null)
+  const [memoryLocation, setMemoryLocation] = useState<MemorySourceLocation | null>(null)
 const [alwaysOnTop, setAlwaysOnTop] = useState(false)
   /** ⌘K palette and ⌘⇧F session search: controlled here so the shortcut
    * dispatcher owns their toggle keys (each surface re-admits its own key
@@ -229,6 +232,11 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
   // The scheduled tasks surface opens over the chat like Settings does; the
   // badge count rides the push-fed store.
   const [scheduledOpen, setScheduledOpen] = useState(false)
+  const showWorkspaceForBrowserLink = useCallback(() => {
+    setSettingsOpen(false)
+    setSettingsSection(null)
+    setScheduledOpen(false)
+  }, [])
   const { unreadCount: scheduledUnread } = useScheduledTasks()
   const [panes] = useState(() => new WorkspacePanes())
   const scope = panes.forSession(paneSessionKey(shell))
@@ -243,7 +251,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
   const setSidePanelOpen = scope.setOpen
   const { files, git, terminals } = scope
   const { current: browserStore, hosts: browserHosts, open: openBrowser, close: closeBrowser, onEmpty: onBrowserEmpty, forget: forgetBrowser } =
-    useWorkspaceBrowsers(store, panes, scope, sessions, sidePanelTabs.includes('browser'), sidePanelOpen)
+    useWorkspaceBrowsers(store, panes, scope, sessions, sidePanelTabs.includes('browser'), sidePanelOpen, showWorkspaceForBrowserLink)
   const sideChat = sidePanelTab === 'chat' ? scope.chat(shell.sessionPath) : null
   const conversationVisible = !settingsOpen && !scheduledOpen && !sidePanelFullscreen
   const conversationVisibleRef = useRef(conversationVisible)
@@ -1076,6 +1084,23 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     [store, refreshFolders, markFocusedSessionRead, beginNavigation, finishNavigation]
   )
 
+  const openMemorySource = useCallback(async (source: MemorySourceLocation) => {
+    const opening = openSession(source.sessionPath)
+    const request = navigationRequest.current
+    await opening
+    const live = store.getShell()
+    if (request !== navigationRequest.current || live.sessionId !== source.sessionId || live.sessionPath !== source.sessionPath) throw new Error('Memory source is unavailable')
+    const target = panes.forSession(paneSessionKey(live))
+    if (target.getSnapshot().mode === 'fullscreen') target.toggleFullscreen()
+    setSettingsOpen(false)
+    setSettingsSection(null)
+    setMemoryLocation({ ...source })
+  }, [openSession, panes, store])
+
+  const clearMemoryLocation = useCallback((source: MemorySourceLocation) => {
+    setMemoryLocation(current => current === source ? null : current)
+  }, [])
+
   /** History's View conversation navigates the main transcript. The task
    * page sits above the workspace, so close it only after activation succeeds. */
   const openScheduledConversation = useCallback(async (path: string) => {
@@ -1319,6 +1344,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
       // The dispatcher owns the sidebar's ⌘B; the vendored listener stays off.
       keyboardShortcut={null}
     >
+      <WebLinkViewContext.Provider value="conversation">
       {/* The title row owns the shell's top rule: it spans the whole window,
           sidebar included, so the line under the header reaches the app's left
           edge. The content pane therefore carries no top border of its own. */}
@@ -1536,6 +1562,8 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
           <div data-pip-source="conversation" className="chat-layout flex min-h-0 min-w-0 flex-1 flex-col" inert={sidePanelFullscreen} aria-hidden={sidePanelFullscreen || undefined}>
             {!isNewSession || shell.goalUI.submitted ? (
               <ChatView
+                memoryLocation={memoryLocation}
+                onMemoryLocationHandled={clearMemoryLocation}
                 onRefinePlan={shell.scheduledTaskSession ? undefined : () => window.dispatchEvent(new CustomEvent('pith:refine-plan', { detail: { sessionPath: shell.sessionPath } }))}
                 store={store}
                 scrollResetKey={scrollResetKey}
@@ -1698,6 +1726,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
         </div>
       </AnimatedSidebarInset>
       </div>
+      </WebLinkViewContext.Provider>
 
       <SettingsPage
         open={settingsOpen}
@@ -1707,6 +1736,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
         onAccentChange={onAccentChange}
         uiStyle={uiStyle}
         onUiStyleChange={onUiStyleChange}
+        onOpenMemorySource={openMemorySource}
       />
 
       <ScheduledTasksView

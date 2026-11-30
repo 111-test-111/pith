@@ -38,6 +38,7 @@ Start with [README](../README.md) for the product, setup and development command
 | [Context statistics](context-statistics-implementation.md) | Billing, selected-branch projections and observed request composition |
 | [Resource usage](resource-usage.md) | CPU and resident-memory sampling, process-tree scope and exact local storage measurements |
 | [System prompt](system-prompt.md) | Concise runtime guidance and on-demand tool instructions |
+| [Global memory](global-memory.md) | User-confirmed notes, bounded request-time recall, sources and forgetting |
 | [Delivery / trajectory](present-trajectory-implementation.md) | File delivery, recorded requests, paging and exports |
 | [Session replay](session-replay-implementation.md) | Offline SDK/provider-boundary replay |
 | [Long-session benchmark](long-session-benchmarks.md) | Reproducible performance measurement and interpretation |

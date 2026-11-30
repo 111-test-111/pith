@@ -139,12 +139,12 @@ export class ChangeScopes {
     }
   }
 
-  stamp<T extends ChatMessage>(message: T, userEntryId?: string): T {
-    if (message.role === 'user' && userEntryId) {
-      return { ...message, sessionEntryId: userEntryId, queuedDelivery: this.deliveries.get(userEntryId) }
+  stamp<T extends ChatMessage>(message: T, entryId?: string): T {
+    if (message.role === 'user' && entryId) {
+      return { ...message, sessionEntryId: entryId, queuedDelivery: this.deliveries.get(entryId) }
     }
     if (message.role === 'assistant') {
-      return { ...message, changeScopeId: this.scopes.get(message.timestamp) ?? this.active ?? undefined }
+      return { ...message, ...(entryId ? { sessionEntryId: entryId } : {}), changeScopeId: this.scopes.get(message.timestamp) ?? this.active ?? undefined }
     }
     return message
   }

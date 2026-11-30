@@ -278,18 +278,43 @@ export class GitStore {
     } catch { this.publish(cwd, { actionError: failure() }) }
     return null
   }
-  async execute(action: GitMutation['action'], fields: Partial<GitMutation> = {}): Promise<boolean> {
+  async execute(
+    action: GitMutation['action'],
+    fields: Partial<GitMutation> = {},
+    notifyResult?: (result: GitResult<GitMutationReceipt>) => void
+  ): Promise<boolean> {
     const cwd = this.state.cwd, repo = this.state.repository
     if (!cwd || this.state.busy || (action !== 'init' && !repo)) return false
     const id = crypto.randomUUID()
+    const switchingBranch = action === 'switch'
+    const busy = { id, action }
     this.readVersions.set(cwd, (this.readVersions.get(cwd) ?? 0) + 1)
     const selection = this.state.selection, selectedVersion = this.diffVersion, commitVersion = this.commitVersion
-    this.publish(cwd, { busy: { id, action }, actionError: null, output: '' })
+    if (switchingBranch) {
+      // Keep the current pane and retire the branch picker's background read.
+      ++this.branchVersion
+      this.publish(cwd, { busy, branchesLoading: false })
+    } else {
+      this.publish(cwd, { busy, actionError: null, output: '' })
+    }
     let result: GitResult<GitMutationReceipt>
     try { result = await window.pi.gitExecute({ ...fields, cwd, id, action, revision: repo?.revision ?? '' }) } catch { result = failure() }
-    if (result.ok && cwd === this.state.cwd) ++this.branchVersion
-    this.publish(cwd, result.ok ? { repository: result.value.repository, branches: reconcileBranches(this.cache.get(cwd)?.branches ?? [], result.value.repository), branchesLoading: false, error: null, output: result.value.output, ...(action === 'commit' ? { draft: '' } : {}) } : { actionError: result })
-    if (cwd === this.state.cwd) {
+    if (result.ok) {
+      if (cwd === this.state.cwd) ++this.branchVersion
+      const { repository, output } = result.value
+      this.publish(cwd, {
+        repository,
+        branches: reconcileBranches(this.cache.get(cwd)?.branches ?? [], repository),
+        branchesLoading: false,
+        error: null,
+        ...(switchingBranch ? { actionError: null } : {}),
+        output: notifyResult ? '' : output,
+        ...(action === 'commit' ? { draft: '' } : {})
+      })
+    } else if (!notifyResult) {
+      this.publish(cwd, { actionError: result })
+    }
+    if (cwd === this.state.cwd && (result.ok || !switchingBranch)) {
       await this.refreshing.get(cwd)
       if (cwd === this.state.cwd) await this.load(cwd)
       if (cwd !== this.state.cwd) { this.publish(cwd, { busy: null }); return result.ok }
@@ -303,6 +328,7 @@ export class GitStore {
       if (result.ok && ['commit', 'pull', 'switch', 'branch'].includes(action)) { void this.loadHistory(); if (this.commitVersion === commitVersion) void this.selectCommit(null) }
     }
     this.publish(cwd, { busy: null })
+    if (!this.disposed && cwd === this.state.cwd) notifyResult?.(result)
     return result.ok
   }
   async cancel(): Promise<void> {

@@ -11,6 +11,7 @@ import type { VisionStateDTO, VisionErrorDTO } from './vision'
 import type { CompactionProcessDTO, CompactionProcessStateDTO, CompactionQueueStateDTO } from './compaction'
 import type { TableFormat } from './table'
 import type { ComposerDraftDTO } from './composer-draft'
+import type { MemoryToolUnavailableReason } from './memory'
 import type { BrowserPageMeta, BrowserSearchEngine } from './browser'
 import type { McpServerEntry } from './mcp'
 import type {
@@ -156,6 +157,7 @@ export interface UsageDTO {
 }
 
 export interface AssistantMsg extends CompletedAt {
+  sessionEntryId?: string
   durationMs?: number
   /** App-only cumulative change ownership; independent of user-message folds. */
   changeScopeId?: string
@@ -651,6 +653,8 @@ export interface ContextUsageDTO {
   cacheHitRate: number | null
   /** Independent metadata revision; never a transcript event sequence. */
   revision?: string
+  /** Changes when the previous live leaf is no longer on the selected branch. */
+  branchRevision?: number
 }
 
 /**
@@ -761,9 +765,10 @@ export interface ToolSourceDTO {
 }
 
 /**
- * One tool the agent can call, with the metadata Settings → Tools renders.
- * `active` mirrors the live session's active tool set; `disabledByExtension`
- * marks tools belonging to an extension the user switched off.
+ * One tool entry with the metadata Settings → Tools renders.
+ * `active` is the live session setting for tools with session scope and the
+ * app-wide setting for native memory. `disabledByExtension` marks tools
+ * belonging to an extension the user switched off.
  */
 export interface ToolInfoDTO {
   name: string
@@ -777,6 +782,7 @@ export interface ToolInfoDTO {
   exposure?: 'direct' | 'model-only' | 'codemode' | 'deferred' | 'hidden'
   active: boolean
   disabledByExtension: boolean
+  memoryUnavailable?: MemoryToolUnavailableReason
 }
 
 /** Kinds of resource a package can contribute. */

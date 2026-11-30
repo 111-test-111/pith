@@ -15,6 +15,7 @@ const repo = resolve(import.meta.dirname, '..')
 const temporary = await mkdtemp(join(tmpdir(), 'pith-tool-results-'))
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const fixturePath = '/__tool_results_check.html'
+const cornerDiff = '@@ -1 +1 @@\n-const value = 1;\n+const value = 2;'
 // pi-fff's shipped formatGrepOutput: repo-relative file headings, optional
 // Git/frecency annotations, indented match/context rows and blank separators.
 const groupedGrepText = [
@@ -97,6 +98,7 @@ const make=(id,name,args,text,details={},isError=false)=>({id,call:{type:'toolCa
   result:{role:'toolResult',toolCallId:id,toolName:name,content:[{type:'text',text}],details,isError,timestamp:1}});
 const searchRoot={piAppSearchRoot:{path:'/fixture/src',kind:'directory'}};
 const cases={
+ edit:make('edit','edit',{path:'src/value.ts'},'Updated.',{patch:${JSON.stringify(cornerDiff)}}),
  grep:make('grep','grep',{path:'src',pattern:'value',literal:true,ignoreCase:true},
   'value.ts-9- // value in context\\nvalue.ts:10: const VALUE = "value";\\nnested/foo.py:4: value = "value"\\n\\n[2 matches limit reached]',searchRoot),
  find:make('find','find',{path:'src',pattern:'*'},'path with spaces#?.ts\\nconfig.json\\nassets/image.png\\nDocs/\\n\\n[4 results limit reached]',searchRoot),
@@ -332,15 +334,23 @@ app.commandLine.appendSwitch('remote-debugging-port','0');app.whenReady().then((
   // A tinted match run is the only interior surface with a fill, so its two
   // ends follow the frame's own radius token: card-identical in rounded and
   // squircle, strictly square in the square style.
-  for (const style of ['square','squircle']) {
+  await evaluate(`window.show(['fff','edit'])`)
+  await expand('fff')
+  await evaluate(`document.querySelector('[data-case=edit] button[aria-expanded="false"]').click()`)
+  await waitFor('document.querySelectorAll("[data-case=fff] [data-tool-match]").length===9 && document.querySelectorAll("[data-case=edit] [data-diff-inline]").length===2', 'grep and detailed diff highlights')
+  for (const style of ['square','rounded','squircle']) {
     await evaluate(`window.setStyle(${JSON.stringify(style)})`)
-    await show(['fff'])
-    await waitFor('document.querySelectorAll("[data-case=fff] mark").length===9', 'grouped match corners')
     const matchCorners = await evaluate(`(()=>{const rows=[...document.querySelector('[data-case=fff] [data-tool-search-file]').querySelectorAll('[data-tool-search-line]')];const matches=rows.filter(row=>row.dataset.toolSearchMatch==='true');const frame=getComputedStyle(rows[0].closest('[data-tool-body="framed"]').firstElementChild);const first=getComputedStyle(matches[0]),last=getComputedStyle(matches[matches.length-1]);return{first:[first.borderTopLeftRadius,first.borderTopRightRadius],last:[last.borderBottomLeftRadius,last.borderBottomRightRadius],cardFirst:[frame.borderTopLeftRadius,frame.borderTopRightRadius],cardLast:[frame.borderBottomLeftRadius,frame.borderBottomRightRadius]}})()`)
     assert.deepEqual(matchCorners.first, matchCorners.cardFirst, `${style}: the first match row shares the card corner`)
     assert.deepEqual(matchCorners.last, matchCorners.cardLast, `${style}: the last match row shares the card corner`)
-    const markRadius = await evaluate(`(()=>{const mark=document.querySelector('[data-case=fff] mark');const detail=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--app-radius-detail'));return{mark:parseFloat(getComputedStyle(mark).borderTopLeftRadius),detail}})()`)
-    assert.equal(markRadius.mark, style === 'square' ? 0 : markRadius.detail * 1.5, `${style}: the match highlight keeps a slightly softer themed corner`)
+    const markRadii = await evaluate(`(() => {
+      const radius = mark => parseFloat(getComputedStyle(mark).borderTopLeftRadius);
+      return { grep: radius(document.querySelector('[data-case=fff] [data-tool-match]')),
+        diff: Array.from(document.querySelectorAll('[data-case=edit] [data-diff-inline]'), radius),
+        detail: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--app-radius-detail')) };
+    })()`)
+    assert.equal(markRadii.grep, style === 'square' ? 0 : markRadii.detail * 1.5, `${style}: the match highlight keeps a slightly softer themed corner`)
+    assert.deepEqual(markRadii.diff, [markRadii.grep, markRadii.grep], `${style}: added and removed word highlights match grep`)
   }
 
   for (const locale of ['en','zh-CN','zh-TW']) {

@@ -86,6 +86,7 @@ try {
 import React from 'react';import {createRoot} from 'react-dom/client';
 import {FilesPane} from '/src/components/app/FilesPane.tsx';
 import {SidebarPanel, fileTabId, filePathForTab} from '/src/components/app/SidebarPanel.tsx';
+import {BROWSER_OPEN_LINK_EVENT, drainPendingBrowserOpenLinks, WebLinkViewContext} from '/src/lib/browser/open-link.ts';
 import {BrowserStore} from '/src/lib/browser/store.ts';
 import {localFileTarget} from '/src/lib/file-navigation.tsx';
 import {I18nProvider} from '/src/i18n/index.tsx';
@@ -93,6 +94,8 @@ import {PiStore} from '/src/state/pi-store.ts';import {FileBrowserStore} from '/
 import en from '/src/i18n/locales/en.ts';import zh from '/src/i18n/locales/zh-CN.ts';
 import '/src/styles.css';
 localStorage.setItem('pi-app:locale','en');
+window.embeddedLinks=[];
+window.addEventListener(BROWSER_OPEN_LINK_EVENT,()=>window.embeddedLinks.push(...drainPendingBrowserOpenLinks()));
 const cwd=${JSON.stringify(project)};
 const files=new FileBrowserStore(),pi=new PiStore(),debug=new DebugStore(),browserStore=new BrowserStore();
 pi.applySnapshot({cwd,sessionId:crypto.randomUUID(),messages:[],model:null,thinkingLevel:'off',availableThinkingLevels:['off'],isStreaming:false});
@@ -105,9 +108,10 @@ const App=()=>{
   // must keep its own scroll boundary even when that ancestor can scroll.
   return React.createElement('div',{'data-pdf-workspace':true,className:'relative flex h-full min-h-0 overflow-hidden'},
     React.createElement('div',{className:'min-w-0 flex-1'},React.createElement('div',{style:{height:2000}})),
+    React.createElement(WebLinkViewContext.Provider,{value:'conversation'},
     React.createElement(SidebarPanel,{open:true,width:rail.width,fullscreen:rail.fullscreen,tabs:state.tabs.map(tab=>fileTabId(tab.path)),activeTab:state.active?fileTabId(state.active):null,
       onSelectTab:id=>files.select(filePathForTab(id)),onOpenTab:()=>{},onCloseTab:id=>files.close(filePathForTab(id)),onCloseOtherTabs:()=>{},onCloseAllTabs:()=>{},
-      pane:{files,store:pi,debug,browserStore,agentRuns:new Map(),reviewTurnId:null,sideChat:null}}));
+      pane:{files,store:pi,debug,browserStore,agentRuns:new Map(),reviewTurnId:null,sideChat:null}})));
 };
 createRoot(document.getElementById('root')).render(React.createElement(React.StrictMode,null,React.createElement(I18nProvider,null,React.createElement(App))));
 window.en=en;window.zh=zh;window.cwd=cwd;
@@ -255,6 +259,7 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   let externalCalls = []
   for (let attempt = 0; attempt < 20 && !externalCalls.length; attempt++) { await pause(150); externalCalls = samples[samples.length - 1]?.external ?? [] }
   assert.deepEqual(externalCalls, ['https://example.invalid/doc'], 'an external link goes to the system browser')
+  assert.deepEqual(await evaluate('window.embeddedLinks'), [], 'a preview outside the conversation requests no embedded page')
   console.log('PASS: an external link opens externally without touching the app window')
   await shot('pdf-links')
   const toolbarBox = await evaluate(`(()=>{const rect=document.querySelector('[data-file-pdf-toolbar]').getBoundingClientRect();return {x:Math.round(rect.x),y:Math.round(rect.y),w:Math.round(rect.width),h:Math.round(rect.height)}})()`)
@@ -353,6 +358,11 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   await click('[data-pdf-scroller] .annotationLayer a')
   await pause(350)
   await assertRailChrome('a short PDF internal destination')
+  const sidebarWebLink = '[data-pdf-scroller] .annotationLayer a[href="https://example.invalid/doc"]'
+  await waitFor(`shown(${JSON.stringify(sidebarWebLink)})`, 'website link in the sidebar PDF')
+  await click(sidebarWebLink)
+  assert.deepEqual(await evaluate('window.embeddedLinks'), ['https://example.invalid/doc'], 'the default sends a sidebar PDF link to the embedded browser')
+  assert.equal(await evaluate('location.href'), hrefBefore, 'the PDF link keeps the app document open')
   await evaluate(`window.showRail({width:500,fullscreen:false})`)
   await pause(350)
   await click('[data-file-pdf-toolbar] button[aria-label="Fit width"]')

@@ -26,7 +26,6 @@ import { normalizeLinkSpaces } from '@/lib/markdown-link-spaces'
 import { localFileTarget, useFileNavigation } from '@/lib/file-navigation'
 import { codeLanguage } from '@/lib/file-language'
 import { FILE_ICON_SIZE } from '@/lib/icon-metrics'
-import { getOpenLinksInBrowserPref, requestBrowserOpenLink } from '@/lib/browser/open-link'
 import { useScrollFade } from '@/lib/hooks/use-scroll-fade'
 import { useWebsiteFavicon } from '@/lib/hooks/use-website-favicon'
 import { useWheelScroll } from '@/lib/hooks/use-wheel-scroll'
@@ -206,13 +205,6 @@ function extractCodeBlock(children: ReactNode): { code: string; language?: strin
   return { code: code.replace(/\n$/, ''), language: match?.[1] }
 }
 
-/** Route ordinary unmodified HTTP(S) clicks from every Markdown surface into the embedded browser when enabled. Preserve modifier-key intent and other schemes (files use FileNavigationProvider, others open externally). Read the preference synchronously outside hook context. */
-function isBrowserOpenLinkClick(href: string, event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }): boolean {
-  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false
-  if (!/^https?:\/\//i.test(href)) return false
-  return getOpenLinksInBrowserPref()
-}
-
 type MarkdownComponents = ComponentPropsWithoutRef<typeof ReactMarkdown>['components']
 
 function ArrivingText({ at, id, children }: { at: number; id: string; children: ReactNode }) {
@@ -255,7 +247,7 @@ const components: MarkdownComponents = {
   code({ children }) {
     // Only inline code reaches this override — fenced code is consumed by `pre`.
     return (
-      <code data-inline-code className="rounded-inner bg-muted px-1.5 py-0.5 font-mono text-code-inline text-foreground">
+      <code data-inline-code className="rounded-inner px-1.5 py-0.5 font-mono text-code-inline text-foreground">
         {children}
       </code>
     )
@@ -308,10 +300,7 @@ const components: MarkdownComponents = {
               if (!target.hasAttribute('tabindex') && target.tagName !== 'A') target.tabIndex = -1
               target.focus({ preventScroll: true })
             }
-          } else if (isBrowserOpenLinkClick(href, event)) {
-            // Queue and dispatch pith:browser-open-link. Mounted panes drain immediately; otherwise Workspace opens the pane and mount drains. preventDefault already ran above.
-            requestBrowserOpenLink(href)
-          } else navigation.open(href)
+          } else navigation.open(href, undefined, event)
         }}
         className={cn('font-medium text-primary hover:opacity-80', className)}
       >

@@ -437,10 +437,13 @@
 [data-diff-change='added'] { --diff-inline-color: var(--color-emerald-500); }
 [data-diff-change='removed'] { --diff-inline-color: var(--color-rose-500); }
 
+[data-diff-inline], [data-tool-match] {
+  border-radius: calc(var(--app-radius-detail) * 1.5);
+}
+
 [data-diff-inline] {
   background: color-mix(in srgb, var(--diff-inline-color) 34%, transparent);
   color: var(--foreground);
-  border-radius: var(--app-radius-detail);
   box-decoration-break: clone;
 }
 
@@ -1070,6 +1073,7 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) .window-titlebar {
   --markdown-cap-height: 1cap;
 }
 [data-markdown] [data-inline-code] {
+  background-color: color-mix(in oklab, var(--muted), var(--foreground) 4%);
   /* Scale with the surrounding prose (including headings), while the body
    * still uses the independent code preference. Align the two fonts' cap
    * centres rather than aligning their unequal em boxes at the bottom.

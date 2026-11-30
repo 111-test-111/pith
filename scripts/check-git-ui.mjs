@@ -29,6 +29,7 @@ try {
   const fixture = `<!doctype html><html><head><style>body{margin:0}#root{height:100vh}</style></head><body><div id="root"></div><script type="module">
 import React from 'react';import {createRoot} from 'react-dom/client';import {flushSync} from 'react-dom';
 import {I18nProvider,useI18n} from '/src/i18n/index.tsx';import {SidebarPanel} from '/src/components/app/SidebarPanel.tsx';import {WorkspacePanes} from '/src/state/workspace-panes.ts';import '/src/styles.css';
+import {ToastProvider} from '/src/components/app/ToastProvider.tsx';
 localStorage.setItem('pi-app:locale','en');
 const panes=new WorkspacePanes(),sessionKey='/fixtures/git-ui';
 const {git,files}=panes.forSession(sessionKey);window.git=git;const listeners=new Set();let shell={cwd:${JSON.stringify(project)},projectless:false,subagentChild:false,scheduledTaskSession:false};
@@ -37,7 +38,7 @@ const store={subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn)},ge
 window.bind=async(cwd,readonly=false)=>{await window.gitFixture.workspace(cwd,readonly);shell={...shell,cwd,subagentChild:readonly};for(const fn of listeners)fn()};
 const pane={git,store,files,terminals:{},onNewTerminal:()=>{},onTerminalsEmpty:()=>{},debug:{},reviewTurnId:null,sideChat:null,sideChatDraft:'',onSideChatDraftChange:()=>{},sideChatOnCurrentSession:true,onSideChatRebind:()=>{},agentRuns:new Map(),onOpenSessionInChat:()=>{}};
 function Fixture(){const {setLocale}=useI18n();window.locale=setLocale;const [active,setActive]=React.useState('git'),[hidden,setHidden]=React.useState(false);window.tab=setActive;window.hide=setHidden;return hidden?null:React.createElement('div',{id:'rail',style:{width:420,height:'100vh',display:'flex','--panel-right':'420px'}},React.createElement(SidebarPanel,{pane,open:true,width:420,resizing:true,tabs:['git'],activeTab:active,onSelectTab:setActive,onOpenTab:setActive,onCloseTab:()=>{},onCloseOtherTabs:()=>{},onCloseAllTabs:()=>{}}))}
-window.root=createRoot(document.getElementById('root'));flushSync(()=>window.root.render(React.createElement(I18nProvider,null,React.createElement(Fixture))));
+window.root=createRoot(document.getElementById('root'));flushSync(()=>window.root.render(React.createElement(I18nProvider,null,React.createElement(ToastProvider,null,React.createElement(Fixture)))));
 window.resize=width=>{const node=document.querySelector('#rail');node.style.width=width+'px';node.style.setProperty('--panel-right',width+'px')};
 </script></body></html>`
   server = await createServer({ configFile: false, root: join(repo, 'src/renderer'), logLevel: 'error', cacheDir: join(temporary, 'vite'), resolve: { alias: { '@': join(repo, 'src/renderer/src') } }, plugins: [react(), tailwindcss(), { name: 'fixture', configureServer(server) { server.middlewares.use(fixturePath, async (_req, res, next) => { try { res.setHeader('Content-Type', 'text/html'); res.end(await server.transformIndexHtml(fixturePath, fixture)) } catch (error) { next(error) } }) } }], server: { host: '127.0.0.1', port: 0, fs: { allow: [repo] } } })
@@ -309,8 +310,42 @@ window.resize=width=>{const node=document.querySelector('#rail');node.style.widt
   assert.equal(git(project,'branch','--show-current'),'ui-feature')
   await switchBranch.click();await branchPicker.fill('mai');await page.getByRole('textbox',{name:'Commit message'}).click();await page.waitForSelector('[data-git-branches]',{state:'hidden'})
   assert.equal(git(project,'branch','--show-current'),'ui-feature')
+  const gitPane = page.locator('[data-git-pane]')
+  const toastRegion = page.locator('.app-toast-region')
+  const dirtyFile = join(project, 'dirty-switch.txt')
+  const dirtyMessage = 'Commit or stash working changes in a terminal before switching branches or pulling.'
+  await writeFile(dirtyFile, 'Unsaved branch work\n')
+  await page.evaluate(() => window.git.refresh())
+  await switchBranch.click()
+  await page.locator('[data-git-summary]').evaluate(summary => {
+    const pane = summary.closest('[data-git-pane]')
+    const trigger = pane.querySelector('[aria-label="Switch branch"]')
+    const top = summary.getBoundingClientRect().top
+    const text = summary.textContent
+    let stable = true
+    const observer = new MutationObserver(() => {
+      stable &&= summary.isConnected && summary.getBoundingClientRect().top === top && summary.textContent === text && !trigger.disabled
+    })
+    observer.observe(pane, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['disabled'] })
+    window.sawStableGitSummary = () => { observer.disconnect(); return stable }
+  })
+  await page.getByRole('option', { name: 'main', exact: true }).click()
+  const dirtyToast = toastRegion.getByText(dirtyMessage, { exact: true })
+  await dirtyToast.waitFor()
+  assert.equal(await page.evaluate(() => window.sawStableGitSummary()), true, 'a rejected switch keeps the changes summary in place and leaves the branch control enabled throughout')
+  assert.equal(await gitPane.getByText(dirtyMessage, { exact: true }).count(), 0)
+  assert.equal(git(project, 'branch', '--show-current'), 'ui-feature')
+  assert.equal(await readFile(dirtyFile, 'utf8'), 'Unsaved branch work\n')
+  await capture('git-switch-dirty')
+  await toastRegion.getByRole('button', { name: 'Dismiss toast' }).click()
+  await dirtyToast.waitFor({ state: 'hidden' })
+  await rm(dirtyFile)
+  await page.evaluate(() => window.git.refresh())
   await switchBranch.click();await selectMainWithKeyboard()
   assert.equal(git(project,'branch','--show-current'),'main')
+  const completedMessage = 'Git operation completed.'
+  await toastRegion.getByText(completedMessage, { exact: true }).waitFor()
+  assert.equal(await gitPane.getByText(completedMessage, { exact: true }).count(), 0)
   // The branch chip follows its label: the full name survives while the row has
   // room and only ellipsizes once the pinned-narrow pane cannot hold it.
   const longBranch='feature/responsive-header-labels-that-outgrow-a-pinned-narrow-pane'
@@ -352,7 +387,7 @@ window.resize=width=>{const node=document.querySelector('#rail');node.style.widt
   await graphTab.click();await page.waitForFunction(()=>!!window.git.getState().graph&&!window.git.getState().graphLoading)
   assert.equal(await graphTab.getAttribute('aria-selected'),'true');assert.equal(await page.getByRole('tab',{name:'Changes',exact:true}).count(),1,'graph mode keeps the sibling view tabs instead of hiding them');assert.equal(await page.getByRole('tab',{name:'History',exact:true}).count(),1);assert.equal(await draft.count(),0)
   assert.equal(await page.locator('[data-git-graph] > :first-child').evaluate(node=>node.classList.contains('git-graph-body')),true,'the graph starts directly under the pane header without a second title row')
-  assert.equal(await page.getByText('Git operation completed.',{exact:true}).count(),0,'old mutation notices do not intrude into graph mode')
+  assert.equal(await gitPane.getByText(completedMessage,{exact:true}).count(),0,'old mutation notices do not intrude into graph mode')
   assert.equal(await page.locator('[data-git-graph-ref="HEAD"]').count(),1,'HEAD remains visible when many refs share its commit')
   assert.equal(await page.getByText('All branches and tags',{exact:true}).count(),0,'the removed scope strip does not return')
   assert.equal(await page.getByText('Dashed lines continue to parents outside this view.',{exact:true}).count(),0,'the graph boundary note stays removed')

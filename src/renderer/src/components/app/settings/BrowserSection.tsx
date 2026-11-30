@@ -3,7 +3,7 @@ import { Button } from '@/components/motion/button'
 import { Checkbox } from '@/components/motion/checkbox'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/motion/select'
 import { useI18n } from '@/i18n'
-import { useOpenLinksInBrowserPref } from '@/lib/browser/open-link'
+import { LINK_OPEN_MODES, useLinkOpenMode } from '@/lib/browser/open-link'
 import { useBrowserKeepAlivePref } from '@/lib/browser/keep-alive'
 import { useBrowserRestoreTabsPref } from '@/lib/browser/restore-tabs'
 import { useBrowserSearchEngine } from '@/lib/browser/search-engine'
@@ -35,8 +35,8 @@ function importErrorMessage(t: ReturnType<typeof useI18n>['t'], code?: string): 
  *   app-wide through `app:setBrowserAgentTools`; a save re-reads appInfo so
  *   the box settles on the authoritative value (the one-time consent lives in
  *   the Browser pane, only referenced here);
- * - the open-links-in-the-embedded-browser preference — localStorage only,
- *   shared with the markdown link router, effective immediately;
+ * - the web link destination preference — localStorage only, shared with
+ *   app link handlers and effective immediately;
  * - the keep-alive preference — localStorage only, shared with SidebarPanel:
  *   on, a folded rail keeps the browser pane mounted (webviews survive the
  *   fold; page activity is never interrupted) instead of unloading it;
@@ -96,8 +96,7 @@ export function BrowserSection() {
       .finally(() => setSavingTools(false))
   }
 
-  // Open links in the embedded browser: immediate localStorage preference.
-  const { openLinksInBrowser, setOpenLinksInBrowser } = useOpenLinksInBrowserPref()
+  const { linkOpenMode, setLinkOpenMode } = useLinkOpenMode()
 
   // Keep pages alive while the rail is folded: immediate localStorage preference.
   const { browserKeepAlive, setBrowserKeepAlive } = useBrowserKeepAlivePref()
@@ -294,12 +293,16 @@ export function BrowserSection() {
           label={t('settings.browserOpenLinks')}
           description={t('settings.browserOpenLinksHint')}
         >
-          <Checkbox
-            mark="square"
-            checked={openLinksInBrowser}
-            onCheckedChange={(value) => setOpenLinksInBrowser(value)}
-            aria-label={t('settings.browserOpenLinks')}
-          />
+          <Select value={linkOpenMode} onValueChange={setLinkOpenMode} textClassName="text-sm">
+            <SelectTrigger aria-label={t('settings.browserOpenLinks')} className="h-8 w-max min-w-44 whitespace-nowrap rounded-control px-3">
+              {t(`settings.browserLinkMode.${linkOpenMode}`)}
+            </SelectTrigger>
+            <SelectContent portal>
+              {LINK_OPEN_MODES.map((mode) => (
+                <SelectItem key={mode} value={mode}>{t(`settings.browserLinkMode.${mode}`)}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </SettingsRow>
         <SettingsRow
           label={t('settings.browserRestoreTabs')}

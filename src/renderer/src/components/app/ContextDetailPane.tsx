@@ -8,6 +8,7 @@ import type { MessageKey } from '@/i18n/locales/en'
 import type { ContextBreakdownDTO, ContextCategoryDTO, ContextCategoryKind, ContextDetailDTO } from '../../../../shared/types'
 import type { PiStore } from '@/state/pi-store'
 import { FadeScroll } from './FadeScroll'
+import { ContextMemorySection } from './ContextMemorySection'
 import { SystemPromptSection } from './SystemPromptSection'
 
 /** The breakdown's four buckets, in bar order. Fixed tones (not theme tokens)
@@ -185,6 +186,7 @@ export function ContextDetailPane({ store }: { store: PiStore }) {
   const [detail, setDetail] = useState<ContextDetailDTO | null>(null)
   const [failed, setFailed] = useState(false)
   const [manualBusy, setManualBusy] = useState(false)
+  const [manualRefresh, setManualRefresh] = useState(0)
   // Load generations: an overlapping refresh must not be overwritten by the
   // answer to an older request.
   const generation = useRef(0)
@@ -212,6 +214,7 @@ export function ContextDetailPane({ store }: { store: PiStore }) {
 
   const refresh = useCallback(async () => {
     setManualBusy(true)
+    setManualRefresh(value => value + 1)
     try {
       await load()
     } finally {
@@ -242,6 +245,8 @@ export function ContextDetailPane({ store }: { store: PiStore }) {
       </div>
 
       <SystemPromptSection key={`prompt:${sessionKey}`} sessionPath={sessionPath ?? undefined} revision={ringUsage?.revision} />
+      <ContextMemorySection key={`memory:${sessionKey}`} sessionPath={sessionPath ?? undefined}
+        revision={ringUsage?.revision} branchRevision={ringUsage?.branchRevision} refresh={manualRefresh} />
 
       {/* A refresh that failed keeps the readout the user is looking at and says
           so above it, instead of blanking the pane or failing silently. */}

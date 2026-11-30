@@ -7,11 +7,14 @@ import type { TrajectoryDetail, TrajectoryNode, TrajectoryNodePage, TrajectoryNo
 import { TRAJECTORY_CHILDREN_SIZE, TRAJECTORY_PAGE_SIZE, TRAJECTORY_TEXT_SIZE, TRAJECTORY_PREVIEW_SIZE } from '../../../shared/trajectory'
 import type { TraceAccess, TraceWrite } from './protocol'
 import type { ContextRequestDTO } from '../../../shared/types'
+import { MEMORY_SEARCH_TOOL, type MemoryExcerpt } from '../../../shared/memory'
+import { parseRequestMemoryNotes } from '../memory/request-notes'
 import { scalarPreview, trajectoryPreview } from './preview'
 
 type RecordRow = { seq: number; data: string; roots: string }
 const PREVIEW_VERSION = 2
-type RecordMetadata = Omit<TrajectoryRecord, 'seq'> & { previewVersion?: number }
+type RecordMetadata = Omit<TrajectoryRecord, 'seq'> & { previewVersion?: number; memoryTextIds?: string[] }
+type LegacyMemoryMessage = { textId?: string; userTimestamp?: string }
 
 /** One worker owns SQLite and all hashing/serialization. A Merkle tree shares
  * unchanged prompts, tools, messages and images across requests; no full
@@ -86,15 +89,45 @@ export class TrajectoryStorage {
     return id
   }
 
+  private links(id: string | undefined): Array<[string, string]> {
+    if (!id) return []
+    const row = this.prepare("SELECT body FROM nodes WHERE id=? AND kind!='value'").get(id) as { body: string } | undefined
+    return row ? JSON.parse(row.body) : []
+  }
+
+  private field(id: string | undefined, key: string): string | undefined {
+    return this.links(id).find(([name]) => name === key)?.[1]
+  }
+
+  /** Reference a text block that's already in the request document. */
+  private singleTextId(content: string | undefined): string | undefined {
+    const blocks = this.links(content)
+    return blocks.length === 1 ? this.field(blocks[0][1], 'text') : undefined
+  }
+
+  private value(id: string | undefined, limit = 256): unknown {
+    if (!id) return undefined
+    const row = this.prepare("SELECT body FROM nodes WHERE id=? AND kind='value' AND length<=?").get(id, limit) as { body: string } | undefined
+    return row ? JSON.parse(row.body) : undefined
+  }
+
   write(value: TraceWrite): void {
-    const metadata = { ...value.record, name: value.record.name.slice(0, 500),
+    const metadata: RecordMetadata = { ...value.record, name: value.record.name.slice(0, 500),
       ...(value.record.provider ? { provider: value.record.provider.slice(0, 200) } : {}),
       ...(value.record.model ? { model: value.record.model.slice(0, 500) } : {}) }
     this.db.exec('BEGIN')
     try {
-      const previous = this.prepare('SELECT roots FROM records WHERE id=?').get(value.record.id) as { roots: string } | undefined
+      const previous = this.prepare("SELECT roots,json_extract(data,'$.memoryTextIds') memoryTextIds FROM records WHERE id=?")
+        .get(value.record.id) as { roots: string; memoryTextIds: string | null } | undefined
       const roots = previous ? JSON.parse(previous.roots) as Record<string, string> : {}
       for (const [key, document] of Object.entries(value.documents ?? {})) roots[key] = this.node(document)
+      if (value.memoryMessages !== undefined) {
+        const messages = value.memoryMessages.length ? this.links(this.field(roots.context, 'messages')) : []
+        metadata.memoryTextIds = value.memoryMessages.flatMap(index => {
+          const id = this.singleTextId(this.field(messages[index]?.[1], 'content'))
+          return id ? [id] : []
+        })
+      } else if (previous?.memoryTextIds) metadata.memoryTextIds = JSON.parse(previous.memoryTextIds)
       Object.assign(metadata, this.excerpt(metadata, roots))
       this.prepare(`INSERT INTO records(id,session_id,anchor,entry_id,kind,status,name,started_at,data,roots) VALUES(?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET anchor=excluded.anchor,entry_id=COALESCE(excluded.entry_id,records.entry_id),
@@ -183,7 +216,7 @@ export class TrajectoryStorage {
       Object.assign(metadata, this.excerpt(metadata, JSON.parse(row.roots)))
       this.prepare('UPDATE records SET data=? WHERE id=?').run(JSON.stringify(metadata), metadata.id)
     }
-    const { previewVersion: _version, contextStats: _context, ...record } = metadata
+    const { previewVersion: _version, contextStats: _context, memoryTextIds: _memory, ...record } = metadata
     return { ...record, seq: row.seq }
   }
 
@@ -313,6 +346,81 @@ export class TrajectoryStorage {
         AND json_type(data,'$.contextStats')='object' AND ${where.sql}
       ORDER BY started_at DESC,seq DESC LIMIT 1`).get(...where.args) as { stats: string } | undefined
     return row ? JSON.parse(row.stats) as ContextRequestDTO : null
+  }
+
+  /** Older captures already contain the overlay, but did not index it. An
+   * automatic note is a synthetic message paired with its real user anchor.
+   * A tool lookup must be the expanded result, never a transcript receipt. */
+  private legacyMemoryTextIds(root: string, cache: Map<string, LegacyMemoryMessage | null>,
+    readNotes: (id: string) => ReturnType<typeof parseRequestMemoryNotes>): string[] {
+    const read = (id: string | undefined): LegacyMemoryMessage | null => {
+      if (!id) return null
+      if (cache.has(id)) return cache.get(id)!
+      const fields = new Map(this.links(id))
+      const role = this.value(fields.get('role'))
+      let message: LegacyMemoryMessage | null = null
+      if (role === 'user') {
+        const userTimestamp = fields.get('timestamp')
+        if (userTimestamp) message = { userTimestamp, textId: this.singleTextId(fields.get('content')) }
+      } else if (role === 'toolResult' && this.value(fields.get('toolName')) === MEMORY_SEARCH_TOOL &&
+          this.value(fields.get('isError')) === false) {
+        message = { textId: this.singleTextId(fields.get('content')) }
+      }
+      cache.set(id, message)
+      return message
+    }
+    const links = this.links(this.field(root, 'messages'))
+    return links.flatMap(([, id], index) => {
+      const message = read(id)
+      if (!message?.textId || (message.userTimestamp && message.userTimestamp !== read(links[index + 1]?.[1])?.userTimestamp)) return []
+      return readNotes(message.textId)?.automatic === Boolean(message.userTimestamp) ? [message.textId] : []
+    })
+  }
+
+  async memories(access: TraceAccess, yieldWrites: () => Promise<void>): Promise<MemoryExcerpt[]> {
+    const where = this.where(access)
+    const rows = this.prepare(`SELECT seq,json_extract(roots,'$.context') root,json_extract(data,'$.memoryTextIds') textIds FROM records
+      WHERE kind='request' AND json_type(data,'$.contextStats')='object' AND json_type(roots,'$.context')='text'
+        AND coalesce(json_array_length(data,'$.memoryTextIds'), -1)<>0 AND ${where.sql}
+      ORDER BY started_at DESC,seq DESC`).all(...where.args) as Array<{ seq: number; root: string; textIds: string | null }>
+    const notes = new Map<string, MemoryExcerpt>()
+    const excerpts = new Map<string, ReturnType<typeof parseRequestMemoryNotes>>()
+    const readNotes = (id: string) => {
+      const cached = excerpts.get(id)
+      if (cached !== undefined) return cached
+      const text = this.value(id, TRAJECTORY_TEXT_SIZE)
+      const result = typeof text === 'string' ? parseRequestMemoryNotes(text) : null
+      excerpts.set(id, result)
+      return result
+    }
+    const legacy = new Map<string, LegacyMemoryMessage | null>()
+    let lastYield = performance.now()
+    for (const row of rows) {
+      const ids: string[] = row.textIds === null ? this.legacyMemoryTextIds(row.root, legacy, readNotes) : JSON.parse(row.textIds)
+      if (row.textIds === null) {
+        this.prepare("UPDATE records SET data=json_set(data,'$.memoryTextIds',json(?)) WHERE seq=?").run(JSON.stringify(ids), row.seq)
+        if (performance.now() - lastYield >= 16) {
+          await new Promise<void>(resolve => setImmediate(resolve))
+          await yieldWrites()
+          lastYield = performance.now()
+        }
+      }
+      // Keep the latest capture of each ID, retaining authored order within a request.
+      const requestNotes = new Map<string, MemoryExcerpt>()
+      for (const id of ids) for (const item of readNotes(id)?.notes ?? []) {
+        if (!notes.has(item.id)) requestNotes.set(item.id, item)
+      }
+      for (const [id, item] of requestNotes) notes.set(id, item)
+    }
+    // Only deduplicate wording after resolving each ID's latest version, so
+    // a superseded excerpt cannot reappear when the newest one is a duplicate.
+    const seen = new Set<string>()
+    return [...notes.values()].filter(({ title, excerpt }) => {
+      const key = JSON.stringify([title, excerpt])
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
   }
 
   private toolTarget(access: TraceAccess, call: NonNullable<TrajectoryQuery['toolCall']>): RecordRow {

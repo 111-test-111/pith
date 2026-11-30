@@ -311,14 +311,16 @@ import '/src/styles.css';
 localStorage.setItem('pi-app:locale','en');
 const iso=new Date(0).toISOString();
 const hit=(id,text)=>({id,path:'/fixture/'+id+'.jsonl',cwd:'/fixture/project',projectless:false,label:'',title:{text,ranges:[]},snippet:null,modified:iso});
-const SESSIONS=[];
+const SESSIONS=Array.from({length:30},(_,i)=>hit('s'+i,'saved conversation '+i));
 window.requests=[];
+window.replyDelay=0;
 window.pi={searchSessions:(request)=>{
   window.requests.push(request);
   const query=request.query||'',hits=[];
   if(query.includes('prose'))hits.push(hit('prose','prose result'));
   if(request.includeDetails&&query.includes('toolonly'))hits.push(hit('tool','toolonly result'));
-  return Promise.resolve({hits,total:hits.length,incomplete:0});
+  const result={hits,total:hits.length,incomplete:0};
+  return window.replyDelay?new Promise((resolve)=>setTimeout(()=>resolve(result),window.replyDelay)):Promise.resolve(result);
 }};
 function Fixture(){
   return React.createElement(I18nProvider,null,
@@ -339,6 +341,31 @@ window.panel=()=>{
     queries:window.requests.map(r=>({query:r.query,includeDetails:r.includeDetails}))
   };
 };
+// The panel frame, its waiting block and the tips hint, for the legs that
+// check the search-in-flight geometry and the help tooltip.
+window.frame=()=>{
+  const panel=document.querySelector('[role="dialog"]');
+  const region=document.querySelector('[data-search-results]');
+  const block=region?.firstElementChild??null;
+  const box=block?.getBoundingClientRect(),style=block?getComputedStyle(block):null;
+  const items=block?[...block.children]:[];
+  const group=items.length===2?{top:items[0].getBoundingClientRect().top,bottom:items[1].getBoundingClientRect().bottom}:null;
+  const contentCenter=box&&style?(box.top+parseFloat(style.paddingTop)+box.bottom-parseFloat(style.paddingBottom))/2:null;
+  const regionStyle=region?getComputedStyle(region):null;
+  return {
+    height:panel?panel.offsetHeight:null,
+    busy:region?.getAttribute('aria-busy')==='true',
+    text:region?.textContent??'',
+    hint:document.body.textContent.includes('Looking through your saved conversations'),
+    // > 0: the block is taller than the area it should fill; < 0: it shrank.
+    fill:block&&region&&regionStyle?block.offsetHeight-(region.clientHeight-parseFloat(regionStyle.paddingTop)-parseFloat(regionStyle.paddingBottom)):null,
+    centerDelta:group&&contentCenter!==null?Math.round(((group.top+group.bottom)/2-contentCenter)*10)/10:null
+  };
+};
+window.tip=()=>document.querySelector('[role="tooltip"]')?.textContent??null;
+window.tipAnchor=()=>document.querySelector('[role="dialog"] button[aria-label="Search tips"]')?.parentElement??null;
+window.hoverTip=()=>{const anchor=window.tipAnchor();if(!anchor)return false;anchor.dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerId:9,pointerType:'mouse',buttons:0}));return true};
+window.unhoverTip=()=>{const anchor=window.tipAnchor();if(!anchor)return false;anchor.dispatchEvent(new PointerEvent('pointerout',{bubbles:true,pointerId:9,pointerType:'mouse',buttons:0}));return true};
 </script></body></html>`
   const uiServer = await createServer({
     configFile: false, root: join(uiRoot, 'src/renderer'), logLevel: 'error',
@@ -410,6 +437,56 @@ app.on('window-all-closed',()=>app.quit());`)
     assert.ok(included.groups > 0, 'with the exclusion off the tool-only match hits')
     assert.ok(included.queries.some((r) => r.query === 'toolonly' && r.includeDetails === true), 'unchecking flips the request to includeDetails:true: ' + JSON.stringify(included.queries))
     console.log('PASS: the search panel renders the exclusion toggle checked by default; tool-only text is excluded while prose still hits, and unchecking includes it.')
+
+    // A search in flight replaces the results with ONE centered status line.
+    // The panel keeps the frame it had settled on instead of collapsing to its
+    // 320px floor, the old "Looking through your saved conversations" line is
+    // gone, and the status stays centered in the results area.
+    await uiEval(`window.type('')`)
+    await pause(400)
+    const tallFrame = await uiEval('window.frame()')
+    assert.ok(tallFrame.height > 500, 'the session list frame is tall: ' + JSON.stringify(tallFrame))
+    await uiEval('window.replyDelay = 1200')
+    await uiEval(`window.type('prose')`)
+    await pause(500)
+    const waitingFrame = await uiEval('window.frame()')
+    assert.equal(waitingFrame.busy, true, 'the request is still in flight: ' + JSON.stringify(waitingFrame))
+    assert.equal(waitingFrame.height, tallFrame.height, 'the panel keeps its settled height while searching')
+    assert.match(waitingFrame.text, /Searching…/, 'the status still names the search')
+    assert.equal(waitingFrame.hint, false, 'the extra "Looking through your saved conversations" line is gone')
+    assert.ok(waitingFrame.fill !== null && Math.abs(waitingFrame.fill) <= 1, 'the waiting block fills the results area: ' + waitingFrame.fill)
+    assert.ok(waitingFrame.centerDelta !== null && Math.abs(waitingFrame.centerDelta) <= 1.5, 'the loader and status are centered in it: ' + waitingFrame.centerDelta)
+    await pause(1400)
+    await uiEval('window.replyDelay = 0')
+    assert.equal((await uiEval('window.frame()')).busy, false, 'the delayed response settles the search')
+
+    // A zero-hit search is the same centered block: it must keep the frame the
+    // tall list had, not fall back to the panel's floor.
+    await uiEval(`window.type('')`)
+    await pause(400)
+    assert.equal((await uiEval('window.frame()')).height, tallFrame.height, 'the session list frame settles again')
+    await uiEval(`window.type('zzz')`)
+    await pause(700)
+    const emptyFrame = await uiEval('window.frame()')
+    assert.equal(emptyFrame.busy, false, 'the zero-hit search has settled: ' + JSON.stringify(emptyFrame))
+    assert.match(emptyFrame.text, /No matching conversations/, 'the empty state names the miss')
+    assert.equal(emptyFrame.height, tallFrame.height, 'a zero-hit search keeps the settled height too')
+    assert.ok(emptyFrame.fill !== null && Math.abs(emptyFrame.fill) <= 1, 'the empty block still fills the results area: ' + emptyFrame.fill)
+
+    // The tips control is click-only: a pointer passing over it shows nothing,
+    // and a click opens the hint, a second click closes it.
+    assert.ok(await uiEval('window.hoverTip()'), 'the panel renders the tips control')
+    await pause(400)
+    assert.equal(await uiEval('window.tip()'), null, 'hovering the tips control shows nothing')
+    await uiEval('window.unhoverTip()')
+    await pause(150)
+    await uiEval(`window.press(window.tipAnchor().querySelector('button'))`)
+    await pause(400)
+    assert.match(await uiEval('window.tip()') ?? '', /Titles and messages are searched together/, 'clicking the tips control opens the hint')
+    await uiEval(`window.press(window.tipAnchor().querySelector('button'))`)
+    await pause(400)
+    assert.equal(await uiEval('window.tip()'), null, 'clicking it again closes the hint')
+    console.log('PASS: the search panel keeps its frame through the wait and the empty state, centers the status, drops the old loading hint, and opens the tips on click only.')
   } finally {
     uiWs?.close()
     if (uiChild && uiChild.exitCode === null) {

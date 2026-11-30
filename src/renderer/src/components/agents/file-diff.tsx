@@ -364,7 +364,9 @@ export function FileDiff({
               {icon ?? <FileCode2 className="size-4" />}
             </span>
             <span className="flex min-w-0 items-baseline gap-2">
-              <span className="transcript-label min-w-0 truncate font-medium text-foreground">
+              {/* local patch (pi-app): an edit/write step is a step row like the
+                  others, so its file title keeps body weight. */}
+              <span className="transcript-label min-w-0 truncate font-normal text-foreground">
                 {file}
               </span>
               {additions || deletions ? <span data-diff-counts className="flex shrink-0 items-baseline gap-2">

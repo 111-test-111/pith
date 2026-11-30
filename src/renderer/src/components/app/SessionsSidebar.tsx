@@ -190,13 +190,20 @@ export function SessionsSidebar(props: Props) {
     }
     const resource = (group: SidebarListGroup): SidebarResource => {
       const { sessions: visible, hasMore } = sidebarGroupPage(group, pages[group.id] ?? 1, activeRoot)
-      const rowClassName = group.kind === 'chats' ? 'session-sidebar-leading' : undefined
+      // Tasks are the sidebar's primary list, so their own rows start at the
+      // leading column; every other section keeps the standard session indent.
+      const sessionRowClassName = group.kind === 'chats' ? 'session-sidebar-leading' : undefined
+      // The top-level section headings (Pinned, Tasks, Projects) share one row:
+      // the leading column, the session title size and a trailing chevron.
+      const headingClassName = group.kind === 'chats' || group.kind === 'projects' || group.kind === 'pinned'
+        ? 'session-sidebar-leading'
+        : undefined
       return {
         id: group.id, label: labelFor(group), kind: 'folder',
-        rowClassName: group.kind === 'projects' ? 'session-sidebar-leading' : rowClassName,
+        rowClassName: headingClassName,
         children: group.children ? group.children.map(resource) : [
-          ...visible.map((session) => sessionResource(session, rowClassName)),
-          ...(hasMore ? [{ id: `more:${group.id}`, label: t('workspace.showMore'), kind: 'file' as const, rowClassName }] : [])
+          ...visible.map((session) => sessionResource(session, sessionRowClassName)),
+          ...(hasMore ? [{ id: `more:${group.id}`, label: t('workspace.showMore'), kind: 'file' as const, rowClassName: sessionRowClassName }] : [])
         ]
       }
     }

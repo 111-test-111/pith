@@ -36,7 +36,8 @@ export class TrajectoryRecorder {
   private disposed = false
 
   constructor(private session: AgentSession, private client: TrajectoryClient,
-    private compactionRequest?: (request: CompactionRequestDTO) => void) {
+    private compactionRequest?: (request: CompactionRequestDTO) => void,
+    private onPrimaryRequest?: (context: Parameters<StreamFn>[1]) => number[] | undefined) {
     this.previous = session.agent.streamFunction
     this.wrapper = (model, context, options) => this.stream(model, context, options)
     session.agent.streamFunction = this.wrapper
@@ -79,7 +80,7 @@ export class TrajectoryRecorder {
         ...(this.run ? { turnId: this.run.record.id } : {}) } }
   }
 
-  private save(record: PendingRecord, documents?: Partial<Record<TrajectoryDocumentKind, unknown>>): Promise<void> {
+  private save(record: PendingRecord, documents?: Partial<Record<TrajectoryDocumentKind, unknown>>, memoryMessages?: number[]): Promise<void> {
     if (record.record.kind === 'request' && this.maintenance && record.record.parentId === this.maintenance.record.id) {
       const { id, startedAt, finishedAt, status, provider, model, usage, stopReason } = record.record
       this.compactionRequest?.({ id, startedAt, endedAt: finishedAt, provider: provider?.slice(0, 256), model: model?.slice(0, 256),
@@ -89,7 +90,7 @@ export class TrajectoryRecorder {
     }
     // Clone metadata now: a later settlement must not change an earlier queued
     // write. Full request bodies are posted once, not kept in recorder state.
-    const job = this.client.write({ ...record, record: { ...record.record }, ...(documents ? { documents } : {}) })
+    const job = this.client.write({ ...record, record: { ...record.record }, documents, memoryMessages })
       .catch(() => { record.record.captureError = true /* A disk failure cannot fail agent work. */ })
     this.jobs.add(job)
     void job.finally(() => this.jobs.delete(job))
@@ -126,14 +127,18 @@ export class TrajectoryRecorder {
     // Auxiliary compaction/tree-summary calls do not replace the last agent
     // request. The same sanitized model-facing definitions back both capture
     // documents and composition estimates.
+    let memoryMessages: number[] | undefined
     if (this.run && !this.maintenance) {
+      memoryMessages = options?.sessionId === this.session.sessionId && !options.signal?.aborted
+        ? this.onPrimaryRequest?.(context) ?? [] : []
       this.promptSnapshot = { anchor: record.anchor, text: currentSystemPrompt(context) }
       record.record.contextStats = { id: record.record.id, startedAt: record.record.startedAt,
         provider: model.provider, model: model.id, payloadCaptured: false, inputTokens: null,
         ...contextComposition(capturedContext.messages, this.session.sessionManager.buildSessionProjection().messages) }
       this.updateContext(record, {})
     }
-    await this.save(record, { context: capturedContext, options: requestOptions })
+    const requestDocuments = { context: capturedContext, options: requestOptions }
+    await this.save(record, requestDocuments, memoryMessages)
     const attempts = [record]
     let payloads = 0
     let finished = false
@@ -188,7 +193,7 @@ export class TrajectoryRecorder {
             this.latestRequest = record.record.id
             this.updateContext(record, { id: record.record.id, startedAt: record.record.startedAt,
               inputTokens: null, payloadCaptured: false })
-            await this.save(record, { context: capturedContext, options: requestOptions })
+            await this.save(record, requestDocuments, memoryMessages)
           }
           record.record.provider = requestModel.provider
           record.record.model = requestModel.id

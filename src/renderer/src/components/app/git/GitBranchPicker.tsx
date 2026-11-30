@@ -7,16 +7,22 @@ import { GitFork, ChevronDown, Plus } from '@/lib/icons'
 import { FORM_INPUT_LABEL } from '@/lib/form-standard'
 import { SINGLE_LINE_INPUT_PADDING_X, SINGLE_LINE_INPUT_PADDING_Y } from '@/lib/input-style'
 import { useI18n } from '@/i18n'
+import { useToast } from '../ToastProvider'
 import type { GitState, GitStore } from '@/state/git-store'
 
 /** Search and select in one anchored surface; writes retain main's admission checks. */
 export function GitBranchPicker({ state, store, disabled }: { state: GitState; store: GitStore; disabled: boolean }) {
   const { t } = useI18n(), [open, setOpen] = useState(false)
+  const toast = useToast()
   const [creating, setCreating] = useState(false), [name, setName] = useState(''), [pending, setPending] = useState(false)
   const search = useRef<HTMLInputElement>(null), branchInput = useRef<HTMLInputElement>(null)
   const createVersion = useRef(0)
   const repo = state.repository!
-  const openChange = useCallback((next: boolean) => { setOpen(next); if (next) void store.loadBranches() }, [store])
+  const openChange = useCallback((next: boolean) => {
+    if (next && store.getState().busy) return
+    setOpen(next)
+    if (next) void store.loadBranches()
+  }, [store])
   useEffect(() => { ++createVersion.current; setOpen(false); setCreating(false); setName(''); setPending(false) }, [state.cwd])
   useEffect(() => { if (disabled && !pending) setOpen(false) }, [disabled, pending])
   useEffect(() => { if (creating) branchInput.current?.focus({ preventScroll: true }) }, [creating])
@@ -33,7 +39,17 @@ export function GitBranchPicker({ state, store, disabled }: { state: GitState; s
   }
   const select = (branch: string) => {
     if (disabled || !state.branches.some(item => item.name === branch && !item.current && !item.worktree && item.name !== repo.branch)) return
-    setOpen(false); void store.execute('switch', { branch })
+    setOpen(false)
+    void store.execute('switch', { branch }, result => {
+      if (!result.ok) {
+        toast.error({
+          title: <span className="block whitespace-normal">{t(`git.error.${result.code}`)}</span>,
+          description: result.detail
+        })
+      } else if (result.value.output) {
+        toast.success({ title: t('git.done') })
+      }
+    })
   }
   return <MorphPopover open={open} onOpenChange={openChange} className="min-w-10 max-w-full">
     <MorphPopoverTrigger>

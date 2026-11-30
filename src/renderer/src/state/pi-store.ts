@@ -335,7 +335,8 @@ function sameUsage(a: ContextUsageDTO | null, b: ContextUsageDTO | null): boolea
     a.percent === b.percent &&
     a.sessionCost === b.sessionCost &&
     a.cacheHitRate === b.cacheHitRate &&
-    a.revision === b.revision
+    a.revision === b.revision &&
+    a.branchRevision === b.branchRevision
   )
 }
 

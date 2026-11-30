@@ -4,6 +4,7 @@ import { CenterMorphModal, CenterMorphModalContent } from '@/components/motion/c
 import { Input } from '@/components/motion/input'
 import { FadeScroll } from '@/components/app/FadeScroll'
 import { useI18n } from '@/i18n'
+import { useOpenWebLink } from '@/lib/browser/open-link'
 import { FORM_INPUT_LABEL, FORM_PANEL_TITLE } from '@/lib/form-standard'
 import { Brain, ExternalLink, Globe, Puzzle, Terminal } from '@/lib/icons'
 import { buildMcpPreset, MCP_PRESET_CATEGORIES, MCP_PRESETS, type CatalogPreset, type McpPresetId } from '@/lib/mcp-presets'
@@ -150,6 +151,7 @@ export function McpPresetDialog({ preset, canSignIn, signingIn, busy, error, onC
   onSave: (entry: McpServerEntry) => void
 }) {
   const { t } = useI18n()
+  const openWebLink = useOpenWebLink()
   const formId = useId()
   const firstField = useRef<HTMLInputElement>(null)
   const [inputs, setInputs] = useState<Record<string, string>>({})
@@ -180,7 +182,7 @@ export function McpPresetDialog({ preset, canSignIn, signingIn, busy, error, onC
         <form className="flex max-h-[calc(100dvh-6rem)] flex-col" onSubmit={(event) => { event.preventDefault(); submit() }} noValidate>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2.5"><McpServerIcon preset={preset} /><h2 className={FORM_PANEL_TITLE}>{preset.name}</h2></div>
-            <Button variant="ghost" size="sm" onClick={() => void window.pi.openExternal(preset.docs)}>
+            <Button variant="ghost" size="sm" onClick={() => void openWebLink(preset.docs)}>
               {t('mcp.catalog.documentation')}<ExternalLink className="size-3.5" />
             </Button>
           </div>

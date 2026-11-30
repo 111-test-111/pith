@@ -86,7 +86,7 @@ function MatchText({ text, matches }: { text: string; matches?: FileMatch[] }) {
     const start = match.column, end = start + match.end - match.start
     if (start < offset || end > text.length) continue
     if (start > offset) parts.push(text.slice(offset, start))
-    parts.push(<mark key={start} data-tool-match className="rounded-[calc(var(--app-radius-detail)*1.5)] bg-primary/20 text-foreground">{text.slice(start, end)}</mark>)
+    parts.push(<mark key={start} data-tool-match className="bg-primary/20 text-foreground">{text.slice(start, end)}</mark>)
     offset = end
   }
   parts.push(text.slice(offset))

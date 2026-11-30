@@ -497,10 +497,51 @@ export function AskUserPanel({
 }
 
 /**
- * The transcript's Q&A card: what the tool asked and what the user answered,
- * rendered as the ask_user_question row's body once the call settles. A
- * dismissal is shown honestly — a badge plus the unanswered questions, never
- * a fabricated answer set.
+ * The Q&A itself: every question the tool asked with the answer that settled
+ * it. Shared by the record panel's card and the transcript's ask row — the row
+ * shows the pairs alone, so it stays a step row's body rather than a second
+ * copy of the record card. A pending receipt has no answers yet, so it lists
+ * the questions without answer lines rather than claiming the user skipped
+ * something they never saw.
+ */
+export function AskUserAnswers({ details }: { details: AskUserToolDetails }) {
+  const { t } = useI18n()
+  const pending = details.status === 'pending'
+  return (
+    <div className="flex flex-col gap-2.5" data-ask-user-answers="">
+      {details.questions.map((question, index) => {
+        if (pending) {
+          return (
+            <span key={`${index}:${question.question}`} className="text-sm leading-ui-loose text-muted-foreground">
+              {index + 1}. {question.question}
+            </span>
+          )
+        }
+        const text = askUserAnswerText(details.answers?.[index])
+        return (
+          <div key={`${index}:${question.question}`} className="flex flex-col gap-0.5">
+            <span className="text-sm font-medium leading-ui-loose text-foreground">
+              {index + 1}. {question.question}
+            </span>
+            {text !== null ? (
+              <span className="flex items-start gap-1.5 pl-1">
+                <Check aria-hidden="true" className="mt-1 size-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <span className="text-sm leading-ui-loose text-muted-foreground">{text}</span>
+              </span>
+            ) : (
+              <span className="pl-1 text-sm italic leading-ui-loose text-muted-foreground/80">
+                {t('askUser.noAnswer')}
+              </span>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/**
+ * The record panel's Q&A card: a heading and the question/answer pairs.
  */
 export function AskUserResultCard({ details }: { details: AskUserToolDetails }) {
   const { t } = useI18n()
@@ -535,37 +576,7 @@ export function AskUserResultCard({ details }: { details: AskUserToolDetails }) 
           </span>
         ) : null}
       </div>
-      <div className="flex flex-col gap-2.5">
-        {details.questions.map((question, index) => {
-          // An async receipt has no answers yet: listing them as unanswered
-          // would claim the user skipped something they never saw.
-          if (pending) {
-            return (
-              <span key={`${index}:${question.question}`} className="text-sm leading-ui-loose text-muted-foreground">
-                {index + 1}. {question.question}
-              </span>
-            )
-          }
-          const text = askUserAnswerText(details.answers?.[index])
-          return (
-            <div key={`${index}:${question.question}`} className="flex flex-col gap-0.5">
-              <span className="text-sm font-medium leading-ui-loose text-foreground">
-                {index + 1}. {question.question}
-              </span>
-              {text !== null ? (
-                <span className="flex items-start gap-1.5 pl-1">
-                  <Check aria-hidden="true" className="mt-1 size-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                  <span className="text-sm leading-ui-loose text-muted-foreground">{text}</span>
-                </span>
-              ) : (
-                <span className="pl-1 text-sm italic leading-ui-loose text-muted-foreground/80">
-                  {t('askUser.noAnswer')}
-                </span>
-              )}
-            </div>
-          )
-        })}
-      </div>
+      <AskUserAnswers details={details} />
     </div>
   )
 }

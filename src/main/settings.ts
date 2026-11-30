@@ -74,6 +74,7 @@ export interface AppSettings {
   /** Inject AGENTS.md / CLAUDE.md context files into the system prompt
    * (global agent dir + ancestor directories). Default true. */
   contextFiles: boolean
+  memoryEnabled: boolean
   /** What a boot opens: the session that was active at quit, or always a new
    * one. Persisted so the choice holds across launches. */
   startup: StartupSessionMode
@@ -147,6 +148,7 @@ const defaults: AppSettings = {
   cwd: null,
   folders: [],
   contextFiles: true,
+  memoryEnabled: true,
   startup: 'resume',
   startupSession: null,
   disabledExtensions: [],
@@ -204,6 +206,7 @@ export function loadSettings(): AppSettings {
       ? { x: pictureInPictureLast.x, y: pictureInPictureLast.y, scale: pictureInPictureLast.scale } : null
     return { ...defaults, ...raw, autoNameSessions: raw.autoNameSessions !== false, sessionNamingModel: normalizeSessionNamingModel(raw.sessionNamingModel), visionModel: normalizeVisionModel(raw.visionModel), library: normalizeLibraryPreferences(raw.library), jev, bashMaxWaitMs, startup, startupSession, subagentMaxConcurrent, askUserTimeoutSeconds,
       composerPredictions: raw.composerPredictions === true,
+      memoryEnabled: raw.memoryEnabled !== false,
       officePreviewEnabled: raw.officePreviewEnabled === true,
       subagentTurnLimitOverrideEnabled: raw.subagentTurnLimitOverrideEnabled === true, subagentMaxTurns,
       responseTimeoutSeconds,

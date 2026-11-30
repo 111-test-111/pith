@@ -12,6 +12,7 @@ import type { VisionModelSelection } from '../shared/vision'
 import type { SessionNamingModelSelection } from '../shared/session-naming'
 import type { ComposerPredictionRequest } from '../shared/composer-prediction'
 import type { ComposerDraftUpdate } from '../shared/composer-draft'
+import type { MemoryListRequest, MemoryOrganizationFolder, MemoryRef, MemorySaveRequest } from '../shared/memory'
 import { registerPlanIpc } from './pi/plan-ipc'
 import { PiManager } from './pi/manager'
 import { registerResourceIpc } from './resources/service'
@@ -556,6 +557,17 @@ export function registerIpc(
   ipcMain.handle('pi:searchSessions', (_event, request: SessionSearchRequest) => pi.searchSessions(request))
   ipcMain.handle('pi:usageStats', (): UsageStatsDTO | null => pi.usageStats())
   ipcMain.handle('pi:contextDetail', (_event, sessionPath?: string) => pi.contextDetail(sessionPath))
+  ipcMain.handle('pi:contextMemories', (_event, sessionPath?: string) => pi.contextMemories(sessionPath))
+  ipcMain.handle('memory:list', (_event, request: MemoryListRequest) => pi.memoryList(request))
+  ipcMain.handle('memory:fileLocation', () => pi.memoryFileLocation())
+  ipcMain.handle('memory:organization', () => pi.memoryOrganization())
+  ipcMain.handle('memory:organize', (_event, locale: string) => pi.organizeMemory(locale))
+  ipcMain.handle('memory:openOrganizationFolder', (_event, kind: MemoryOrganizationFolder) => pi.openMemoryOrganizationFolder(kind))
+  ipcMain.handle('memory:get', (_event, ref: MemoryRef) => pi.memoryGet(ref))
+  ipcMain.handle('memory:save', (_event, request: MemorySaveRequest) => pi.memorySave(request))
+  ipcMain.handle('memory:forget', (_event, ref: MemoryRef) => pi.memoryForget(ref))
+  ipcMain.handle('memory:source', (_event, ref: MemoryRef) => pi.memorySource(ref))
+  ipcMain.handle('memory:setEnabled', (_event, enabled: boolean) => pi.setMemoryEnabled(enabled))
   ipcMain.handle('pi:deleteSession', (_event, path: string) => pi.deleteSession(path))
   ipcMain.handle('pi:renameSession', (_event, path: string, name: string) =>
     pi.renameSession(path, name)

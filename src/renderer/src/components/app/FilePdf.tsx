@@ -4,6 +4,7 @@ import { Input } from '@/components/motion/input'
 import { Tooltip } from '@/components/motion/tooltip'
 import { ChevronLeft, ChevronRight, FileText, LoaderCircle, Maximize2, Minimize2, Search, ZoomIn, ZoomOut, type IconComponent } from '@/lib/icons'
 import { useI18n } from '@/i18n'
+import { useOpenWebLink } from '@/lib/browser/open-link'
 import { FileFindBar } from './FileFindBar'
 import { useFilePreviewActive } from '@/lib/file-preview-activity'
 import { MAX_FILE_MATCHES, type FileSearchOptions } from '@/lib/file-search'
@@ -54,6 +55,7 @@ function PdfNotice({ children, loading = false }: { children: ReactNode; loading
 
 export function FilePdf({ tab, source, onOpenFile }: { tab: FileTab; source?: OfficePdf; /** Opens a linked workspace file in the app instead of leaving it. */ onOpenFile?: (path: string) => void }) {
   const { t } = useI18n()
+  const openWebLink = useOpenWebLink()
   const active = useFilePreviewActive()
   const scrollerRef = useRef<HTMLDivElement>(null)
   const viewerRef = useRef<HTMLDivElement>(null)
@@ -354,8 +356,8 @@ export function FilePdf({ tab, source, onOpenFile }: { tab: FileTab; source?: Of
   /**
    * pdf.js renders link annotations as real anchors, and a click on one used to
    * navigate the whole window — a linked PDF replaced the app until a restart.
-   * Every link is handled here instead: a file the app can preview opens in its
-   * own pane, anything else goes to the system browser. Nothing navigates.
+   * Files the app can preview open in their own panes. Web links follow
+   * the browser preference.
    */
   const onLinkClick = (event: MouseEvent<HTMLDivElement>) => {
     const anchor = (event.target as HTMLElement | null)?.closest('a')
@@ -365,8 +367,8 @@ export function FilePdf({ tab, source, onOpenFile }: { tab: FileTab; source?: Of
     event.preventDefault()
     const base = `file://${tab.path.startsWith('/') ? '' : '/'}${tab.path.replaceAll('\\', '/')}`
     let target: URL
-    try { target = new URL(href, base) } catch { void window.pi.openExternal(href); return }
-    if (target.protocol !== 'file:') { void window.pi.openExternal(href); return }
+    try { target = new URL(href, base) } catch { void openWebLink(href, event); return }
+    if (target.protocol !== 'file:') { void openWebLink(href, event); return }
     // `file:///C:/…` carries a leading slash a Windows path cannot use.
     const path = decodeURIComponent(target.pathname).replace(/^\/([a-zA-Z]:\/)/, '$1')
     if (onOpenFile && opensInFilePane(path)) onOpenFile(path)
