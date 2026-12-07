@@ -1,13 +1,13 @@
 import { memo, useEffect, useMemo, useState } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { AnimatePresence } from 'motion/react'
 import { AlertCircle, ArrowLeft, CalendarCheck, Plus, Search } from '@/lib/icons'
-import { EASE_OUT } from '@/lib/ease'
 import { Button } from '@/components/motion/button'
 import { Input } from '@/components/motion/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/motion/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/motion/tabs'
 import { FadeScroll } from '../FadeScroll'
 import { WindowTitlebar } from '../WindowTitlebar'
+import { WorkspacePage } from '../WorkspacePage'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { ScheduledTaskEditor } from './ScheduledTaskEditor'
 import { ScheduledTaskDetail } from './ScheduledTaskDetail'
@@ -57,7 +57,6 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
   onOpenRunSession
 }: ScheduledTasksViewProps) {
   const { t, locale } = useI18n()
-  const reduce = useReducedMotion()
   const { snapshot, error } = useScheduledTasks()
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [view, setView] = useState<'tasks' | 'history'>('tasks')
@@ -274,17 +273,7 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
   return (
     <AnimatePresence initial={false}>
       {open ? (
-        <motion.div
-          initial={{ opacity: 0, x: reduce ? 0 : 24 }}
-          animate={{ opacity: 1, x: 0 }}
-          exit={{ opacity: 0, x: reduce ? 0 : 24 }}
-          transition={reduce ? { duration: 0 } : { duration: 0.22, ease: EASE_OUT }}
-          className="window-page absolute inset-0 z-40 flex flex-col"
-          // A full-page surface: the shortcut dispatcher's layer (no command
-          // of its own — nothing passes through).
-          data-shortcut-layer
-          data-scheduled-tasks-view
-        >
+        <WorkspacePage data-scheduled-tasks-view>
           <WindowTitlebar className="gap-1.5 border-b border-border/50">
             <Button variant="ghost" size="icon" aria-label={t('scheduledTasks.back')} onClick={onBack}>
               <ArrowLeft className="size-4" />
@@ -552,7 +541,7 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
             }}
             onClose={() => setConfirm(null)}
           />
-        </motion.div>
+        </WorkspacePage>
       ) : null}
     </AnimatePresence>
   )

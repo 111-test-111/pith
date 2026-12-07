@@ -1,9 +1,8 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
-import { AnimatePresence, motion, PresenceContext, useReducedMotion } from 'motion/react'
+import { AnimatePresence, PresenceContext } from 'motion/react'
 import { Appearance, ArrowLeft, Brain, ChartAnalysis, Gavel, Globe, Keyboard, Mcp, Monitor, Notifications, Palette, PictureInPicture2, Providers, Puzzle, Settings2, SkillsMark, Subagent, TextAlignCenter, Tools } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/motion/tabs'
-import { EASE_OUT } from '@/lib/ease'
 import type { MessageKey } from '@/i18n/locales/en'
 import type { UiStyle } from '@/lib/ui-style'
 import { useI18n } from '@/i18n'
@@ -24,6 +23,7 @@ import { UsageSection } from './UsageSection'
 import { JevSection } from './JevSection'
 import { FadeScroll } from '../FadeScroll'
 import { WindowTitlebar } from '../WindowTitlebar'
+import { WorkspacePage } from '../WorkspacePage'
 import { ResourcesSection } from './ResourcesSection'
 import { SettingsHeader } from './SettingsHeader'
 import { MemorySection } from './MemorySection'
@@ -228,8 +228,6 @@ export function SettingsPage({ open, onBack, requestedSection, ...sectionProps }
   // only the first section; each other section loads when the user first
   // visits it.
   const [mounted, setMounted] = useState<ReadonlySet<string>>(() => new Set([SECTIONS[0].id]))
-  const reduce = useReducedMotion()
-
   const selectSection = (id: string) => {
     setSection(id)
     setMounted((previous) => (previous.has(id) ? previous : new Set(previous).add(id)))
@@ -242,17 +240,7 @@ export function SettingsPage({ open, onBack, requestedSection, ...sectionProps }
     <SettingsOpenContext.Provider value={open}>
     <AnimatePresence initial={false}>
       {open ? (
-        <motion.div
-          initial={{ opacity: 0, x: reduce ? 0 : 24 }}
-          animate={{ opacity: 1, x: 0 }}
-          exit={{ opacity: 0, x: reduce ? 0 : 24 }}
-          transition={reduce ? { duration: 0 } : { duration: 0.22, ease: EASE_OUT }}
-          className="window-page absolute inset-0 z-40 flex flex-col"
-          // A full-page surface: the shortcut dispatcher's layer. Only its
-          // own ⌘, toggle passes through to close it.
-          data-shortcut-layer
-          data-shortcut-passthrough="openSettings"
-        >
+        <WorkspacePage data-shortcut-passthrough="openSettings">
           {/* The page owns its exit. Hidden retained sections and persistent
               overlay owners must not extend the page's presence lifetime. */}
           <PresenceContext.Provider value={null}>
@@ -314,7 +302,7 @@ export function SettingsPage({ open, onBack, requestedSection, ...sectionProps }
             ))}
           </Tabs>
           </PresenceContext.Provider>
-        </motion.div>
+        </WorkspacePage>
       ) : null}
     </AnimatePresence>
     </SettingsOpenContext.Provider>

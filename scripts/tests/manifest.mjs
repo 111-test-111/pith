@@ -175,7 +175,7 @@ export const suites = [
   suite('usage-stats', 'integration', 'usage', 'Cross-session SDK billing counts requests once; startup and periodic scans keep a last-good usage snapshot.'),
   suite('user-bubble-collapse', 'ui', 'transcript', 'Long messages expand and collapse without first-frame flashes or losing their toggle.'),
   suite('wheel-gesture', 'contract', 'workspace', 'Wheel input preserves both axes and immediate direction changes while normalizing units and explicit modifiers.'),
-  suite('window-chrome', 'ui', 'workspace', 'Native titlebar controls and workspace rail transitions preserve chrome and pane ownership.', { requiresBuild: true }),
+  suite('window-chrome', 'ui', 'workspace', 'Native titlebar controls, persistent main navigation and workspace rail transitions preserve drafts and pane ownership.', { requiresBuild: true }),
   suite('written-file-preview', 'ui', 'transcript', 'Changed-file rows stay inert on hover, open the rail diff on click, and keep bounded diff bodies. The transcript visibility preference persists across reloads.'),
   {
     id: 'long-session-performance', file: 'scripts/benchmark-long-session.mjs', layer: 'performance', area: 'session',

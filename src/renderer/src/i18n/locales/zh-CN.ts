@@ -768,6 +768,8 @@ const zhCN: Messages = {
   'workspace.sessions': '会话',
   'workspace.toggleSessions': '展开或收起会话列表',
   'workspace.sessionsAria': '按工作区目录分组的会话',
+  'workspace.navigation': '主导航',
+  'workspace.home': '主页',
   'workspace.settings': '设置',
   'workspace.sidebar': '切换侧边栏',
 'workspace.pinOnTop': '窗口置顶',

@@ -771,6 +771,8 @@ const en = {
   'workspace.sessions': 'Sessions',
   'workspace.toggleSessions': 'Toggle sessions sidebar',
   'workspace.sessionsAria': 'Sessions by workspace folder',
+  'workspace.navigation': 'Main navigation',
+  'workspace.home': 'Home',
   'workspace.settings': 'Settings',
   'workspace.sidebar': 'Toggle sidebar',
 'workspace.pinOnTop': 'Keep window on top',

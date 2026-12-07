@@ -23,8 +23,7 @@ import {
   PinLocation,
   PictureInPicture2,
   Minimize2,
-  RefreshCw,
-  Settings as SettingsIcon,
+  RefreshCw
 } from '@/lib/icons'
 import { ChatApp } from '@/components/agents/chat-app'
 import { SessionsSidebar } from './SessionsSidebar'
@@ -39,6 +38,7 @@ import { useToast } from './ToastProvider'
 import { SandboxEscalationPanel } from './SandboxEscalationPanel'
 import { AskUserPanel } from './AskUserPanel'
 import { WindowTitlebar } from './WindowTitlebar'
+import { WorkspaceNavigation, type WorkspaceDestination } from './WorkspaceNavigation'
 import { TitlebarOverflow } from './TitlebarOverflow'
 import { useOverflowFade } from '@/lib/hooks/use-overflow-fade'
 import { Button } from '@/components/motion/button'
@@ -72,7 +72,6 @@ import type { NewSessionContext } from './NewSession'
 import { EditMessageDialog, type EditMessagePayload } from './EditMessageDialog'
 import { SettingsPage } from './settings/SettingsPage'
 import { ScheduledTasksView } from './scheduled-tasks/ScheduledTasksView'
-import { useScheduledTasks } from '@/state/scheduled-tasks-store'
 import { SidebarPanel } from './SidebarPanel'
 import { agentTabId, type SidebarTabKind, type SidebarTabId } from '@/lib/sidebar-tabs'
 import { SessionSearch } from './SessionSearch'
@@ -220,8 +219,11 @@ export function Workspace({ store, accent, onAccentChange, uiStyle, onUiStyleCha
    * pickers stay usable during a run; main reads the same persisted value. */
   const [allowMidRunChanges, setAllowMidRunChanges] = useState(false)
   const [composerPredictions, setComposerPredictions] = useState(false)
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [settingsSection, setSettingsSection] = useState<string | null>(null)
+  const [destination, setDestination] = useState<WorkspaceDestination>('home')
+  const homeOpen = destination === 'home'
+  const settingsOpen = destination === 'settings'
+  const scheduledOpen = destination === 'scheduled'
+  const showHome = useCallback(() => setDestination('home'), [])
   const [memoryLocation, setMemoryLocation] = useState<MemorySourceLocation | null>(null)
   const [reviewPrompt, setReviewPrompt] = useState<ReviewPromptLocation | null>(null)
   const clearReviewPrompt = useCallback(() => setReviewPrompt(null), [])
@@ -231,15 +233,6 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
    * through data-shortcut-passthrough to toggle closed). */
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [sessionSearchOpen, setSessionSearchOpen] = useState(false)
-  // The scheduled tasks surface opens over the chat like Settings does; the
-  // badge count rides the push-fed store.
-  const [scheduledOpen, setScheduledOpen] = useState(false)
-  const showWorkspaceForBrowserLink = useCallback(() => {
-    setSettingsOpen(false)
-    setSettingsSection(null)
-    setScheduledOpen(false)
-  }, [])
-  const { unreadCount: scheduledUnread } = useScheduledTasks()
   const [panes] = useState(() => new WorkspacePanes())
   const scope = panes.forSession(paneSessionKey(shell))
   const { cwd: scopeCwd, sessionId: scopeSessionId, projectless, subagentParentPath } = shell
@@ -253,9 +246,9 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
   const setSidePanelOpen = scope.setOpen
   const { files, git, terminals } = scope
   const { current: browserStore, hosts: browserHosts, open: openBrowser, close: closeBrowser, onEmpty: onBrowserEmpty, forget: forgetBrowser } =
-    useWorkspaceBrowsers(store, panes, scope, sessions, sidePanelTabs.includes('browser'), sidePanelOpen, showWorkspaceForBrowserLink)
+    useWorkspaceBrowsers(store, panes, scope, sessions, sidePanelTabs.includes('browser'), sidePanelOpen, showHome)
   const sideChat = sidePanelTab === 'chat' ? scope.chat(shell.sessionPath) : null
-  const conversationVisible = !settingsOpen && !scheduledOpen && !sidePanelFullscreen
+  const conversationVisible = homeOpen && !sidePanelFullscreen
   const conversationVisibleRef = useRef(conversationVisible)
   // The embedded browser's CDP connection can emulate Chromium page focus.
   const observeWindowFocus = window.pi.platform === 'darwin' ? window.pi.observeWindowFocus : undefined
@@ -299,8 +292,9 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
    * good.
    */
   const [panelPreference, setPanelPreference] = useState(loadPanelLayout)
-  /** Shell width the fit is computed against (panel widths share its budget). */
-  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth)
+  /** Width available to the panes after reserving the navigation column. */
+  const workspaceContentRef = useRef<HTMLDivElement>(null)
+  const [workspaceWidth, setWorkspaceWidth] = useState(() => window.innerWidth)
   /** Which panel edge is being dragged right now (widths are direct then). */
   const [resizing, setResizing] = useState<'left' | 'right' | null>(null)
   /** Resize strips that are hovered or dragging, so the panel border they sit
@@ -897,10 +891,13 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     closeSidePanelTabs(scope.getSnapshot().tabs)
   }, [closeSidePanelTabs, scope])
 
-  useEffect(() => {
-    const onResize = () => setViewportWidth(window.innerWidth)
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
+  useLayoutEffect(() => {
+    const content = workspaceContentRef.current
+    if (!content) return
+    setWorkspaceWidth(content.clientWidth)
+    const observer = new ResizeObserver(([entry]) => setWorkspaceWidth(Math.floor(entry.contentRect.width)))
+    observer.observe(content)
+    return () => observer.disconnect()
   }, [])
 
   /**
@@ -910,11 +907,11 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
    */
   const panelLayout = useMemo(
     () =>
-      fitPanelLayout(panelPreference, viewportWidth, {
+      fitPanelLayout(panelPreference, workspaceWidth, {
         left: sidebarOpen,
         right: sidePanelOpen
       }),
-    [panelPreference, viewportWidth, sidebarOpen, sidePanelOpen]
+    [panelPreference, workspaceWidth, sidebarOpen, sidePanelOpen]
   )
 
   // Only a drag changes the preference, so this is a per-gesture write, never a
@@ -989,12 +986,12 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
         min,
         max,
         siblingVisible ? siblingMin : 0,
-        viewportWidth
+        workspaceWidth
       )
       const next: PanelLayout = { ...base, [side]: value }
 
       if (siblingVisible) {
-        const room = Math.max(0, viewportWidth - CHAT_MIN) - value
+        const room = Math.max(0, workspaceWidth - CHAT_MIN) - value
         const sibling = side === 'left' ? 'right' : 'left'
         next[sibling] = Math.round(Math.max(siblingMin, Math.min(base[sibling], room)))
       }
@@ -1003,7 +1000,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
       applyPanelWidth('left', next.left)
       applyPanelWidth('right', next.right)
     },
-    [panelLayout, sidebarOpen, sidePanelOpen, viewportWidth, applyPanelWidth]
+    [panelLayout, sidebarOpen, sidePanelOpen, workspaceWidth, applyPanelWidth]
   )
 
   /** Light up the border line a resize strip sits on (nothing else is drawn). */
@@ -1101,8 +1098,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     if (request !== navigationRequest.current || live.sessionId !== source.sessionId || live.sessionPath !== source.sessionPath) throw new Error('Memory source is unavailable')
     const target = panes.forSession(paneSessionKey(live))
     if (target.getSnapshot().mode === 'fullscreen') target.toggleFullscreen()
-    setSettingsOpen(false)
-    setSettingsSection(null)
+    setDestination(current => current === 'settings' ? 'home' : current)
     setMemoryLocation({ ...source })
   }, [openSession, panes, store])
 
@@ -1116,7 +1112,9 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     const opening = openSession(path)
     const request = navigationRequest.current
     await opening
-    if (request === navigationRequest.current && store.getShell().sessionPath === path) setScheduledOpen(false)
+    if (request === navigationRequest.current && store.getShell().sessionPath === path) {
+      setDestination(current => current === 'scheduled' ? 'home' : current)
+    }
   }, [openSession, store])
 
   /** Runs after the sidebar menu's own inline Delete press; trash is reversible. */
@@ -1310,7 +1308,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
       },
       commandPalette: () => setPaletteOpen((open) => !open),
       sessionSearch: () => setSessionSearchOpen((open) => !open),
-      openSettings: () => setSettingsOpen((open) => !open),
+      openSettings: () => setDestination(current => current === 'settings' ? 'home' : 'settings'),
       toggleSidebar: () => setSidebarOpen((open) => !open),
       toggleRail: () => setSidePanelOpen((open) => !open),
       openReview: () => toggleRailPane('review'),
@@ -1343,10 +1341,12 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     <FileNavigationProvider cwd={shell.cwd ?? ''} openFile={openFile}>
     <SubagentAvatarProvider sessions={sessions}>
     <SessionSearch sessions={sessions} activePath={shell.sessionPath ?? null} runningPaths={runningPaths} onOpen={openSession} open={sessionSearchOpen} onOpenChange={setSessionSearchOpen}>
+    <div className="workspace-shell flex h-full">
+    <WorkspaceNavigation destination={destination} onNavigate={setDestination} />
     <ChatApp
       // Let title-row/sidebar glass reach the native material through the
       // shell; other platforms keep the body's opaque fallback background.
-      className="workspace-window relative h-full flex-col rounded-none border-0 bg-transparent"
+      className="workspace-window relative h-full flex-1 flex-col rounded-none border-0 bg-transparent"
       sidebarWidth={`${panelLayout.left}px`}
       open={sidebarOpen}
       onOpenChange={setSidebarOpen}
@@ -1354,10 +1354,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
       keyboardShortcut={null}
     >
       <WebLinkViewContext.Provider value="conversation">
-      {/* The title row owns the shell's top rule: it spans the whole window,
-          sidebar included, so the line under the header reaches the app's left
-          edge. The content pane therefore carries no top border of its own. */}
-      <WindowTitlebar className="border-b border-border/50" inert={settingsOpen || scheduledOpen}>
+      <WindowTitlebar className="border-b border-border/50" inert={!homeOpen}>
         <Tooltip content={t('workspace.toggleSessions')}>
           <AnimatedSidebarTrigger aria-label={t('workspace.toggleSessions')} className="size-8 text-muted-foreground hover:bg-muted hover:text-foreground">
             {sidebarOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
@@ -1463,11 +1460,6 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
               <PinLocation className={cn('size-4', alwaysOnTop && 'text-primary/70')} />
             </Button>
           </Tooltip>
-          <Tooltip content={t('workspace.settings')} className={settingsOpen ? 'hidden' : undefined}>
-            <Button variant="ghost" size="icon" className="size-8" aria-label={t('workspace.settings')} onClick={() => setSettingsOpen(true)}>
-              <SettingsIcon className="size-4" />
-            </Button>
-          </Tooltip>
           <ThemeButton />
           {/* Fullscreen stays in the row, beside the rail toggle it belongs to,
               and wears one of the two horizontal arrow pairs rather than the
@@ -1495,14 +1487,15 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
           </Tooltip>
         </div>
       </WindowTitlebar>
-      <div className="flex min-h-0 flex-1">
+      <div ref={workspaceContentRef} className="flex min-h-0 flex-1" inert={!homeOpen}>
       <AnimatedSidebar
         ariaLabel={t('workspace.sessions')}
         collapsible="offcanvas"
+        inert={!sidebarOpen}
         // ANY panel drag writes both width variables straight to the DOM, so
         // both panels read them — not just the one whose own strip is pulled.
         resizing={resizing !== null}
-        className="min-h-0 data-[mobile=true]:pt-[var(--app-titlebar-height)]"
+        className="min-h-0 data-[mobile=true]:left-(--workspace-navigation-width) data-[mobile=true]:pt-(--app-titlebar-height)"
         // Glass on: the panel surface goes translucent and the theme-gradient
         // wash behind it tints whatever the window itself shows through
         // (SidebarGlass.tsx builds both layers; on macOS the window is a real
@@ -1523,8 +1516,6 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
             preferences={sidebarPreferences}
             onPreferencesChange={persistSidebarPreferences}
             saveError={sidebarSaveError}
-            scheduledUnread={scheduledUnread}
-            onOpenScheduled={() => setScheduledOpen(true)}
             onOpenSession={openSession}
             onNewSession={(cwd) => { void newSession(cwd) }}
             onOpenFolder={() => { void changeFolder() }}
@@ -1565,7 +1556,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
       ) : null}
 
       {/* Offset the mounted resize strip's half-width to keep the pane on the
-          sidebar's right border. With the strip removed, it meets the window edge. */}
+          sidebar's right border. When the sidebar folds, the pane meets the navigation. */}
       <AnimatedSidebarInset className={cn('isolate min-h-0 overflow-hidden bg-background', sidebarOpen && 'md:-ml-[3px]')}>
         <div className="flex min-h-0 flex-1">
           <div data-pip-source="conversation" className="chat-layout flex min-h-0 min-w-0 flex-1 flex-col" inert={sidePanelFullscreen} aria-hidden={sidePanelFullscreen || undefined}>
@@ -1638,10 +1629,10 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
                   onSent={(path) => {
                     if (store.getShell().sessionPath === path) setScrollResetKey((value) => value + 1)
                   }}
-                  escapeStopsRun={!settingsOpen && !scheduledOpen && !authPrompt}
+                  escapeStopsRun={homeOpen && !authPrompt}
                 />
               ) : undefined}
-              escapeStopsRun={!settingsOpen && !scheduledOpen && !authPrompt}
+              escapeStopsRun={homeOpen && !authPrompt}
               plan={shell.plan}
               onPlanState={(path, plan) => store.dispatch({ type: 'plan_state_update', sessionPath: path, plan })}
               sandboxMode={shell.sandboxMode}
@@ -1742,8 +1733,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
 
       <SettingsPage
         open={settingsOpen}
-        onBack={() => { setSettingsOpen(false); setSettingsSection(null) }}
-        requestedSection={settingsSection}
+        onBack={showHome}
         accent={accent}
         onAccentChange={onAccentChange}
         uiStyle={uiStyle}
@@ -1753,7 +1743,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
 
       <ScheduledTasksView
         open={scheduledOpen}
-        onBack={() => setScheduledOpen(false)}
+        onBack={showHome}
         currentSessionId={shell.sessionId ?? null}
         currentCwd={shell.cwd ?? null}
         currentProjectless={shell.projectless}
@@ -1800,6 +1790,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
         onCancel={(providerId) => void window.pi.cancelLogin(providerId)}
       />
     </ChatApp>
+    </div>
     </SessionSearch>
     </SubagentAvatarProvider>
     {/* ⌘K. The surface portals, so its place in this tree costs no layout. */}
@@ -1813,7 +1804,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
       sidePanelOpen={sidePanelOpen}
       onOpenSession={(path, cwd) => void openSession(path, cwd)}
       onNewSession={(cwd) => void newSession(cwd)}
-      onOpenSettings={() => setSettingsOpen(true)}
+      onOpenSettings={() => setDestination('settings')}
       onNewTerminal={newTerminal}
       onCompact={() => void handleCompact()}
       onToggleSidebar={() => setSidebarOpen((open) => !open)}

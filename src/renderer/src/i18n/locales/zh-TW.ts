@@ -768,6 +768,8 @@ const zhTW: Messages = {
   'workspace.sessions': '會話',
   'workspace.toggleSessions': '展開或收起會話清單',
   'workspace.sessionsAria': '依工作區目錄分組的會話',
+  'workspace.navigation': '主導覽',
+  'workspace.home': '首頁',
   'workspace.settings': '設定',
   'workspace.sidebar': '切換側邊欄',
 'workspace.pinOnTop': '視窗置頂',

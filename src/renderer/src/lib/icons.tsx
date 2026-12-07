@@ -108,6 +108,7 @@ import {
   HandIcon,
   HelpCircleIcon,
   HashIcon,
+  Home03Icon,
   Hospital02Icon,
   Image03Icon,
   InboxIcon,
@@ -325,6 +326,7 @@ import {
   RiHammerLine,
   RiHand,
   RiHistoryLine,
+  RiHome4Line,
   RiImage2Line,
   RiImageAddLine,
   RiInbox2Line,
@@ -594,6 +596,7 @@ const GLYPHS = {
   Skills: { rounded: ArcherIcon, square: RiGraduationCapLine },
   SkillsMark: { rounded: ArcherIcon, square: RiRemixLine },
   History: { rounded: Clock02Icon, square: RiHistoryLine },
+  Home: { rounded: Home03Icon, square: RiHome4Line },
   Image: { rounded: Image03Icon, square: RiImage2Line },
   Inbox: { rounded: InboxIcon, square: RiInbox2Line },
   ImageIcon: { rounded: Image03Icon, square: RiImage2Line },
@@ -908,6 +911,7 @@ export const Globe2 = /* @__PURE__ */ createIcon('Globe2', GLYPHS.Globe2)
 export const Skills = /* @__PURE__ */ createIcon('Skills', GLYPHS.Skills)
 export const SkillsMark = /* @__PURE__ */ createIcon('SkillsMark', GLYPHS.SkillsMark)
 export const History = /* @__PURE__ */ createIcon('History', GLYPHS.History)
+export const Home = /* @__PURE__ */ createIcon('Home', GLYPHS.Home)
 export const Image = /* @__PURE__ */ createIcon('Image', GLYPHS.Image)
 export const Inbox = /* @__PURE__ */ createIcon('Inbox', GLYPHS.Inbox)
 export const Archive = /* @__PURE__ */ createIcon('Archive', GLYPHS.Archive)

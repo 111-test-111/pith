@@ -209,8 +209,9 @@ app.whenReady().then(()=>{
   await send('Runtime.enable')
   const emulateTheme = theme => send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] })
   await emulateTheme('light')
-  const scheduledButton = `document.querySelector('button[aria-label="Scheduled tasks"],button[aria-label="定时任务"]')`
-  await waitFor(scheduledButton)
+  const scheduledButton = `document.querySelector('.workspace-navigation button[aria-label="Scheduled tasks"], .workspace-navigation button[aria-label="定时任务"], .workspace-navigation button[aria-label="排程任務"]')`
+  const navUnreadCount = `${scheduledButton}?.textContent.trim()`
+  await waitFor(`${navUnreadCount} === '1'`)
   await click(scheduledButton)
   await waitFor(`[...document.querySelectorAll('button')].some(b=>/^(New task|新建任务)$/.test(b.textContent?.trim()??''))`)
   await waitFor(`document.querySelector('[data-scheduled-prompt] h2')`)
@@ -631,8 +632,8 @@ app.whenReady().then(()=>{
   const historyTab = `document.querySelector('[data-scheduled-tasks-view] nav button[aria-current="page"]')`
   const totalRuns = expectedNewest.flatMap(group => group.ids).length
   const showsTotalRuns = `${historyTab}.textContent.trim().endsWith('· ${totalRuns}')`
-  const expectUnread = () => waitFor(`${unreadDot} && ${markRead} && ${showsTotalRuns}`)
-  const expectRead = () => waitFor(`!(${unreadDot}) && ${markUnread} && ${showsTotalRuns}`)
+  const expectUnread = () => waitFor(`${unreadDot} && ${markRead} && ${showsTotalRuns} && ${navUnreadCount} === '1'`)
+  const expectRead = () => waitFor(`!(${unreadDot}) && ${markUnread} && ${showsTotalRuns} && ${navUnreadCount} === ''`)
   await expectUnread()
   assert.equal(await evaluate(`Boolean(${markUnread})`), false, 'an unread run only offers Mark read')
   await click(runRow)

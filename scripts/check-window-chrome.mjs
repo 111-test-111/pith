@@ -48,6 +48,7 @@ app.whenReady().then(()=>{
  ipcMain.handle('pi:newSession',(_,cwd)=>{scenario=cwd?'project':'projectless';return snapshot(cwd??'/internal/private-workspace')});
  ipcMain.handle('pi:listSessions',()=>scenario==='long'?[{...sessions[0],label:'A very long session title / 很长的会话标题 '.repeat(12)},...sessions.slice(1)]:sessions);
  ipcMain.handle('pi:openSession',(_,path)=>{opens.push(path);return snapshot()});ipcMain.handle('pi:models',()=>[model]);ipcMain.handle('bash:list',()=>[]);ipcMain.handle('pi:providers',()=>[]);
+ ipcMain.handle('scheduled:snapshot',()=>({tasks:[],runs:[],serverTime:new Date().toISOString(),defaultPermissionMode:'workspace-write',dedicatedRoot:'/fixture/scheduled',unreadCount:0}));
  ipcMain.handle('rewind:list',()=>({value:{checkpoints:[],operations:[],pending:[],enabled:true,busy:false,bytes:0}}));
  ipcMain.handle('pi:reload',(_,sessionPath)=>{reloads.push(sessionPath);return snapshot()});
  ipcMain.handle('pi:compact',(_,sessionPath)=>{
@@ -150,6 +151,12 @@ app.whenReady().then(()=>{
     // Commit that frame before sampling WebContents alpha through main.
     await send('Page.captureScreenshot')
   }
+  const navigation = '.workspace-navigation'
+  const homeButton = `${navigation} button[aria-label="主页"]`
+  const scheduledButton = `${navigation} button[aria-label="定时任务"]`
+  const settingsButton = `${navigation} button[aria-label="设置"]`
+  const activeDestination = () => evaluate(`document.querySelector('${navigation} [aria-current="page"]')?.getAttribute('aria-label')`)
+  const navigationEdge = () => evaluate(`document.querySelector('${navigation}').getBoundingClientRect().right`)
   await send('Runtime.enable')
   await ready()
   await evaluate(`localStorage.setItem('pi-app:locale','zh-CN');localStorage.setItem('theme','dark')`)
@@ -163,12 +170,14 @@ app.whenReady().then(()=>{
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-window-titlebar]')).webkitAppRegion`), 'drag')
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-slot="sidebar-trigger"]')).webkitAppRegion`), 'no-drag')
   assert.equal(await evaluate(`document.documentElement.scrollWidth<=innerWidth`), true)
+  assert.equal(await activeDestination(), '主页', 'the workspace opens at Home')
+  assert.equal(await evaluate(`document.querySelectorAll('button[aria-label="设置"], button[aria-label="定时任务"]').length`), 2, 'destination controls each have one entry point')
   // Capture the real workspace's composited alpha, including every ancestor
   // and the native WebContents backing. A translucent sidebar panel alone
   // cannot prove that glass reaches the window material behind the page.
-  const regionAlpha = selector => evaluate(`(()=>{
+  const regionAlpha = (selector, bottomInset = 24) => evaluate(`(()=>{
     const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
-    return fixture.alpha({x:Math.floor(r.right-24),y:Math.floor(r.bottom-24),width:8,height:8});
+    return fixture.alpha({x:Math.floor(r.right-24),y:Math.floor(r.bottom-${bottomInset}),width:8,height:8});
   })()`)
   const assertTitlebarGlass = async enabled => {
     // Sample empty strips across the full width, below the controls and above
@@ -189,11 +198,14 @@ app.whenReady().then(()=>{
   }
   const assertWorkspaceGlass = async enabled => {
     const sidebar = await regionAlpha('[data-slot="sidebar"]')
+    const nav = await regionAlpha(navigation, 80)
     assert.ok(sidebar.pixels > 0, 'the sidebar capture contains pixels')
     if (process.platform === 'darwin' && enabled) {
       assert.ok(sidebar.max < 255, 'the whole sidebar background leaves the native material visible: ' + JSON.stringify(sidebar))
+      assert.ok(nav.max < 255, 'the navigation leaves the native material visible')
     } else {
       assert.equal(sidebar.min, 255, 'the sidebar is opaque with glass disabled or without a native material')
+      assert.equal(nav.min, 255, 'the navigation follows the same glass preference')
     }
     assert.equal((await regionAlpha('main')).min, 255, 'the conversation keeps its opaque background')
     await assertTitlebarGlass(enabled)
@@ -416,7 +428,7 @@ app.whenReady().then(()=>{
   await pause(400)
   assert.ok((await assertFull()).rail.left > beforeDrag.rail.left+40, 'session resize really changed the fullscreen boundary')
   await click('[data-slot="sidebar-trigger"]')
-  assert.ok((await assertFull()).rail.left<1, 'fullscreen also follows session-sidebar collapse')
+  assert.ok(Math.abs((await assertFull()).rail.left - await navigationEdge()) < 1, 'fullscreen meets the navigation when sessions collapse')
   await click('[data-slot="sidebar-trigger"]')
   await assertFull()
   await click(railToggle)
@@ -459,12 +471,21 @@ app.whenReady().then(()=>{
   // Real mouse events exercise the controls inside the draggable strip.
   await click('[data-slot="sidebar-trigger"]')
   assert.equal(await evaluate(`document.querySelector('[data-slot="sidebar-trigger"]').getAttribute('aria-expanded')`), 'false')
-  assert.ok(await evaluate(`document.querySelector('main').getBoundingClientRect().width>innerWidth-2`))
+  const collapsedChat = await evaluate(`document.querySelector('main').getBoundingClientRect().toJSON()`)
+  assert.ok(Math.abs(collapsedChat.left - await navigationEdge()) < 1, 'the chat meets the navigation when sessions collapse')
+  assert.ok(Math.abs(collapsedChat.right - await evaluate('innerWidth')) < 1, 'the chat takes the rest of the window')
   await screenshot('collapsed-sidebar')
-  await click('[data-slot="sidebar-trigger"]')
   await send('Runtime.evaluate', { expression: `document.querySelector('[data-prompt-editor]').focus()` })
   await send('Input.insertText', { text: '保留这份草稿 / keep this draft' })
-  await click('button[aria-label="设置"]')
+  await click(scheduledButton)
+  assert.equal(await activeDestination(), '定时任务')
+  await waitFor(`document.querySelector('[data-scheduled-tasks-view] h1')?.textContent.trim()==='定时任务'`)
+  await screenshot('scheduled-navigation')
+  await press(settingsButton)
+  await waitFor(`document.querySelector('button[aria-label="返回对话"]') && !document.querySelector('[data-scheduled-tasks-view]:not([inert])')`)
+  assert.equal(await activeDestination(), '设置', 'settings can replace scheduled tasks directly')
+  assert.equal(await evaluate(`Boolean(document.querySelector('[data-prompt-editor]').closest('[inert]'))`), true, 'the covered conversation cannot receive focus')
+  await waitFor(`!document.querySelector('[data-scheduled-tasks-view]')`)
   assert.ok(await evaluate(`document.querySelector('button[aria-label="返回对话"]').getBoundingClientRect().left>=${process.platform === 'darwin' ? 92 : 12}`))
   await assertTitlebarGlass(true)
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.workspace-window > [data-window-titlebar]')).visibility`), 'hidden', 'the covered title controls do not show through page glass')
@@ -489,17 +510,30 @@ app.whenReady().then(()=>{
   await assertTitlebarGlass(false)
   await screenshot('settings-glass-off')
   await assertOpaqueTransition('button[aria-label="返回对话"]')
+  assert.equal(await activeDestination(), '主页')
+  assert.equal(await evaluate(`document.querySelector('[data-slot="sidebar-trigger"]').getAttribute('aria-expanded')`), 'false', 'returning Home keeps the sessions sidebar collapsed')
+  await click('[data-slot="sidebar-trigger"]')
   await assertWorkspaceGlass(false)
-  await assertOpaqueTransition('button[aria-label="设置"]')
+  await assertOpaqueTransition(settingsButton)
   await evaluate(`[...document.querySelectorAll('[role="tab"]')].find(button=>button.textContent.trim()==='外观').click()`)
   await evaluate(`document.querySelector('${glassCheckbox}').scrollIntoView({block:'center'})`)
   await pause(300)
   await click(glassCheckbox)
   await assertTitlebarGlass(true)
   await screenshot('settings-glass-on')
-  await click('button[aria-label="返回对话"]')
-  await assertWorkspaceGlass(true)
+  await click(homeButton)
+  assert.equal(await activeDestination(), '主页')
   assert.equal(await evaluate(`document.querySelector('[data-prompt-editor]').textContent`), '保留这份草稿 / keep this draft')
+  await assertWorkspaceGlass(true)
+  const settingsShortcut = async () => {
+    const key = { key: ',', code: 'Comma', modifiers: process.platform === 'darwin' ? 4 : 2 }
+    await send('Input.dispatchKeyEvent', { ...key, type: 'keyDown' })
+    await send('Input.dispatchKeyEvent', { ...key, type: 'keyUp' })
+  }
+  await settingsShortcut()
+  await waitFor(`document.querySelector('${settingsButton}[aria-current="page"]')`)
+  await settingsShortcut()
+  await waitFor(`document.querySelector('${homeButton}[aria-current="page"]') && !document.querySelector('button[aria-label="返回对话"]')`)
   await click('button[aria-label="搜索会话"]')
   await waitFor(`document.querySelector('[aria-modal="true"]')`)
   // The "exclude tools, files and thinking" filter starts checked and uses
@@ -530,6 +564,7 @@ app.whenReady().then(()=>{
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-window-titlebar]')).webkitAppRegion`), 'drag', 'closed mobile sidebar must not own the title row')
   await click('[data-slot="sidebar-trigger"]')
   assert.ok(await evaluate(`document.querySelector('[data-mobile="true"] button').getBoundingClientRect().top>=52`), 'mobile navigation clears the native controls')
+  assert.ok(Math.abs(await navigationEdge() - await evaluate(`document.querySelector('[data-mobile="true"]').getBoundingClientRect().left`)) < 1, 'the mobile sheet leaves the navigation column visible')
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-window-titlebar]')).webkitAppRegion`), 'no-drag')
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' })
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' })
@@ -579,12 +614,12 @@ app.whenReady().then(()=>{
   assert(expandedTurnNav.bodyLeft - expandedTurnNav.left > narrowTurnNav.bodyLeft - narrowTurnNav.left, 'the reading column can move independently of the rail')
   await click('[data-slot="sidebar-trigger"]')
   const collapsedTurnNav = await turnNavPosition()
-  assert(Math.abs(collapsedTurnNav.left - inset) < 1, 'collapsing docks the turn rail at the same inset from the window edge')
+  assert(Math.abs(collapsedTurnNav.left - await navigationEdge() - inset) < 1, 'collapsing keeps the turn rail at the same inset from the navigation')
   const turnTickPoint = await evaluate(`(()=>{const r=document.querySelector('${turnNav} button').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...turnTickPoint })
   await waitFor(`document.querySelector('${turnPreview}')`)
   const previewGap = await evaluate(`document.querySelector('${turnPreview}').getBoundingClientRect().left - ${collapsedTurnNav.right}`)
-  assert(previewGap >= 0 && previewGap < 28, 'the preview stays next to the turn rail at the window edge')
+  assert(previewGap >= 0 && previewGap < 28, 'the preview stays next to the turn rail after collapse')
   await screenshot('light-turn-navigation-collapsed')
   await click('[data-slot="sidebar-trigger"]')
 
@@ -602,7 +637,7 @@ app.whenReady().then(()=>{
   await evaluate(`fixture.fullscreen(false)`)
   await waitFor(`fixture.window().then(w=>!w.fullscreen)`)
   assert.deepEqual(exceptions, [])
-  console.log('PASS: native title row, themes, composited sidebar transparency, control hit targets, titlebar pocket, session row menu, sidebar, settings/draft, modal ownership, narrow layout, long titles, projectless privacy and fullscreen')
+  console.log('PASS: native title row, persistent navigation, composited chrome, control hit targets, titlebar pocket, session row menu, settings/draft, modal ownership, narrow layout, long titles, projectless privacy and fullscreen')
   if (process.env.PI_WINDOW_INSPECT) {
     console.log('Inspection endpoint: ' + endpoint)
     await evaluate(`fixture.scenario('project');localStorage.setItem('pi-app:locale','zh-CN');localStorage.setItem('theme','dark')`)

@@ -10,7 +10,7 @@ import { MorphPopover, MorphPopoverContent, MorphPopoverTrigger } from '@/compon
 import { RadioGroup, RadioGroupItem } from '@/components/motion/radio'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/motion/select'
 import { Tooltip } from '@/components/motion/tooltip'
-import { Archive, ArchiveRestore, ArrowDown, ArrowUp, CalendarCheck, Chat01, ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy, FolderInput, Layers, ListFilter, MessageSquareDashed, MessageSquarePlus, Pencil, Pin, PinOff, Plus, Rewind, Trash2, type IconComponent } from '@/lib/icons'
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Chat01, ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy, FolderInput, Layers, ListFilter, MessageSquareDashed, MessageSquarePlus, Pencil, Pin, PinOff, Plus, Rewind, Trash2, type IconComponent } from '@/lib/icons'
 import { basename } from '@/lib/format'
 import { FORM_INPUT_LABEL, FORM_PANEL_TITLE, FORM_FIELD_TITLE } from '@/lib/form-standard'
 import { useScrollFade } from '@/lib/hooks/use-scroll-fade'
@@ -33,8 +33,6 @@ interface Props {
   preferences: SessionSidebarPreferences
   onPreferencesChange: (update: PreferenceUpdate) => boolean
   saveError: boolean
-  scheduledUnread: number
-  onOpenScheduled: () => void
   onOpenSession: (path: string, cwd: string) => Promise<void>
   onNewSession: (cwd?: string) => void
   onOpenFolder: () => void
@@ -371,10 +369,6 @@ export function SessionsSidebar(props: Props) {
         </AnimatedSidebarGroupLabel>
       </div>
       <div className="flex shrink-0 items-center gap-0.5">
-        <Tooltip content={t('scheduledTasks.open')}><Button variant="ghost" size="icon" aria-label={t('scheduledTasks.open')} className="relative" onClick={props.onOpenScheduled}>
-          <CalendarCheck aria-hidden="true" className="size-4" />
-          {props.scheduledUnread > 0 ? <span aria-label={t('scheduledTasks.unread', { count: props.scheduledUnread })} className="absolute right-0 top-0 grid min-w-4 place-items-center rounded-capsule bg-primary px-1 text-micro font-semibold text-primary-foreground">{props.scheduledUnread}</span> : null}
-        </Button></Tooltip>
         <SessionSearchTrigger />
         <MorphPopover open={optionsOpen} onOpenChange={setOptionsOpen}>
           <Tooltip content={t('sessionSidebar.options')}><MorphPopoverTrigger><Button ref={optionsTriggerRef} variant="ghost" size="icon" aria-label={t('sessionSidebar.options')} className={cn(preferences.filter !== 'all' && 'text-primary')}><ListFilter aria-hidden="true" className="size-4" /></Button></MorphPopoverTrigger></Tooltip>
