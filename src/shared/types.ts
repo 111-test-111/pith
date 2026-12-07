@@ -282,8 +282,8 @@ export interface PiEvent {
   /** Transient manual-compaction metadata with its own revision. */
   compactionQueue?: CompactionQueueStateDTO
   /** On `queue_update`: the queued messages the run just consumed. The renderer
-   * echoes their user rows in the same commit as the card's removal; images
-   * stay off the wire (the persisted message carries them). */
+   * echoes their user rows in the same commit as the card's removal, images
+   * included — the bubble must be complete before the persisted message lands. */
   delivered?: QueuedDeliveryDTO[]
   compactionProcess?: CompactionProcessStateDTO
   /** True when this event belongs to a subagent child session. A child's turns
@@ -1642,9 +1642,10 @@ export type QueueActionPayload = QueueItemPayload & { action: 'promote' | 'remov
 
 /**
  * One queued message as the renderer sees it: the SDK-visible text plus
- * payload counts. The SDK only exposes queued messages as text — these DTOs
- * are fed by the main process's payload mirror, and image bytes never ride
- * the event stream; they return only via clearQueue() (RecalledItemDTO).
+ * payload counts. The SDK only exposes queued messages as text — these rows
+ * are fed by the main process's payload mirror, so an image's bytes travel
+ * only where the renderer must paint them: the delivery echo
+ * (QueuedDeliveryDTO) and clearQueue() (RecalledItemDTO).
  */
 export interface QueuedItemDTO {
   /** SDK-visible text (file blocks inlined, templates expanded). */
@@ -1658,6 +1659,12 @@ export interface QueuedItemDTO {
 /** A consumed queue item and its delivery mode in the transcript. */
 export interface QueuedDeliveryDTO extends QueuedItemDTO {
   queuedDelivery: NonNullable<UserMsg['queuedDelivery']>
+  /**
+   * The consumed payload's image bytes. Unlike the queue rows (counts only),
+   * the delivery echo IS the transcript row: without these the bubble paints
+   * text-only until the persisted message lands, seconds later for a steer.
+   */
+  images?: ImageContent[]
 }
 
 /** A recalled queued message with its full payload (images included). */

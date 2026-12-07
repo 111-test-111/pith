@@ -5,6 +5,7 @@ import { relativize, resolveFromCwd } from './tool-path'
 import { extractUserDisplay } from './user-message'
 import { buildTurns, collectChangeScopes } from './chat-turns'
 import { previewKindOf } from '../../../shared/preview'
+import type { PlanExecutionOpening } from '../../../shared/plan'
 
 /**
  * The files one assistant turn wrote — the data behind the transcript's
@@ -215,6 +216,8 @@ export interface ReviewTurn {
   id: number
   /** The user message that opened the turn, as the switcher's label. */
   prompt: string | null
+  /** The matching visible user row, including legacy messages without an entry ID. */
+  promptKey: string | null
   /** When the turn's last round landed — newest turn wins the initial selection. */
   timestamp: number
   files: WrittenFile[]
@@ -238,31 +241,35 @@ function promptLabel(text: string, limit = 60): string | null {
 export function extractReviewTurns(
   messages: readonly ChatMessage[],
   cwd?: string | null,
-  /**
-   * Entry id of a synthetic prompt the transcript hides — the plan-approval
-   * opening. Its turn still lists the files it changed, but the switcher's
-   * label falls back to the turn number instead of echoing protocol text the
-   * user never wrote.
-   */
-  suppressedPromptEntryId?: string | null
+  { executionOpenings, unsettledScopeId }: {
+    executionOpenings?: readonly PlanExecutionOpening[]
+    unsettledScopeId?: string | null
+  } = {}
 ): ReviewTurn[] {
-  const suppressPrompt = typeof suppressedPromptEntryId === 'string' && suppressedPromptEntryId.length > 0
   const toolResults = new Map<string, ToolResultMsg>()
   for (const message of messages) {
     if (message.role === 'toolResult') toolResults.set(message.toolCallId, message)
   }
 
+  const transcript = buildTurns(messages)
+  const userTurns = transcript.filter(turn => turn.role === 'user')
+  const byMessage = new Map(userTurns.map(turn => [turn.user, turn]))
+  const byEntry = new Map(userTurns.map(turn => [turn.user.sessionEntryId, turn]))
+  const planPrompts = new Map(executionOpenings?.map(({ executionEntryId, ref }) => [executionEntryId, ref.planningTurnEntryId]))
   const turns: ReviewTurn[] = []
-  for (const scope of collectChangeScopes(buildTurns(messages)).values()) {
+  for (const scope of collectChangeScopes(transcript).values()) {
+    if (scope.id === unsettledScopeId) continue
     const rounds = scope.assistants
     const files = extractTurnWrittenFiles(rounds, toolResults, cwd, scope.completions)
     if (files.length > 0) {
-      const prompt = scope.prompt && !(suppressPrompt && scope.prompt.sessionEntryId === suppressedPromptEntryId)
-        ? scope.prompt
-        : null
+      // Approved plans jump to the original question. The persisted execution
+      // prompt is hidden by the transcript and is never a picker label.
+      const planningEntry = planPrompts.get(scope.prompt?.sessionEntryId ?? '')
+      const prompt = planningEntry ? byEntry.get(planningEntry) : scope.prompt ? byMessage.get(scope.prompt) : undefined
       turns.push({
         id: scope.reviewId,
-        prompt: prompt ? promptLabel(extractUserDisplay(prompt.content).text) : null,
+        prompt: prompt ? promptLabel(extractUserDisplay(prompt.user.content).text) : null,
+        promptKey: prompt?.key ?? null,
         timestamp: rounds[rounds.length - 1].timestamp,
         files
       })

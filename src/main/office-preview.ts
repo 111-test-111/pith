@@ -9,7 +9,7 @@ import { previewKindOf } from '../shared/preview'
 import { resolveFilePath } from './file-path'
 import { OfficeConverters, type OfficeConverterHost } from './office-converter'
 import { readOfficeThumbnail } from './office-thumbnail'
-import { readPdfRange } from './pdf'
+import { readGeneratedPdfSize, readPdfRange } from './pdf'
 
 const MAX_BYTES = 128 * 1024 * 1024
 const MAX_PREVIEWS = 12
@@ -80,25 +80,6 @@ async function copySource(source: string, input: string, revision: string, signa
     // Read at most the validated size, even if the original grows during export.
     await pipeline(handle.createReadStream({ autoClose: false, end: Number(info.size) - 1 }),
       createWriteStream(input, { flags: 'wx', mode: 0o600 }), { signal })
-  } finally {
-    await handle.close()
-  }
-}
-
-async function pdfSize(file: string): Promise<number> {
-  const handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK)
-  try {
-    const info = await handle.stat()
-    if (!info.isFile()) throw new OfficeFailure('conversionFailed')
-    if (info.size > MAX_BYTES) throw new OfficeFailure('tooLarge')
-    const signature = Buffer.alloc(5)
-    await handle.read(signature, 0, signature.length, 0)
-    if (signature.toString('ascii') !== '%PDF-') throw new OfficeFailure('conversionFailed')
-    // A converter interrupted during export can leave a valid header on disk.
-    const tail = Buffer.alloc(Math.min(info.size, 32))
-    await handle.read(tail, 0, tail.length, info.size - tail.length)
-    if (!/%%EOF\s*$/.test(tail.toString('latin1'))) throw new OfficeFailure('conversionFailed')
-    return info.size
   } finally {
     await handle.close()
   }
@@ -356,7 +337,9 @@ export class OfficePreviewService {
     let size: number
     try {
       await convert(input, directory, signal)
-      size = await pdfSize(file)
+      const result = await readGeneratedPdfSize(file, MAX_BYTES)
+      if (typeof result !== 'number') throw new OfficeFailure(result === 'tooLarge' ? result : 'conversionFailed')
+      size = result
     } catch (error) {
       if (error instanceof OfficeFailure) throw error
       throw new OfficeFailure('conversionFailed')

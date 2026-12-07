@@ -78,11 +78,10 @@ function BashOutput({ task }: { task: BashTaskDTO }) {
         {/* Whole seconds: the row is a readout, not a timer with precision — a
             decimal flickered between samples and read as noise beside the
             minute-resolution rows around it. */}
-        <span>{t('bashTask.elapsed', { seconds: Math.max(0, Math.floor(((task.endedAt ?? now) - task.startedAt) / 1000)) })}</span>
-        {task.lastOutputAt && task.outputChars > 0 ? <span>{t('bashTask.lastOutput', { seconds: Math.max(0, (now - task.lastOutputAt) / 1000).toFixed(0) })}</span> : null}
+        <span>{t('bashTask.elapsed', { seconds: Math.max(0, Math.round(((task.endedAt ?? now) - task.startedAt) / 1000)) })}</span>
         {task.exitCode != null ? <span>{t('bashTask.exitCode', { code: task.exitCode })}</span> : null}
         {bashTaskLive(task) ? <Button variant="destructive" size="sm" disabled={stopping || task.status === 'stopping'} onClick={() => void stop()}>{t('bashTask.stop')}</Button> : null}
-        <Button variant="ghost" size="sm" onClick={() => void window.pi.openPath(task.logPath).then((message) => { if (message) setError(true) }).catch(() => setError(true))}>{t('bashTask.openLog')}</Button>
+        <Button variant="ghost" size="sm" data-bash-open-log="" className="hover:bg-transparent" onClick={() => void window.pi.openPath(task.logPath).then((message) => { if (message) setError(true) }).catch(() => setError(true))}>{t('bashTask.openLog')}</Button>
       </div>
       {error ? <p className="text-xs text-destructive" role="status">{t('bashTask.operationFailed')}</p> : null}
       {truncated || task.logTruncated ? <p className="text-xs text-muted-foreground">{t(task.logTruncated ? 'bashTask.logCapped' : 'bashTask.outputTruncated')}</p> : null}
@@ -100,6 +99,18 @@ export function BashTaskRow({ task: fallback, completion = false, inset = false 
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const firstLine = task.command.split('\n')[0]
+  const elapsedMs = task.endedAt !== undefined ? Math.max(0, task.endedAt - task.startedAt) : undefined
+  // A settled row's glyph already says "succeeded"; repeating the word only
+  // steals width. Show its whole-second runtime instead, from one second on.
+  const meta = expired
+    ? t('bashTask.unavailable')
+    : task.background && task.status === 'running'
+      ? t('bashTask.background')
+      : task.status === 'succeeded'
+        ? elapsedMs !== undefined && elapsedMs >= 1000
+          ? t('tool.duration', { seconds: Math.round(elapsedMs / 1000) })
+          : undefined
+        : t(`bashTask.${task.status}`)
   return (
     // The task panel's rows inset their content 6px on both sides — on top of
     // the list's own 4px that is the todo list's 10px, so the three panels lead
@@ -115,7 +126,7 @@ export function BashTaskRow({ task: fallback, completion = false, inset = false 
       <ToolResult animateChanges={false} lazyContent open={open} onOpenChange={setOpen}
         title={completion ? t('bashTask.completedCommand', { command: firstLine }) : `bash · ${firstLine}`}
         status={expired ? 'cancelled' : bashTaskStatus(task)} icon={<ToolIcon name="bash" />}
-        meta={t(expired ? 'bashTask.unavailable' : task.background && task.status === 'running' ? 'bashTask.background' : `bashTask.${task.status}`)}
+        meta={meta}
         header={<BashCommandHeader command={task.command} />}
         collapseOnComplete={false}>
         {open ? available ? <BashOutput key={task.id} task={task} /> : <p className="text-xs text-muted-foreground">{t('bashTask.recordExpired')}</p> : null}

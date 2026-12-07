@@ -397,7 +397,7 @@ export function GeneralSection() {
         {checkpointError ? <p role="alert" className="px-4 text-xs text-destructive">{t('rewind.settingFailed')}</p> : null}
         <SettingsRow label={t('settings.credentials')} description={<>
           {t('settings.credentialsDesc')}
-          {agentStoragePaths && <code className="block [overflow-wrap:anywhere]">{agentStoragePaths.credentialsFile}</code>}
+          {agentStoragePaths && <span data-storage-path className="block [overflow-wrap:anywhere]">{agentStoragePaths.credentialsFile}</span>}
         </>}>
           <Button variant="outline" size="sm" className="whitespace-nowrap" disabled={!agentStoragePaths}
             onClick={() => void openStoragePath(agentStoragePaths?.credentialsFile)}>
@@ -407,7 +407,7 @@ export function GeneralSection() {
         </SettingsRow>
         <SettingsRow label={t('settings.sessions')} description={<>
           {t('settings.sessionsDesc')}
-          {agentStoragePaths && <code className="block [overflow-wrap:anywhere]">{agentStoragePaths.sessionsDirectory}</code>}
+          {agentStoragePaths && <span data-storage-path className="block [overflow-wrap:anywhere]">{agentStoragePaths.sessionsDirectory}</span>}
         </>}>
           <Button variant="outline" size="sm" className="whitespace-nowrap" disabled={!agentStoragePaths}
             onClick={() => void openStoragePath(agentStoragePaths?.sessionsDirectory)}>

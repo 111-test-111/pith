@@ -9,11 +9,10 @@ import { FileFindBar } from './FileFindBar'
 import { useFilePreviewActive } from '@/lib/file-preview-activity'
 import { MAX_FILE_MATCHES, type FileSearchOptions } from '@/lib/file-search'
 import { cn } from '@/lib/utils'
-import { loadPdfEngine, openPdfDocument } from '@/lib/pdf-document'
+import { loadPdfEngine, openPdfDocument, type GeneratedPdf } from '@/lib/pdf-document'
 import { escapeFileWildcards, textWildcardMatcher, unescapeFileWildcards } from '../../../../shared/file-search'
 import { opensInFilePane } from '../../../../shared/preview'
 import type { FileTab } from '@/state/file-browser-store'
-import type { OfficePdf } from '../../../../shared/office-preview'
 import type { PdfStatDTO } from '../../../../shared/types'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
 import type { PDFViewer as PdfViewer } from 'pdfjs-dist/web/pdf_viewer.mjs'
@@ -53,7 +52,7 @@ function PdfNotice({ children, loading = false }: { children: ReactNode; loading
   </div>
 }
 
-export function FilePdf({ tab, source, onOpenFile }: { tab: FileTab; source?: OfficePdf; /** Opens a linked workspace file in the app instead of leaving it. */ onOpenFile?: (path: string) => void }) {
+export function FilePdf({ tab, source, onOpenFile }: { tab: FileTab; source?: GeneratedPdf; /** Opens a linked workspace file in the app instead of leaving it. */ onOpenFile?: (path: string) => void }) {
   const { t } = useI18n()
   const openWebLink = useOpenWebLink()
   const active = useFilePreviewActive()

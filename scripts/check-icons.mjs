@@ -65,8 +65,8 @@ assert.deepEqual(glyphs.find(glyph => glyph.name === 'Subagent'), {
   name: 'Subagent', glyph: 'CrowdfundingIcon', square: 'RiGroupLine'
 }, 'the subagent glyph uses the requested library icons')
 assert.deepEqual(glyphs.find(glyph => glyph.name === 'SideChat'), {
-  name: 'SideChat', glyph: 'MessengerIcon', square: 'RiChatUnreadLine'
-}, 'the side chat glyph keeps its rounded drawing and takes the unread chat line in square style')
+  name: 'SideChat', glyph: 'MessengerIcon', square: 'RiChat2Line'
+}, 'the side chat glyph keeps its rounded drawing and takes the chat line in square style')
 assert.deepEqual(glyphs.filter(({ name }) => name === 'MessageIncoming' || name === 'MessageOutgoing'), [
   { name: 'MessageIncoming', glyph: 'MailReceive02Icon', square: 'RiChatDownloadLine' },
   { name: 'MessageOutgoing', glyph: 'MailReply02Icon', square: 'RiChatUploadLine' }
@@ -89,8 +89,8 @@ assert.deepEqual(glyphs.find(glyph => glyph.name === 'MessageMultiple'), {
   name: 'MessageMultiple', glyph: 'MessageMultiple02Icon', square: 'RiChat4Line'
 }, 'search session rows use the multiple-message glyph in rounded styles')
 assert.deepEqual(glyphs.filter(({ name }) => name === 'Folder' || name === 'FolderOpen'), [
-  { name: 'Folder', glyph: 'Folder02Icon', square: 'RiFolder3Line' },
-  { name: 'FolderOpen', glyph: 'Folder03Icon', square: 'RiFolder2Line' }
+  { name: 'Folder', glyph: 'Folder01Icon', square: 'RiFolder3Line' },
+  { name: 'FolderOpen', glyph: 'Folder02Icon', square: 'RiFolder2Line' }
 ], 'closed and expanded folders use the requested rounded artwork and keep their square artwork')
 assert.ok(new Set(glyphs.map(glyph => glyph.glyph)).size > 150, 'the vocabulary draws from the whole family')
 for (const glyph of glyphs) {
@@ -181,6 +181,7 @@ const fileSamples = [
 const additionSamples = ['report.pdf', 'proposal.docx', 'budget.xlsx', 'slides.pptx', 'recording.mp3', 'clip.mp4']
 const themeColorSamples = [
   ['index.ts', '26,133,212', '105,177,255'],
+  ['script.py', '26,133,212', '105,177,255'],
   ['styles.scss', '211,42,97', '255,103,141'],
   ['report.pdf', '213,44,54', '255,103,98'],
   ['proposal.docx', '26,133,212', '105,177,255'],
@@ -551,7 +552,7 @@ try {
   for(const notice of ['LICENSE.txt','NOTICE.txt','UPSTREAM-NOTICE.txt','EXTENSIONS-NOTICE.txt']) {
     assert.equal(await readFile(join(productionIcons,'pierre-square',notice),'utf8'),await readFile(join(repo,'resources/pierre-icons-square',notice),'utf8'),notice+': production retains square adaptation attribution')
   }
-  for(const name of ['astro','biome','browserslist','claude','docker','json','python','react','svelte','svgo','swift']) {
+  for(const name of ['astro','biome','browserslist','claude','docker','json','react','svelte','svgo','swift']) {
     assert.deepEqual(await readFile(join(productionIcons,'pierre-square',name+'.svg')),await readFile(join(productionIcons,'pierre',name+'.svg')),name+': both styles ship the complete unchanged native drawing')
   }
   const productionKeycaps=join(repo,'out/renderer/lucide-keycaps')

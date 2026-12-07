@@ -28,7 +28,10 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 let server, child, browser, page
 
 function testPdf(label) {
-  const first = `0.16 0.47 0.65 rg 0 500 432 15 re f\n0 0 0 rg BT /F1 20 Tf 48 540 Td (${label}) Tj ET`
+  const fill = label === 'PowerPoint legacy'
+    ? '0.73 0.13 0.13 rg 0 0 432 576 re f\n0.13 0.71 0.24 rg 162 234 108 108 re f\n'
+    : ''
+  const first = `${fill}0.16 0.47 0.65 rg 0 500 432 15 re f\n0 0 0 rg BT /F1 20 Tf 48 540 Td (${label}) Tj ET`
   const second = 'BT /F1 20 Tf 48 540 Td (Second page) Tj ET'
   const stream = text => `<< /Length ${text.length} >>\nstream\n${text}\nendstream`
   const page = contents => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 432 576] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contents} 0 R >>`
@@ -48,12 +51,56 @@ function testPdf(label) {
   return pdf + `xref\n0 ${count}\n0000000000 65535 f \n${offsets.join('')}trailer\n<< /Root 1 0 R /Size ${count} >>\nstartxref\n${pdf.length}\n%%EOF\n`
 }
 
+async function assertCenteredSlide(cover, aspect, name) {
+  await page.mouse.move(0, 0)
+  const screenshot = await cover.locator('..').screenshot({ animations: 'disabled', scale: 'css' })
+  const box = await page.evaluate(async png => {
+    const image = new Image()
+    image.src = `data:image/png;base64,${png}`
+    await image.decode()
+    const canvas = document.createElement('canvas')
+    const { width, height } = image
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(image, 0, 0)
+    const { data } = ctx.getImageData(0, 0, width, height)
+    const colorAt = (x, y) => {
+      const offset = (y * width + x) * 4
+      return data.subarray(offset, offset + 3)
+    }
+    const corners = [[3, 3], [width - 4, 3], [3, height - 4], [width - 4, height - 4]]
+      .map(([x, y]) => Array.from(colorAt(x, y)))
+    const scan = (length, sample) => {
+      const hits = Array.from({ length }, (_, index) => index).filter(index => {
+        const [red, green, blue] = sample(index)
+        return green > Math.max(red, blue) + 10
+      })
+      return { start: hits[0], end: hits.at(-1) }
+    }
+    return {
+      width, height, corners,
+      x: scan(width, x => colorAt(x, Math.floor(height / 2))),
+      y: scan(height, y => colorAt(Math.floor(width / 2), y))
+    }
+  }, screenshot.toString('base64'))
+  const { width, height, x, y } = box
+  // The square marker on each test slide is one quarter of the slide width.
+  const markerSize = Math.max(width, height * aspect) / 4
+  assert.ok(box.corners.every(([red, green, blue]) => red > Math.max(green, blue) + 75),
+    `${name} fills the preview area: ${JSON.stringify(box)}`)
+  assert.ok(Math.abs(x.end - x.start + 1 - markerSize) <= 2 && Math.abs(y.end - y.start + 1 - markerSize) <= 2,
+    `${name} scales the slide proportionally: ${JSON.stringify(box)}`)
+  assert.ok(Math.abs(x.start + x.end + 1 - width) <= 2 && Math.abs(y.start + y.end + 1 - height) <= 2,
+    `${name} keeps the center of the slide centered: ${JSON.stringify(box)}`)
+}
+
 try {
   await mkdir(cwd)
   await mkdir(profile)
   await writeFile(join(profile, 'app-settings.json'), '{"checkpointsEnabled":true}')
   const blueCover = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAO0lEQVR4nGP8//8/Ay0BE01NZ2BgYFQq3z20fcA0asHwt4BxyGc0plELCIFRCwiCUQsIglELCAKaWwAABEkHfAnMJoMAAAAASUVORK5CYII=', 'base64')
-  const redCover = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAO0lEQVR4nGP8//8/Ay0BE01NZ2BgYFyvxjW0fcA0asHwt4BxyGc0plELCIFRCwiCUQsIglELCAKaWwAANucHBzL+qakAAAAASUVORK5CYII=', 'base64')
+  const redCover = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAASCAIAAAC1qksFAAAAJ0lEQVR4nGPYraREU8QwasHQsEBpiw1WNGrBqAUjyQJK0KgFA28BAGx8Qp8ZtWg2AAAAAElFTkSuQmCC', 'base64')
   const withCover = (data, name = 'docProps/thumbnail.png') => zipFixture([{ name, data }])
   const fixtures = {
     'letter.docx': 'Word initial', 'legacy.doc': 'Word legacy', 'deck.PPTX': 'PowerPoint modern', 'deck.ppt': 'PowerPoint legacy',
@@ -290,6 +337,11 @@ app.on('window-all-closed',()=>app.quit());
   assert.notEqual(slideCover.thumbnail, updatedCover.thumbnail)
   await writeFile(join(cwd, 'saved.PPTX'), withCover(redCover))
   assert.equal((await thumbnail('saved.PPTX')).thumbnail, updatedCover.thumbnail, 'an edited deck gets the current saved cover without LibreOffice')
+  await page.evaluate(() => window.setAttachment('saved.PPTX'))
+  const cover = page.locator('img[data-attachment-preview="office"]')
+  await cover.evaluate(img => img.decode())
+  await assertCenteredSlide(cover, 16 / 9, 'embedded PPTX cover')
+  await page.evaluate(() => window.setAttachment('letter.docx'))
 
   await writeFile(installed, '')
   await refresh()
@@ -364,7 +416,6 @@ app.on('window-all-closed',()=>app.quit());
   console.log('PASS: focus and settled turns leave the PDF alone; refresh and reopening re-export changed files and reuse unchanged files')
 
   await page.evaluate(() => window.setAttachment('warm.docx'))
-  const cover = page.locator('img[data-attachment-preview="office"]')
   await cover.waitFor()
   const pixel = await cover.evaluate(async img => {
     await img.decode()
@@ -403,6 +454,12 @@ app.on('window-all-closed',()=>app.quit());
   assert.equal((await io()).exports.filter(item => item.label === 'Fallback Word').length, 1)
   assert.deepEqual((await io()).attachments, [], 'Office cards use the window-scoped, setting-gated reader')
   console.log('PASS: saved and fallback covers share one full PDF with the sidebar')
+
+  await page.evaluate(() => window.setAttachment('deck.ppt'))
+  const portraitCover = button('Open deck.ppt').locator(pdfCover)
+  await portraitCover.waitFor()
+  await assertCenteredSlide(portraitCover, 3 / 4, 'portrait PPT cover from PDF')
+  console.log('PASS: PowerPoint covers fill the area above the filename with a centered crop')
 
   await page.evaluate(cwd => {
     window.sharedExport = Promise.all(['shared-one', 'shared-two'].map(id => window.pi.prepareOfficePreview({ cwd, path: 'shared.docx', id })))

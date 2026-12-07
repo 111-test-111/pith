@@ -2,10 +2,11 @@
 /node_modules/
 /.worktrees/
 
-# Build, packaging and generated file-type icons
+# Build, packaging and generated renderer assets
 /out/
 /dist/
 /src/renderer/public/file-icons/
+/src/renderer/public/pdfjs-cmaps/
 /.vite/
 /.test-results/
 *.tsbuildinfo

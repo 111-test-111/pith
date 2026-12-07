@@ -14,6 +14,7 @@ import type { AskUserAnswer } from '../shared/ask-user'
 import type { ResourceResult, ResourceRuntimeDTO, ResourceStorageDTO } from '../shared/resources'
 import type { BinaryPreviewRequest, PreviewResult } from '../shared/file-preview'
 import type { OfficePreviewRequest, OfficePreviewResult } from '../shared/office-preview'
+import type { TexPreviewRequest, TexPreviewUpdate } from '../shared/tex-preview'
 import type { JevSettingsDTO, JevSettingsUpdate, JevActionResult, JevEvaluationDTO, JevTraceDTO, JevTracePageDTO } from '../shared/types'
 import type {
   BrowserDownloadInfo,
@@ -497,6 +498,12 @@ setAlwaysOnTop: (flag: boolean): Promise<boolean> => ipcRenderer.invoke('window:
   prepareOfficePreview: (request: OfficePreviewRequest): Promise<OfficePreviewResult> => ipcRenderer.invoke('files:officePreview', request),
   officePdfRange: (id: string, begin: number, end: number): Promise<Uint8Array> => ipcRenderer.invoke('files:officePdfRange', id, begin, end),
   releaseOfficePreview: (id: string): void => ipcRenderer.send('files:releaseOfficePreview', id),
+  openTexPreview: (request: TexPreviewRequest): void => ipcRenderer.send('files:openTexPreview', request),
+  setTexPreviewActive: (id: string, active: boolean): void => ipcRenderer.send('files:setTexPreviewActive', id, active),
+  recompileTexPreview: (id: string): void => ipcRenderer.send('files:recompileTexPreview', id),
+  releaseTexPreview: (id: string): void => ipcRenderer.send('files:releaseTexPreview', id),
+  onTexPreviewState: (listener: (update: TexPreviewUpdate) => void) => subscribe('files:texPreviewState', listener),
+  texPdfRange: (id: string, begin: number, end: number): Promise<Uint8Array> => ipcRenderer.invoke('files:texPdfRange', id, begin, end),
   onHtmlPreviewLink: (listener: (link: HtmlPreviewLinkDTO) => void) => subscribe('files:htmlLink', listener),
   onHtmlPreviewFind: (listener: (webContentsId: number) => void) => subscribe('files:htmlFind', listener),
   readFileGitDiff: (request: FileBrowserRequest): Promise<FileGitDiffDTO> => ipcRenderer.invoke('files:gitDiff', request),

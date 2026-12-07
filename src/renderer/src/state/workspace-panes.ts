@@ -5,6 +5,7 @@ import { SideChatStore } from './side-chat-store'
 import { TerminalStore } from './terminal-store'
 import type { PiShellState } from './pi-store'
 import { ComposerDraft, type ChildComposerDraft } from './composer-draft'
+import { previewKindOf } from '../../../shared/preview'
 
 const STORAGE_KEY = 'pi-app:workspace-panes:v1'
 const SAVED_SESSIONS_LIMIT = 48
@@ -39,7 +40,8 @@ function readFiles(files: FileBrowserState | undefined): FileBrowserState | unde
   const tabs: FileTab[] = files.tabs.slice(0, SAVED_TABS_LIMIT).flatMap(tab => {
     if (!absolutePath(tab?.path) || !absolutePath(tab.cwd) || !['source', 'preview', 'diff'].includes(tab.view)) return []
     return [{
-      path: tab.path, cwd: tab.cwd, view: tab.view, visit: 1, treeOpen: tab.treeOpen === true,
+      path: tab.path, cwd: tab.cwd, view: tab.view === 'preview' && previewKindOf(tab.path) === 'tex' ? 'source' : tab.view,
+      visit: 1, treeOpen: tab.treeOpen === true,
       gitDeletion: tab.gitDeletion === true ? true : undefined,
       line: Number.isSafeInteger(tab.line) && tab.line! > 0 ? tab.line : undefined
     }]

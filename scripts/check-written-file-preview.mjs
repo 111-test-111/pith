@@ -125,6 +125,18 @@ window.renderBulkReview = () => {
   React.createElement('div',{id:'bulk-review',style:{width:410,height:650}},
    React.createElement(ReviewPane,{store,focusTurnId:100,wrapLines:true,onWrapLinesChange:()=>{},savedCollapsed:collapsed}))));
 };
+window.renderDiffNavigation = () => {
+ const context = range => Array.from({length:148},(_,index)=>' const retained'+range+'_'+index+' = '+index+';');
+ const patch = ['@@ -1,299 +1,299 @@','-first old','+first new',...context(1),'-second old','+second new',...context(2),'-third old','+third new'].join('\\n');
+ const messages = [
+  {role:'assistant',timestamp:321,content:[{type:'toolCall',id:'navigate',name:'edit',arguments:{path:'navigation.ts'}}]},
+  {role:'toolResult',toolCallId:'navigate',toolName:'edit',content:[],isError:false,timestamp:322,details:{patch}}
+ ];
+ const store = {subscribe:()=>()=>{},getState:()=>({cwd:'/fixture',messages})};
+ window.checkRoot.render(React.createElement(I18nProvider,null,
+  React.createElement('div',{id:'diff-navigation',style:{width:480,height:520}},
+   React.createElement(ReviewPane,{store,focusTurnId:321,wrapLines:true,onWrapLinesChange:()=>{}}))));
+};
 if (checkPreference) {
   window.pi = {onBashTask:()=>()=>{},listBashTasks:async()=>[]};
   const store = new PiStore();
@@ -294,6 +306,11 @@ app.on('window-all-closed',()=>app.quit());`)
   const toolDiffButtons = '#transcript-diffs [data-diff-layout-toggle], #transcript-diffs button[aria-label="Wrap lines"]'
   assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(toolDiffButtons)}).length`),0,'collapsed tool rows have no layout or wrap controls')
   assert.deepEqual(await countsFollowPaths('#transcript-diffs [data-diff-counts]'),[true,true,true,true],'collapsed tool row counts follow the left-hand paths')
+  const diffCountSizes = await evaluate(`Array.from(document.querySelectorAll('#transcript-diffs [data-diff-counts]'), counts => {
+    const title=counts.closest('button')?.querySelector('.transcript-label');
+    return title ? {counts:parseFloat(getComputedStyle(counts).fontSize),title:parseFloat(getComputedStyle(title).fontSize)} : null;
+  })`)
+  assert.ok(diffCountSizes.length>0 && diffCountSizes.every(item=>item.counts===item.title),'diff line counts use the same font size as the file title: '+JSON.stringify(diffCountSizes))
   assert.deepEqual(await countsFollowPaths('#review-diffs [data-review-stats]'),[true,true,true,true],'Review file counts follow the paths')
   const reviewButton = '#review-diffs button[aria-label="Wrap lines"]'
   assert.equal(await evaluate(`document.querySelector(${JSON.stringify(reviewButton)}).getAttribute('aria-pressed')`),'true','Review defaults to wrapping')
@@ -501,6 +518,50 @@ app.on('window-all-closed',()=>app.quit());`)
   assert(bulk.collapsed&&bulk.remaining===0,'collapse-all removes the diff bodies on the first frame')
   assert(Math.max(bulk.disclosureMs,bulk.visibleMs,bulk.foldMs)<1000,'bulk Review responds within one second')
   console.log(`PASS: 64-file Review disclosure ${Math.round(bulk.disclosureMs)} ms, first visible diff ${Math.round(bulk.visibleMs)} ms, collapse ${Math.round(bulk.foldMs)} ms`)
+  await evaluate('window.renderDiffNavigation()')
+  const navigation = '#diff-navigation'
+  const waitForDiff = async (selector, text) => {
+    for (let attempt = 0; attempt < 120; attempt++) {
+      if (await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(navigation + ' ' + selector)})).some(node=>node.textContent.includes(${JSON.stringify(text)}))`)) return
+      await pause(25)
+    }
+    assert.fail(`No ${selector} containing ${text}`)
+  }
+  const diffAction = label => evaluate(`document.querySelector(${JSON.stringify(navigation + ' [aria-label="' + label + '"]')}).click()`)
+  await waitForDiff('[data-diff-change]', 'first new')
+  await diffAction('Next change')
+  await waitForDiff('[data-diff-current]', 'second old')
+  await diffAction('Next change')
+  await waitForDiff('[data-diff-current]', 'third old')
+  await diffAction('Previous change')
+  await waitForDiff('[data-diff-current]', 'second old')
+  await diffAction('Side-by-side diff')
+  await diffAction('Fold unchanged lines')
+  await waitForDiff('[data-diff-fold]', 'Show 146 unchanged lines')
+  assert.equal(await evaluate(`document.querySelectorAll('${navigation} [data-diff-fold]').length`), 2, 'one disclosure per folded range, even in split view')
+  assert.equal(await evaluate(`document.querySelector('${navigation} [data-review-diff]').textContent.includes('retained1_4')`), false)
+  const foldBox = await evaluate(`(()=>{const fold=document.querySelector('${navigation} [data-diff-fold]');fold.scrollIntoView({block:'center'});const r=fold.getBoundingClientRect(),s=getComputedStyle(fold);return {x:r.left+12,y:r.top+r.height/2,background:s.backgroundColor,color:s.color}})()`)
+  await move(foldBox.x, foldBox.y)
+  await pause(220)
+  const hoveredFold = await evaluate(`(()=>{const s=getComputedStyle(document.querySelector('${navigation} [data-diff-fold]'));return {background:s.backgroundColor,color:s.color}})()`)
+  assert.equal(hoveredFold.background, foldBox.background, 'the fold row keeps its resting tint instead of painting a gray hover box')
+  assert.notEqual(hoveredFold.color, foldBox.color, 'the fold row text darkens on hover')
+  await move(0, 0)
+  if (process.env.PI_DIFF_SCREENSHOT_DIR) {
+    const clip = await evaluate(`(()=>{const r=document.querySelector('${navigation}').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`)
+    const { data } = await send('Page.captureScreenshot', { format: 'png', clip })
+    await writeFile(join(process.env.PI_DIFF_SCREENSHOT_DIR, 'navigation-folded.png'), Buffer.from(data, 'base64'))
+  }
+  await evaluate(`document.querySelector('${navigation} [data-diff-fold]').click()`)
+  await evaluate(`document.querySelector('${navigation} .overflow-y-auto').scrollTop=0`)
+  await waitForDiff('[data-review-diff]', 'retained1_4')
+  await diffAction('Next change')
+  await waitForDiff('[data-diff-current]', 'second new')
+  await waitForDiff('[data-diff-fold]', 'Show 146 unchanged lines')
+  assert.equal(await evaluate(`document.querySelectorAll('${navigation} [data-diff-fold]').length`), 1, 'expanding one range leaves the other folded')
+  await diffAction('Fold unchanged lines')
+  assert.equal(await evaluate(`document.querySelectorAll('${navigation} [data-diff-fold]').length`), 0, 'toggling folding off restores all context')
+  console.log('PASS: Diff navigation reaches offscreen change blocks and context can be folded and expanded in split view')
   await evaluate('window.checkRoot.unmount()')
 
   await send('Page.navigate', { url: url + '?preference' })

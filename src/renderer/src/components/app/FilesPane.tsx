@@ -6,7 +6,8 @@ import { AgentCode } from '@/components/agents/agent-code'
 import { Button } from '@/components/motion/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/motion/tabs'
 import { Tooltip } from '@/components/motion/tooltip'
-import { Check, Copy, Download, ExternalLink, FileDiff, FileText, FolderOpen, FolderTree, Globe, LoaderCircle, RefreshCw, Search, WrapText, type IconComponent } from '@/lib/icons'
+import { AttachFile, Check, Copy, Download, ExternalLink, FileDiff, FileText, FolderOpen, FolderTree, Globe, LoaderCircle, RefreshCw, Search, WrapText, type IconComponent } from '@/lib/icons'
+import { nextAttachmentId, readAttachmentTarget } from '@/lib/attachments'
 import { basename, formatBytes } from '@/lib/format'
 import { fileDirname, FileBaseDirectory, FileNavigationProvider } from '@/lib/file-navigation'
 import { cn } from '@/lib/utils'
@@ -17,7 +18,7 @@ import type { DebugStore } from '@/state/debug-store'
 import type { FileDocumentDTO, FileGitDiffDTO } from '../../../../shared/types'
 import { hasPreviewView, isInlineOnly, isMediaKind, previewKindOf, readsAsText, subtitleFormatOf, textReadLimit, type PreviewKind } from '../../../../shared/preview'
 import { FileDiffPreview } from './FileDiffPreview'
-import { DiffLayoutButton } from './DiffControls'
+import { DiffChangeButtons, DiffLayoutButton, useDiffControls } from './DiffControls'
 import type { DiffLayout } from '@/lib/diff-layout'
 import { FileFont } from './FileFont'
 import { FileHtml } from './FileHtml'
@@ -34,6 +35,7 @@ import { useToast } from './ToastProvider'
 import { FileMedia } from './FileMedia'
 import { FilePdf } from './FilePdf'
 import { FileOffice } from './FileOffice'
+import { FileTex, useTexPreview } from './FileTex'
 import { FileTable } from './FileTable'
 import { FileTree } from './FileTree'
 import { FileSource } from './FileSource'
@@ -65,7 +67,10 @@ function Notice({ children, loading = false }: { children: ReactNode; loading?: 
   </div>
 }
 
-function WorkingFileDiff({ tab, store, refresh, wrap, layout }: { tab: FileTab; store: FileBrowserStore; refresh: number; wrap: boolean; layout: DiffLayout }) {
+function WorkingFileDiff({ tab, store, refresh, wrap, layout, controls }: {
+  tab: FileTab; store: FileBrowserStore; refresh: number; wrap: boolean; layout: DiffLayout
+  controls: ReturnType<typeof useDiffControls>['body']
+}) {
   const { t } = useI18n()
   const active = useFilePreviewActive()
   const scroll = useRef<HTMLDivElement>(null)
@@ -96,7 +101,7 @@ function WorkingFileDiff({ tab, store, refresh, wrap, layout }: { tab: FileTab; 
   if (!diff.patch) return <Notice>{t('files.noChanges')}</Notice>
   return <div ref={attachDiffRoot} data-file-diff onScroll={onScroll} className="min-h-0 flex-1 overflow-auto">
     {diff.patch.includes('@@')
-      ? <ReviewDiffBody patch={diff.patch} displayPath={tab.path} scrollRootRef={scroll} layoutKey={diffRoot} wrap={wrap} layout={layout} />
+      ? <ReviewDiffBody patch={diff.patch} displayPath={tab.path} scrollRootRef={scroll} layoutKey={diffRoot} wrap={wrap} layout={layout} {...controls} />
       : <AgentCode code={diff.patch} language="diff" className={cn('p-3', wrap && 'whitespace-break-spaces [overflow-wrap:anywhere]')} />}
   </div>
 }
@@ -157,18 +162,41 @@ function useDebugGutter(debug: DebugStore, shell: Pick<PiShellState, 'sessionPat
 }
 
 export function FilesPane({ files, store, filePath, debug }: { files: FileBrowserStore; store: PiStore; filePath: string | null; debug: DebugStore }) {
+  const { t } = useI18n()
+  const toast = useToast()
   const active = useFilePreviewActive()
   const currentShell = useSyncExternalStore(store.subscribe, store.getShell)
   const lastShell = useRef(currentShell)
   useLayoutEffect(() => { if (active) lastShell.current = currentShell }, [active, currentShell])
   const shell = active ? currentShell : lastShell.current
   const gutter = useDebugGutter(debug, active ? shell : noDebugTargets, filePath ?? undefined)
-  return <FilePreviewPane files={files} filePath={filePath} cwd={shell.cwd ?? ''} projectTree projectless={shell.projectless} streaming={shell.isStreaming} {...gutter} />
+  const { sessionId, sessionPath } = shell
+  const referenceFile = useCallback((path: string) => {
+    const isCurrent = () => {
+      const current = store.getShell()
+      return current.ready && !current.scheduledTaskSession && current.sessionId === sessionId && current.sessionPath === sessionPath
+    }
+    if (!active || !isCurrent()) return
+    // A metadata read may outlive the visible pane or session. Keep the draft
+    // that accepted the action, just as picker and drag/drop intake do.
+    const draft = store.composerDraftFor(sessionPath)
+    void draft.trackAttachmentIntake(async () => {
+      try {
+        const file = await readAttachmentTarget(path)
+        draft.applyAttachments({ files: [{ ...file, id: nextAttachmentId() }], images: [] }, true)
+        if (isCurrent()) toast.success({ title: t('files.referencedInDraft', { name: basename(file.path) }) })
+      } catch {
+        if (isCurrent()) toast.error({ title: t('files.actionError') })
+      }
+    })
+  }, [active, store, sessionId, sessionPath, t, toast])
+  return <FilePreviewPane files={files} filePath={filePath} cwd={shell.cwd ?? ''} projectTree projectless={shell.projectless} streaming={shell.isStreaming}
+    onReferenceFile={shell.ready && !shell.scheduledTaskSession ? referenceFile : undefined} {...gutter} />
 }
 
 /** The same read-only engines and controls can live in a standalone toolbar
  * without mounting the conversation or acquiring its debug/session state. */
-export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projectTree = false, projectless = false, streaming = false, displayName, toolbarActions, saveCopyAction, debugBreakpoints, onToggleBreakpoint }: {
+export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projectTree = false, projectless = false, streaming = false, displayName, toolbarActions, saveCopyAction, onReferenceFile, debugBreakpoints, onToggleBreakpoint }: {
   files: FileBrowserStore
   filePath: string | null
   cwd?: string
@@ -178,6 +206,7 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
   displayName?: string
   toolbarActions?: ReactNode
   saveCopyAction?: { label: string; onClick: () => void }
+  onReferenceFile?: (path: string) => void
   debugBreakpoints?: DebugBreakpointDTO[]
   onToggleBreakpoint?: (line: number) => void
 }) {
@@ -192,9 +221,15 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
   // (and new tree animations) inside an already-exiting presence boundary.
   const tab = currentTab ?? (lastTab.current?.path === filePath ? lastTab.current : undefined)
   const treeOpen = tab?.treeOpen ?? state.treeOpen
-  const workspace = window.pi.platform === 'win32' ? fallbackCwd.replaceAll('\\', '/') : fallbackCwd
+  const windows = window.pi.platform === 'win32'
+  const workspace = windows ? fallbackCwd.replaceAll('\\', '/') : fallbackCwd
   const cwd = tab?.cwd ?? workspace
-  const root = tab && tab.path !== cwd && !tab.path.startsWith(cwd.replace(/\/$/, '') + '/') ? fileDirname(tab.path) : cwd
+  const cwdPrefix = `${cwd.replace(/\/+$/, '')}/`
+  const tabPath = tab?.path ?? ''
+  const inWorkspace = !!cwd && (windows
+    ? tabPath.toLowerCase().startsWith(cwdPrefix.toLowerCase())
+    : tabPath.startsWith(cwdPrefix))
+  const root = tab && !inWorkspace && tab.path !== cwd ? fileDirname(tab.path) : cwd
   const treeSearch = projectTree && treeOpen && state.treeSearch?.root === root ? state.treeSearch : undefined
   const treeSearchId = useId()
   const treeSearchInput = useRef<HTMLInputElement>(null)
@@ -233,6 +268,7 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
   const treeSearchQuery = treeSearch ? (treeSearch.options.regex ? treeSearch.query : treeSearch.query.trim()) : ''
   const treeSearchResult = useFileTreeSearch(root, treeSearchQuery, treeSearch?.options, refresh, active)
   const [diffLayout, setDiffLayout] = useState<DiffLayout>('stacked')
+  const diffControls = useDiffControls(tab ? `${tab.path}:${tab.visit}:${refresh}` : undefined)
   const [defaultApp, setDefaultApp] = useState<{ path: string; icon: string } | null>(null)
   const [find, setFind] = useState(false)
   const [query, setQuery] = useState('')
@@ -323,8 +359,10 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
   // Deleted entries can show Diff even for a format with a dedicated reader.
   const canDiff = !!tab?.gitDeletion || (!!ready?.gitRoot && !inlineOnly && !spreadsheet)
   const view = tab?.view === 'diff' && canDiff ? 'diff' : spreadsheet ? 'preview' : tab?.view === 'preview' ? 'preview' : 'source'
+  const texPreview = kind === 'tex' && view === 'preview'
+  const tex = useTexPreview(texPreview ? tab ?? undefined : undefined, active, refresh)
   const markdownPreview = kind === 'markdown' && view === 'preview'
-  const canFind = !!tab && !inlineOnly && !spreadsheet && !tab.gitDeletion && !!ready?.text
+  const canFind = !!tab && !inlineOnly && !spreadsheet && !texPreview && !tab.gitDeletion && !!ready?.text
   const sourceSearch = useFileSearch(ready?.text ?? '', query, findOptions, active && find && canFind && view === 'source', { wildcards: true })
   const { result: searchResult, searching } = markdownPreview
     ? markdownSearch ?? { result: EMPTY_FILE_SEARCH, searching: !!query }
@@ -392,10 +430,11 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
   }
   const diffView = view === 'diff' || (view === 'preview' && kind === 'diff')
   const wrap = diffView ? state.diffWrapLines !== false : state.wrapLines
-  // The relative path normally comes from the document; a media tab has none.
-  const base = cwd.replace(/\/$/, '')
-  const shownPath = ready?.relativePath ?? (tab ? (tab.path === base ? basename(tab.path) : tab.path.startsWith(base + '/') ? tab.path.slice(base.length + 1) : tab.path) : '')
-  const pathParts = shownPath.replaceAll('\\', '/').split('/').filter(Boolean)
+  // Base the breadcrumb on the tab so it stays the same as the preview loads.
+  const shownPath = inWorkspace ? tabPath.slice(cwdPrefix.length) : tabPath
+  const rootSlashes = shownPath.match(/^\/+/)?.[0] ?? ''
+  const pathParts = shownPath.slice(rootSlashes.length).split('/')
+  const shownDirectory = rootSlashes + pathParts.slice(0, -1).join(' / ')
   return <div data-files-pane className="flex h-full min-w-0 flex-col bg-background" onKeyDown={event => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' && canFind) { event.preventDefault(); event.stopPropagation(); showFind() }
@@ -412,7 +451,7 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
       }} />
       <LabelTooltip content={tab?.path ?? (projectless ? t('files.workspace') : root)} wrap wrapperClassName="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap px-1 text-xs" data-file-breadcrumb>
-          {tab ? displayName ? <MiddleEllipsis name={displayName} className="font-medium" /> : <><span className="min-w-0 truncate text-muted-foreground">{pathParts.slice(0, -1).join(' / ')}</span>{pathParts.length > 1 ? <span className="text-muted-foreground/40">/</span> : null}<MiddleEllipsis name={basename(tab.path)} className="shrink-[0.3] font-medium" /></> : <span className="truncate text-muted-foreground">{projectless ? t('files.workspace') : basename(root)}</span>}
+          {tab ? displayName ? <MiddleEllipsis name={displayName} className="font-medium" /> : <><span className="min-w-0 truncate text-muted-foreground">{shownDirectory}</span>{pathParts.length > 1 ? <span className="text-muted-foreground/40">/</span> : null}<MiddleEllipsis name={basename(tab.path)} className="shrink-[0.3] font-medium" /></> : <span className="truncate text-muted-foreground">{projectless ? t('files.workspace') : basename(root)}</span>}
         </div>
       </LabelTooltip>
       {gitChanges ? <ToolButton label={t('files.gitChanges')} icon={FileDiff} active={showGitChanges} onClick={() => files.toggleGitChanges()} /> : null}
@@ -422,6 +461,7 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
         <ToolButton label={t('files.openDefault')} icon={ExternalLink} iconImage={defaultApp?.path === tab.path ? defaultApp.icon : undefined} onClick={() => void openDefault()} />
         <ToolButton label={t('files.showInFolder')} icon={FolderOpen} onClick={showInFolder} />
         <ToolButton label={saveCopyAction?.label ?? t('files.saveAs')} icon={Download} onClick={saveCopyAction?.onClick ?? (() => void saveCopy())} />
+        {onReferenceFile ? <ToolButton label={t('files.referenceInDraft')} icon={AttachFile} onClick={() => onReferenceFile(tab.path)} /> : null}
       </> : null}
       {projectTree && treeOpen && root ? <ToolButton label={t('files.treeSearch')} icon={Search} expanded={!!treeSearch} controls={treeSearch ? treeSearchId : undefined} buttonRef={treeSearchButton} onClick={toggleTreeSearch} /> : null}
       {toolbarActions}
@@ -431,7 +471,7 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
       onQuery={query => files.setTreeSearch({ ...treeSearch, query })} onOptions={options => files.setTreeSearch({ ...treeSearch, options })} onClose={closeTreeSearch} /> : null}
     <div ref={body} className="flex min-h-0 flex-1">
       {treeOpen && root ? <><div ref={tree} className="flex min-w-0 shrink-0 flex-col border-r border-border/30" style={{ '--file-tree-width': state.treeWidth === undefined ? 'min(36%, 208px)' : `${state.treeWidth}px`, width: 'clamp(96px, var(--file-tree-width), max(96px, min(480px, calc(100% - 140px))))' } as CSSProperties} data-file-tree-column>
-        <FileTree root={root} projectless={projectless && root === workspace} expanded={state.expanded} selected={tab?.path ?? null} store={files} refresh={refresh} changes={showGitChanges ? gitChanges ?? undefined : undefined} query={treeSearchQuery} searchResult={treeSearchResult} />
+        <FileTree root={root} projectless={projectless && root === workspace} expanded={state.expanded} selected={tab?.path ?? null} store={files} refresh={refresh} changes={showGitChanges ? gitChanges ?? undefined : undefined} query={treeSearchQuery} searchResult={treeSearchResult} onReferenceFile={onReferenceFile} />
       </div><PanelResizeHandle grow="right" label={t('files.resizeTree')} className="-mx-[3px] block focus-visible:bg-primary/20" value={state.treeWidth} onStep={delta => { startTreeResize(); resizeTree(delta); endTreeResize() }} onResizeStart={startTreeResize} onResize={resizeTree} onResizeEnd={endTreeResize} onActiveChange={active => tree.current?.style.setProperty('border-right-color', active ? 'var(--color-primary)' : '')} /></> : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-file-preview>
         {tab ? <>
@@ -444,17 +484,19 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
               </TabsList>
             </Tabs>
             <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-0.5">
-              {view === 'diff' ? <DiffLayoutButton layout={diffLayout} onChange={setDiffLayout} /> : null}
-              <div ref={findButton}><ToolButton label={t('files.find')} icon={Search} active={find} disabled={!canFind} onClick={showFind} /></div>
-              <ToolButton label={t('files.wrap')} icon={WrapText} active={wrap} disabled={view === 'preview' && kind !== 'diff'} onClick={() => {
-                if (diffView) files.setDiffWrapLines(!wrap)
-                else files.setWrapLines(!wrap)
-              }} />
-              <ToolButton label={t(copied ? 'files.copied' : 'files.copy')} icon={copied ? Check : Copy} disabled={ready?.text === undefined} onClick={() => void copy()} />
+              {view === 'diff' ? <><DiffChangeButtons controls={diffControls} /><DiffLayoutButton layout={diffLayout} onChange={setDiffLayout} /></> : null}
+              {texPreview ? <ToolButton label={t('files.tex.recompile')} icon={RefreshCw} disabled={tex.preview.state === 'loading'} onClick={tex.recompile} /> : <>
+                <div ref={findButton}><ToolButton label={t('files.find')} icon={Search} active={find} disabled={!canFind} onClick={showFind} /></div>
+                <ToolButton label={t('files.wrap')} icon={WrapText} active={wrap} disabled={view === 'preview' && kind !== 'diff'} onClick={() => {
+                  if (diffView) files.setDiffWrapLines(!wrap)
+                  else files.setWrapLines(!wrap)
+                }} />
+                <ToolButton label={t(copied ? 'files.copied' : 'files.copy')} icon={copied ? Check : Copy} disabled={ready?.text === undefined} onClick={() => void copy()} />
+              </>}
             </div>
           </div>}
           {canFind && find ? <FileFindBar inputRef={findRef} query={query} options={findOptions} result={searchResult} current={selectedMatch} searching={searching} onQuery={changeQuery} onOptions={value => { setFindOptions(value); setMatchIndex(0); setMarkdownSearch(null) }} onMove={moveMatch} onClose={closeFind} /> : null}
-          {view === 'diff' ? <WorkingFileDiff key={tab.path} tab={tab} store={files} refresh={refresh} wrap={wrap} layout={diffLayout} />
+          {view === 'diff' ? <WorkingFileDiff key={tab.path} tab={tab} store={files} refresh={refresh} wrap={wrap} layout={diffLayout} controls={diffControls.body} />
             : kind === 'archive' ? <FileArchive key={tab.path} tab={tab} store={files} generation={refresh} />
             : kind === 'data' ? <FileData key={tab.path} tab={tab} store={files} generation={refresh} />
             : mediaKind ? <FileMedia tab={tab} kind={mediaKind} refresh={refresh} />
@@ -463,12 +505,13 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
             : kind === 'font' ? <FileFont key={`${tab.path}:${refresh}`} tab={tab} />
             : kind === 'unplayable' ? <Notice>{t('files.media.unsupported')}</Notice>
             : kind === 'html' && view === 'preview' ? <FileHtml key={tab.path} tab={tab} refresh={refresh} onFind={showFind} />
+            : texPreview ? <FileTex key={tab.path} tab={tab} preview={tex.preview} onOpenFile={openLinkedFile} />
             : table && view === 'preview' ? <FileTable key={tab.path} tab={tab} format={table} store={files} generation={refresh} />
             : ready ? <FileContent key={tab.path} tab={tab} kind={kind} document={ready} store={files} search={active && find && view === 'source' ? { result: sourceSearch.result, current: selectedMatch } : undefined} markdownFind={active && find && markdownPreview ? { query, options: findOptions, current: matchIndex, onResult: setMarkdownSearch } : undefined} view={view} wrap={wrap} debugBreakpoints={debugBreakpoints} onToggleBreakpoint={onToggleBreakpoint} />
             : <Notice loading>{t('files.loading')}</Notice>}
           {/* A table's preview is not the truncated source text, so the source
               notice belongs to the source view only. */}
-          {ready?.truncated && !((table || kind === 'html') && view === 'preview') ? <p role="status" className="shrink-0 border-t border-border/40 px-3 py-2 text-xs text-muted-foreground">{t('files.truncated', { size: formatBytes(textReadLimit(kind)) })}</p> : null}
+          {ready?.truncated && !texPreview && !((table || kind === 'html') && view === 'preview') ? <p role="status" className="shrink-0 border-t border-border/40 px-3 py-2 text-xs text-muted-foreground">{t('files.truncated', { size: formatBytes(textReadLimit(kind)) })}</p> : null}
           {view === 'diff' ? <p className="shrink-0 border-t border-border/40 px-3 py-1.5 text-micro text-muted-foreground">{t('files.diffBase')}</p> : null}
         </> : <Notice>{t('files.chooseFile')}</Notice>}
       </div>

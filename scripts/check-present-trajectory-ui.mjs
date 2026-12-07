@@ -408,7 +408,7 @@ await win.loadURL(${JSON.stringify(url)}+'?session='+encodeURIComponent(f.manage
         assert.equal(row.font.includes('monospace'),row.name==='bash'||row.name==='bash_task','only shell excerpts use the monospace font')
         assert.equal(row.ringSize,12,'status uses the conversation tool-row scale')
       }
-      assert.equal(rows[1].duration,'0.10 s','duration remains beside the status')
+      assert.equal(rows[1].duration,'0 s','duration remains beside the status, rounded to whole seconds')
     }
   }
   await page.locator('[data-trajectory-record=row-1]').click()

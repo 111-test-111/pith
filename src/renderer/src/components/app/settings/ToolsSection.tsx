@@ -11,17 +11,8 @@ import { buildToolList, extensionLabelOf, groupPrefixOf } from '@/lib/tool-group
 import { getToolParameterFields } from '@/lib/tool-schema'
 import { ToolIcon } from '@/lib/tool-icons'
 import { cn } from '@/lib/utils'
-import { MEMORY_SEARCH_TOOL, MEMORY_TOOL_LIST_LIMIT, MEMORY_TOOL_SEARCH_LIMIT } from '../../../../../shared/memory'
+import { MEMORY_SEARCH_TOOL } from '../../../../../shared/memory'
 import type { ToolInfoDTO } from '../../../../../shared/types'
-
-const BASH_PARAMETERS: Record<string, MessageKey> = {
-  command: 'bashTask.parameterCommand', mode: 'bashTask.parameterMode', waitMs: 'bashTask.parameterWait',
-  timeout: 'bashTask.parameterTimeout', action: 'bashTask.parameterAction', taskId: 'bashTask.parameterId',
-  cursor: 'bashTask.parameterCursor', maxChars: 'bashTask.parameterMaxChars'
-}
-const MEMORY_PARAMETERS: Record<string, MessageKey> = {
-  query: 'memory.toolQuery', limit: 'memory.toolLimit', offset: 'memory.toolOffset'
-}
 
 /** `active` is the model-facing declaration set, not the SDK's callable set.
  * Native MCP defaults to codemode exposure and is callable while inactive. */
@@ -214,17 +205,10 @@ function ToolTab({ tool }: { tool: ToolInfoDTO }) {
 function ToolDetail({ tool }: { tool: ToolInfoDTO }) {
   const { t } = useI18n()
   const access = toolAccess(tool)
-  const managedBash = tool.source.kind === 'builtin' && (tool.name === 'bash' || tool.name === 'bash_task')
-  const managedMemory = tool.source.kind === 'builtin' && tool.name === MEMORY_SEARCH_TOOL
-  const description = managedMemory ? t('memory.toolDescription')
-    : managedBash ? t(tool.name === 'bash' ? 'bashTask.toolDescription' : 'bashTask.controlDescription')
-      : tool.source.kind === 'builtin' && tool.name === 'todo_write' ? t('todo.toolDescription') : tool.description
-  const fields = getToolParameterFields(tool.parameters).map(field => {
-    const key = managedMemory ? MEMORY_PARAMETERS[field.name] : managedBash ? BASH_PARAMETERS[field.name] : undefined
-    return key ? { ...field, description: t(key, managedMemory ? {
-      searchLimit: MEMORY_TOOL_SEARCH_LIMIT, listLimit: MEMORY_TOOL_LIST_LIMIT
-    } : undefined) } : field
-  })
+  // Descriptions and parameter docs are the tool's own model-facing text, shown
+  // verbatim for every tool — app-owned tools included.
+  const description = tool.description
+  const fields = getToolParameterFields(tool.parameters)
   const sourceLabel =
     tool.source.kind === 'builtin' ? t('settings.toolSourceBuiltin') : tool.source.label
 

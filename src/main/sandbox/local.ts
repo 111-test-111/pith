@@ -193,6 +193,25 @@ export class LocalSandboxProvider {
     return selected ? { backend: selected.backend, enforcement: selected.enforcement } : null
   }
 
+  /** A preview can create output and tool caches in private scratch space. */
+  confineToScratch(argv: readonly string[], roots: readonly string[]): string[] | undefined {
+    const selected = this.select()
+    if (selected?.enforcement !== 'full') return
+    if (selected.backend === 'seatbelt') {
+      const writable = roots.map(root => `(subpath ${sbplString(root)})`)
+      const profile = ['(version 1)', '(allow default)', '(deny file-write*)', '(deny network*)',
+        `(allow file-write* (literal "/dev/null") ${writable.join(' ')})`]
+      return ['/usr/bin/sandbox-exec', '-p', profile.join(' '), '--', ...argv]
+    }
+    if (selected.backend === 'bubblewrap') {
+      const base = bwrapProfileArgs({ mode: 'read-only', workspaceRoot: '/' })
+      return [selected.program, ...base, '--unshare-net', ...roots.flatMap(root => ['--bind', root, root]), '--', ...argv]
+    }
+    if (selected.backend === 'landlock') {
+      return [selected.program, '--ro', '/', '--rw', '/dev/null', ...roots.flatMap(root => ['--rw', root]), '--', ...argv]
+    }
+  }
+
   /** Wrap `argv` in the selected runner. Throws when no backend is usable. */
   confine(argv: readonly string[], policy: SandboxPolicy): ConfinedArgv {
     const mode = policy.mode as ConfinedSandboxMode

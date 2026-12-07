@@ -3,7 +3,7 @@
 `FileTypeIcon.tsx` subscribes to the shared interface-style preference. Square
 uses the application's angular Pierre adaptations; rounded and squircle share the native
 complete file-icon set from `@pierre/trees` 1.0.0-beta.4, matching the Codex
-desktop file tree and review headers, with a local Sass override. All styles include
+desktop file tree and review headers, with local Python and Sass overrides. All styles include
 application additions for document and media formats. Switching style updates existing image elements immediately, including
 file trees, rail tabs, Git lists, attachment cards, sent-message file chips
 and delivered files. Folders and toolbar actions use the ordinary UI glyph
@@ -33,8 +33,8 @@ SVGs, covering the 53 upstream drawings and six application additions. The
 artwork uses square document/tile corners, sharp folds, flat-ended lettering,
 angular symbols, square nodes and media marks. Database uses a faceted top cap
 and three stacked layers. Astro, Biome, Browserslist, Claude, Docker, JSON,
-Python, React, Svelte, SVGO and Swift are explicit native exceptions: their
-complete original SVG bytes are copied unchanged into the square set. Sass
+React, Svelte, SVGO and Swift retain their complete native SVGs in the square set.
+Python uses angular `PY` lettering on the same square tile as TypeScript. Sass
 uses a separate upright S monogram with flat ends aligned to the stems' outer
 edges and right-angle bends. JavaScript, TypeScript and CSS use the same
 alignment for their S lettering. PostCSS has an inset square frame.
@@ -60,6 +60,9 @@ the upstream snapshot: PDF, documents, spreadsheets, presentations, audio and
 video. They adapt Pierre's 16px document silhouette and use its palette with
 40% opacity backgrounds and solid format marks. Document/Office variants use
 red, blue, green and orange; audio and video use purple and indigo.
+
+The `python.svg` override for rounded and squircle pairs `PY` lettering with the
+curved TypeScript tile. Both Python variants use the upstream Python blue palette.
 
 The same directory holds `sass.svg`, a separately drawn upright curved S for the
 rounded and squircle interfaces. Both Sass variants have equal upper/lower halves with
@@ -102,7 +105,7 @@ maps, including upstream licenses and notices; leave generated public assets
 out of version control.
 
 The `icons` suite checks live family switching without losing mounted controls,
-filename associations, decoded artwork, actual document/media/Sass theme colors, native exception fidelity, card sizes and
+filename associations, decoded artwork, theme colors for document/media icons and language overrides, native exception fidelity, card sizes and
 all packaged SVGs/licenses through local `file://` URLs. Set
 `PI_ICONS_SCREENSHOT_DIR` to retain all three styles' light/dark galleries for visual
 review, including focused document/media galleries. Run the affected file-pane

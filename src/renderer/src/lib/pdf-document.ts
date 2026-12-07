@@ -1,8 +1,10 @@
 import type { OfficePdf } from '../../../shared/office-preview'
+import type { TexPdf } from '../../../shared/tex-preview'
 import type { FileBrowserRequest } from '../../../shared/types'
 
 const CHUNK_BYTES = 65536
 type PdfEngine = typeof import('pdfjs-dist')
+export type GeneratedPdf = OfficePdf | TexPdf
 
 export async function loadPdfEngine(): Promise<PdfEngine> {
   const [pdfjs, worker] = await Promise.all([import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url')])
@@ -11,10 +13,11 @@ export async function loadPdfEngine(): Promise<PdfEngine> {
 }
 
 /** Use the same exclusive-end range grid for the full viewer and card covers. */
-export async function openPdfDocument(pdfjs: PdfEngine, source: FileBrowserRequest | OfficePdf, size: number, signal: AbortSignal, byteLimit = Infinity) {
+export async function openPdfDocument(pdfjs: PdfEngine, source: FileBrowserRequest | GeneratedPdf, size: number, signal: AbortSignal, byteLimit = Infinity) {
   signal.throwIfAborted()
   const readRange = 'id' in source
-    ? (begin: number, end: number) => window.pi.officePdfRange(source.id, begin, end)
+    ? 'kind' in source ? (begin: number, end: number) => window.pi.texPdfRange(source.id, begin, end)
+      : (begin: number, end: number) => window.pi.officePdfRange(source.id, begin, end)
     : (begin: number, end: number) => window.pi.pdfRange(source, begin, end)
   const initial = new Uint8Array(await readRange(0, Math.min(CHUNK_BYTES, size)))
   signal.throwIfAborted()
@@ -54,7 +57,13 @@ export async function openPdfDocument(pdfjs: PdfEngine, source: FileBrowserReque
 
   const range = new RangeTransport()
   try {
-    const task = pdfjs.getDocument({ range, rangeChunkSize: CHUNK_BYTES, disableAutoFetch: true })
+    const task = pdfjs.getDocument({
+      range,
+      rangeChunkSize: CHUNK_BYTES,
+      disableAutoFetch: true,
+      // Resolve against the app document for both Vite and packaged file:// windows.
+      cMapUrl: new URL('pdfjs-cmaps/', document.baseURI).href
+    })
     return { task, interrupted }
   } catch (error) {
     range.abort()

@@ -6,7 +6,7 @@ import { useBashTask, bashTaskStatus } from '@/lib/bash-tasks'
 import { BashCommandHeader, BashTaskRow } from './BashTaskView'
 import { memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { FileDiff } from '@/components/agents/file-diff'
-import { DiffLayoutButton, DiffWrapButton } from './DiffControls'
+import { DiffChangeButtons, DiffLayoutButton, DiffWrapButton, useDiffControls } from './DiffControls'
 import { ToolResult, ToolResultOutput, type ToolResultStatus } from '@/components/agents/tool-result'
 import { parseUnifiedDiff, countDiffChanges, diffContentLines, synthesizeWritePatch } from '@/lib/diff'
 import type { DiffLayout } from '@/lib/diff-layout'
@@ -273,6 +273,7 @@ function LazyDiff({ file, diff, status, tool }: LazyDiffProps) {
   const [open, setOpen] = useState(false)
   const [layout, setLayout] = useState<DiffLayout>('stacked')
   const [wrap, setWrap] = useState(true)
+  const controls = useDiffControls(diff)
   // Counts for the collapsed header; parsing the full diff into rows stays
   // deferred until the user opens it.
   const changes = useMemo(() => countDiffChanges(diff), [diff])
@@ -295,10 +296,12 @@ function LazyDiff({ file, diff, status, tool }: LazyDiffProps) {
       lines={lines}
       layout={layout}
       wrap={wrap}
-      headerAction={open ? <span className="flex items-center gap-1">
+      {...controls.body}
+      headerAction={open ? <div className="flex items-center gap-1">
+        {status === 'complete' ? <DiffChangeButtons controls={controls} /> : null}
         <DiffLayoutButton className="size-6" layout={layout} onChange={setLayout} />
         <DiffWrapButton className="size-6" wrap={wrap} onChange={setWrap} />
-      </span> : null}
+      </div> : null}
       additions={changes.added}
       deletions={changes.removed}
       status={status}
@@ -431,7 +434,7 @@ export const ToolCallView = memo(function ToolCallView({ call, result, run, cwd 
   const meta = live
     ? t('tool.live')
     : seconds !== undefined && seconds >= 1
-      ? t('tool.duration', { seconds: seconds.toFixed(1) })
+      ? t('tool.duration', { seconds: Math.round(seconds) })
       : undefined
   const args = call.arguments ?? {}
   const images = resultImages(result ?? run)

@@ -37,6 +37,7 @@ import { formatTime, formatTokenCount, basename } from '@/lib/format'
 import { extractTurnWrittenFiles } from '@/lib/turn-written-files'
 import { isTurnSteer, type PlanExecutionPhase, type TurnInsertion } from '@/lib/chat-turns'
 import { extractUserDisplay } from '@/lib/user-message'
+import { fileTooltipLabel } from '@/lib/tool-path'
 import { continuationTarget } from '../../../../shared/continuation'
 import type {
   AssistantMsg,
@@ -217,7 +218,7 @@ export const UserItem = memo(function UserItem({
       data-row="text"
       data-rail-id={railId}
       data-memory-user={message.sessionEntryId}
-      tabIndex={message.sessionEntryId ? -1 : undefined}
+      tabIndex={message.sessionEntryId || railId ? -1 : undefined}
       data-turn-steer={steer || undefined}
       className={cn(spaced && 'mt-4', steer && 'group/steer relative')}
     >
@@ -235,7 +236,7 @@ export const UserItem = memo(function UserItem({
               {files.length ? (
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {files.map((path) => (
-                    <LabelTooltip key={path} content={path} wrap>
+                    <LabelTooltip key={path} content={fileTooltipLabel(path, fileNavigation.cwd)} wrap>
                       <Button
                         variant="ghost" size="sm"
                         onClick={() => fileNavigation.openPath(path)}

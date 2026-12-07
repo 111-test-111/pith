@@ -214,6 +214,12 @@ try {
   assert.equal(memoryText.whitespace, 'pre-wrap', 'line breaks are rendered and wrapped')
   assert.equal(memoryText.wrap, 'anywhere', 'long unbroken excerpt text can wrap')
   assert(memoryText.bounded && memoryText.chrome && memoryText.labelled && memoryText.focusable, 'memory uses the prompt’s bounded, labelled, keyboard-scrollable body chrome')
+  await evaluate(`window.press(${memorySection}?.querySelector('button[aria-label="Copy"]'))`)
+  assert.equal(
+    await evaluate('window.copiedPrompt'),
+    await evaluate(`window.fixtureMemories.map(m=>m.title+String.fromCharCode(10,10)+m.excerpt).join(String.fromCharCode(10,10))`),
+    'memory Copy copies every title and excerpt as plain text'
+  )
 
   await evaluate('window.answer()')
   await pause(250)

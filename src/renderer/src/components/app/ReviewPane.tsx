@@ -1,10 +1,10 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
-import { ChevronLeft, ChevronRight, Diff, WrapText } from '@/lib/icons'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from 'react'
+import { ChevronLeft, ChevronRight, Diff, MessageIncoming } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
+import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/motion/select'
 import { Tooltip } from '@/components/motion/tooltip'
 import { refreshViewportVisibility, useViewportVisibility } from '@/lib/hooks/use-viewport-visibility'
 import type { DiffLayout } from '@/lib/diff-layout'
-import { cn } from '@/lib/utils'
 import {
   extractReviewTurns,
   sumWrittenFileStats,
@@ -13,7 +13,8 @@ import {
 import type { PiStore } from '@/state/pi-store'
 import { useI18n } from '@/i18n'
 import { estimateDiffHeight, ReviewCollapseButton, ReviewFileHeader, ReviewDiffBody, useDiffBodyHeight } from './ReviewDiff'
-import { DiffLayoutButton } from './DiffControls'
+import { DiffChangeButtons, DiffLayoutButton, DiffWrapButton, useDiffControls } from './DiffControls'
+import { FadeScroll } from './FadeScroll'
 import { codeLineHeight, useCodeFontSize } from '@/lib/typography'
 
 interface ReviewPaneProps {
@@ -21,6 +22,7 @@ interface ReviewPaneProps {
   /** Selection also receives the transcript's Review action. */
   focusTurnId: number | null
   onSelectTurn?: (id: number | null) => void
+  onRevealPrompt?: (id: string) => void
   wrapLines: boolean
   onWrapLinesChange: (wrap: boolean) => void
   savedCollapsed?: Record<string, boolean>
@@ -40,23 +42,21 @@ interface ReviewPaneProps {
  * they scroll near the viewport, so a long session's worth of changes opens
  * instantly and only pays for what is being looked at.
  */
-export const ReviewPane = memo(function ReviewPane({ store, focusTurnId, onSelectTurn, wrapLines, onWrapLinesChange, savedCollapsed, onCollapsedChange }: ReviewPaneProps) {
+export const ReviewPane = memo(function ReviewPane({ store, focusTurnId, onSelectTurn, onRevealPrompt, wrapLines, onWrapLinesChange, savedCollapsed, onCollapsedChange }: ReviewPaneProps) {
   const { t } = useI18n()
   // Select the message log itself, not the whole state: its identity only
   // changes at message boundaries, so an answer streaming in the background
   // never re-renders (or re-derives) the review.
   const messages = useSyncExternalStore(store.subscribe, () => store.getState().messages)
   const cwd = useSyncExternalStore(store.subscribe, () => store.getState().cwd)
-  /** The plan-approval opening prompt the transcript hides: its turn keeps its
-   *  files here, but the switcher labels it by number instead of quoting the
-   *  protocol message. */
-  const approvalOpeningEntryId = useSyncExternalStore(store.subscribe, () => {
-    const plan = store.getState().plan
-    return plan?.approval?.status === 'started' ? plan.approval.executionEntryId ?? null : null
+  const executionOpenings = useSyncExternalStore(store.subscribe, () => store.getState().plan?.executionOpenings)
+  const unsettledScopeId = useSyncExternalStore(store.subscribe, () => {
+    const { isStreaming, streaming, activeChangeScopeId } = store.getState()
+    return isStreaming || streaming ? activeChangeScopeId : null
   })
   const turns = useMemo(
-    () => extractReviewTurns(messages, cwd, approvalOpeningEntryId),
-    [messages, cwd, approvalOpeningEntryId]
+    () => extractReviewTurns(messages, cwd, { executionOpenings, unsettledScopeId }),
+    [messages, cwd, executionOpenings, unsettledScopeId]
   )
 
   const [localSelectedId, setLocalSelectedId] = useState(focusTurnId)
@@ -64,6 +64,9 @@ export const ReviewPane = memo(function ReviewPane({ store, focusTurnId, onSelec
   const setSelectedId = onSelectTurn ?? setLocalSelectedId
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => savedCollapsed ?? {})
   const [layout, setLayout] = useState<DiffLayout>('stacked')
+  const [pickerOpened, setPickerOpened] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const turnOptions = useRef<HTMLUListElement>(null)
   const updateCollapsed = (next: Record<string, boolean>) => {
     setCollapsed(next)
     onCollapsedChange?.(next)
@@ -90,6 +93,11 @@ export const ReviewPane = memo(function ReviewPane({ store, focusTurnId, onSelec
     bodyRef.current?.scrollTo({ top: 0 })
   }, [turnId])
   useLayoutEffect(() => refreshViewportVisibility(bodyRef), [collapsed, turn, layout, rowHeight])
+  useLayoutEffect(() => {
+    if (!pickerOpen) return
+    const frame = requestAnimationFrame(() => focusTurnOption(turnOptions.current?.querySelector('[aria-selected="true"]')))
+    return () => cancelAnimationFrame(frame)
+  }, [pickerOpen])
 
   if (!turn) {
     return (
@@ -113,6 +121,7 @@ export const ReviewPane = memo(function ReviewPane({ store, focusTurnId, onSelec
           <Button
             variant="ghost"
             size="icon"
+            className="size-7"
             disabled={index <= 0}
             aria-label={t('review.prevTurn')}
             onClick={() => setSelectedId(turns[index - 1].id)}
@@ -120,27 +129,34 @@ export const ReviewPane = memo(function ReviewPane({ store, focusTurnId, onSelec
             <ChevronLeft aria-hidden="true" className="size-4" />
           </Button>
         </Tooltip>
-        <span className="min-w-0 flex-1 truncate px-0.5 text-xs text-foreground">
-          <span className="text-muted-foreground">
-            {t('review.turnCounter', { n: index + 1, total: turns.length })}
-          </span>
-          {turn.prompt ? <span className="text-muted-foreground/50"> · </span> : null}
-          {turn.prompt ?? t('review.noPrompt', { n: index + 1 })}
-        </span>
-        {stats ? (
-          <span className="flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums">
-            {stats.added ? (
-              <span className="text-emerald-600 dark:text-emerald-400">+{stats.added}</span>
-            ) : null}
-            {stats.removed ? (
-              <span className="text-rose-600 dark:text-rose-400">−{stats.removed}</span>
-            ) : null}
-          </span>
-        ) : null}
+        <Select value={String(turn.id)} onValueChange={value => setSelectedId(Number(value))} open={pickerOpen}
+          onOpenChange={open => { setPickerOpen(open); if (open) setPickerOpened(true) }} textClassName="text-xs" className="min-w-0 flex-1">
+          <SelectTrigger aria-label={t('review.selectTurn')} className="h-7 gap-1 rounded-control px-1.5 py-0">
+            <span className="shrink-0 tabular-nums text-muted-foreground">{t('review.turnCounter', { n: index + 1, total: turns.length })}</span>
+            <span className="min-w-0 flex-1 truncate text-left">{turn.prompt}</span>
+          </SelectTrigger>
+          {pickerOpened ? <SelectContent portal portalWidth={320}>
+            <FadeScroll className="max-h-[min(50vh,22rem)]">
+              <ul ref={turnOptions} onKeyDown={navigateTurnOptions}>
+                {turns.map((option, number) => <SelectItem key={option.id} value={String(option.id)}>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{t('review.noPrompt', { n: number + 1 })}{option.prompt ? ` · ${option.prompt}` : ''}</span>
+                    <span className="mt-0.5 flex items-center gap-2 text-caption text-muted-foreground">
+                      {t('review.fileCount', { count: option.files.length })}
+                      <ReviewLineCounts stats={sumWrittenFileStats(option.files)} />
+                    </span>
+                  </span>
+                </SelectItem>)}
+              </ul>
+            </FadeScroll>
+          </SelectContent> : null}
+        </Select>
+        <div className="hidden @min-[340px]/sidebar-pane:block"><ReviewLineCounts stats={stats} /></div>
         <Tooltip content={t('review.nextTurn')}>
           <Button
             variant="ghost"
             size="icon"
+            className="size-7"
             disabled={index >= turns.length - 1}
             aria-label={t('review.nextTurn')}
             onClick={() => setSelectedId(turns[index + 1].id)}
@@ -148,14 +164,15 @@ export const ReviewPane = memo(function ReviewPane({ store, focusTurnId, onSelec
             <ChevronRight aria-hidden="true" className="size-4" />
           </Button>
         </Tooltip>
-        {turn.files.some(file => file.patch) ? <DiffLayoutButton layout={layout} onChange={setLayout} /> : null}
-        <Tooltip content={t('files.wrap')}>
-          <Button variant="ghost" size="icon" aria-label={t('files.wrap')} aria-pressed={wrapLines}
-            className={cn('shrink-0', wrapLines && 'bg-muted text-primary')} onClick={() => onWrapLinesChange(!wrapLines)}>
-            <WrapText aria-hidden="true" className="size-4" />
+        {onRevealPrompt && turn.promptKey ? <Tooltip content={t('review.revealPrompt')}>
+          <Button variant="ghost" size="icon" className="size-7" aria-label={t('review.revealPrompt')}
+            onClick={() => { if (turn.promptKey) onRevealPrompt(turn.promptKey) }}>
+            <MessageIncoming aria-hidden className="size-4" />
           </Button>
-        </Tooltip>
-        <ReviewCollapseButton allCollapsed={allCollapsed} onClick={() => {
+        </Tooltip> : null}
+        {turn.files.some(file => file.patch) ? <DiffLayoutButton layout={layout} onChange={setLayout} /> : null}
+        <DiffWrapButton wrap={wrapLines} onChange={onWrapLinesChange} />
+        <ReviewCollapseButton allCollapsed={allCollapsed} className="size-7" onClick={() => {
           const next = { ...collapsed }
           for (const file of turn.files) next[collapseKey(file)] = !allCollapsed
           updateCollapsed(next)
@@ -194,6 +211,29 @@ export const ReviewPane = memo(function ReviewPane({ store, focusTurnId, onSelec
   )
 })
 
+function focusTurnOption(option?: HTMLElement | null) {
+  option?.focus({ preventScroll: true })
+  option?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+}
+
+function navigateTurnOptions(event: KeyboardEvent<HTMLUListElement>) {
+  const { key } = event
+  if (event.nativeEvent.isComposing || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key)) return
+  const options = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+  const index = options.findIndex(option => option === document.activeElement)
+  const next = key === 'Home' ? 0 : key === 'End' ? options.length - 1 : index + (key === 'ArrowUp' ? -1 : 1)
+  event.preventDefault()
+  focusTurnOption(options[Math.max(0, Math.min(options.length - 1, next))])
+}
+
+function ReviewLineCounts({ stats }: { stats: ReturnType<typeof sumWrittenFileStats> }) {
+  if (!stats || (!stats.added && !stats.removed)) return null
+  return <span className="flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums">
+    {stats.added ? <span className="text-emerald-600 dark:text-emerald-400">+{stats.added}</span> : null}
+    {stats.removed ? <span className="text-rose-600 dark:text-rose-400">−{stats.removed}</span> : null}
+  </span>
+}
+
 /** Keep the sticky header and replace distant diff bodies with their heights. */
 function ReviewFile({
   file,
@@ -219,14 +259,16 @@ function ReviewFile({
   const { t } = useI18n()
   const { ref, showBody } = useViewportVisibility<HTMLElement>(scrollRootRef, !collapsed)
   const body = useDiffBodyHeight(showBody && !!file.patch, estimateDiffHeight(file.added, file.removed, rowHeight, layout))
+  const controls = useDiffControls(file.patch)
   return (
     <section ref={ref}>
-      <ReviewFileHeader displayPath={file.displayPath} fullPath={file.filePath} collapsed={collapsed} onToggle={onToggle} added={file.added} removed={file.removed} />
+      <ReviewFileHeader displayPath={file.displayPath} fullPath={file.filePath} collapsed={collapsed} onToggle={onToggle} added={file.added} removed={file.removed}
+        action={!collapsed && file.patch ? <DiffChangeButtons controls={controls} /> : null} />
 
       {collapsed ? null : file.patch ? (
         showBody ? (
           <div ref={body.ref}>
-            <ReviewDiffBody patch={file.patch} displayPath={file.displayPath} scrollRootRef={scrollRootRef} scrollContentRef={scrollContentRef} layoutKey={layoutKey} wrap={wrap} layout={layout} />
+            <ReviewDiffBody patch={file.patch} displayPath={file.displayPath} scrollRootRef={scrollRootRef} scrollContentRef={scrollContentRef} layoutKey={layoutKey} wrap={wrap} layout={layout} {...controls.body} />
           </div>
         ) : (
           <div aria-hidden="true" style={{ height: body.height }} />

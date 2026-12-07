@@ -1,4 +1,4 @@
-import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react'
 import { ChevronDown, ChevronsDownUp, ChevronsUpDown, ExternalLink } from '@/lib/icons'
 import { FileDiff, type FileDiffLine } from '@/components/agents/file-diff'
 import { Button } from '@/components/motion/button'
@@ -7,6 +7,7 @@ import { diffContentLines, diffGutterColumns, diffGutterWidth, parseUnifiedDiff 
 import { useDiffStyle } from '@/lib/diff-style'
 import { diffDisplayRows, diffLineWidths, diffRowsInWindow, reanchorDiffRow, type DiffLayout, type DiffRow, type WrappedDiff } from '@/lib/diff-layout'
 import { DiffWrapRuler, useDiffWrap } from '@/lib/hooks/use-diff-wrap'
+import { useDiffNavigation, type DiffNavigation } from '@/lib/hooks/use-diff-navigation'
 import { cn } from '@/lib/utils'
 import { useI18n } from '@/i18n'
 import { useFileNavigation } from '@/lib/file-navigation'
@@ -14,10 +15,10 @@ import { LabelTooltip } from './LabelTooltip'
 import { useWheelScroll } from '@/lib/hooks/use-wheel-scroll'
 import { codeLineHeight, useCodeFontSize } from '@/lib/typography'
 
-export function ReviewCollapseButton({ allCollapsed, onClick }: { allCollapsed: boolean; onClick: () => void }) {
+export function ReviewCollapseButton({ allCollapsed, onClick, className }: { allCollapsed: boolean; onClick: () => void; className?: string }) {
   const { t } = useI18n()
   const label = t(allCollapsed ? 'review.expandAll' : 'review.collapseAll')
-  return <Tooltip content={label}><Button variant="ghost" size="icon" aria-label={label} onClick={onClick}>
+  return <Tooltip content={label}><Button variant="ghost" size="icon" className={className} aria-label={label} onClick={onClick}>
     {allCollapsed ? <ChevronsDownUp aria-hidden="true" className="size-4" /> : <ChevronsUpDown aria-hidden="true" className="size-4" />}
   </Button></Tooltip>
 }
@@ -124,8 +125,10 @@ export function useDiffBodyHeight(ready: boolean, fallback: number) {
 
 /** One page scrollport, even for a huge diff. Window rows against the owning
  * review's scroll position, including wrapped continuations. */
-export const ReviewDiffBody = memo(function ReviewDiffBody({ patch, displayPath, scrollRootRef, scrollContentRef, layoutKey, wrap = true, layout = 'stacked' }: {
+export const ReviewDiffBody = memo(function ReviewDiffBody({ patch, displayPath, scrollRootRef, scrollContentRef, layoutKey, wrap = true, layout = 'stacked',
+  navigationRef, expandedContext, onExpandContext }: {
   patch: string; displayPath: string; scrollRootRef: RefObject<HTMLElement | null>; scrollContentRef?: RefObject<HTMLElement | null>; layoutKey?: unknown; wrap?: boolean; layout?: DiffLayout
+  navigationRef?: Ref<DiffNavigation>; expandedContext?: ReadonlySet<string> | null; onExpandContext?: (id: string) => void
 }) {
   const detailed = useDiffStyle() === 'detailed'
   const prepared = useMemo(() => prepareDiff(patch), [patch])
@@ -134,13 +137,16 @@ export const ReviewDiffBody = memo(function ReviewDiffBody({ patch, displayPath,
   const virtual = lineCount > 120 || patch.length > 64 * 1024
   const highlight = lineCount <= 400 && patch.length <= 32_000
   const split = layout === 'side-by-side'
-  const rows = useMemo(() => virtual ? displayRows(prepared, layout, detailed) : EMPTY_LINES, [prepared, virtual, layout, detailed])
+  const rows = useMemo(() => expandedContext ? diffDisplayRows(parsed, layout, detailed, expandedContext)
+    : displayRows(prepared, layout, detailed), [prepared, parsed, layout, detailed, expandedContext])
   const rowHeight = codeLineHeight(useCodeFontSize())
   const anchor = useRef<{ first: number; rowHeight: number; patch: string; rows: readonly DiffRow[]; wrapped: WrappedDiff | null } | null>(null)
   const ref = useRef<HTMLDivElement>(null)
   useWheelScroll(ref)
   const [range, setRange] = useState(EMPTY_RANGE)
   const { ruler, wrapped, tabSize } = useDiffWrap(rows, wrap && virtual, layout, gutterWidth, rowHeight)
+  const currentChangeId = useDiffNavigation({ handle: navigationRef, viewport: scrollRootRef, body: ref,
+    lines: parsed, rows, wrapped, rowHeight, virtual })
   const rowCount = wrapped?.rows ?? rows.length
   const labelId = useId()
   const { t } = useI18n()
@@ -186,7 +192,7 @@ export const ReviewDiffBody = memo(function ReviewDiffBody({ patch, displayPath,
   // A stable width keeps distant long lines reachable without measuring DOM.
   const widths = virtual && !wrap ? diffLineWidths(parsed) : undefined
   const start = Math.min(range.start, rowCount), end = Math.min(range.end, rowCount)
-  const visible = useMemo(() => virtual ? diffRowsInWindow(rows, wrapped, start, end) : undefined, [rows, virtual, wrapped, start, end])
+  const visible = useMemo(() => virtual ? diffRowsInWindow(rows, wrapped, start, end) : rows, [rows, virtual, wrapped, start, end])
   return <div ref={ref} data-review-diff data-review-lines={lineCount} className="relative overflow-x-auto" aria-labelledby={labelId}>
     <span id={labelId} className="sr-only">{displayPath ? t('rewind.diffLabel', { path: displayPath }) : t('diff.changes')}</span>
     {wrap && virtual ? <DiffWrapRuler ruler={ruler} layout={layout} gutter={gutterWidth} /> : null}
@@ -198,6 +204,7 @@ export const ReviewDiffBody = memo(function ReviewDiffBody({ patch, displayPath,
     } : undefined}>
       <FileDiff headerless open maxHeightOverride={null} bodyClassName="rounded-none" containRows wrap={wrap}
         layout={layout} displayRows={visible} lineWidths={widths} gutterColumns={gutterColumns}
+        onExpandContext={onExpandContext} currentChangeId={currentChangeId}
         file={displayPath} lines={virtual && !highlight ? EMPTY_LINES : parsed} status="complete" highlight={highlight} />
     </div>
   </div>

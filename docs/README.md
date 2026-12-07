@@ -43,13 +43,13 @@ Start with [README](../README.md) for the product, setup and development command
 | [Session replay](session-replay-implementation.md) | Offline SDK/provider-boundary replay |
 | [Long-session benchmark](long-session-benchmarks.md) | Reproducible performance measurement and interpretation |
 | [Sidebar panes](sidebar-pane-layout.md) | Container layouts and state preservation |
-| [File previews](file-preview.md) | Office-to-PDF conversion, bounded archive/data readers, structured trees, automatic text decoding and cached diffs |
+| [File previews](file-preview.md) | Local Office and TeX PDF previews, bounded archive/data readers, structured trees, automatic text decoding and cached diffs |
 | [Session sidebar](session-sidebar.md) | Projects, custom groups, timeline, archive and presentation preferences |
 | [Floating surface motion](overlay-motion.md) | Shared picker, menu, tooltip and dialog entrances, exits and reduced motion |
 | [Typography](typography.md) | Independent interface/content/code sizes, text ownership, line metrics and persistence |
 | [Code highlighting](code-highlighting.md) | Shared light/dark palettes, searchable theme choices, live updates and cache identity |
 | [Tool result views](tool-result-views.md) | Search highlighting, file-list artwork, source tokens, navigation and bounded expanded output |
-| [File icons](file-icons.md) | Native/square Pierre artwork, document/media additions, Sass overrides, offline assets, themes and upstream snapshots |
+| [File icons](file-icons.md) | Native/square Pierre artwork, document/media additions, language overrides, offline assets, themes and upstream snapshots |
 | [Wheel gestures](wheel-gestures.md) | Free two-dimensional scrolling and input normalization |
 | [Math assets](math-assets.md) | Offline math fonts and distribution assets |
 | [Markdown rendering](markdown-rendering.md) | Syntax support, file line breaks, safe inline tags, alerts and footnote navigation |

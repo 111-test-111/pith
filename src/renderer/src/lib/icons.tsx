@@ -22,6 +22,7 @@ import {
   ArrowUpFromLineIcon,
   ArrowUpNarrowWideIcon,
   ArrowUpRight01Icon,
+  Attachment01Icon,
   BadgeCheckIcon,
   BanIcon,
   BellIcon,
@@ -89,8 +90,8 @@ import {
   FlowSquareIcon,
   FocusIcon,
   FoldHorizontalIcon,
+  Folder01Icon,
   Folder02Icon,
-  Folder03Icon,
   FolderAddIcon,
   FolderArchiveIcon,
   FolderKanbanIcon,
@@ -249,10 +250,10 @@ import {
   RiBug2Line,
   RiCalendarCheckLine,
   RiCameraLine,
+  RiChat2Line,
   RiChat4Line,
   RiChatDownloadLine,
   RiChatNewLine,
-  RiChatUnreadLine,
   RiChatUploadLine,
   RiCheckLine,
   RiCheckboxBlankCircleLine,
@@ -394,7 +395,7 @@ import {
   RiThumbDownLine,
   RiThumbUpLine,
   RiTimeLine,
-  RiTimerLine,
+  RiTimer2Line,
   RiTodoLine,
   RiUnpinLine,
   RiUpload2Line,
@@ -493,6 +494,8 @@ const GLYPHS = {
   Article: { rounded: NewspaperIcon, square: RiArticleLine },
   Archive: { rounded: FolderArchiveIcon, square: RiArchive2Line },
   ArchiveRestore: { rounded: Unarchive03Icon, square: RiInboxUnarchiveLine },
+  // Reference a previewed file into the composer draft.
+  AttachFile: { rounded: Attachment01Icon, square: RiAttachmentLine },
   Hash: { rounded: HashIcon, square: RiHashtag },
   // The sandbox modes: hands off the filesystem, allowed to edit the workspace.
   // Hugeicons' hand and user-with-pencil carry the rounded styles; the square
@@ -574,10 +577,10 @@ const GLYPHS = {
   Flask: { rounded: FlaskConicalIcon, square: RiFlaskLine },
   FlowSquare: { rounded: FlowSquareIcon, square: RiFlowChart },
   Focus: { rounded: FocusIcon, square: RiFocus3Line },
-  Folder: { rounded: Folder02Icon, square: RiFolder3Line },
+  Folder: { rounded: Folder01Icon, square: RiFolder3Line },
   FolderInput: { rounded: FolderAddIcon, square: RiFolderTransferLine },
   FolderKanban: { rounded: FolderKanbanIcon, square: RiFolderChartLine },
-  FolderOpen: { rounded: Folder03Icon, square: RiFolder2Line },
+  FolderOpen: { rounded: Folder02Icon, square: RiFolder2Line },
   FolderPlus: { rounded: FolderPlusIcon, square: RiFolderAddLine },
   FolderSearch: { rounded: FolderSearchIcon, square: RiFolderInfoLine },
   FolderTree: { rounded: FolderTreeIcon, square: RiListView },
@@ -686,7 +689,7 @@ const GLYPHS = {
   Shapes: { rounded: GeometricShapes01Icon, square: RiShapesLine },
   ShieldCheck: { rounded: ShieldCheckIcon, square: RiShieldCheckLine },
   FileShield: { rounded: FileSecurityIcon, square: RiFileShield2Line },
-  SideChat: { rounded: MessengerIcon, square: RiChatUnreadLine },
+  SideChat: { rounded: MessengerIcon, square: RiChat2Line },
   Shift: { rounded: KEYCAP_ARTWORK.Shift, square: null },
   NotebookPen: { rounded: EnergyEllipseIcon, square: RiDraftLine },
   Notifications: { rounded: BellIcon, square: RiVolumeVibrateLine },
@@ -714,7 +717,7 @@ const GLYPHS = {
   WrapText: { rounded: TextWrapIcon, square: RiTextWrap },
   ThumbsDown: { rounded: ThumbsDownIcon, square: RiThumbDownLine },
   ThumbsUp: { rounded: ThumbsUpIcon, square: RiThumbUpLine },
-  Timer: { rounded: TimerIcon, square: RiTimerLine },
+  Timer: { rounded: TimerIcon, square: RiTimer2Line },
   Tools: { rounded: Wrench01Icon, square: RiWrenchLine },
   Trash2: { rounded: Delete02Icon, square: RiDeleteBin6Line },
   Undo2: { rounded: Undo02Icon, square: RiArrowGoBackLine },
@@ -814,6 +817,7 @@ export const ArrowUpRight = /* @__PURE__ */ createIcon('ArrowUpRight', GLYPHS.Ar
 export const ArrowsInLineHorizontal = /* @__PURE__ */ createIcon('ArrowsInLineHorizontal', GLYPHS.ArrowsInLineHorizontal)
 export const ArrowsOutLineHorizontal = /* @__PURE__ */ createIcon('ArrowsOutLineHorizontal', GLYPHS.ArrowsOutLineHorizontal)
 export const Article = /* @__PURE__ */ createIcon('Article', GLYPHS.Article)
+export const AttachFile = /* @__PURE__ */ createIcon('AttachFile', GLYPHS.AttachFile)
 export const Backspace = /* @__PURE__ */ createIcon('Backspace', GLYPHS.Backspace)
 export const BadgeCheck = /* @__PURE__ */ createIcon('BadgeCheck', GLYPHS.BadgeCheck)
 export const Ban = /* @__PURE__ */ createIcon('Ban', GLYPHS.Ban)

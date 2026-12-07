@@ -132,21 +132,24 @@ try {
   const rowFacts = await evaluate(`(()=>{
     const facts=['p1/gpt-6.1-sol','p1/m2'].map(key=>{
       const row=document.querySelector('[data-model-option="'+key+'"]');
-      const group=row.querySelector('[role=group]');
+      const meta=row.querySelector('[data-model-meta]');
       const rect=row.getBoundingClientRect();
-      const badge=group?.getBoundingClientRect();
-      return {height:Math.round(rect.height),text:group?.textContent.trim(),label:group?.getAttribute('aria-label'),
-        inside:badge ? badge.bottom<=rect.bottom+0.5&&badge.right<=rect.right+0.5 : false};
+      const box=meta?.getBoundingClientRect();
+      return {height:Math.round(rect.height),text:meta?.textContent.trim(),
+        inside:box ? box.bottom<=rect.bottom+0.5&&box.right<=rect.right+0.5 : false};
     });
     return facts;
   })()`)
-  assert.match(rowFacts[0].text, /text/)
-  assert.match(rowFacts[0].text, /image/)
-  assert.equal(rowFacts[0].label, 'Supported input')
-  assert.match(rowFacts[1].text, /text/)
-  assert.doesNotMatch(rowFacts[1].text, /image/)
-  assert(rowFacts.every(row => row.inside), 'input badges stay inside their rows')
+  assert.equal(rowFacts[0].text, 'reasoning · 128k ctx · text, image', 'input types join the row metadata with the same · separator')
+  assert.equal(rowFacts[1].text, 'standard · 64k ctx · text')
+  assert(rowFacts.every(row => row.inside), 'input types stay inside their rows')
   assert.equal(rowFacts[0].height, rowFacts[1].height, 'multi-input and text-only rows share a height')
+  await evaluate(`window.setLocale('zh-CN')`)
+  await pause(150)
+  assert.equal(await evaluate(`document.querySelector('[data-model-option="p1/gpt-6.1-sol"] [data-model-meta]').textContent`),
+    '推理 · 128k 上下文 · 文本、图像', 'localized input types use the locale list separator')
+  await evaluate(`window.setLocale('en')`)
+  await pause(150)
 
   await chooseProvider('p3')
   assert.equal((await visibleModels()).length, 12)
@@ -170,13 +173,11 @@ try {
   const fonts = await evaluate(`(()=>{
     const panel=${PANEL}, size=el=>parseFloat(getComputedStyle(el).fontSize);
     const text=panel.querySelectorAll('h3,[role=option],[role=option] span,[data-model-provider] span,[data-thinking-panel] button,[data-thinking-panel] div');
-    const chips=panel.querySelectorAll('[role=option] [role=group] > span');
-    return {text:[...new Set([...text].filter(el=>!el.closest('[role=option] [role=group]')).map(size))],
-      chips:[...new Set([...chips].map(size))],caption:parseFloat(getComputedStyle(panel).getPropertyValue('--app-text-ui-caption'))};
+    const meta=panel.querySelector('[role=option] [data-model-meta]');
+    return {text:[...new Set([...text].map(size))],meta:meta ? size(meta) : null};
   })()`)
   assert.equal(fonts.text.length, 1, 'provider heading, model rows and thinking levels share one text size')
-  assert.deepEqual(fonts.chips, [fonts.caption], 'input chips use the caption size')
-  assert.ok(fonts.caption < fonts.text[0], 'input chips are one type step smaller than the other labels')
+  assert.equal(fonts.meta, fonts.text[0], 'input types use the row metadata size')
   await evaluate(`document.querySelector('[data-thinking-option="high"]').click()`)
   await waitFor(`${PANEL}.getAttribute('aria-hidden')==='true'`)
   assert.deepEqual(await evaluate('window.levelChanges'), ['high'])

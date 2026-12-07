@@ -1,3 +1,4 @@
+import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { isPdfPath } from '../shared/pdf'
 import type { FileBrowserRequest, PdfStatDTO } from '../shared/types'
@@ -29,7 +30,6 @@ export async function readPdfStat(request: FileBrowserRequest): Promise<PdfStatD
   try {
     path = pdfPath(request)
     // O_NONBLOCK keeps a FIFO or device path from hanging the main process.
-    const { constants } = await import('node:fs')
     const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK)
     try {
       const info = await handle.stat()
@@ -51,7 +51,6 @@ export async function readPdfRange(request: FileBrowserRequest, begin: number, e
   if (!Number.isSafeInteger(begin) || !Number.isSafeInteger(end) || begin < 0 || end <= begin) throw new Error('Invalid PDF range')
   const length = end - begin
   if (length > MAX_RANGE_BYTES) throw new Error('PDF range too large')
-  const { constants } = await import('node:fs')
   const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK)
   try {
     const info = await handle.stat()
@@ -66,6 +65,25 @@ export async function readPdfRange(request: FileBrowserRequest, begin: number, e
     }
     if (read !== length) throw new Error('PDF changed while reading')
     return buffer
+  } finally {
+    await handle.close()
+  }
+}
+
+/** Check a completed converter output before leasing it to pdf.js. */
+export async function readGeneratedPdfSize(file: string, limit: number): Promise<number | 'invalid' | 'tooLarge'> {
+  const handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
+  try {
+    const info = await handle.stat()
+    if (!info.isFile() || info.nlink !== 1 || info.size < 10) return 'invalid'
+    if (info.size > limit) return 'tooLarge'
+    const signature = Buffer.alloc(5)
+    await handle.read(signature, 0, signature.length, 0)
+    if (signature.toString('ascii') !== '%PDF-') return 'invalid'
+    // An interrupted converter may leave a valid header on an incomplete PDF.
+    const tail = Buffer.alloc(Math.min(info.size, 32))
+    await handle.read(tail, 0, tail.length, info.size - tail.length)
+    return /%%EOF\s*$/.test(tail.toString('latin1')) ? info.size : 'invalid'
   } finally {
     await handle.close()
   }

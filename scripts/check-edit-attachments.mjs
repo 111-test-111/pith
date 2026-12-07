@@ -476,6 +476,23 @@ app.whenReady().then(()=>{
   assert.ok(faces.every(face => face.height >= 96 && face.height === face.width && face.height === faces[0].height),
     'images and files use larger, equally sized square cards')
   assert.ok(faces.every(face => face.borders.every(width => width === '0px')), 'attachment faces remain borderless')
+  const assertWholePreviewLines = async (message) => {
+    const layout = await evaluate(`(() => {
+      const preview = ${cover('notes.md', 'text')};
+      const { height, bottom } = preview.getBoundingClientRect();
+      const lineHeight = parseFloat(getComputedStyle(preview).lineHeight);
+      const range = document.createRange();
+      range.selectNodeContents(preview);
+      const lines = Array.from(range.getClientRects()).filter(line => line.width > 0);
+      return {
+        wholeLines: height >= lineHeight && Math.abs(height - Math.round(height / lineHeight) * lineHeight) < 0.25,
+        clippedLine: lines.some(line => line.top < bottom && line.bottom > bottom),
+        hiddenLines: lines.some(line => line.top >= bottom)
+      };
+    })()`)
+    assert.deepEqual(layout, { wholeLines: true, clippedLine: false, hiddenLines: true }, message)
+  }
+  await assertWholePreviewLines('the text cover shows complete lines in a regular window')
   const imageFace = `${composerForm}.querySelector(${JSON.stringify(shotThumb)}).closest('button')`
   const imagePaint = () => evaluate(`(()=>{
     const face=${imageFace};
@@ -518,6 +535,7 @@ app.whenReady().then(()=>{
     const userBounds=bubble?user.getBoundingClientRect():null;
     const spinBounds=spin?.getBoundingClientRect();
     window.sendFrames.push({bubble,status:!!spin,actions:bubble&&!!user.querySelector('[data-message-actions]'),
+      filePath:bubble&&user.querySelector('[data-file-icon]')?.dataset.fileIcon,
       userH:userBounds?Math.round(userBounds.height):null,spinH:spinBounds?Math.round(spinBounds.height):null,
       spinGap:spinBounds&&userBounds?spinBounds.top-userBounds.bottom:null});
     requestAnimationFrame(window.sampleSend)};requestAnimationFrame(window.sampleSend)`)
@@ -532,6 +550,8 @@ app.whenReady().then(()=>{
   const sendFrames = await evaluate(`window.recordSend=false;window.sendFrames`)
   const withBubble = sendFrames.filter((frame) => frame.bubble)
   assert.ok(withBubble.length > 0, 'the send was sampled frame by frame: ' + JSON.stringify(sendFrames.slice(0, 8)))
+  assert.ok(withBubble.every(frame => frame.filePath === '/workspace/pi-app/docs/notes.md'),
+    'the outgoing attachment retains its absolute path from its first frame')
   assert.ok(
     withBubble.every((frame) => frame.status),
     'the waiting row appears with the sent row, never a frame later: ' + JSON.stringify(sendFrames.slice(0, 8))
@@ -612,6 +632,15 @@ app.whenReady().then(()=>{
   await pressKey('Enter', 13, '\r')
   await waitFor(`!${card('broken.pdf')}`)
   assert.equal(await evaluate(`${tray}!=null && ${card('binary.bin')}!=null`), true, 'keyboard removal leaves neighbouring attachments intact')
+
+  // Changing device metrics can dispatch a native mouse move after CDP input.
+  await paste(composer, TEXT_FILE)
+  await waitFor(card('notes.md'))
+  await expectCover('notes.md', 'text', `?.textContent.includes('Before sending')`)
+  await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 600, deviceScaleFactor: 1, mobile: false })
+  await waitFor('window.innerHeight === 600')
+  await assertWholePreviewLines('the text cover shows complete lines in a short window')
+
   assert.deepEqual(exceptions, [])
   console.log('PASS: edit-dialog and composer attachment intake, typed borderless covers, horizontal scrolling, immediate sent rows and stable run admission')
 } finally {

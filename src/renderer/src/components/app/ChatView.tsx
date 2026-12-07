@@ -194,6 +194,12 @@ function describeInterruption(message: AssistantMsg, state: Pick<PiState, 'turnS
  * that must see every streaming delta — so the rest of the Workspace tree can
  * subscribe to the cheaper shell slice instead.
  */
+export interface ReviewPromptLocation {
+  sessionPath: string | null
+  sessionId: string | null
+  id: string
+}
+
 export const ChatView = memo(function ChatView({
   store,
   scrollResetKey = 0,
@@ -208,6 +214,8 @@ export const ChatView = memo(function ChatView({
   onReview,
   onOpenSession,
   onRefinePlan,
+  reviewPrompt,
+  onReviewPromptHandled,
   memoryLocation,
   onMemoryLocationHandled
 }: {
@@ -241,6 +249,8 @@ export const ChatView = memo(function ChatView({
   onReview?: (turnId: number) => void
   /** Open another session file (a subagent child) as the visible chat. */
   onOpenSession?: (path: string, cwd?: string) => void
+  reviewPrompt?: ReviewPromptLocation | null
+  onReviewPromptHandled?: () => void
   memoryLocation?: MemorySourceLocation | null
   onMemoryLocationHandled?: (source: MemorySourceLocation) => void
 }) {
@@ -335,8 +345,8 @@ export const ChatView = memo(function ChatView({
   const reviewExecutionId = useMemo(() => {
     const turnId = state.plan?.executionTurnId
     if (!onReview || state.plan?.approval?.status !== 'started' || typeof turnId !== 'number') return undefined
-    return extractReviewTurns(state.messages, state.cwd).some((turn) => turn.id === turnId) ? turnId : undefined
-  }, [state.plan, state.messages, state.cwd, onReview])
+    return extractReviewTurns(state.messages, state.cwd, { unsettledScopeId: unsettledChangeScopeId }).some((turn) => turn.id === turnId) ? turnId : undefined
+  }, [state.plan, state.messages, state.cwd, unsettledChangeScopeId, onReview])
   const reviewExecution = reviewExecutionId !== undefined && onReview
     ? () => onReview(reviewExecutionId)
     : undefined
@@ -638,6 +648,8 @@ export const ChatView = memo(function ChatView({
       navigationLabel={t('chat.navLabel')}
       viewportRef={viewport}
       railItems={railItems}
+      revealItem={reviewPrompt && reviewPrompt.sessionPath === state.sessionPath && reviewPrompt.sessionId === state.sessionId ? reviewPrompt : undefined}
+      onRevealItemHandled={onReviewPromptHandled}
       // local patch (pi-app): bumping the reset key on resend/retry re-runs the
       // scroller's live-edge reset (following = true + scroll to bottom), which
       // a plain scroll can't do while the rewound transcript is too short to

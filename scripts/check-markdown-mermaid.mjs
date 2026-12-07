@@ -15,6 +15,7 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const temporary = await mkdtemp(join(repo, 'node_modules/.mermaid-check-'))
 const fence = source => '```mermaid\n' + source + '\n```'
 const flow = 'flowchart LR\n  A[用户输入] --> B{规划任务}\n  B -->|读取| C[收集上下文]\n  B -->|执行| D[调用工具]\n  C --> E[生成回复]\n  D --> E'
+const reportedFlow = 'flowchart LR\n    A["开始"] --> B{"条件判断"}\n    B -->|是| C["分支一"]\n    B -->|否| D["分支二"]\n    C --> E(["结束"])\n    D --> E'
 const complexFlow = (await readFile(join(repo,'scripts/fixtures/mermaid/service-flow.mmd'),'utf8')).trimEnd()
 const complexSequence = (await readFile(join(repo,'scripts/fixtures/mermaid/order-sequence.mmd'),'utf8')).trimEnd()
 const ordinaryImage = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="80"><rect width="160" height="80" fill="#425eaa"/><circle cx="80" cy="40" r="24" fill="#d6e2ff"/></svg>').toString('base64')
@@ -38,10 +39,12 @@ import {ImagePreviewProvider} from '@/components/app/ImagePreview';
 import {I18nProvider,useI18n} from '@/i18n';
 import {applyUiStyle,setUiStyle} from '@/lib/ui-style';
 import {setFontSizes} from '@/lib/typography';
+import {setMermaidDefaultView} from '@/lib/mermaid-default-view';
 import './fixture.css';
 localStorage.setItem('pi-app:locale','en');
 applyUiStyle('square'); window.setUiStyle=setUiStyle;
 window.setFontSizes=setFontSizes;
+window.setMermaidDefaultView=setMermaidDefaultView;
 const root = createRoot(document.getElementById('root'));
 window.pi = {openExternal:async()=>{},openPath:async()=>{},readFile:async path=>({path,base64:${JSON.stringify(ordinaryImage)},mimeType:'image/svg+xml'})};
 window.copiedSource = null;
@@ -144,6 +147,38 @@ app.on('window-all-closed',()=>app.quit());`)
   assert.equal(await page.getByRole('button',{name:'Download SVG image',exact:true}).isDisabled(),true,'streaming source cannot download an unfinished image')
   assert.equal(await page.getByRole('button',{name:'Open diagram preview',exact:true}).isDisabled(),true,'streaming source cannot open an unfinished image')
   assert.equal((await resources()).some(name=>/mermaid\.core|flowDiagram/.test(name)),false,'streaming source does not initialize the engine')
+
+  await page.evaluate(()=>window.setMermaidDefaultView('source'))
+  await page.reload()
+  await page.waitForFunction(()=>window.renderFixture && document.querySelector('#fixture strong'))
+  for (const file of [false,true]) {
+    await render(fence(flow),{file})
+    assert.equal(await page.getByRole('tab',{name:'Source',exact:true}).getAttribute('aria-selected'),'true','the saved source default survives reload in both chat and file Markdown')
+    assert.equal(await page.locator('[data-code-block-pre]').count(),1)
+    assert.equal(await image().count(),0)
+  }
+  assert.equal((await resources()).some(name=>/mermaid\.core|flowDiagram|elk\.bundled/.test(name)),false,'source-first mode does not load the diagram engine')
+  await render([fence(flow),fence(reportedFlow)])
+  const blocks=page.locator('[data-mermaid-block]')
+  await blocks.first().getByRole('tab',{name:'Preview',exact:true}).click()
+  await ready()
+  assert.equal(await blocks.last().getByRole('tab',{name:'Source',exact:true}).getAttribute('aria-selected'),'true','the block tab does not change other blocks')
+  assert.equal(await page.evaluate(()=>localStorage.getItem('pi-app:mermaid-default-view')),'source','the block tab does not change the saved default')
+  await page.evaluate(()=>window.setMermaidDefaultView('preview'))
+  await ready(2)
+  await page.evaluate(()=>window.setMermaidDefaultView('source'))
+  await ready()
+  assert.equal(await blocks.first().getByRole('tab',{name:'Preview',exact:true}).getAttribute('aria-selected'),'true','an explicit tab choice survives a change to the default')
+  await page.evaluate(()=>window.setMermaidDefaultView('preview'))
+  await render('Plain **Markdown**')
+  console.log('PASS: persistent Mermaid default in chat and file Markdown, lazy source-first mode and independent block tabs')
+
+  await render(fence(reportedFlow))
+  await ready()
+  const reportedArtwork = await svg()
+  for (const label of ['开始', '条件判断', '是', '分支一', '否', '分支二', '结束']) {
+    assert.ok(reportedArtwork.includes(`>${label}<`), `reported flowchart renders the ${label} label`)
+  }
   await render(fence(flow))
   await ready()
   let artwork = await svg()

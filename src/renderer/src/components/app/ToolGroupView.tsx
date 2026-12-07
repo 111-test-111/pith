@@ -1,7 +1,10 @@
 import { useBashTasks, bashTaskStatus } from '@/lib/bash-tasks'
-import { memo, useId, useMemo, useState } from 'react'
+import { Fragment, memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { motion, useReducedMotion } from 'motion/react'
 import { AgentActivity } from '@/components/agents/agent-activity'
 import { AgentDisclosure } from '@/components/agents/agent-disclosure'
+import { DURATION, EASE_OUT } from '@/lib/ease'
+import { useReduceMotion } from '@/lib/reduce-motion'
 import { useI18n } from '@/i18n'
 import type { ToolCallContent, ToolResultMsg } from '../../../../shared/types'
 import type { ToolRun } from '@/state/pi-store'
@@ -58,18 +61,32 @@ export const ToolGroupView = memo(function ToolGroupView({
   const failed = statuses.filter((status) => status === 'error').length
   const cancelled = statuses.filter((status) => status === 'cancelled').length
   const unavailable = statuses.filter((status) => status === 'unavailable').length
-  const details = [t('tool.groupCount', { count: calls.length }), names]
-  if (settled) details.push(t('tool.groupStats', { completed, failed }))
-  if (settled && cancelled) details.push(t('tool.groupCancelled', { count: cancelled }))
-  if (settled && unavailable) details.push(t('bashTask.groupUnavailable', { count: unavailable }))
+  // Each value is its own node inside the sentence (a count that ticks over
+  // when it changes): a settling call repaints one digit instead of
+  // re-interpolating the whole line into a fresh string.
+  const details = (
+    <>
+      {fillTemplate(t('tool.groupCount'), { count: <SummaryCount value={calls.length} /> })}
+      {' · '}
+      {names}
+      {settled ? <>{' · '}{fillTemplate(t('tool.groupStats'), {
+        completed: <SummaryCount value={completed} />,
+        failed: <SummaryCount value={failed} />
+      })}</> : null}
+      {settled && cancelled ? <>{' · '}{fillTemplate(t('tool.groupCancelled'), {
+        count: <SummaryCount value={cancelled} />
+      })}</> : null}
+      {settled && unavailable ? <>{' · '}{t('bashTask.groupUnavailable', { count: unavailable })}</> : null}
+    </>
+  )
 
   const summary = (
     <span className="inline-flex min-w-0 items-center gap-2">
       <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
       <span className="inline-flex min-w-0 items-baseline gap-2">
-        <span className="transcript-label shrink-0 font-medium text-foreground">{t(category.labelKey)}</span>
-        <span className="transcript-label min-w-0 truncate text-xs font-normal tabular-nums text-muted-foreground/60">
-          {details.join(' · ')}
+        <span className="transcript-label shrink-0 font-normal text-foreground">{t(category.labelKey)}</span>
+        <span className="transcript-label min-w-0 truncate font-normal tabular-nums text-muted-foreground/60">
+          {details}
         </span>
       </span>
     </span>
@@ -104,6 +121,51 @@ export const ToolGroupView = memo(function ToolGroupView({
     </div>
   )
 }, toolGroupPropsEqual)
+
+/**
+ * Render one translated sentence with its `{placeholder}` segments replaced by
+ * live nodes. The locale keeps a single readable string while a value stays its
+ * own element, so an update never rebuilds the sentence around it.
+ */
+function fillTemplate(template: string, values: Record<string, ReactNode>): ReactNode {
+  return (
+    <>
+      {template.split(/(\{\w+\})/).map((part, index) => {
+        const name = /^\{(\w+)\}$/.exec(part)?.[1]
+        return name && name in values ? <Fragment key={index}>{values[name]}</Fragment> : part
+      })}
+    </>
+  )
+}
+
+/**
+ * One tally in the group summary. The digits stay ordinary text — one text run,
+ * the sentence's own baseline, selection and copy intact — and a value that
+ * actually changes plays a short rise into place. A count landing mid-stream
+ * therefore ticks over instead of the label flashing a new string; the first
+ * mount stays still so opening a settled session replays nothing.
+ */
+const SummaryCount = memo(function SummaryCount({ value }: { value: number }) {
+  const appReduce = useReduceMotion()
+  const osReduce = useReducedMotion() ?? false
+  const reduce = appReduce || osReduce
+  const mounted = useRef(false)
+  useEffect(() => { mounted.current = true }, [])
+  return (
+    <motion.span
+      // One key per value replays the rise on a real change; an unchanged count
+      // keeps its node across every other re-render.
+      key={value}
+      initial={mounted.current && !reduce ? { y: '0.3em' } : false}
+      animate={{ y: 0 }}
+      transition={{ duration: DURATION.fast, ease: EASE_OUT }}
+      data-summary-count
+      className="inline-block tabular-nums"
+    >
+      {value}
+    </motion.span>
+  )
+})
 
 function toolGroupPropsEqual(prev: ToolGroupViewProps, next: ToolGroupViewProps): boolean {
   if (prev.category !== next.category || prev.cwd !== next.cwd) return false

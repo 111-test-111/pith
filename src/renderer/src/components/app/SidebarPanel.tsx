@@ -88,6 +88,7 @@ export interface SidebarPaneProps {
   debug: DebugStore
   reviewTurnId: number | null
   onReviewTurnChange: (id: number | null) => void
+  onRevealReviewPrompt?: (id: string) => void
   reviewWrapLines: boolean
   onReviewWrapLinesChange: (wrap: boolean) => void
   reviewCollapsed: Record<string, boolean>
@@ -115,6 +116,7 @@ export const SIDEBAR_TABS: SidebarTabSpec[] = [
     shortcutId: 'openReview',
     icon: CheckSquareOffset,
     render: (props) => <ReviewPane store={props.store} focusTurnId={props.reviewTurnId} onSelectTurn={props.onReviewTurnChange}
+      onRevealPrompt={props.onRevealReviewPrompt}
       wrapLines={props.reviewWrapLines} onWrapLinesChange={props.onReviewWrapLinesChange}
       savedCollapsed={props.reviewCollapsed} onCollapsedChange={props.onReviewCollapsedChange} />
   },

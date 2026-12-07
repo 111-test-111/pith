@@ -49,7 +49,9 @@ export async function drawAttachmentPdf(canvas: HTMLCanvasElement, request: File
   return drawPdfCover(canvas, request, stat.size, signal, pdfjs)
 }
 
-export async function drawAttachmentOffice(canvas: HTMLCanvasElement, request: FileBrowserRequest, signal: AbortSignal, hasThumbnail: () => boolean) {
+export async function drawAttachmentOffice(
+  canvas: HTMLCanvasElement, request: FileBrowserRequest, signal: AbortSignal, hasThumbnail: () => boolean, fitPage: boolean
+) {
   signal.throwIfAborted()
   const id = crypto.randomUUID()
   const release = () => window.pi.releaseOfficePreview(id)
@@ -57,7 +59,7 @@ export async function drawAttachmentOffice(canvas: HTMLCanvasElement, request: F
   try {
     const { pdf } = await window.pi.prepareOfficePreview({ ...request, id, purpose: 'prefetch' })
     if (!pdf || signal.aborted || hasThumbnail()) return false
-    return await drawPdfCover(canvas, pdf, pdf.size, signal, await loadPdfEngine())
+    return await drawPdfCover(canvas, pdf, pdf.size, signal, await loadPdfEngine(), fitPage)
   } finally {
     signal.removeEventListener('abort', release)
     release()
@@ -66,7 +68,7 @@ export async function drawAttachmentOffice(canvas: HTMLCanvasElement, request: F
 
 async function drawPdfCover(
   canvas: HTMLCanvasElement, source: FileBrowserRequest | OfficePdf, size: number,
-  signal: AbortSignal, pdfjs: Awaited<ReturnType<typeof loadPdfEngine>>
+  signal: AbortSignal, pdfjs: Awaited<ReturnType<typeof loadPdfEngine>>, fitPage = false
 ) {
   const { task, interrupted } = await openPdfDocument(pdfjs, source, size, signal, 8 * 1024 * 1024)
   let render: RenderTask | undefined
@@ -76,9 +78,10 @@ async function drawPdfCover(
     const unscaled = page.getViewport({ scale: 1 })
     if (!(unscaled.width > 0 && unscaled.height > 0)) return false
 
-    // Rasterize at card width and clip to its upper portion, even for very tall pages.
-    const viewport = page.getViewport({ scale: ATTACHMENT_THUMBNAIL_EDGE / unscaled.width })
-    canvas.width = ATTACHMENT_THUMBNAIL_EDGE
+    // Fit slides inside the raster budget. Document covers show the top of the page at card width.
+    const dimension = fitPage ? Math.max(unscaled.width, unscaled.height) : unscaled.width
+    const viewport = page.getViewport({ scale: ATTACHMENT_THUMBNAIL_EDGE / dimension })
+    canvas.width = Math.max(1, Math.min(ATTACHMENT_THUMBNAIL_EDGE, Math.ceil(viewport.width)))
     canvas.height = Math.max(1, Math.min(ATTACHMENT_THUMBNAIL_EDGE, Math.ceil(viewport.height)))
     render = page.render({ canvas, viewport, annotationMode: pdfjs.AnnotationMode.DISABLE })
     await Promise.race([render.promise, interrupted])

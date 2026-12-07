@@ -63,7 +63,7 @@ import { PiStore } from '@/state/pi-store'
 import { useSidebarGlass } from '@/lib/sidebar-glass'
 import { SidebarGlassWash, sidebarGlassPanelClassName } from './SidebarGlass'
 import type { StreamingBehavior } from '@/lib/streaming-behavior'
-import { ChatView } from './ChatView'
+import { ChatView, type ReviewPromptLocation } from './ChatView'
 import { Composer } from './Composer'
 import { SubagentAvatarProvider } from './SubagentAvatar'
 import { SubagentComposer } from './SubagentComposer'
@@ -223,6 +223,8 @@ export function Workspace({ store, accent, onAccentChange, uiStyle, onUiStyleCha
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsSection, setSettingsSection] = useState<string | null>(null)
   const [memoryLocation, setMemoryLocation] = useState<MemorySourceLocation | null>(null)
+  const [reviewPrompt, setReviewPrompt] = useState<ReviewPromptLocation | null>(null)
+  const clearReviewPrompt = useCallback(() => setReviewPrompt(null), [])
 const [alwaysOnTop, setAlwaysOnTop] = useState(false)
   /** ⌘K palette and ⌘⇧F session search: controlled here so the shortcut
    * dispatcher owns their toggle keys (each surface re-admits its own key
@@ -1040,6 +1042,13 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     [scope]
   )
 
+  const revealReviewPrompt = useCallback((id: string) => {
+    const { sessionPath, sessionId } = store.getShell()
+    if (paneSessionKey({ sessionPath, sessionId }) !== scope.key) return
+    if (scope.getSnapshot().mode === 'fullscreen') scope.toggleFullscreen()
+    setReviewPrompt({ sessionPath, sessionId, id })
+  }, [scope, store])
+
   /** Top-level action starts a chat without a project; project + passes cwd. */
   const newSession = useCallback(
     async (cwd?: string) => {
@@ -1562,6 +1571,8 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
           <div data-pip-source="conversation" className="chat-layout flex min-h-0 min-w-0 flex-1 flex-col" inert={sidePanelFullscreen} aria-hidden={sidePanelFullscreen || undefined}>
             {!isNewSession || shell.goalUI.submitted ? (
               <ChatView
+                reviewPrompt={reviewPrompt}
+                onReviewPromptHandled={clearReviewPrompt}
                 memoryLocation={memoryLocation}
                 onMemoryLocationHandled={clearMemoryLocation}
                 onRefinePlan={shell.scheduledTaskSession ? undefined : () => window.dispatchEvent(new CustomEvent('pith:refine-plan', { detail: { sessionPath: shell.sessionPath } }))}
@@ -1712,6 +1723,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
               store,
               reviewTurnId,
               onReviewTurnChange: scope.review,
+              onRevealReviewPrompt: revealReviewPrompt,
               reviewWrapLines,
               onReviewWrapLinesChange: scope.setReviewWrapLines,
               reviewCollapsed: scope.reviewCollapsed,

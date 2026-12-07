@@ -31,6 +31,7 @@ export type PreviewKind =
   | 'text'
   | 'markdown'
   | 'html'
+  | 'tex'
   | 'table'
   | 'spreadsheet'
   | 'pdf'
@@ -52,12 +53,17 @@ const DIFF = new Set(['.diff', '.patch'])
 const NOTEBOOK = new Set(['.ipynb'])
 /** Strict JSON keeps its existing tree; other grammars own a parse worker. */
 const JSON_DOCUMENT = new Set(['.json'])
-const OFFICE_DOCUMENTS = new Set(['.doc', '.docx', '.odt', '.rtf', '.ppt', '.pptx'])
+const OFFICE_PRESENTATIONS = new Set(['.ppt', '.pptx'])
+const OFFICE_DOCUMENTS = new Set(['.doc', '.docx', '.odt', '.rtf', ...OFFICE_PRESENTATIONS])
 const NATIVE_ATTACHMENT_THUMBNAILS = new Set([
   '.odp', '.xls', '.ods', '.heic', '.heif', '.tif', '.tiff'
 ])
 
 export const ATTACHMENT_THUMBNAIL_EDGE = 240
+
+export function isOfficePresentationPath(path: string): boolean {
+  return OFFICE_PRESENTATIONS.has(fileExtension(path))
+}
 
 /** Formats whose attachment cover can come from the system's thumbnail provider. */
 export function hasNativeAttachmentThumbnail(path: string): boolean {
@@ -74,9 +80,9 @@ const FONT = new Set(['.ttf', '.otf', '.woff', '.woff2'])
 
 const MEDIA_KIND_SET: ReadonlySet<PreviewKind> = new Set<PreviewKind>(['image', 'video', 'audio'])
 /** Kinds whose bytes are decoded as text by `files:document`. */
-const TEXT_KINDS: ReadonlySet<PreviewKind> = new Set<PreviewKind>(['text', 'markdown', 'html', 'table', 'diff', 'notebook', 'json', 'subtitle', 'structured'])
+const TEXT_KINDS: ReadonlySet<PreviewKind> = new Set<PreviewKind>(['text', 'markdown', 'html', 'tex', 'table', 'diff', 'notebook', 'json', 'subtitle', 'structured'])
 /** Kinds that own a rendered preview tab beside the source tab. */
-const PREVIEW_KINDS: ReadonlySet<PreviewKind> = new Set<PreviewKind>(['markdown', 'html', 'table', 'diff', 'notebook', 'json', 'subtitle', 'structured'])
+const PREVIEW_KINDS: ReadonlySet<PreviewKind> = new Set<PreviewKind>(['markdown', 'html', 'tex', 'table', 'diff', 'notebook', 'json', 'subtitle', 'structured'])
 /** Kinds that take the whole pane: no view tabs, and never a document read. */
 const INLINE_KINDS: ReadonlySet<PreviewKind> = new Set<PreviewKind>(['image', 'video', 'audio', 'pdf', 'office', 'unplayable', 'spreadsheet', 'font', 'archive', 'data'])
 
@@ -110,6 +116,7 @@ export function previewKindOf(path: string): PreviewKind {
   if (FONT.has(ext)) return 'font'
   if (MARKDOWN.has(ext)) return 'markdown'
   if (HTML.has(ext)) return 'html'
+  if (ext === '.tex') return 'tex'
   if (DIFF.has(ext)) return 'diff'
   if (NOTEBOOK.has(ext)) return 'notebook'
   if (JSON_DOCUMENT.has(ext)) return 'json'
@@ -145,12 +152,11 @@ export function textReadLimit(kind: PreviewKind): number {
 }
 
 /** What a freshly opened tab shows first: a rendered view where there is one
- * (a patch is worth reading as a diff, not as raw hunks), source otherwise. An
- * HTML document is the one exception: it opens on its source, since the pane is
- * for inspecting the file and its confined rendered view stays one tab away. */
+ * (a patch is worth reading as a diff, not as raw hunks), source otherwise.
+ * HTML and TeX open on their source and render on request. */
 export function opensOnPreview(path: string): boolean {
   const kind = previewKindOf(path)
-  return kind !== 'html' && hasPreviewView(kind)
+  return kind !== 'html' && kind !== 'tex' && hasPreviewView(kind)
 }
 
 /**

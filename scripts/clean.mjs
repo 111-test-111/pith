@@ -6,7 +6,7 @@ import { join } from 'node:path'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const outputs = [
   'out', 'dist', '.vite', '.test-results', 'node_modules/.vite', 'node_modules/.vite-temp',
-  'src/renderer/public/file-icons'
+  'src/renderer/public/file-icons', 'src/renderer/public/pdfjs-cmaps'
 ]
 for (const entry of await readdir(root)) {
   if (entry.endsWith('.tsbuildinfo')) outputs.push(entry)
@@ -18,4 +18,4 @@ for (const variant of ['base', 'with-dap', 'without-dap']) {
   }
 }
 for (const output of outputs) await rm(join(root, output), { recursive: true, force: true })
-console.log('Cleaned build outputs, generated icons and development caches.')
+console.log('Cleaned build outputs, generated renderer assets and development caches.')

@@ -40,6 +40,9 @@ export default defineConfig({
     }
   },
   renderer: {
+    // Standalone Vite fixtures also use this workspace. Keep their optimizer
+    // from replacing lazy chunks still referenced by the running Electron app.
+    cacheDir: resolve('node_modules/.vite-pith-renderer'),
     plugins: [react(), tailwindcss()],
     worker: { format: 'es' },
     resolve: {

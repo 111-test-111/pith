@@ -2,13 +2,25 @@
 
 `src/shared/preview.ts` is the routing contract for file panes and links. `readsAsText` is the only document-read gate. Binary formats use dedicated typed readers through `window.pi`; Save As copies the complete original file.
 
-Each file tab carries its own tree-column choice. A conversation link opens preview-first (an HTML file opens on its source, with the rendered view one tab away): the new tab keeps the file tree folded and never expands the target's ancestors, while the pane's tree toggle ("Show file tree") shows it for that tab. Browsing from the Files tab's tree reveals the file by expanding its ancestors and showing the tree column, and a link opened from inside a preview keeps the reading tab's arrangement.
+Each file tab carries its own tree-column choice. A conversation link opens rendered formats on their preview. HTML and TeX open on Source with Preview beside it. The new tab keeps the file tree folded until its tree toggle ("Show file tree") is used. Browsing from the Files tab's tree reveals the file by expanding its ancestors and showing the tree column. A link opened from inside a preview keeps the reading tab's arrangement.
 
 `FilePreviewRetention` keeps the active rail preview and up to three recently used inactive previews across conversations. Each inactive preview is released 90 seconds after leaving it. When the limit is reached, the least recently used preview is released first. Hidden layers keep their last viewport size and become inert. Audio and video pause on leaving and can resume from the same time. Closing a file or removing its conversation releases its preview immediately. Tabs remain available after expiry and reopen from their saved view settings and any lightweight reading position already tracked by the file store.
 
 On macOS the default-open toolbar button uses the associated application's original logo at a slightly larger toolbar size. Launch Services identifies the application for the complete file URL; a bounded main-process AppKit reader loads its declared bundle icon directly, avoiding the extra system tile that display-icon APIs can compose around the original artwork. It supports ICNS/PNG and asset-catalog resources without app-specific mappings. Icon reads deduplicate in a bounded short-lived cache; file associations revalidate on visits, refresh and window focus. Missing associations or unreadable original artwork and other platforms retain the shared open-file glyph; their Electron protocol lookup does not resolve file-type applications.
 
+## PDF
+
+Install, development and build preparation copy the packed Adobe CMaps and their license from the installed `pdfjs-dist` package. The sidebar and attachment covers load these local maps on demand to render embedded CJK fonts that lack a `ToUnicode` map and to make the text selectable and searchable. The `pdf-preview` suite checks both the painted canvas and search with embedded Chinese fonts.
+
 PDF initialization, zoom and internal destinations must scroll only the PDF viewport. When a short document fits completely, pdf.js otherwise walks through non-overflowing ancestors and can scroll the clipped workspace, moving the rail tab strip and toolbars offscreen. The app override in `components/app/pdf-viewer.css` retains a minimal local scroll range so that traversal stops at the PDF viewport. `pdf-preview` exercises this with the real rail, an overflowing workspace sibling, docked/fullscreen layouts and Markdown tab switches.
+
+## TeX
+
+A `.tex` tab opens on Source, including after restoring a saved layout. Selecting Preview compiles that exact file from its own directory and opens the result in the same tab. Main uses an existing `% !TeX program` declaration from the supported list, then checks for LuaTeX-specific and XeTeX-specific commands or packages. Unicode and CJK documents prefer XeLaTeX. Ordinary documents prefer pdfLaTeX. Discovery uses the executable path and common installation locations, including `/Library/TeX/texbin` on macOS.
+
+TeX Live can use `latexmk` to resolve references and bibliography across compilation passes. Direct engine invocations support an additional pass when the engine requests one. Main supplies noninteractive, fail-fast arguments with shell escape disabled. `latexmk` runs with `-norc`, and direct MiKTeX invocations disable package installation. The compiler needs a backend that can enforce writes to private scratch directories on macOS or Linux. Compiler caches are private to the app process, and project files serve as read-only inputs.
+
+The app retains one successful PDF per source for its lifetime and gives each viewer a window-scoped range lease. An open Preview revalidates the current source on activation and observes atomic saves while visible. The source content fingerprint controls reuse. To pick up a changed included file, image or bibliography, choose Recompile. That action discards the cached PDF, checks for installed tools again and starts a fresh build. A cancelled or superseded build cannot publish a result. Missing engines or dependencies, compilation errors and timeouts appear in the center of Preview, with Source and Recompile available. `tex-preview` exercises these states through the production bridge and PDF viewer with a controlled compiler.
 
 ## Word and PowerPoint
 

@@ -169,6 +169,8 @@ try {
   console.log('PASS: save-copy full bytes, same-file safety, cancellation')
 
   const fixturePath='/__files_check.html'
+  const outsideDocument = join(outside, 'plain.md')
+  const outsideBlock = `\n\n<file path="${relative(project, outsideDocument)}"># Outside project\n</file>`
   const fixture=`<!doctype html><html lang="en"><body><div id="root"></div><script type="module">
 import React from 'react';import {createRoot} from 'react-dom/client';import {ThemeProvider} from 'next-themes';
 import {Workspace} from '/src/components/app/Workspace.tsx';import {ImagePreviewProvider} from '/src/components/app/ImagePreview.tsx';import {ToastProvider} from '/src/components/app/ToastProvider.tsx';
@@ -183,7 +185,7 @@ window.resolveFile=localFileTarget;window.setFixtureUiStyle=setUiStyle;window.se
 window.shownAll=selector=>Array.from(document.querySelectorAll(selector)).filter(node=>!node.closest('[data-sidebar-file-preview=retained], [data-panel=right][aria-hidden=true]'));
 window.shown=selector=>window.shownAll(selector)[0]??null;
 const open=FileBrowserStore.prototype.open;FileBrowserStore.prototype.open=function(...args){window.files=this;return open.apply(this,args)};
-window.setSession=async (cwd,id=cwd,projectless=false)=>{await window.pi.init(cwd);store.applySnapshot({cwd,projectless,sessionId:id,sessionPath:'/fixture/'+encodeURIComponent(id),messages:[{role:'user',timestamp:0,content:'<file path="'+cwd+'/file#25%.txt">literal attachment path</file>'},{role:'assistant',timestamp:1,content:[{type:'text',text:'[Deep source](${deepRelative}) · [Open README](README.md) · [Open source](src/App.tsx:2) · [Far source line](large.ts:13000) · [URL file](file://'+cwd+'/README.md) · [Spaced note](My Notes.md) · '+${JSON.stringify('[Home file]('+encodeURI(homePath(join(outside,'plain.md')))+')\n\n'+nonFileLinks)}}]}],model:null,thinkingLevel:'off',availableThinkingLevels:['off'],isStreaming:false})};
+window.setSession=async (cwd,id=cwd,projectless=false)=>{await window.pi.init(cwd);store.applySnapshot({cwd,projectless,sessionId:id,sessionPath:'/fixture/'+encodeURIComponent(id),messages:[{role:'user',timestamp:0,content:'<file path="'+cwd+'/file#25%.txt">literal attachment path</file>'+${JSON.stringify(outsideBlock)}},{role:'assistant',timestamp:1,content:[{type:'text',text:'[Deep source](${deepRelative}) · [Open README](README.md) · [Open source](src/App.tsx:2) · [Far source line](large.ts:13000) · [URL file](file://'+cwd+'/README.md) · [Spaced note](My Notes.md) · '+${JSON.stringify('[Home file]('+encodeURI(homePath(outsideDocument))+')\n\n'+nonFileLinks)}}]}],model:null,thinkingLevel:'off',availableThinkingLevels:['off'],isStreaming:false})};
 window.escalate=(requests)=>store.dispatch({type:'sandbox_escalation',requests});
 await setSession(${JSON.stringify(project)});window.root=createRoot(document.getElementById('root'));
 root.render(React.createElement(React.StrictMode,null,React.createElement(ThemeProvider,{attribute:'class',defaultTheme:'light'},React.createElement(I18nProvider,null,React.createElement(LocaleBridge),React.createElement(ImagePreviewProvider,null,React.createElement(ToastProvider,null,React.createElement(Workspace,{store,accent:'indigo',onAccentChange:()=>{}})))))));
@@ -197,6 +199,7 @@ import {registerFileTreeSearchIpc} from ${JSON.stringify(join(repo,'src/main/fil
 import {resolveFilePath} from ${JSON.stringify(join(repo,'src/main/file-path.ts'))};
 import {registerRecentFilesIpc} from ${JSON.stringify(join(repo,'src/main/recent-files.ts'))};
 import {registerGitIpc} from ${JSON.stringify(join(repo,'src/main/git/ipc.ts'))};import {CheckoutCoordinator} from ${JSON.stringify(join(repo,'src/main/rewind/coordinator.ts'))};
+import {FileIndex,readAttachment} from ${JSON.stringify(join(repo,'src/main/pi/files.ts'))};
 app.setPath('userData',${JSON.stringify(join(temporary,'profile'))});app.commandLine.appendSwitch('remote-debugging-port','0');
 const io={directories:[],documents:[],diffs:[],gitTrees:[],opened:[],saved:[],revealed:[],escalationAnswers:[]};let diffGate,releaseDiff,active,git;app.whenReady().then(async()=>{ipcMain.handle('app:info',()=>({fileIo:io,cwd:${JSON.stringify(project)},folders:[${JSON.stringify(project)}],contextFiles:true,version:'test'}));ipcMain.handle('pi:models',()=>[]);ipcMain.handle('pi:listSessions',()=>[]);
 ipcMain.handle('pi:init',(_,cwd)=>{active=cwd});git=registerGitIpc({checkoutCoordinator:new CheckoutCoordinator(),gitWorkspace:()=>({cwd:active,writable:true})});const treeStatus=git.treeStatus.bind(git);git.treeStatus=request=>{io.gitTrees.push(request.cwd);return treeStatus(request)};
@@ -204,6 +207,8 @@ ipcMain.handle('files:directory',async(_,r,offset)=>{io.directories.push({path:r
 registerFileTreeSearchIpc(${JSON.stringify(join(repo,'out/main/file-tree-search-worker.mjs'))});
 ipcMain.handle('files:gitDiff',async(_,r)=>{if(r.path==='__hold_diff__'){diffGate=new Promise(resolve=>releaseDiff=resolve);return {gitRoot:null,patch:'',binary:false}}if(r.path==='__release_diff__'){releaseDiff?.();diffGate=null;return {gitRoot:null,patch:'',binary:false}}io.diffs.push(r);if(diffGate)await diffGate;return readFileGitDiff(r)});
 ipcMain.handle('files:resolvePath',(_,request)=>resolveFilePath(request));
+ipcMain.handle('files:read',(_,path,mode)=>readAttachment(new FileIndex(active),path,mode));
+ipcMain.on('pi:updateComposerDraft',()=>{});
 ipcMain.handle('files:defaultApp',()=>null);
 ipcMain.handle('files:saveCopy',(_,path)=>{io.saved.push(path);return {status:'cancelled'}});ipcMain.handle('shell:showInFolder',(_,path)=>{io.revealed.push(path)});ipcMain.handle('shell:openPath',(_,path)=>{io.opened.push(path);return io.opened.length===1?'failed to open':''});ipcMain.handle('shell:openExternal',()=>{});
 ipcMain.handle('sandbox:respondEscalation',(_,requestId,sessionPath,decision)=>{io.escalationAnswers.push({requestId,sessionPath,decision});return true});
@@ -276,10 +281,24 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   assert.deepEqual(await evaluate('resolveFile("README.md:12", "/project")'),{path:'/project/README.md',line:12})
   assert.deepEqual(await evaluate('resolveFile("file:///project/file%23name.md#L2", "/project")'),{path:'/project/file#name.md',line:2})
   assert.equal(await evaluate('resolveFile("https://example.com/page", "/project")'),null)
+  const externalChip = `shownAll('[data-from="user"] button').find(button => button.textContent === 'plain.md')`
+  const chipCenter = await evaluate(`(() => {
+    const { x, y, width, height } = ${externalChip}.getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2 };
+  })()`)
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...chipCenter })
+  await waitFor(`[...document.querySelectorAll('[role="tooltip"]')].some(tip => tip.textContent === ${JSON.stringify(outsideDocument.replaceAll('\\', '/'))})`,
+    'a historical attachment with parent segments shows its absolute path on hover')
+  await evaluate(`${externalChip}.click()`)
+  await waitFor(`files?.getSnapshot().active === ${JSON.stringify(outsideDocument.replaceAll('\\', '/'))}`, 'the historical attachment opens the same path')
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
   await click(`a[href=${JSON.stringify(encodeURI(homePath(join(outside,'plain.md'))))}]`)
   await waitFor('shown("[data-file-markdown]")?.textContent.includes("Outside project")','home link opens the actual file')
   assert.equal(await evaluate('files.getSnapshot().active'),join(outside,'plain.md'),'home link stores the absolute host path')
   assert.equal(await evaluate('files.getSnapshot().tabs.find(tab=>tab.path===files.getSnapshot().active).cwd'),project,'home link retains its originating workspace')
+  const breadcrumbPath = `shown('[data-file-breadcrumb]').textContent.replaceAll(' / ', '/')`
+  assert.equal(await evaluate(breadcrumbPath), join(outside, 'plain.md').replaceAll('\\', '/'),
+    'the breadcrumb shows an absolute path after an outside document loads')
   console.log('PASS: actual Markdown home link resolves through production preload IPC')
   // The sent file chip wears the file's own artwork rather than a generic glyph,
   // at the compact tree size, and its public URL decodes inside the transcript.
@@ -411,6 +430,7 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   // selection.
   await click('[data-from="assistant"] a[href="src/App.tsx:2"]')
   await waitFor('shown("[data-source-line=\\"2\\"]")','conversation source link opens its file')
+  assert.equal(await evaluate(breadcrumbPath), 'src/App.tsx', 'the breadcrumb keeps project files relative to the project root')
   assert.equal(await evaluate('!!shown("[data-file-tree-column]")'),false,'a conversation link folds the tree for the new tab')
   assert.equal(await evaluate(`files.getSnapshot().expanded.includes(${JSON.stringify(join(project,'src'))})`),false,'conversation links leave the tree as the user arranged it')
   assert.equal(await evaluate('!!shown("[data-file-tree] [aria-selected=true]")'),false,'an unrevealed file has no selected tree row')
@@ -642,11 +662,29 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   assert.equal((await evaluate('window.pi.appInfo()')).fileIo.revealed.at(-1), join(project, 'package.json'), 'the menu acted on the right-clicked row, not on the open tab')
   await settleMenu(false, 'choosing an item')
 
+  const draft = 'store.composerDraftFor(store.getShell().sessionPath)'
+  await evaluate(`${draft}.setValue('Keep this file reference draft')`)
+  await openRowMenu('package.json')
+  await clickMenuItem('Add file to draft')
+  await settleMenu(false, 'adding a file reference')
+  await waitFor(`${draft}.getSnapshot().files.some(file=>file.relPath==='package.json')`, 'the menu references the clicked file')
+  const previewPath = await evaluate('files.getSnapshot().active')
+  assert.notEqual(previewPath, join(project, 'package.json'), 'the selected preview and the menu target are different files')
+  const referenceButton = '[data-file-toolbar] [aria-label="Add file to draft"]'
+  await click(referenceButton)
+  await waitFor(`${draft}.getSnapshot().files.length===2 && shownAll('[data-composer-attachments] [data-attachment-card]').length===2`, 'both references render in the composer')
+  await click(referenceButton)
+  await waitFor(`!${draft}.hasPendingAttachments()`, 'duplicate reference resolves')
+  assert.deepEqual(await evaluate(`${draft}.getSnapshot().files.map(file=>file.path)`), [join(project, 'package.json'), previewPath], 'the preview references its own file and repeated clicks do not add duplicates')
+  assert.equal(await evaluate(`${draft}.getSnapshot().value`), 'Keep this file reference draft', 'both actions preserve the existing prompt')
+  await evaluate(`${draft}.clear()`)
+
   // A folder row is not a file, and Escape dismisses without acting.
   await openRowMenu('src')
   const folderMenu = (await menuState()).items
   assert.ok(folderMenu.includes('Copy path'), `a folder row offers its path: ${JSON.stringify(folderMenu)}`)
   assert.equal(folderMenu.includes('Save as…'), false, `a folder row does not offer save-as: ${JSON.stringify(folderMenu)}`)
+  assert.equal(folderMenu.includes('Add file to draft'), false, 'a folder does not offer a file reference')
   // Escape is handled by the menu's own container, so it must be dispatched
   // from inside it — which is also how a keyboard user dismisses it.
   // Escape must reach the menu that is actually open — with two menus mounted
@@ -1374,6 +1412,41 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
     ${record(note)}, ${record('missing.txt')}, ${record('src')}])`)
   assert.deepEqual(await recentFiles(project), [note], 'a clear wins over earlier opens, and missing paths and directories stay out')
   console.log('PASS: recent files share project history across chats and reloads, reopen without duplicates, and clear independently')
+
+  await evaluate(`(()=>{
+    const messages=['First original prompt','Second original prompt'].flatMap((content,index)=>{
+      const time=100+index*10,id='review-'+index;
+      return [{role:'user',timestamp:time,content,sessionEntryId:id},
+        {role:'assistant',timestamp:time+1,stopReason:'toolUse',content:[{type:'toolCall',id,name:'write',arguments:{path:id+'.txt',content:id+'\\n'}}]},
+        {role:'toolResult',timestamp:time+2,toolName:'write',toolCallId:id,isError:false,content:[]},
+        {role:'assistant',timestamp:time+3,stopReason:'stop',content:[{type:'text',text:('Completed '+id+'.\\n\\n').repeat(30)}]}];
+    });
+    store.applySnapshot({cwd:${JSON.stringify(project)},sessionId:'review',sessionPath:'/fixture/review',messages,model:null,thinkingLevel:'off',isStreaming:false});
+  })()`)
+  await waitFor(`shownAll('[data-written-files-action="review"]').length===2`, 'two settled change turns')
+  await evaluate(`shownAll('[data-written-files-action="review"]').at(-1).click()`)
+  const turnPicker = '[aria-label="Select review turn"]'
+  await waitFor(`shown(${JSON.stringify(turnPicker)})?.textContent.includes('2/2')`, 'review opens on the turn selected in chat')
+  await click(turnPicker)
+  const firstTurn = `[...document.querySelectorAll('[role="listbox"]:not([inert]) [role="option"]')].find(node=>node.textContent.includes('First original prompt'))`
+  await waitFor(firstTurn, 'the turn picker lists the earlier prompt')
+  assert.ok(await evaluate(`(${firstTurn}).textContent.includes('+1')`), 'each turn exposes its change count')
+  await waitFor(`document.activeElement?.getAttribute('role')==='option' && document.activeElement.textContent.includes('Second original prompt')`, 'the picker focuses the selected turn')
+  await press('ArrowUp', 38)
+  await press('Enter', 13)
+  await waitFor(`shown('[data-review-file-header]')?.textContent.includes('review-0.txt')`, 'selecting a turn displays only its diff')
+  await click('[data-titlebar-action="sidebar-fullscreen"]')
+  await waitFor(`shown('[data-panel-fullscreen="true"]') && shown('.chat-layout')?.inert`, 'fullscreen review covers the transcript')
+  await click('[aria-label="Back to prompt"]')
+  await waitFor(`(()=>{
+    const prompt=document.activeElement;
+    const viewport=prompt?.closest('[aria-label="Conversation"]');
+    return prompt?.dataset.memoryUser==='review-0' && !prompt.closest('[inert]') &&
+      prompt.getBoundingClientRect().top>=viewport.getBoundingClientRect().top &&
+      prompt.getBoundingClientRect().bottom<=viewport.getBoundingClientRect().bottom;
+  })()`, 'back to prompt leaves fullscreen and focuses the selected original message')
+  assert.ok(await evaluate(`shown(${JSON.stringify(turnPicker)})?.textContent.includes('1/2')`), 'returning to chat keeps the selected review turn open')
+  console.log('PASS: review selects a changed turn directly and returns to its prompt from fullscreen')
 
   // Validate Vite's emitted worker and grammar chunks from packaged file://,
   // since a dev-server-only worker check misses origin and output-format bugs.

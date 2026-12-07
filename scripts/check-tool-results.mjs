@@ -105,6 +105,10 @@ const cases={
  ls:make('ls','ls',{path:'/fixture/data'},'.env\\nnotes.md\\nscripts/',{piAppSearchRoot:{path:'/fixture/data',kind:'directory'}}),
  read:make('read','read',{path:'src/value.ts',offset:41,limit:2},'const value = 1;\\n// value\\n\\n[Showing lines 41-42 of 200. Use offset=43 to continue.]',
   {piAppRead:{offset:41,endLine:42,totalLines:200}}),
+ outsideGrep:make('outsideGrep','grep',{path:'../outside',pattern:'value'},'value.ts:10: const value = 1;',
+  {piAppSearchRoot:{path:'/outside',kind:'directory'}}),
+ outsideRead:make('outsideRead','read',{path:'../outside/value.ts'},'const value = 1;',
+  {piAppRead:{offset:1,endLine:1,totalLines:1}}),
  failed:make('failed','grep',{pattern:'value'},'value.ts:10: upstream error\\npermission denied',{},true),
  generic:make('generic','extension_tool',{pattern:'value'},'value.ts:10: const value = 1;'),
  codemode:make('codemode','codemode',{description:'  汇总检查结果  ',code:'text("Summary ready")'},'Summary ready'),
@@ -237,6 +241,10 @@ app.commandLine.appendSwitch('remote-debugging-port','0');app.whenReady().then((
   assert.ok(await evaluate('document.querySelector("[data-case=failed] .text-destructive").textContent.includes("permission denied")'))
   assert.equal(await evaluate('document.querySelector("[data-case=generic] [data-tool-output]")'), null, 'unknown tools retain plain text')
   console.log('PASS: grouped source matches, context, exact roots, file icons, source syntax and error fallbacks')
+
+  await show(['outsideGrep','outsideRead'])
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-tool-output] button[title]')].map(button => button.title)`),
+    ['/outside/value.ts', '/outside/value.ts:10', '/outside/value.ts:1'], 'tool result hover titles identify the files and lines outside the project')
 
   await evaluate('window.show(["codemode","oldCodemode"])')
   assert.deepEqual(await evaluate('[...document.querySelectorAll("[data-tool-result-title]")].map(title=>title.textContent)'),

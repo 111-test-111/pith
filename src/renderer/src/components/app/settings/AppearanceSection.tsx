@@ -14,6 +14,7 @@ import { useShowTurnNavigation } from '@/lib/show-turn-navigation'
 import { useSpinnerVerbs } from '@/lib/spinner-verbs'
 import { useToolGrouping } from '@/lib/tool-grouping'
 import { setDiffStyle, useDiffStyle } from '@/lib/diff-style'
+import { setMermaidDefaultView, useMermaidDefaultView } from '@/lib/mermaid-default-view'
 import { useI18n, LOCALE_NAMES, type Locale } from '@/i18n'
 import { ACCENT_PRESETS, CUSTOM_ACCENT, useCustomAccent } from '@/lib/accent'
 import type { UiStyle } from '@/lib/ui-style'
@@ -91,6 +92,7 @@ export function AppearanceSection({
   const reduceMotion = useReduceMotion()
   const compactTools = useCompactTools()
   const diffStyle = useDiffStyle()
+  const mermaidDefaultView = useMermaidDefaultView()
   // Transcript display preferences, shared with the message rows.
   const [showReasoning, setShowReasoning] = useShowReasoning()
   const [showFileChanges, setShowFileChanges] = useShowFileChanges()
@@ -215,6 +217,21 @@ export function AppearanceSection({
           <RadioGroup orientation="horizontal" value={diffStyle} onValueChange={setDiffStyle} className="gap-6">
             <RadioGroupItem value="detailed" label={t('settings.diffStyleDetailed')} />
             <RadioGroupItem value="simple" label={t('settings.diffStyleSimple')} />
+          </RadioGroup>
+        </SettingsRow>
+        <SettingsRow
+          label={t('settings.mermaidDefaultView')}
+          description={t('settings.mermaidDefaultViewDesc')}
+        >
+          <RadioGroup
+            orientation="horizontal"
+            aria-label={t('settings.mermaidDefaultView')}
+            value={mermaidDefaultView}
+            onValueChange={setMermaidDefaultView}
+            className="gap-6"
+          >
+            <RadioGroupItem value="preview" label={t('mermaid.preview')} />
+            <RadioGroupItem value="source" label={t('mermaid.source')} />
           </RadioGroup>
         </SettingsRow>
         <SettingsRow

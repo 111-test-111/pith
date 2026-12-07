@@ -7,7 +7,7 @@ import { useOfficePreviewEnabled } from '@/lib/office-preview-setting'
 import { cn } from '@/lib/utils'
 import { mediaUrl } from '../../../../shared/media'
 import { OFFICE_PREVIEW_TIMEOUT_MS } from '../../../../shared/office-preview'
-import { hasNativeAttachmentThumbnail, previewKindOf, readsAsText, type PreviewKind } from '../../../../shared/preview'
+import { hasNativeAttachmentThumbnail, isOfficePresentationPath, previewKindOf, readsAsText, type PreviewKind } from '../../../../shared/preview'
 import type { AttachmentPreviewDTO, FileBrowserRequest } from '../../../../shared/types'
 import { AttachmentPreviewLoader } from './AttachmentPreviewLoader'
 import { MiddleEllipsis } from './MiddleEllipsis'
@@ -62,6 +62,9 @@ function CanvasCover({ request, kind, visible, fallback }: {
   const canvas = useRef<HTMLCanvasElement>(null)
   const thumbnailImage = useRef<HTMLImageElement>(null)
   const [ready, setReady] = useState<boolean>()
+  const isPresentation = kind === 'office' && isOfficePresentationPath(request.path)
+  const coverSizing = isPresentation ? 'size-full object-cover object-center'
+    : kind === 'video' ? 'size-full object-contain' : 'w-full'
   const thumbnail = useOfficeThumbnail(kind === 'office' ? request : undefined, !!visible && !ready)
   // Once the card has its thumbnail, finish warming the PDF across scrolls.
   const shouldPrepare = !!visible || !!thumbnail
@@ -73,25 +76,24 @@ function CanvasCover({ request, kind, visible, fallback }: {
       setReady(false)
     }, kind === 'office' ? OFFICE_PREVIEW_TIMEOUT_MS : PREVIEW_TIMEOUT_MS)
     const draw = kind === 'office'
-      ? drawAttachmentOffice(canvas.current, request, controller.signal, () => !!thumbnailImage.current?.naturalWidth)
+      ? drawAttachmentOffice(canvas.current, request, controller.signal, () => !!thumbnailImage.current?.naturalWidth, isPresentation)
       : drawCover[kind](canvas.current, request, controller.signal)
     void draw.then(painted => {
       if (!controller.signal.aborted) setReady(Boolean(painted))
     }).catch(() => { if (!controller.signal.aborted) setReady(false) }).finally(() => clearTimeout(timer))
     return () => { clearTimeout(timer); controller.abort() }
-  }, [kind, request, ready, shouldPrepare])
+  }, [kind, request, ready, shouldPrepare, isPresentation])
 
   const placeholder = ready === undefined && visible !== false ? <AttachmentPreviewLoader /> : fallback
   return <>
-    <canvas ref={canvas} hidden={!ready} data-attachment-preview={kind}
-      className={kind === 'video' ? 'size-full object-contain' : 'w-full'} />
+    <canvas ref={canvas} hidden={!ready} data-attachment-preview={kind} className={coverSizing} />
     {ready && kind === 'video' ? <span className="absolute inset-0 grid place-items-center">
       <span className="grid size-7 place-items-center rounded-icon bg-black/65 text-white">
         <Play aria-hidden className="size-3.5" />
       </span>
     </span> : null}
     {ready ? null : thumbnail
-      ? <img ref={thumbnailImage} data-attachment-preview="office" src={thumbnail} alt="" draggable={false} className="block w-full object-top" />
+      ? <img ref={thumbnailImage} data-attachment-preview="office" src={thumbnail} alt="" draggable={false} className={`block ${coverSizing}`} />
       : placeholder}
   </>
 }
@@ -115,8 +117,10 @@ function ContentCover({ request, kind, visible, fallback }: {
 
   switch (cover?.type) {
     case 'text':
-      return <span data-attachment-preview="text" className="block h-full overflow-hidden px-2.5 py-2 font-mono text-micro leading-ui-tight whitespace-pre-wrap text-foreground/80 [overflow-wrap:anywhere]">
-        {cover.text.replace(/^(?:[\t ]*\r?\n)+/, '').trimEnd()}
+      return <span className="block h-full px-2.5 pt-2">
+        <span data-attachment-preview="text" className="block max-h-[round(down,100%,1lh)] overflow-clip font-mono text-micro leading-ui-tight whitespace-pre-wrap text-foreground/80 [overflow-wrap:anywhere]">
+          {cover.text.replace(/^(?:[\t ]*\r?\n)+/, '').trimEnd()}
+        </span>
       </span>
     case 'photo':
     case 'image':

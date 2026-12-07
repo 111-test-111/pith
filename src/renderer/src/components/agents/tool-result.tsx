@@ -353,7 +353,7 @@ export function ToolResult({
             <span
               data-tool-result-meta=""
               className={cn(
-                "transcript-label shrink-0 text-xs tabular-nums text-muted-foreground/60",
+                "transcript-label shrink-0 tabular-nums text-muted-foreground/60",
                 typeof meta === "string" && "max-w-1/2 truncate",
               )}
             >
@@ -369,7 +369,7 @@ export function ToolResult({
               the width the title needs. Render it only when a caller supplies
               one (beUI previews still do). */}
           {tool ? (
-            <span className="transcript-label min-w-0 truncate text-xs text-muted-foreground/60">
+            <span className="transcript-label min-w-0 truncate text-muted-foreground/60">
               {animateChanges ? (
                 <ActionSwapRollText value={toolKey}>{tool}</ActionSwapRollText>
               ) : (

@@ -5,6 +5,6 @@ lettering, angular symbols, square nodes, document folds and media marks.
 The upstream light/dark palette and file associations are retained.
 Includes square adaptations of the six Pith document/media additions.
 Six already angular upstream drawings retain their original geometry.
-Native artwork retained without changes: astro, biome, browserslist, claude, docker, json, python, react, svelte, svgo, swift.
-Sass uses a new Pith angular S monogram.
+Native artwork retained without changes: astro, biome, browserslist, claude, docker, json, react, svelte, svgo, swift.
+Python and Sass use Pith angular PY and S monograms.
 See LICENSE.txt; upstream attribution also ships as UPSTREAM-NOTICE.txt.

@@ -16,7 +16,7 @@ import type { TrajectoryPresentationKind } from '../../../../shared/trajectory'
 
 const KINDS: TrajectoryPresentationKind[] = ['run', 'user', 'request', 'tool', 'compaction', 'retry', 'notification']
 const STATUSES: TrajectoryStatus[] = ['running', 'completed', 'failed', 'cancelled', 'interrupted', 'unavailable']
-const duration = (ms: number) => `${(Math.max(0, ms) / 1000).toFixed(2)} s`
+const duration = (ms: number) => `${Math.round(Math.max(0, ms) / 1000)} s`
 const SPLIT_STORAGE_KEY = 'pi-app:trajectory-split'
 type SplitSizes = { narrow?: number; wide?: number }
 function readSplitSizes(): SplitSizes {

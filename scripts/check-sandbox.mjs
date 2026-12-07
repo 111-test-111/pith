@@ -397,6 +397,35 @@ if (runner === null) {
   assert.equal(readOnlyRuns.task.status, 'succeeded', 'read-only still runs commands and reads')
   assert.equal(readOnlyRuns.output.includes('readable'), true, 'read-only output is delivered')
 
+  // The preview profile gives the converter its job and runtime directories.
+  const previewScratch = await realpath(await mkdtemp(join(temporary, 'preview-job-')))
+  const previewRuntime = await realpath(await mkdtemp(join(temporary, 'preview-runtime-')))
+  const previewSource = join(canonicalWorkspace, 'preview-source.tex')
+  const otherTemp = join(await realpath(temporary), 'outside-preview')
+  await writeFile(previewSource, 'fixture source', 'utf8')
+  await symlink(previewSource, join(previewScratch, 'outside-link'))
+  const previewArgv = localSandboxProvider().confineToScratch(['/bin/sh', '-c', `
+    cat "$1" > "$2" || exit 2
+    printf cache > "$3" || exit 3
+    if printf no > "$1"; then exit 4; fi
+    if printf no > "$4"; then exit 5; fi
+    if printf no > "$5"; then exit 6; fi
+    exit 0
+  `, 'scratch-test', previewSource, join(previewScratch, 'document.pdf'), join(previewRuntime, 'font-cache'),
+    otherTemp, join(previewScratch, 'outside-link')], [previewScratch, previewRuntime])
+  if (runner.enforcement === 'full') {
+    assert.ok(previewArgv)
+    const conversion = spawnSync(previewArgv[0], previewArgv.slice(1), { encoding: 'utf8', timeout: 5000 })
+    assert.equal(conversion.status, 0, conversion.stderr)
+    assert.equal(await readFile(join(previewScratch, 'document.pdf'), 'utf8'), 'fixture source')
+    assert.equal(await readFile(join(previewRuntime, 'font-cache'), 'utf8'), 'cache')
+    assert.equal(await readFile(previewSource, 'utf8'), 'fixture source')
+    await assert.rejects(readFile(otherTemp), { code: 'ENOENT' })
+    console.log('PASS: preview compiler can read its source and write only to private scratch roots')
+  } else {
+    assert.equal(previewArgv, undefined)
+  }
+
   // Plan's effective mode IS this read-only profile: the path classes the Plan
   // fixture relies on, plus DSH's deliberate /dev/null write exception.
   const roWorkspaceFile = join(workspace, 'ro-matrix.txt')

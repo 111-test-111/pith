@@ -58,7 +58,7 @@ export function CompactionProcessView({ process, detail }: { process?: Compactio
       {process ? <span className="text-muted-foreground">
         {t(`chat.compactionReason.${process.reason}`)}
         <span className="ml-2 tabular-nums">{t('chat.compactionDuration', {
-          seconds: (Math.max(0, (process.endedAt ?? now) - process.startedAt) / 1000).toFixed(1)
+          seconds: Math.round(Math.max(0, (process.endedAt ?? now) - process.startedAt) / 1000)
         })}</span>
       </span> : null}
     </div>

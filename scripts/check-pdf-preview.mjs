@@ -75,6 +75,7 @@ try {
   await writeFile(docPath, buildPdf(PAGES))
   await writeFile(join(project, 'single-page.pdf'), buildPdf(1))
   await writeFile(join(project, 'search.pdf'), buildPdf(3, true))
+  await copyFile(join(repo, 'scripts/fixtures/pdf-preview/embedded-gb1.pdf'), join(project, 'embedded-gb1.pdf'))
   await copyFile(docPath, homePdfPath)
   await writeFile(join(project, 'broken.pdf'), Buffer.from('this is not a pdf at all, not even close', 'latin1'))
   await writeFile(join(project, 'notes.txt'), 'plain text source\n')
@@ -468,6 +469,33 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   await click('[data-sidebar-tab='+JSON.stringify('file:'+join(project,'search.pdf'))+'] [role=tab]')
   assert.ok(await evaluate(`!${findInput} && !shown('[data-pdf-scroller] .highlight')`), 'an inactive PDF cannot retain a stale find session')
   console.log('PASS: PDF find uses its text layer, keeps the canvas, reveals offscreen matches, wraps in both directions and clears on Escape or tab switches')
+
+  // These embedded Adobe-GB1 fonts have no ToUnicode stream. The CMap must
+  // resolve the same characters for both the visible canvas and the text layer.
+  await evaluate(`files.open(window.cwd, {path: window.cwd + '/embedded-gb1.pdf'}, undefined, {expandTree: false})`)
+  const cjkPage = "shown('[data-pdf-scroller] .page')"
+  await waitFor(`${cjkPage}?.querySelector('.textLayer .endOfContent') && ${cjkPage}.textContent.includes('Pith PDF')`, 'embedded CJK page rendered')
+  const cjk = await evaluate(`(() => {
+    const page = ${cjkPage}
+    const canvas = page.querySelector('canvas')
+    const ctx = canvas.getContext('2d')
+    // The two Chinese rows occupy separate bands below the Latin heading.
+    const inkInRow = (top, height) => {
+      const { width, height: pageHeight } = canvas
+      const pixels = ctx.getImageData(0, Math.floor(pageHeight * top), Math.ceil(width * 0.4), Math.ceil(pageHeight * height)).data
+      return pixels.some((red, index) => index % 4 === 0 && red < 128 && pixels[index + 3] > 128)
+    }
+    return { text: page.querySelector('.textLayer').textContent, regular: inkInRow(0.225, 0.075), bold: inkInRow(0.315, 0.085) }
+  })()`)
+  assert.match(cjk.text, /中文预览/, 'the selectable layer retains simplified Chinese')
+  assert.match(cjk.text, /繁體中文/, 'the selectable layer retains traditional Chinese')
+  assert.ok(cjk.regular && cjk.bold, 'both embedded CJK fonts paint on the PDF canvas')
+  await shot('pdf-cjk')
+  await waitFor(`shown(${JSON.stringify(findSelector)})?.disabled === false`, 'CJK PDF find attached')
+  await click(findSelector)
+  await setFindTerm('繁體中文')
+  await waitFor(`${findCount(1, 1)} && ${selectedMatch}?.textContent === '繁體中文'`, 'find highlights the decoded CJK text')
+  console.log('PASS: embedded simplified and traditional Chinese paint on the canvas and stay selectable and searchable')
 
   const locale = await evaluate(`(()=>{const keys=Object.keys(window.en).filter(k=>k.startsWith('files.pdf.'));return {keys,missing:keys.filter(k=>typeof window.zh[k]!=='string'),translated:keys.filter(k=>window.zh[k]!==window.en[k]).length}})()`)
   assert.deepEqual(locale.missing, [], 'every PDF string exists in zh-CN')

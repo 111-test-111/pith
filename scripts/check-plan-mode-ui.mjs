@@ -17,6 +17,7 @@ import React from 'react'; import {createRoot} from 'react-dom/client';
 import {Composer} from '/src/components/app/Composer.tsx';
 import {ChatView} from '/src/components/app/ChatView.tsx';
 import {PiStore} from '/src/state/pi-store.ts';
+import {extractReviewTurns} from '/src/lib/turn-written-files.ts';
 import {setCompactTools} from '/src/lib/compact-tools.ts';
 import {setReduceMotion} from '/src/lib/reduce-motion.ts';
 window.setDensity=setCompactTools;window.setInstant=setReduceMotion;
@@ -47,6 +48,13 @@ approvePlan:async request=>{
 },
 exportPlan:async request=>{window.exports.push(request);return {ok:true,value:{cancelled:true}}}};
 window.store=new PiStore();
+window.reviewPrompts=()=>{
+  const {messages,cwd,plan}=window.store.getState();
+  return extractReviewTurns(messages,cwd,{executionOpenings:plan.executionOpenings}).map(turn=>({
+    text:turn.prompt,
+    entry:[...document.querySelectorAll('[data-rail-id]')].find(row=>row.dataset.railId===turn.promptKey)?.dataset.memoryUser
+  }));
+};
 const submission={role:'toolResult',toolName:'submit_plan',toolCallId:'plan-call',timestamp:2000,isError:false,content:[{type:'text',text:markdown}],details:{kind:'pi-app-plan-submission',version:1,planId:'p1',revision:1,planningTurnEntryId:'u1',plan:markdown,hash},planSubmission:window.reference};
 const prompt={role:'user',content:'Design this',timestamp:1000,sessionEntryId:'u1'};
 const planningContent=[{type:'thinking',thinking:'Investigating the implementation.'}];
@@ -384,6 +392,7 @@ try {
     }
     assert.equal(await page.getByText('The user has explicitly approved the following plan.').count(), 0, 'the approval opening must not render as a user message')
     assert.equal(await page.locator('[data-rail-id]').count(), 1, 'only the real user prompt keeps a transcript row')
+    assert.deepEqual(await page.evaluate(() => window.reviewPrompts()), [{ text: 'Design this', entry: 'u1' }], 'reviewing an approved plan points to the visible planning question')
     await executedCard.getByRole('button', { name: locale === 'en' ? 'Review changes' : '查看改动' }).click()
     assert.deepEqual(await page.evaluate(() => window.reviewOpens), [2600], 'Review changes must open the plan execution turn')
     const actions = await page.locator('[data-plan-actions]').boundingBox()

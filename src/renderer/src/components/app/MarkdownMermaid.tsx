@@ -10,13 +10,16 @@ import { capturePointer, releasePointer, TOUCH_GESTURE_CLASS } from '@/lib/touch
 import { useScrollFade } from '@/lib/hooks/use-scroll-fade'
 import { useWheelScroll } from '@/lib/hooks/use-wheel-scroll'
 import { MERMAID_SOURCE_LIMIT, renderMermaid, useMermaidAppearance, type MermaidImage } from '@/lib/mermaid'
+import { useMermaidDefaultView } from '@/lib/mermaid-default-view'
 import { useI18n } from '@/i18n'
 
 /** Shared by conversation, file and notebook Markdown. Source is never rewritten. */
 export const MarkdownMermaid = memo(function MarkdownMermaid({ code, streaming }: { code: string; streaming: boolean }) {
   const { t } = useI18n()
   const appearance = useMermaidAppearance()
-  const [view, setView] = useState('preview')
+  const defaultView = useMermaidDefaultView()
+  const [viewOverride, setViewOverride] = useState<string>()
+  const view = viewOverride ?? defaultView
   const [wrap, setWrap] = useState(false)
   const [rendered, setRendered] = useState<{ key: string; image?: MermaidImage; failed?: boolean } | null>(null)
   const [copied, setCopied] = useState(false)
@@ -102,7 +105,7 @@ export const MarkdownMermaid = memo(function MarkdownMermaid({ code, streaming }
       <FileCode2 aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/70" />
       <span className="sr-only min-w-0 truncate text-micro font-medium uppercase tracking-wide text-muted-foreground/55 @min-[26em]/mermaid:not-sr-only">Mermaid</span>
       <div className="ml-auto flex shrink-0 items-center gap-1">
-        <Tabs value={view} onValueChange={setView} variant="underline">
+        <Tabs value={view} onValueChange={setViewOverride} variant="underline">
           <TabsList className="border-b-0 bg-transparent">
             <TabsTrigger value="preview" className="min-h-0 px-2 py-1 text-xs">{t('mermaid.preview')}</TabsTrigger>
             <TabsTrigger value="source" className="min-h-0 px-2 py-1 text-xs">{t('mermaid.source')}</TabsTrigger>

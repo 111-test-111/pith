@@ -1,8 +1,5 @@
 /**
- * Path formatting shared by everything that renders a tool call's target file:
- * the transcript's tool rows (edit/write/read) and the turn's changed-files
- * list. Kept in one module so a path never reads two different ways in the same
- * turn.
+ * Path formatting for transcript attachments, tool output and changed files.
  */
 
 export function normalizeSlashes(path: string): string {
@@ -20,17 +17,15 @@ export function isHomePath(path: string): boolean {
 
 /** Resolves `.` / `..` segments in an already-slashed absolute path. */
 export function collapseSegments(path: string): string {
+  const root = /^(?:\/\/[^/]+\/[^/]+|[a-z]:\/|\/)/i.exec(path)?.[0] ?? ''
   const segments: string[] = []
-  for (const segment of path.split('/')) {
+  for (const segment of path.slice(root.length).split('/')) {
     if (segment === '' || segment === '.') continue
-    if (segment === '..') {
-      const last = segments[segments.length - 1]
-      if (segments.length > 1 || (last !== undefined && !/^[A-Za-z]:$/.test(last))) segments.pop()
-      continue
-    }
-    segments.push(segment)
+    if (segment === '..') segments.pop()
+    else segments.push(segment)
   }
-  return (path.startsWith('/') ? '/' : '') + segments.join('/')
+  const tail = segments.join('/')
+  return root.startsWith('//') && tail ? `${root}/${tail}` : root + tail
 }
 
 /** Make tool paths uniform; preserve a leading ~ for main to expand before IO. */
@@ -40,16 +35,22 @@ export function resolveFromCwd(rawPath: string, cwd: string | null | undefined):
   if (isAbsolutePath(path)) return collapseSegments(path)
   if (!cwd) return path
   const base = normalizeSlashes(cwd).replace(/\/+$/, '')
-  if (!base) return path
   return collapseSegments(`${base}/${path}`)
 }
 
 /** The path as the user should read it: shortened to the workspace when it can be. */
 export function relativize(filePath: string, cwd: string | null | undefined): string {
   if (!cwd) return filePath
-  const base = normalizeSlashes(cwd).replace(/\/+$/, '')
-  if (!base || !filePath.startsWith(`${base}/`)) return filePath
-  return filePath.slice(base.length + 1)
+  const prefix = `${normalizeSlashes(cwd).replace(/\/+$/, '')}/`
+  return filePath.startsWith(prefix) ? filePath.slice(prefix.length) : filePath
+}
+
+/** Keep a short label for a known project file and show the full path outside it. */
+export function fileTooltipLabel(path: string, cwd: string | null | undefined, label = path): string {
+  if (!path) return label
+  const absolute = resolveFromCwd(path, cwd)
+  const relative = relativize(absolute, cwd)
+  return relative !== absolute && !normalizeSlashes(label).split('/').includes('..') ? label : relative
 }
 
 /** The directory portion of a slashed path, `''` when the path has none. */

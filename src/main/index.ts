@@ -7,6 +7,7 @@ import { broadcast, createPiManager, registerIpc } from './ipc'
 import { installMediaProtocol, registerMediaScheme } from './media-protocol'
 import { installHtmlPreviewWiring } from './html-preview-wiring'
 import { installOfficePreviewWiring } from './office-preview-wiring'
+import { installTexPreviewWiring } from './tex-preview-wiring'
 import { guardExternalNavigation } from './navigation'
 import { loadSettings, saveSettings, type WindowBounds } from './settings'
 import { registerPictureInPictureIpc } from './picture-in-picture'
@@ -106,6 +107,7 @@ function createWindow(): BrowserWindow {
   installBrowserWiring(win, broadcast)
   installHtmlPreviewWiring(win)
   installOfficePreviewWiring(win)
+  installTexPreviewWiring(win)
 
   // Restore the maximized state the window was closed in. Reading bounds while
   // maximized or full screen yields the maximized rect, so persistence always

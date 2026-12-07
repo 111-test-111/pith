@@ -9,7 +9,7 @@ import { Folder } from '@/lib/icons'
 import { basename } from '@/lib/format'
 import { useFileSearch } from '@/lib/hooks/use-file-search'
 import { useFileTokens } from '@/lib/hooks/use-file-tokens'
-import { displayToolDir, resolveFromCwd } from '@/lib/tool-path'
+import { displayToolDir, fileTooltipLabel, resolveFromCwd } from '@/lib/tool-path'
 import { grepOutputWindow, grepResultPath, grepSearchOptions, parseFileList, searchResultPath, splitReadOutput, toolOutputWindow, type GrepOutputLine } from '@/lib/tool-output'
 import { cn } from '@/lib/utils'
 import type { FileMatch } from '@/lib/file-search'
@@ -73,7 +73,7 @@ function FileResultLabel({ displayPath, path, cwd, directory = false, annotation
     </span>
   </>
   return interactive ? <Button variant="ghost" size="sm" className={cn(FILE_ROW, hover === 'name' ? FILE_ROW_NAME : FILE_ROW_FILL)}
-    data-file-link title={displayPath} aria-label={t('tool.openFile', { path: displayPath })}
+    data-file-link title={fileTooltipLabel(path, cwd || navigation.cwd, displayPath)} aria-label={t('tool.openFile', { path: displayPath })}
     onClick={() => navigation.openPath(resolveFromCwd(path, cwd))}>{contents}</Button>
     : <div className={FILE_ROW}>{contents}</div>
 }
@@ -123,6 +123,7 @@ function GrepOutput({ text, args, cwd, root }: ToolFileOutputProps) {
     {blocks.map((block, index) => {
       if (block.kind === 'text') return <OutputNote key={index}>{block.text}</OutputNote>
       const path = grepResultPath(block, args, cwd, root)
+      const tooltip = path ? fileTooltipLabel(path, cwd || navigation.cwd, block.path) : block.path
       const width = `${String(Math.max(...block.rows.map(row => row.line))).length + 1}ch`
       return <div key={index} data-tool-search-file={block.path} className={index > 0 ? 'mt-[var(--app-line-code)]' : undefined}>
         <FileResultLabel displayPath={block.path} path={path} cwd={cwd} annotation={block.annotation} hover="name" />
@@ -136,7 +137,7 @@ function GrepOutput({ text, args, cwd, root }: ToolFileOutputProps) {
           return <div key={rowIndex} data-tool-search-line={row.line} data-tool-search-match={row.match}
             className={cn('grid min-h-[var(--app-line-code)] grid-cols-[max-content_minmax(0,1fr)]', row.match ? 'bg-primary/5 text-foreground/90' : 'text-muted-foreground/65', matchRadius)}>
             {path ? <Button variant="ghost" size="sm" className={LINE_NUMBER} style={{ minWidth: width }}
-              aria-label={t('tool.openMatch', { path: block.path, line: row.line })} title={`${block.path}:${row.line}`}
+              aria-label={t('tool.openMatch', { path: block.path, line: row.line })} title={`${tooltip}:${row.line}`}
               onClick={() => navigation.openPath(path, row.line)}>{row.line}</Button>
               : <span className={LINE_NUMBER} style={{ minWidth: width }}>{row.line}</span>}
             <pre className="m-0 min-w-0 whitespace-pre-wrap pr-1 font-mono text-code [overflow-wrap:anywhere]"><code>
@@ -169,6 +170,7 @@ function ReadOutput({ text, args, cwd, range }: ToolFileOutputProps) {
   const { t } = useI18n()
   const navigation = useFileNavigation()
   const path = typeof args.path === 'string' ? args.path : ''
+  const tooltip = fileTooltipLabel(path, cwd || navigation.cwd)
   const content = useMemo(() => splitReadOutput(text, range), [text, range])
   const preview = useOutputWindow(content.code)
   const lines = useMemo(() => preview.text.split('\n'), [preview.text])
@@ -179,7 +181,7 @@ function ReadOutput({ text, args, cwd, range }: ToolFileOutputProps) {
     {lines.map((line, index) => <div key={index} data-tool-read-line={numbered ? range.offset + index : undefined}
       className="grid min-h-[var(--app-line-code)] grid-cols-[max-content_minmax(0,1fr)]">
       {numbered && <Button variant="ghost" size="sm" className={LINE_NUMBER} style={{ minWidth: width }}
-        aria-label={t('tool.openMatch', { path, line: range.offset + index })} title={`${path}:${range.offset + index}`}
+        aria-label={t('tool.openMatch', { path, line: range.offset + index })} title={`${tooltip}:${range.offset + index}`}
         onClick={() => navigation.openPath(resolveFromCwd(path, cwd), range.offset + index)}>{range.offset + index}</Button>}
       <pre className={cn('m-0 min-w-0 whitespace-pre-wrap font-mono text-code [overflow-wrap:anywhere]', !numbered && 'col-span-2')}><code>
         <AgentCodeLine code={line} tokens={tokensForLine(index)} />

@@ -52,6 +52,7 @@ import { htmlPreviews } from './html-preview'
 import { readTableRange, readTableSlice, readTableStat } from './table'
 import { filePreviews } from './file-preview/service'
 import { officePreviews } from './office-preview'
+import { texPreviews } from './tex-preview'
 import { registerOfficePreviewPreferences } from './office-preview-wiring'
 import type { BinaryPreviewRequest } from '../shared/file-preview'
 import { saveFileCopy } from './file-actions'
@@ -207,7 +208,7 @@ export function registerIpc(
     } satisfies DebugTerminalRequest)
   })
   const closeRecentFiles = registerRecentFilesIpc(() => broadcast('files:recentChanged', undefined))
-  const isQuitting = registerQuitHandler(app, [async () => { pi.stopScheduledTasks() }, () => resources.dispose(), () => git.dispose(), () => terminals.dispose(), () => pi.dispose(), async () => getBrowserService()?.dispose(), () => htmlPreviews.dispose(), () => filePreviews.dispose(), () => officePreviews.dispose(), closeRecentFiles])
+  const isQuitting = registerQuitHandler(app, [async () => { pi.stopScheduledTasks() }, () => resources.dispose(), () => git.dispose(), () => terminals.dispose(), () => pi.dispose(), async () => getBrowserService()?.dispose(), () => htmlPreviews.dispose(), () => filePreviews.dispose(), () => officePreviews.dispose(), () => texPreviews.dispose(), closeRecentFiles])
 
   // Embedded browser singleton: one per app, owned here and by the quit
   // cleanup above (runs before the window exists — registerIpc is called from

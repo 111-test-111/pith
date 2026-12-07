@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState, type ComponentProps } from 'react'
 import { Button } from '@/components/motion/button'
 import { Tooltip } from '@/components/motion/tooltip'
 import { WrapText, X } from '@/lib/icons'
@@ -7,7 +7,7 @@ import { useScrollFade } from '@/lib/hooks/use-scroll-fade'
 import { cn } from '@/lib/utils'
 import type { DiffLayout } from '@/lib/diff-layout'
 import { ReviewDiffBody } from '../ReviewDiff'
-import { DiffLayoutButton } from '../DiffControls'
+import { DiffChangeButtons, DiffLayoutButton, useDiffControls } from '../DiffControls'
 import { LabelTooltip } from '../LabelTooltip'
 import type { GitState, GitStore } from '@/state/git-store'
 
@@ -19,6 +19,7 @@ export function GitDiffPreview({ state, store }: { state: GitState; store: GitSt
   const { maskImage } = useScrollFade(scroll, { contentRef: content, dependsOn: state.diff })
   // Renames use two exact literal paths. Keep Git file headers out of hunk rows.
   const parts = useMemo(() => state.diff?.patch.split(/(?=^diff --git )/m).filter(Boolean) ?? [], [state.diff])
+  const controls = useDiffControls(parts[0])
   const { selection, wrapLines } = state
   if (!selection) return null
   const wrapLabel = t('files.wrap')
@@ -27,6 +28,7 @@ export function GitDiffPreview({ state, store }: { state: GitState; store: GitSt
     <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border/60 px-2">
       <LabelTooltip content={selection.path} wrapperClassName="min-w-0 flex-1"><span className="block truncate text-xs font-medium">{selection.path}</span></LabelTooltip>
       <span className="shrink-0 text-xs text-muted-foreground">{t(`git.${selection.area}`)}</span>
+      {parts.length === 1 && /^@@ -\d/m.test(parts[0]) ? <DiffChangeButtons controls={controls} /> : null}
       {parts.some(patch => /^@@ -\d/m.test(patch)) ? <DiffLayoutButton layout={layout} onChange={setLayout} className="size-6" /> : null}
       <Tooltip content={wrapLabel} wrapperClassName="shrink-0">
         <Button variant="ghost" size="icon" className={cn('size-6', wrapLines && 'bg-muted text-primary')}
@@ -47,11 +49,20 @@ export function GitDiffPreview({ state, store }: { state: GitState; store: GitSt
           <div key={index}>
             {parts.length > 1 ? <pre className={cn(patchTextClass, 'border-b border-border/60 text-muted-foreground')}>{patch.split('\n')[0]}</pre> : null}
             {/^(?:Binary files |GIT binary patch)/m.test(patch) ? <p className="p-3 text-xs text-muted-foreground">{t('git.binary')}</p> : /^@@ -\d/m.test(patch) ? (
-              <ReviewDiffBody patch={patch} displayPath={selection.path} scrollRootRef={scroll} scrollContentRef={content} wrap={wrapLines} layout={layout} />
+              parts.length === 1 ? <ReviewDiffBody patch={patch} displayPath={selection.path} scrollRootRef={scroll} scrollContentRef={content} wrap={wrapLines} layout={layout} {...controls.body} />
+                : <GitPatchDiff patch={patch} displayPath={selection.path} scrollRootRef={scroll} scrollContentRef={content} wrap={wrapLines} layout={layout} />
             ) : <pre className={patchTextClass}>{patch}</pre>}
           </div>
         )) : <p className="p-3 text-xs text-muted-foreground">{t('git.noDiff')}</p>}
       </div>
     </div>
   </section>
+}
+
+function GitPatchDiff(props: ComponentProps<typeof ReviewDiffBody>) {
+  const controls = useDiffControls(props.patch)
+  return <>
+    <div className="sticky top-0 z-1 flex justify-end border-b border-border/60 bg-background px-1 py-0.5"><DiffChangeButtons controls={controls} /></div>
+    <ReviewDiffBody {...props} {...controls.body} />
+  </>
 }

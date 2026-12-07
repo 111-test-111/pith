@@ -106,6 +106,9 @@ export interface MessageScrollerProps extends ComponentPropsWithRef<"div"> {
    * Without it, the rail falls back to the stock per-row behavior.
    */
   railItems?: PreviewRailItem[];
+  /** local patch (pi-app): an external action can reveal a specific user row. */
+  revealItem?: Pick<PreviewRailItem, "id">;
+  onRevealItemHandled?: () => void;
   /** local patch (pi-app): changing this resets the viewport to the live edge
    * synchronously before the newly selected transcript is painted. */
   initialScrollKey?: string | null;
@@ -133,6 +136,8 @@ export function MessageScroller({
   navigation,
   navigationLabel = "Message navigation",
   railItems,
+  revealItem,
+  onRevealItemHandled,
   initialScrollKey,
   viewportClassName,
   contentClassName,
@@ -543,13 +548,19 @@ export function MessageScroller({
   );
 
   const scrollToRailItem = useCallback(
-    (item: PreviewRailItem) => {
+    (item: Pick<PreviewRailItem, "id">, reveal = false) => {
       const viewport = viewportRef.current;
-      const target = railTargetsRef.current.get(item.id);
+      const target = reveal
+        ? contentRef.current?.querySelector<HTMLElement>(`[data-rail-id="${CSS.escape(item.id)}"]`)
+        : railTargetsRef.current.get(item.id);
       if (!viewport || !target) return;
 
-      const lastItem = internalRailItems.at(-1)?.id === item.id;
-      const behavior = reduce || !smooth ? "auto" : "smooth";
+      const lastItem = !reveal && internalRailItems.at(-1)?.id === item.id;
+      const behavior = reveal || reduce || !smooth ? "auto" : "smooth";
+      if (reveal) {
+        if (positionFrameRef.current) cancelAnimationFrame(positionFrameRef.current);
+        target.focus({ preventScroll: true });
+      }
       let top: number;
       if (lastItem) {
         top = viewport.scrollHeight;
@@ -586,6 +597,12 @@ export function MessageScroller({
     },
     [internalRailItems, reduce, scrollToEnd, setFollowing, smooth],
   );
+
+  useLayoutEffect(() => {
+    if (!revealItem) return;
+    scrollToRailItem(revealItem, true);
+    onRevealItemHandled?.();
+  }, [revealItem, onRevealItemHandled, scrollToRailItem]);
 
   const viewport = (
     <section

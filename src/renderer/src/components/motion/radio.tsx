@@ -37,6 +37,8 @@ export interface RadioGroupProps {
   children: ReactNode;
   className?: string;
   orientation?: "vertical" | "horizontal";
+  // local patch (pi-app): let callers provide an accessible name for the group.
+  "aria-label"?: string;
 }
 
 export function RadioGroup({
@@ -46,6 +48,7 @@ export function RadioGroup({
   children,
   className,
   orientation = "vertical",
+  "aria-label": ariaLabel,
 }: RadioGroupProps) {
   const [internal, setInternal] = useState(defaultValue);
   const layoutId = useId();
@@ -69,6 +72,7 @@ export function RadioGroup({
       <RadioCtx.Provider value={contextValue}>
         <div
           role="radiogroup"
+          aria-label={ariaLabel}
           className={cn(
             "flex gap-3",
             orientation === "vertical" ? "flex-col" : "flex-row flex-wrap",

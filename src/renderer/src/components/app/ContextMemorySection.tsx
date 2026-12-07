@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useI18n } from '@/i18n'
 import type { MemoryExcerpt } from '../../../../shared/memory'
 import { ContextDisclosure, ContextDisclosurePreview } from './ContextDisclosure'
+import { CopyAction } from './MessageActions'
 
 export function ContextMemorySection({ sessionPath, revision, branchRevision, refresh }: {
   sessionPath?: string
@@ -33,11 +34,13 @@ export function ContextMemorySection({ sessionPath, revision, branchRevision, re
     count: memories.length.toLocaleString(locale),
     chars: memories.reduce((total, { title, excerpt }) => total + title.length + excerpt.length, 0).toLocaleString(locale)
   }) : ''
+  const copyText = memories.map(({ title, excerpt }) => `${title}\n\n${excerpt}`).join('\n\n')
 
   return (
     <ContextDisclosure kind="memory" title={t('contextMemory.title')} open={open} onToggle={() => setOpen(value => !value)}>
       {toggleId => open ? (
-        <ContextDisclosurePreview toggleId={toggleId} className="font-sans" stats={stats}>
+        <ContextDisclosurePreview toggleId={toggleId} className="font-sans" stats={stats}
+          action={<CopyAction text={copyText} label="contextMemory.copy" copiedLabel="contextMemory.copied" />}>
           <ul className="space-y-3">
             {memories.map(memory => (
               <li key={memory.id} className="select-text whitespace-pre-wrap wrap-anywhere">

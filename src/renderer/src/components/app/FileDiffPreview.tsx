@@ -1,10 +1,10 @@
-import { useId, useMemo, useRef, useState } from 'react'
+import { useId, useMemo, useRef, useState, type RefObject } from 'react'
 import { countDiffChanges, DIFF_HUNK_RANGE } from '@/lib/diff'
 import { basename } from '@/lib/format'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { ReviewDiffBody, ReviewFileHeader } from './ReviewDiff'
-import { DiffLayoutButton } from './DiffControls'
+import { DiffChangeButtons, DiffLayoutButton, useDiffControls } from './DiffControls'
 import type { DiffLayout } from '@/lib/diff-layout'
 
 /**
@@ -102,9 +102,8 @@ export function FileDiffPreview({ text, displayPath, wrap, layout: sharedLayout,
 }) {
   const { t } = useI18n()
   const scroll = useRef<HTMLDivElement>(null)
-  const id = useId()
+  const content = useRef<HTMLDivElement>(null)
   const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(() => new Set<number>())
-  const [layouts, setLayouts] = useState<Record<number, DiffLayout>>({})
   const sections = useMemo(() => splitPatch(text, basename(displayPath)), [text, displayPath])
   const toggle = (index: number) => setCollapsed(previous => {
     const next = new Set(previous)
@@ -114,18 +113,34 @@ export function FileDiffPreview({ text, displayPath, wrap, layout: sharedLayout,
 
   if (sections.length === 0) return <div role="status" className="flex min-h-0 flex-1 items-center justify-center p-5 text-center text-xs leading-ui text-muted-foreground">{t('files.diffPreview.empty')}</div>
   return <div ref={scroll} data-file-diff-preview className={cn('min-h-0 flex-1 overflow-auto', className)}>
-    {sections.map((section, index) => {
-      const layout = sharedLayout ?? layouts[index] ?? 'stacked'
-      const contentId = `${id}-${index}`
-      return <section key={`${index}:${section.path}`} data-diff-file={section.path || undefined}>
-        {section.path ? <ReviewFileHeader displayPath={section.path} collapsed={collapsed.has(index)} onToggle={() => toggle(index)}
-          added={section.added} removed={section.removed} contentId={contentId}
-          action={!sharedLayout && (section.added || section.removed) ? <DiffLayoutButton layout={layout} className="size-6"
-            onChange={next => setLayouts(previous => ({ ...previous, [index]: next }))} /> : null} /> : null}
-        {collapsed.has(index) ? null : <div id={contentId}>
-          <ReviewDiffBody patch={section.patch} displayPath={section.path || displayPath} scrollRootRef={scroll} layoutKey={collapsed.size} wrap={wrap} layout={layout} />
-        </div>}
-      </section>
-    })}
+    <div ref={content}>
+      {sections.map((section, index) => <FileDiffSection key={`${index}:${section.path}`} section={section} displayPath={displayPath}
+        collapsed={collapsed.has(index)} onToggle={() => toggle(index)} scroll={scroll} content={content}
+        layoutKey={collapsed} wrap={wrap} sharedLayout={sharedLayout} />)}
+    </div>
   </div>
+}
+
+function FileDiffSection({ section, displayPath, collapsed, onToggle, scroll, content, layoutKey, wrap, sharedLayout }: {
+  section: PatchSection; displayPath: string; collapsed: boolean; onToggle: () => void
+  scroll: RefObject<HTMLDivElement | null>; content: RefObject<HTMLDivElement | null>; layoutKey: unknown
+  wrap: boolean; sharedLayout?: DiffLayout
+}) {
+  const contentId = useId()
+  const [localLayout, setLayout] = useState<DiffLayout>('stacked')
+  const layout = sharedLayout ?? localLayout
+  const controls = useDiffControls(section.patch)
+  const actions = !collapsed || !sharedLayout ? <div className="flex shrink-0 items-center gap-0.5">
+    {!collapsed ? <DiffChangeButtons controls={controls} /> : null}
+    {!sharedLayout && (section.added || section.removed) ? <DiffLayoutButton layout={layout} className="size-6" onChange={setLayout} /> : null}
+  </div> : null
+  return <section data-diff-file={section.path || undefined}>
+    {section.path ? <ReviewFileHeader displayPath={section.path} collapsed={collapsed} onToggle={onToggle}
+      added={section.added} removed={section.removed} contentId={contentId} action={actions} />
+      : <div className="sticky top-0 z-1 flex justify-end border-b border-border/60 bg-background px-1 py-0.5">{actions}</div>}
+    {collapsed ? null : <div id={contentId}>
+      <ReviewDiffBody patch={section.patch} displayPath={section.path || displayPath} scrollRootRef={scroll} scrollContentRef={content}
+        layoutKey={layoutKey} wrap={wrap} layout={layout} {...controls.body} />
+    </div>}
+  </section>
 }

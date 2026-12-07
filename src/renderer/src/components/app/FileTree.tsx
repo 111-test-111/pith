@@ -35,8 +35,9 @@ function searchDirectories(root: string, paths: string[]) {
 
 /** IO and pagination stay app-owned; beUI owns the actual tree collection,
  * selection, branch motion, roving focus and Arrow/Home/End/Enter behaviour. */
-export const FileTree = memo(function FileTree({ root, projectless, expanded, selected, store, refresh, changes, query, searchResult }: {
+export const FileTree = memo(function FileTree({ root, projectless, expanded, selected, store, refresh, changes, query, searchResult, onReferenceFile }: {
   root: string; projectless: boolean; expanded: string[]; selected: string | null; store: FileBrowserStore; refresh: number; changes?: readonly GitChange[]; query: string; searchResult?: FileTreeSearchDTO
+  onReferenceFile?: (path: string) => void
 }) {
   const { t } = useI18n()
   const active = useFilePreviewActive()
@@ -56,6 +57,14 @@ export const FileTree = memo(function FileTree({ root, projectless, expanded, se
   // DOM, so the collection stays untouched (and no per-row wrapper is needed).
   const [menuPath, setMenuPath] = useState<string | null>(null)
   const [menuFolder, setMenuFolder] = useState(false)
+  const setMenuRow = (target: EventTarget) => {
+    const row = (target as HTMLElement).closest<HTMLElement>('[role="treeitem"]')
+    const value = row?.getAttribute('data-tree-value') ?? null
+    // Loading / retry / empty / load-more rows are affordances, not paths.
+    const usable = !!value && !/^(loading|retry|empty|more):/.test(value) && !row?.hasAttribute('aria-disabled')
+    setMenuPath(usable ? value : null)
+    setMenuFolder(!!row?.hasAttribute('aria-expanded'))
+  }
   const toast = useToast()
   const menuFailed = () => toast.error({ title: t('files.actionError') })
   const openRow = async () => {
@@ -182,14 +191,8 @@ export const FileTree = memo(function FileTree({ root, projectless, expanded, se
     <ContextMenuTrigger>
     <nav ref={ref} aria-label={t('files.tree')} data-file-tree className="relative min-h-0 min-w-0 overflow-auto p-1"
       onScroll={event => { if (!query) browseScroll.current = event.currentTarget.scrollTop }}
-      onContextMenu={(event) => {
-        const row = (event.target as HTMLElement).closest<HTMLElement>('[role="treeitem"]')
-        const value = row?.getAttribute('data-tree-value') ?? null
-        // Loading / retry / empty / load-more rows are affordances, not paths.
-        const usable = !!value && !/^(loading|retry|empty|more):/.test(value) && !row?.hasAttribute('aria-disabled')
-        setMenuPath(usable ? value : null)
-        setMenuFolder(!!row?.hasAttribute('aria-expanded'))
-      }}>
+      onContextMenu={event => setMenuRow(event.target)}
+      onPointerDown={event => { if (event.pointerType === 'touch' || event.pointerType === 'pen') setMenuRow(event.target) }}>
     {query && !children ? <p role="status" className="p-3 text-xs text-muted-foreground">{t(!searchResult ? 'files.loading' : searchResult.error ? `files.searchError.${searchResult.error}` : 'files.treeNoMatches')}</p> : null}
     {searchResult?.truncated ? <p role="status" className="px-2 py-1 text-xs text-muted-foreground">{t('files.treeSearchTruncated', { count: searchResult.paths.length })}</p> : null}
     {children ? <FileTreeView animateBranches={!query} value={selected} expandedIds={expandedIds} onExpandedChange={next => {
@@ -212,6 +215,7 @@ export const FileTree = memo(function FileTree({ root, projectless, expanded, se
       {menuPath && !menuFolder && !menuMissing ? <ContextMenuItem onSelect={() => void openRow()}>{t('files.openDefault')}</ContextMenuItem> : null}
       <ContextMenuItem disabled={!menuPath || menuMissing} onSelect={revealRow}>{t('files.showInFolder')}</ContextMenuItem>
       {menuPath && !menuFolder && !menuMissing ? <ContextMenuItem onSelect={() => void saveRow()}>{t('files.saveAs')}</ContextMenuItem> : null}
+      {menuPath && !menuFolder && !menuMissing && onReferenceFile ? <ContextMenuItem onSelect={() => onReferenceFile(menuPath)}>{t('files.referenceInDraft')}</ContextMenuItem> : null}
       <ContextMenuSeparator />
       <ContextMenuItem disabled={!menuPath} onSelect={() => void copyRowPath()}>{t('files.copyPath')}</ContextMenuItem>
     </ContextMenuContent>

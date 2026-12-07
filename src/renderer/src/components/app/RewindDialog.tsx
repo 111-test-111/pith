@@ -7,7 +7,7 @@ import { RewindPatchCache, type RewindTotals } from '@/lib/rewind-preview'
 import type { DiffLayout } from '@/lib/diff-layout'
 import { refreshViewportVisibility, useViewportVisibility } from '@/lib/hooks/use-viewport-visibility'
 import { estimateDiffHeight, ReviewCollapseButton, ReviewFileHeader, ReviewDiffBody, useDiffBodyHeight } from './ReviewDiff'
-import { DiffLayoutButton, DiffWrapButton } from './DiffControls'
+import { DiffChangeButtons, DiffLayoutButton, DiffWrapButton, useDiffControls } from './DiffControls'
 import { RewindActions } from './RewindActions'
 import { useI18n } from '@/i18n'
 import { codeLineHeight, useCodeFontSize } from '@/lib/typography'
@@ -147,6 +147,7 @@ const DiffRow = memo(function DiffRow({ path, preview, change, index, collapsed,
   const subscribe = useCallback((listener: () => void) => cache.subscribe(key, listener), [cache, key])
   const snapshot = useCallback(() => cache.peek(key), [cache, key])
   const result = useSyncExternalStore(subscribe, snapshot)
+  const diffControls = useDiffControls(result?.patch)
   const [error, setError] = useState<RewindErrorDTO>()
   const contentId = useId()
   const [stats, setStats] = useState<RewindStatsDTO>()
@@ -186,11 +187,14 @@ const DiffRow = memo(function DiffRow({ path, preview, change, index, collapsed,
     <ReviewFileHeader pathTooltip={false} displayPath={change.path || t('rewind.indexMetadata')} collapsed={collapsed} onToggle={() => onToggle(change)} contentId={contentId} added={stats?.added} removed={stats?.removed} showZeroStats={!!stats}
       statsLabel={change.binary || stats?.binary ? t('rewind.binaryLabel') : statsFailed ? t('rewind.statsUnavailable') : !stats ? t('rewind.statsLoading') : undefined}
       detail={<span className="shrink-0 text-xs text-muted-foreground">{change.stage ? t('rewind.indexStage', { stage: change.stage }) : t(`rewind.area.${change.area}`)}</span>}
-      action={onRestore ? <Button data-rewind-file-restore={change.path} variant="ghost" size="icon" className="size-6 shrink-0" disabled={restoreDisabled} aria-label={t('rewind.restoreFile', { path: change.path })} onClick={event => void onRestore(change.path, event.currentTarget)}><Rewind aria-hidden="true" className="size-3.5" /></Button> : null} />
+      action={<>
+        {showBody && result?.patch && !change.binary && !error ? <DiffChangeButtons controls={diffControls} /> : null}
+        {onRestore ? <Button data-rewind-file-restore={change.path} variant="ghost" size="icon" className="size-6 shrink-0" disabled={restoreDisabled} aria-label={t('rewind.restoreFile', { path: change.path })} onClick={event => void onRestore(change.path, event.currentTarget)}><Rewind aria-hidden="true" className="size-3.5" /></Button> : null}
+      </>} />
     {collapsed ? null : !showBody ? <div id={contentId} data-rewind-placeholder aria-hidden="true" style={{ height: body.height }} /> : <div id={contentId} ref={body.ref} style={ready ? undefined : { minHeight: body.height }}>
       {change.beforeMode !== change.afterMode || change.binary || (result && !result.patch) ? <p className="px-3 py-2 text-xs text-muted-foreground">{t(`rewind.change.${change.kind}`)} · {t('rewind.fileMetadata', { bytes: change.bytes, before: change.beforeMode?.toString(8) ?? '—', after: change.afterMode?.toString(8) ?? '—' })}</p> : null}
       {change.binary ? <p className="px-3 pb-2 text-xs text-muted-foreground">{t('rewind.binary')}</p> : error ? <ErrorMessage error={error} /> : result ? <>
-        {result.patch ? <ReviewDiffBody patch={result.patch} displayPath={change.path} scrollRootRef={scrollRootRef} scrollContentRef={scrollContentRef} layoutKey={layoutKey} layout={layout} wrap={wrap} /> : <p className="px-3 pb-2 text-xs text-muted-foreground">{t(result.binary ? 'rewind.binary' : 'rewind.metadataOnly')}</p>}
+        {result.patch ? <ReviewDiffBody patch={result.patch} displayPath={change.path} scrollRootRef={scrollRootRef} scrollContentRef={scrollContentRef} layoutKey={layoutKey} layout={layout} wrap={wrap} {...diffControls.body} /> : <p className="px-3 pb-2 text-xs text-muted-foreground">{t(result.binary ? 'rewind.binary' : 'rewind.metadataOnly')}</p>}
         {result.truncated ? <p className="px-3 py-2 text-xs text-muted-foreground">{t('rewind.truncated')}</p> : null}
       </> : <p role="status" className="px-3 pb-2 text-xs text-muted-foreground">{t('rewind.loading')}</p>}
     </div>}

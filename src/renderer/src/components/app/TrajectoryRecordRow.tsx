@@ -59,7 +59,7 @@ export function TrajectoryRecordRow({ record, selected, reduce, onSelect, onTool
     <span className="min-w-0 flex-1 text-left">
       <span className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate"><span className="text-muted-foreground">{hasCalls ? t('trajectory.modelToolCalls') : t(`trajectory.kind.${displayKind}`)}</span>{name ? <> · {name}</> : null}</span>
-        {record.durationMs !== undefined || record.finishedAt !== undefined ? <span data-trajectory-duration className="shrink-0 tabular-nums text-muted-foreground">{(Math.max(0, record.durationMs ?? (record.finishedAt! - record.startedAt)) / 1000).toFixed(2)} s</span> : null}
+        {record.durationMs !== undefined || record.finishedAt !== undefined ? <span data-trajectory-duration className="shrink-0 tabular-nums text-muted-foreground">{Math.round(Math.max(0, record.durationMs ?? (record.finishedAt! - record.startedAt)) / 1000)} s</span> : null}
         <span data-trajectory-status={record.status} title={t(`trajectory.status.${record.status}`)} className={cn('inline-flex shrink-0 items-center',
           status === 'running' ? 'text-blue-600 dark:text-blue-400' : status === 'success' ? 'text-emerald-600 dark:text-emerald-400' : status === 'error' ? 'text-rose-600 dark:text-rose-400' : 'text-muted-foreground')}>
           <span aria-hidden="true"><StatusRing className="size-3" reduce={reduce} status={status} /></span>

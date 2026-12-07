@@ -434,6 +434,21 @@ export { CheckoutCoordinator } from './src/main/rewind/coordinator';`, resolveDi
   const queueRounds = queue.app.snapshotOf(queue.app.activeSession).messages.filter((m) => m.role === 'assistant')
   assert(queueRounds.every((m) => m.changeScopeId === queueRounds[0].changeScopeId), 'user steer preserves cumulative change scope')
 
+  // A delivery echo IS the renderer's transcript row, so it ships the consumed
+  // payload's image bytes: the bubble paints complete before the persisted
+  // message lands. Queue rows keep counts only (dtoOf).
+  const echoReader = Object.assign(Object.create(PiManager.prototype), {})
+  const echoImage = { type: 'image', mimeType: 'image/png', data: queuedPng }
+  const echoManaged = {
+    queueMirror: { steering: [{ text: 'image steer', originalText: 'image steer', images: [echoImage], filePaths: [] }], followUp: [] },
+    pendingQueuePayloads: []
+  }
+  const [echoedSteer] = echoReader.reconcileQueue(echoManaged, [], [])
+  const { images: echoImages, ...echoRow } = echoedSteer
+  assert.deepEqual(echoRow, { text: 'image steer', originalText: 'image steer', imageCount: 1, filePaths: [], queuedDelivery: 'steer' },
+    'the delivery echo keeps the queue row fields')
+  assert.deepEqual(echoImages, [echoImage], 'the delivery echo carries the image its bubble paints')
+
   const delivered = await setup('queued-delivery', (n, _context, _options, { session }) =>
     stream(message(text(`Reply ${n}`)), 0, n === 1 ? async () => {
       await session.followUp('same queued text')

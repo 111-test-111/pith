@@ -3,12 +3,13 @@
 // beui.dev/components/agents/chat-app
 
 // local patch (pi-app): use the shared UI icon adapter.
-import { FileCode2 } from "@/lib/icons";
+import { ChevronsUpDown, FileCode2 } from "@/lib/icons";
 import { useReducedMotion } from "motion/react";
 import {
   Fragment,
   type CSSProperties,
   type ReactNode,
+  type Ref,
   useCallback,
   useEffect,
   useId,
@@ -24,6 +25,7 @@ import {
   useAgentCodeTokens,
 } from "@/components/agents/agent-code";
 import { AgentDisclosure } from "@/components/agents/agent-disclosure";
+import { Button } from "@/components/motion/button";
 // local patch (pi-app): tool results and diff headers share their trailing indicators.
 import { ToolResultIndicators } from "@/components/agents/tool-result";
 import { useI18n } from "@/i18n";
@@ -43,6 +45,8 @@ import { sliceCodeTokens } from "@/lib/code-tokens";
 // cutting a line (the app hides every scrollbar, so the cut had no other cue).
 import { useScrollFade } from "@/lib/hooks/use-scroll-fade";
 import { useWheelScroll } from "@/lib/hooks/use-wheel-scroll";
+// local patch (pi-app): navigation and context rows share the windowed layout.
+import { useDiffNavigation, type DiffNavigation } from "@/lib/hooks/use-diff-navigation";
 
 export type FileDiffStatus = "streaming" | "complete";
 // local patch (pi-app): headings share the code row height and scroll window.
@@ -75,6 +79,11 @@ export interface FileDiffProps {
   // local patch (pi-app): app-owned layout action and externally windowed rows.
   layout?: DiffLayout;
   displayRows?: readonly DiffRow[];
+  /** local patch (pi-app): the owner controls context folds and change navigation. */
+  expandedContext?: ReadonlySet<string> | null;
+  onExpandContext?: (id: string) => void;
+  navigationRef?: Ref<DiffNavigation>;
+  currentChangeId?: string;
   lineWidths?: DiffLineWidths;
   headerAction?: ReactNode;
   /** local patch (pi-app): keep gutters stable across a parent-owned window. */
@@ -124,7 +133,7 @@ function ChangeCount({ value, type }: { value: number; type: "added" | "removed"
   return (
     <span
       className={cn(
-        "transcript-label text-xs tabular-nums",
+        "transcript-label tabular-nums",
         type === "added"
           ? "text-emerald-600 dark:text-emerald-400"
           : "text-rose-600 dark:text-rose-400",
@@ -166,6 +175,10 @@ export function FileDiff({
   wrap = true,
   layout = "stacked",
   displayRows,
+  expandedContext,
+  onExpandContext,
+  navigationRef,
+  currentChangeId,
   lineWidths,
   headerAction,
   gutterColumns: gutterColumnsProp,
@@ -186,7 +199,7 @@ export function FileDiff({
   const { t } = useI18n();
   const detailed = useDiffStyle() === "detailed";
   const split = layout === "side-by-side";
-  const rows = useMemo(() => displayRows ?? diffDisplayRows(parsedLines, layout, detailed), [displayRows, parsedLines, layout, detailed]);
+  const rows = useMemo(() => displayRows ?? diffDisplayRows(parsedLines, layout, detailed, expandedContext), [displayRows, parsedLines, layout, detailed, expandedContext]);
   const reduce = useReducedMotion() ?? false;
   const baseId = useId();
   const triggerId = `${baseId}-trigger`;
@@ -237,9 +250,12 @@ export function FileDiff({
   const viewportHeight = requestedHeight === null ? undefined : Math.max(rowHeight, Math.floor(requestedHeight / rowHeight) * rowHeight);
   const { start, end, onScroll } = useDiffWindow(viewportRef, rowCount, virtual, viewportHeight ?? maxHeight, rowHeight, false);
   const visible = useMemo(() => virtual ? diffRowsInWindow(rows, wrapped, start, end) : rows, [rows, wrapped, virtual, start, end]);
+  const selectedChange = useDiffNavigation({ handle: currentOpen && !streaming ? navigationRef : undefined,
+    viewport: viewportRef, body: viewportRef, lines: parsedLines, rows, wrapped, rowHeight, virtual });
+  const activeChange = currentChangeId ?? selectedChange;
   const inlineRanges = useMemo(() => {
     if (!detailed || !currentOpen || streaming) return null;
-    return diffInlineRanges(visible.flatMap(row => 'content' in row ? [row] : [row.before, row.after].filter(line => line !== undefined)));
+    return diffInlineRanges(visible.flatMap(row => 'content' in row ? [row] : 'hidden' in row ? [] : [row.before, row.after].filter(line => line !== undefined)));
   }, [detailed, currentOpen, streaming, visible]);
   useWheelScroll(viewportRef, currentOpen);
 
@@ -306,7 +322,7 @@ export function FileDiff({
   } : undefined;
   const hasHeaderAction = !headerless && Boolean(headerAction);
   const renderLine = (line: FileDiffLine | undefined, key: string, side?: DiffSide) => {
-    if (!line) return <div key={key} data-diff-blank="" aria-hidden="true" style={rowStyle} />;
+    if (!line) return <div key={key} data-diff-blank="" data-diff-row-id={key} aria-hidden="true" style={rowStyle} />;
     if (line.type === "hunk") {
       return side === "after" ? <div key={key} data-diff-hunk-spacer="" aria-hidden="true" />
         : <div key={key} data-diff-hunk="" title={line.content}><code>{line.content}</code></div>;
@@ -315,12 +331,14 @@ export function FileDiff({
     const syntax = rowTokens?.get(line.source ?? line);
     const tokenStart = (syntax?.[0]?.offset ?? 0) + (line.sourceOffset ?? 0);
     const lineTokens = line.source ? sliceCodeTokens(syntax, tokenStart, tokenStart + line.content.length) : syntax;
-    return <div key={key} data-diff-change={type === "context" ? undefined : type} style={rowStyle}
+    return <div key={key} data-diff-row-id={key} data-diff-current={key === activeChange || undefined}
+      data-diff-change={type === "context" ? undefined : type} style={rowStyle}
       className={cn(
         "grid min-h-[var(--app-line-code)]",
         side ? "grid-cols-[var(--diff-gutter)_1rem_minmax(0,1fr)]" : "grid-cols-[var(--diff-gutter)_var(--diff-gutter)_1rem_minmax(0,1fr)]",
         type === "added" && "bg-emerald-500/[0.14]",
         type === "removed" && "bg-rose-500/[0.14]",
+        key === activeChange && "ring-1 ring-inset ring-primary/60",
       )}>
       {side !== "after" ? <span className="select-none pr-2 text-right tabular-nums text-muted-foreground/40">{line.oldLine}</span> : null}
       {side !== "before" ? <span className="select-none pr-2 text-right tabular-nums text-muted-foreground/40">{line.newLine}</span> : null}
@@ -333,6 +351,19 @@ export function FileDiff({
       <DiffCode code={line.content} tokens={lineTokens} marks={inlineRanges?.get(line)}
         className={cn("min-w-0 px-1.5", wrap ? "whitespace-break-spaces [overflow-wrap:anywhere]" : "whitespace-pre")} />
     </div>;
+  };
+  const renderRow = (row: DiffRow, side?: DiffSide) => {
+    if (!('hidden' in row)) return renderLine('content' in row ? row : side ? row[side] : undefined, row.id, side);
+    if (side === "after") return <div key={row.id} aria-hidden="true" className="h-[var(--app-line-code)] bg-background/40" />;
+    const label = t('diff.expandContext', { count: row.hidden.length });
+    return <Button key={row.id} type="button" variant="ghost" size="sm" data-diff-fold="" title={label}
+      className="h-[var(--app-line-code)] w-full justify-start gap-1.5 rounded-none bg-background/40 px-2 py-0 text-caption font-normal text-muted-foreground hover:bg-background/40 hover:text-foreground"
+      onClick={event => {
+        if (event.detail === 0) viewportRef.current?.focus({ preventScroll: true });
+        onExpandContext?.(row.id);
+      }}>
+      <ChevronsUpDown aria-hidden className="size-3 shrink-0" /><span className="truncate">{label}</span>
+    </Button>;
   };
 
   return (
@@ -404,6 +435,7 @@ export function FileDiff({
           >
             <div
               ref={viewportRef}
+              tabIndex={onExpandContext ? -1 : undefined}
               data-slot="file-diff-viewport"
               data-fade={fade}
               // Settled virtual windows replace their visible row subtree on
@@ -443,11 +475,11 @@ export function FileDiff({
                       <div key={side} data-diff-side={side} role="region" aria-label={t(`diff.${side}`)} tabIndex={wrap ? undefined : 0}
                         style={widths ? { '--diff-side-width': widths[side] ? `calc(var(--diff-gutter) + 2rem + ${widths[side]}ch)` : undefined } as CSSProperties : undefined}
                         className="outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring">
-                        {visible.map(row => renderLine('content' in row ? row : row[side], row.id, side))}
+                        {visible.map(row => renderRow(row, side))}
                       </div>
                     ))}
                   </div>
-                ) : visible.map(row => 'content' in row ? renderLine(row, row.id) : null)}
+                ) : visible.map(row => renderRow(row))}
               </div>
             </div>
           </div>

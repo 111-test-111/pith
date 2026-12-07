@@ -7,7 +7,7 @@ import { RunningLoader } from './RunningLoader'
 import { PiStore } from '@/state/pi-store'
 import type { ChildComposerDraft } from '@/state/composer-draft'
 import { useI18n } from '@/i18n'
-import { ChatView } from './ChatView'
+import { ChatView, type ReviewPromptLocation } from './ChatView'
 import { ReviewPane } from './ReviewPane'
 import { SubagentAvatar } from './SubagentAvatar'
 import { SubagentComposer } from './SubagentComposer'
@@ -51,6 +51,7 @@ export const SubagentSessionPane = memo(function SubagentSessionPane({
   const [loaded, setLoaded] = useState(false)
   const [scrollResetKey, setScrollResetKey] = useState(0)
   const [reviewTurnId, setReviewTurnId] = useState<number | null>(null)
+  const [reviewPrompt, setReviewPrompt] = useState<ReviewPromptLocation | null>(null)
   const reviewing = reviewTurnId !== null
   const returnToChat = useRef<HTMLButtonElement>(null)
   const openedReviewFrom = useRef<HTMLElement | null>(null)
@@ -132,7 +133,8 @@ export const SubagentSessionPane = memo(function SubagentSessionPane({
             </p>
           ) : loaded ? (
             <>
-              <ChatView store={store} scrollResetKey={scrollResetKey} onReview={(turnId) => {
+              <ChatView store={store} scrollResetKey={scrollResetKey}
+                reviewPrompt={reviewPrompt} onReviewPromptHandled={() => setReviewPrompt(null)} onReview={(turnId) => {
                 const trigger = document.activeElement
                 openedReviewFrom.current = trigger instanceof HTMLElement ? trigger : null
                 setReviewTurnId(turnId)
@@ -148,6 +150,12 @@ export const SubagentSessionPane = memo(function SubagentSessionPane({
         {reviewing ? (
           <div className="absolute inset-0">
             <ReviewPane store={store} focusTurnId={reviewTurnId} onSelectTurn={setReviewTurnId}
+              onRevealPrompt={id => {
+                const { sessionPath, sessionId } = store.getShell()
+                openedReviewFrom.current = null
+                setReviewPrompt({ sessionPath, sessionId, id })
+                setReviewTurnId(null)
+              }}
               wrapLines={reviewWrapLines} onWrapLinesChange={onReviewWrapLinesChange} />
           </div>
         ) : null}

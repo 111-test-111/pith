@@ -54,6 +54,7 @@ const drawings = {
   'pith-video': sheet + path('M6 8l5 2.5L6 13z'),
   javascript: tile + letter('J', 4, 5.5, 2.3, 5) + letter('S', 8.5, 5.5, 3, 5),
   typescript: tile + letter('T', 3.5, 5.5, 4, 5) + letter('S', 9, 5.5, 3, 5),
+  python: tile + letter('P', 4, 5.5, 3, 5) + path('M8.5 5h1.1l.9 2.5L11.4 5h1.1L11 8.5V11h-1V8.5z'),
   css: tile + letter('C', 3, 6, 2, 4, .8) + letter('S', 7, 6, 2, 4, .8) + letter('S', 11, 6, 2, 4, .8),
   html: tile + stroke('M7 4l-1.5 8M10.5 4 9 12M4 6.5h8M3.5 9.5h8'),
   bash: tile + stroke('M8 5H4.5v3H8v3H4.5M6.25 3.5v9M9 11.5h3'),
@@ -102,7 +103,7 @@ for (const name of ['markdown', 'prettier', 'terraform', 'vue', 'webpack', 'zig'
 
 // Explicit native exceptions: copy entire SVGs so regeneration preserves
 // the selected language/brand marks, including every path and opacity.
-const nativeNames = ['astro', 'biome', 'browserslist', 'claude', 'docker', 'json', 'python', 'react', 'svelte', 'svgo', 'swift']
+const nativeNames = ['astro', 'biome', 'browserslist', 'claude', 'docker', 'json', 'react', 'svelte', 'svgo', 'swift']
 const nativeArtwork = new Map()
 for (const name of nativeNames) {
   const svg = await readFile(join(root, 'resources/pierre-icons', `${name}.svg`), 'utf8')
@@ -136,6 +137,6 @@ await writeFile(join(destination, 'NOTICE.txt'),
   'Includes square adaptations of the six Pith document/media additions.\n' +
   'Six already angular upstream drawings retain their original geometry.\n' +
   `Native artwork retained without changes: ${nativeNames.join(', ')}.\n` +
-  'Sass uses a new Pith angular S monogram.\n' +
+  'Python and Sass use Pith angular PY and S monograms.\n' +
   'See LICENSE.txt; upstream attribution also ships as UPSTREAM-NOTICE.txt.\n')
 console.log(`Pierre square: ${files.length} SVGs, including ${nativeArtwork.size} unchanged native exceptions`)

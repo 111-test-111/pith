@@ -749,6 +749,41 @@ $$x^2$$
     return document.querySelector('#fixture a img')?.getAttribute('src')?.startsWith('data:image/svg+xml;base64,')
   }, streamingUrl), 'a warm icon renders with the first streamed text')
 
+  const label = 'ExtensionsSection.tsx:106'
+  const fileLink = `[${label}](${label})`
+  const websiteLink = `[${label}](${delimitedUrl})`
+  for (const [first, second] of [[fileLink, websiteLink], [websiteLink, fileLink]]) {
+    const links = `${first}、${second}`
+    await render(`${links}\n\n| Links |\n| --- |\n| ${links} |`)
+    await page.waitForFunction(() => document.querySelectorAll('#fixture a img').length === 4)
+    const layout = await page.locator('#fixture p, #fixture td > div').evaluateAll(blocks => blocks.map(block => {
+      const [firstIcon, secondIcon] = block.querySelectorAll('a img')
+      // Leave enough room for only the second icon at the end of the first line.
+      block.style.inlineSize = `${Math.ceil(secondIcon.getBoundingClientRect().right - block.getBoundingClientRect().left) + 1}px`
+      const icon = secondIcon.getBoundingClientRect()
+      const labelRange = document.createRange()
+      labelRange.selectNode(secondIcon.closest('a').lastChild)
+      const labels = [...labelRange.getClientRects()]
+      const lineEnd = block.getBoundingClientRect().right
+      const staysTogether = icon.top >= firstIcon.getBoundingClientRect().bottom &&
+        labels.length > 0 && labels.every(rect => rect.top < icon.bottom && rect.bottom > icon.top && rect.right <= lineEnd)
+      block.style.removeProperty('inline-size')
+      return staysTogether
+    }))
+    assert.deepEqual(layout, [true, true], 'a decorated link wraps with its icon and full label in prose and tables')
+  }
+  const longLabel = `src/${'nested/'.repeat(20)}${label}`
+  await render(`[${longLabel}](${longLabel})`, false, 240)
+  assert.ok(await page.getByRole('link', { name: longLabel }).evaluate(link => {
+    const icon = link.querySelector('img').getBoundingClientRect()
+    const labelRange = document.createRange()
+    labelRange.selectNode(link.lastChild)
+    const labels = [...labelRange.getClientRects()]
+    return link.scrollWidth > link.clientWidth && link.getBoundingClientRect().right <= link.parentElement.getBoundingClientRect().right &&
+      labels.length > 0 && labels.every(rect => rect.top < icon.bottom && rect.bottom > icon.top)
+  }), 'a label wider than the line stays with its icon within the reader width')
+  console.log('PASS: Markdown file and website links wrap with their icons in prose and tables')
+
   for (const delimiter of ['$$', '\\[']) {
     const end = delimiter === '$$' ? '$$' : '\\]'
     for (const prefix of ['', '> ', '- ']) {

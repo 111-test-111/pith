@@ -1,6 +1,5 @@
 import { memo, useEffect, useState } from 'react'
 import { ToolResult } from '@/components/agents/tool-result'
-import { Button } from '@/components/motion/button'
 import { FileDiff, MessageIncoming } from '@/lib/icons'
 import { formatTime } from '@/lib/format'
 import { useI18n } from '@/i18n'
@@ -114,20 +113,19 @@ function elapsedOf(run: SubagentRunDTO, now: number): number {
 }
 
 function formatElapsed(seconds: number, t: ReturnType<typeof useI18n>['t']): string {
-  if (seconds < 60) return t('subagent.elapsedSeconds', { seconds: seconds.toFixed(0) })
-  if (seconds < 3600) return t('subagent.elapsedMinutes', { minutes: Math.floor(seconds / 60), seconds: Math.floor(seconds % 60) })
-  return t('subagent.elapsedHours', { hours: Math.floor(seconds / 3600), minutes: Math.floor((seconds % 3600) / 60) })
+  // Whole seconds only: the elapsed readout is a stat, not a stopwatch.
+  const total = Math.max(0, Math.round(seconds))
+  if (total < 60) return t('subagent.elapsedSeconds', { seconds: total })
+  if (total < 3600) return t('subagent.elapsedMinutes', { minutes: Math.floor(total / 60), seconds: total % 60 })
+  return t('subagent.elapsedHours', { hours: Math.floor(total / 3600), minutes: Math.floor((total % 3600) / 60) })
 }
 
-function SubagentRow({ run, sessionPath, onOpenSession }: {
+function SubagentRow({ run, onOpenSession }: {
   run: SubagentRunDTO
-  sessionPath: string
   onOpenSession?: (path: string) => void
 }) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
-  const [stopping, setStopping] = useState(false)
-  const [error, setError] = useState(false)
   const live = run.status === 'running'
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -136,16 +134,9 @@ function SubagentRow({ run, sessionPath, onOpenSession }: {
     return () => clearInterval(timer)
   }, [live])
 
-  const stop = async () => {
-    setStopping(true)
-    try {
-      await window.pi.subagentAction({ sessionPath, sessionId: run.sessionId, expectedRunId: run.runId, action: 'abort' })
-    } catch {
-      setError(true)
-    } finally {
-      setStopping(false)
-    }
-  }
+  // Expanded rows are content-only: errors, written files and the final text.
+  // A live run with nothing to show yet explains that it is still working.
+  const hasContent = Boolean(run.writtenFiles?.length || run.error || run.result)
 
   // The frozen ceiling tells the card whether this run could write at all —
   // the difference between a research delegation and an implementation one.
@@ -182,13 +173,7 @@ function SubagentRow({ run, sessionPath, onOpenSession }: {
         collapseOnComplete={false}>
         {open ? (
           <div className="space-y-2">
-            {live ? (
-              <Button data-subagent-stop="" variant="destructive" size="sm" disabled={stopping} onClick={() => void stop()}>
-                {t('subagent.stop')}
-              </Button>
-            ) : null}
             {run.status === 'interrupted' ? <p className="text-xs text-muted-foreground">{t('subagent.interrupted')}</p> : null}
-            {error ? <p className="text-xs text-destructive" role="status">{t('subagent.operationFailed')}</p> : null}
             {run.writtenFiles?.length ? (
               <div className="space-y-1 text-xs">
                 {run.writtenFiles.map((file) => (
@@ -207,6 +192,7 @@ function SubagentRow({ run, sessionPath, onOpenSession }: {
             ) : null}
             {run.error ? <p className="whitespace-pre-wrap break-words text-xs text-destructive">{run.error}</p> : null}
             {run.result ? <p className="whitespace-pre-wrap break-words text-xs">{run.result}</p> : null}
+            {live && !hasContent ? <p className="text-xs text-muted-foreground">{t('subagent.running')}</p> : null}
           </div>
         ) : null}
       </ToolResult>
@@ -226,9 +212,8 @@ function SubagentRow({ run, sessionPath, onOpenSession }: {
   )
 }
 
-export function SubagentList({ runs, sessionPath, onOpenSession }: {
+export function SubagentList({ runs, onOpenSession }: {
   runs: readonly SubagentRunDTO[]
-  sessionPath: string
   onOpenSession?: (path: string) => void
 }) {
   // The drawer's list frame (see the bash list): the same 16.5rem cap, 4px edge
@@ -246,7 +231,6 @@ export function SubagentList({ runs, sessionPath, onOpenSession }: {
         <SubagentRow
           key={run.sessionId}
           run={run}
-          sessionPath={sessionPath}
           onOpenSession={onOpenSession}
         />
       ))}

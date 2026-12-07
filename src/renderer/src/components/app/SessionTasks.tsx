@@ -163,7 +163,7 @@ export const SessionTasks = memo(function SessionTasks({ todos, subagents = [], 
               }))} />
           ) : selected === 'bash' ? <BashTaskList tasks={tasks} /> : null}
           {selected === 'agents' && sessionPath ? (
-            <SubagentList runs={subagents} sessionPath={sessionPath} onOpenSession={onOpenSession} />
+            <SubagentList runs={subagents} onOpenSession={onOpenSession} />
           ) : null}
           {selected === 'jev' && sessionPath ? <JevWorkflowPanel key={sessionPath} sessionPath={sessionPath} state={jevState} /> : null}
           {showGoal && goal && goalUI && sessionPath && onGoalState && onGoalEnd ? <div hidden={selected !== 'goal'}>

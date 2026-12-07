@@ -2,7 +2,7 @@ import type { FileKind, ImageContent } from '../../../shared/types'
 
 /** Match persisted file chips while their bounded contents are still loading. */
 export function optimisticEchoText(text: string, files: readonly string[]): string {
-  const blocks = files.map(file => `<file path="${file.replace(/^\//, '')}">(pending)</file>`).join('\n\n')
+  const blocks = files.map(file => `<file path="${file}">(pending)</file>`).join('\n\n')
   return blocks ? text ? `${text}\n\n${blocks}` : blocks : text
 }
 
@@ -114,10 +114,7 @@ export function intakeComposerAttachments(picked: readonly File[], mode: Attachm
 export async function resolveAttachmentFile(file: File): Promise<AttachmentTarget | null> {
   const path = window.pi.pathForFile(file)
   if (path) {
-    try {
-      const preview = await window.pi.readFile(path, 'metadata')
-      return { path: preview.path, relPath: preview.relPath, kind: preview.kind, size: preview.size }
-    } catch {
+    try { return await readAttachmentTarget(path) } catch {
       // Unreadable or already deleted — the name search below may still find it.
     }
   }
@@ -125,6 +122,12 @@ export async function resolveAttachmentFile(file: File): Promise<AttachmentTarge
   const hit = hits.find((candidate) => candidate.name === file.name) ?? hits[0]
   if (!hit) return null
   return { path: hit.path, relPath: hit.relPath, kind: hit.kind, size: hit.size }
+}
+
+/** An explicit path from the file browser needs only its attachment metadata. */
+export async function readAttachmentTarget(path: string): Promise<AttachmentTarget> {
+  const { path: absolutePath, relPath, kind, size } = await window.pi.readFile(path, 'metadata')
+  return { path: absolutePath, relPath, kind, size }
 }
 
 /**

@@ -465,19 +465,22 @@ app.on('window-all-closed',()=>app.quit());`
       const button = [...group.querySelectorAll('button')].find(item => item.textContent.trim() === window.en[key]);
       const row = button.parentElement.parentElement;
       const description = row.firstElementChild;
-      const path = description.querySelector('code');
+      const path = description.querySelector('[data-storage-path]');
       const rowBounds = row.getBoundingClientRect(), textBounds = description.getBoundingClientRect();
       const buttonBounds = button.getBoundingClientRect();
       button.click();
       return {
         path: path.textContent,
+        // The path is part of a sentence, so it keeps the description's UI font
+        // instead of the monospace a <code> row would bring.
+        uiFont: getComputedStyle(path).fontFamily === getComputedStyle(description).fontFamily,
         fits: textBounds.right < buttonBounds.left && buttonBounds.right <= rowBounds.right
           && path.scrollWidth <= path.clientWidth + 1
       };
     });
   })()`)
-  assert.deepEqual(storageRows, Object.values(agentStoragePaths).map(path => ({ path, fits: true })),
-    'storage paths and their buttons fit the smallest window at maximum UI text size')
+  assert.deepEqual(storageRows, Object.values(agentStoragePaths).map(path => ({ path, uiFont: true, fits: true })),
+    'storage paths keep the UI font and fit the smallest window at maximum UI text size')
   assert.deepEqual(await evaluate('window.openedPaths'), Object.values(agentStoragePaths), 'each action opens its own configured path')
   await evaluate('window.scaleInterface(false)')
   await send('Emulation.clearDeviceMetricsOverride')
@@ -513,6 +516,16 @@ app.on('window-all-closed',()=>app.quit());`
   await waitFor(`${diffRadio('settings.diffStyleSimple')}.getAttribute('aria-checked')==='true' && localStorage.getItem('pi-app:diff-style')==='simple'`, 'simplified diff preference persists')
   await evaluate(`${diffRadio('settings.diffStyleDetailed')}.click()`)
   await waitFor(`localStorage.getItem('pi-app:diff-style')==='detailed'`, 'detailed diff preference persists')
+
+  const mermaidRadio = (view) => `(() => {
+    const group = [...document.querySelectorAll('[role=radiogroup]')].find(g => g.getAttribute('aria-label') === window.en['settings.mermaidDefaultView'])
+    return [...(group?.querySelectorAll('[role=radio]') ?? [])].find(r => r.closest('label').textContent.trim() === window.en[${JSON.stringify(`mermaid.${view}`)}])
+  })()`
+  await waitFor(`${mermaidRadio('preview')}?.getAttribute('aria-checked')==='true'`, 'new profiles use Mermaid preview')
+  await evaluate(`${mermaidRadio('source')}.click()`)
+  await waitFor(`${mermaidRadio('source')}.getAttribute('aria-checked')==='true' && localStorage.getItem('pi-app:mermaid-default-view')==='source'`, 'Mermaid source preference persists')
+  await evaluate(`${mermaidRadio('preview')}.click()`)
+  await waitFor(`${mermaidRadio('preview')}.getAttribute('aria-checked')==='true' && localStorage.getItem('pi-app:mermaid-default-view')==='preview'`, 'Mermaid preview preference persists')
 
   // 3. The new Notifications page owns both native alerts and sounds; General
   //    stays mounted but no longer carries those controls.

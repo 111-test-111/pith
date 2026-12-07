@@ -2145,8 +2145,8 @@ export class PiManager {
     const nextFollowUp = this.reconcileSide(managed, managed.queueMirror.followUp, followUp)
     managed.queueMirror = { steering: nextSteering.items, followUp: nextFollowUp.items }
     return [
-      ...nextSteering.consumed.map((item) => ({ ...dtoOf(item), queuedDelivery: 'steer' as const })),
-      ...nextFollowUp.consumed.map((item) => ({ ...dtoOf(item), queuedDelivery: 'followUp' as const }))
+      ...nextSteering.consumed.map((item) => ({ ...dtoOf(item), images: item.images, queuedDelivery: 'steer' as const })),
+      ...nextFollowUp.consumed.map((item) => ({ ...dtoOf(item), images: item.images, queuedDelivery: 'followUp' as const }))
     ]
   }
 

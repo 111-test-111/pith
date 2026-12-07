@@ -53,7 +53,7 @@ function Fixture(){const [todos,setTodos]=React.useState(null),[busy,setBusy]=Re
  React.createElement('div',{id:'tasks'},React.createElement(BashTasksProvider,{sessionPath:'/ui/session'},
  React.createElement(SessionTasks,{key:taskSession,todos,busy,subagents,sessionPath:'/ui/session',onOpenSession:path=>window.openedSessions.push(path)}),React.createElement('div',{id:'original'},React.createElement(ToolCallView,{call,result})),
  React.createElement('div',{id:'group'},React.createElement(ToolGroupView,{category:TOOL_CATEGORIES[1],calls:[call,second],toolResults:new Map([['ui-call',result],['read-call',secondResult]]),toolRuns:{}})),
- React.createElement('div',{id:'notice'},React.createElement(CustomItem,{message:{role:'custom',customType:'bash_task_completion',content:'INTERNAL_MODEL_INSTRUCTIONS',display:true,details:{bashTask:{...window.task,id:'completed-ui-task',toolCallId:'completed-call',status:'succeeded'}},timestamp:3}})),
+ React.createElement('div',{id:'notice'},React.createElement(CustomItem,{message:{role:'custom',customType:'bash_task_completion',content:'INTERNAL_MODEL_INSTRUCTIONS',display:true,details:{bashTask:{...window.task,id:'completed-ui-task',toolCallId:'completed-call',status:'succeeded',startedAt:1000,endedAt:3500}},timestamp:3}})),
  React.createElement('div',{id:'subagent-completion'},React.createElement(CustomItem,{message:subagentCompletion})),
  React.createElement('div',{id:'subagent-message'},React.createElement(CustomItem,{message:subagentMessage})))),
  React.createElement('div',{id:'settings',style:{marginTop:24}},React.createElement(GeneralSection)));}
@@ -84,6 +84,8 @@ window.addTasks=(count)=>{for(let i=0;i<count;i++)listener?.({...window.task,id:
 window.startControlFixture=()=>{
  localStorage.setItem('pi-app:locale','en');
  window.task={...window.task,id:'silent-stopped',toolCallId:'silent-call',status:'cancelled',outputChars:0,startedAt:1000,endedAt:66500,lastOutputAt:66500};
+ window.succeededTask={...window.task,id:'succeeded-task',toolCallId:'succeeded-call',status:'succeeded',exitCode:0,startedAt:1000,endedAt:3500,outputChars:1,lastOutputAt:3500};
+ window.quickTask={...window.succeededTask,id:'quick-task',toolCallId:'quick-call',endedAt:1600};
  window.pi.bashTaskOutput=async()=>({task:window.task,output:'',cursor:0,truncated:false});
  const calls=['list','status','output','stop'].map(action=>({type:'toolCall',id:'control-'+action,name:'bash_task',arguments:{action,taskId:window.task.id}}));
  const measuredDurations={status:999,output:1000};
@@ -95,9 +97,22 @@ window.startControlFixture=()=>{
    endedAt:1000+timestampDurations[call.arguments.action]}]));
  function Controls(){const {setLocale}=useI18n();window.setLocale=setLocale;return React.createElement(BashTasksProvider,{sessionPath:'/ui/session'},
   React.createElement('div',{id:'silent-task'},React.createElement(BashTaskRow,{task:window.task})),
+  React.createElement('div',{id:'succeeded-task'},React.createElement(BashTaskRow,{task:window.succeededTask})),
+  React.createElement('div',{id:'quick-task'},React.createElement(BashTaskRow,{task:window.quickTask})),
   React.createElement('div',{id:'controls-group'},React.createElement(ToolGroupView,{category:TOOL_CATEGORIES[1],calls,toolResults:results,toolRuns:runs})),
   ...calls.map(call=>React.createElement('div',{id:call.id,key:call.id},React.createElement(ToolCallView,{call,result:results.get(call.id),run:runs[call.id]}))));}
  flushSync(()=>window.checkRoot.render(React.createElement(I18nProvider,{key:'control-fixture'},React.createElement('div',{style:{width:800,margin:'20px auto'}},React.createElement(Controls)))));
+};
+window.startGroupStatsFixture=()=>{
+ localStorage.setItem('pi-app:locale','en');
+ function Groups(){
+  const [count,setCount]=React.useState(2);
+  window.setGroupCount=next=>flushSync(()=>setCount(next));
+  const calls=Array.from({length:count},(_,i)=>({type:'toolCall',id:'stat-'+i,name:'read',arguments:{path:'/ui/stat-'+i+'.ts'}}));
+  const toolResults=new Map(calls.map((call,index)=>[call.id,{role:'toolResult',toolCallId:call.id,toolName:'read',timestamp:index+1,isError:false,content:[{type:'text',text:'ok'}]}]));
+  return React.createElement('div',{id:'group-stats',style:{width:640}},React.createElement(ToolGroupView,{category:TOOL_CATEGORIES[0],calls,toolResults,toolRuns:{}}));
+ }
+ flushSync(()=>window.checkRoot.render(React.createElement(I18nProvider,{key:'group-stats'},React.createElement(Groups))));
 };
 window.startForegroundFixture=()=>{
  localStorage.setItem('pi-app:locale','en');
@@ -219,13 +234,14 @@ try {
   const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++sequence; pending.set(id, (msg) => msg.error ? reject(msg.error) : resolve(msg.result)); ws.send(JSON.stringify({ id, method, params })) })
   const evaluate = async (expression) => { const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails)); return result.result.value }
   const assertToolMetaAlignment = async (selectors, label) => {
-    const rows = await evaluate(`(()=>{const group=document.querySelector('#group .items-baseline'),groupTitle=group?.children[0],groupMeta=group?.children[1],gt=groupTitle?.getBoundingClientRect(),gm=groupMeta?.getBoundingClientRect(),expected=gt&&gm?gm.top-gt.top:null;return ${JSON.stringify(selectors)}.map(selector=>{const host=document.querySelector(selector),title=host?.querySelector('[data-tool-result-title]'),meta=host?.querySelector('[data-tool-result-meta]'),parent=title?.parentElement,tr=title?.getBoundingClientRect(),mr=meta?.getBoundingClientRect();return {selector,found:!!title&&!!meta,parentAlign:parent?getComputedStyle(parent).alignItems:null,titleAlign:title?getComputedStyle(title).alignSelf:null,metaAlign:meta?getComputedStyle(meta).alignSelf:null,offset:tr&&mr?mr.top-tr.top:null,expected}})})()`)
+    const rows = await evaluate(`(()=>{const group=document.querySelector('#group .items-baseline'),groupTitle=group?.children[0],groupMeta=group?.children[1],gt=groupTitle?.getBoundingClientRect(),gm=groupMeta?.getBoundingClientRect(),expected=gt&&gm?gm.top-gt.top:null;return ${JSON.stringify(selectors)}.map(selector=>{const host=document.querySelector(selector),title=host?.querySelector('[data-tool-result-title]'),meta=host?.querySelector('[data-tool-result-meta]'),parent=title?.parentElement,tr=title?.getBoundingClientRect(),mr=meta?.getBoundingClientRect();return {selector,found:!!title&&!!meta,parentAlign:parent?getComputedStyle(parent).alignItems:null,titleAlign:title?getComputedStyle(title).alignSelf:null,metaAlign:meta?getComputedStyle(meta).alignSelf:null,titleSize:title?parseFloat(getComputedStyle(title).fontSize):null,metaSize:meta?parseFloat(getComputedStyle(meta).fontSize):null,offset:tr&&mr?mr.top-tr.top:null,expected}})})()`)
     assert.equal(rows.length, selectors.length)
     for (const row of rows) {
       assert.equal(row.found, true, `${label} renders title and meta: ${JSON.stringify(row)}`)
       assert.equal(row.parentAlign, 'baseline', `${label} shares one text baseline: ${JSON.stringify(row)}`)
       assert.equal(row.titleAlign, 'auto', `${label} title does not override the shared baseline: ${JSON.stringify(row)}`)
       assert.equal(row.metaAlign, 'auto', `${label} meta does not override the shared baseline: ${JSON.stringify(row)}`)
+      assert.equal(row.metaSize, row.titleSize, `${label} uses one font size for title and metadata: ${JSON.stringify(row)}`)
       assert.ok(Math.abs(row.offset - row.expected) < 0.6, `${label} matches the grouped-row title/meta offset: ${JSON.stringify(row)}`)
     }
   }
@@ -243,6 +259,10 @@ try {
   assert.equal(await evaluate(`document.querySelector('#original [data-bash-task-id]')?.dataset.bashTaskStatus`), 'running')
   assert.match(await evaluate(`document.querySelector('#original').innerText`), /Running in background/)
   assert.doesNotMatch(await evaluate(`document.querySelector('#group').innerText`), /completed,.*failed/)
+  const groupLabelStyle = await evaluate(`(()=>{const label=document.querySelector('#group .items-baseline')?.children[0],meta=label?.parentElement?.children[1],rowTitle=document.querySelector('#original [data-tool-result-title]');const style=getComputedStyle(label),metaStyle=getComputedStyle(meta),row=getComputedStyle(rowTitle);return {weight:style.fontWeight,color:style.color,size:parseFloat(style.fontSize),metaSize:parseFloat(metaStyle.fontSize),rowWeight:row.fontWeight,rowColor:row.color}})()`)
+  assert.equal(groupLabelStyle.weight, groupLabelStyle.rowWeight, 'group titles use the same normal weight as tool rows')
+  assert.equal(groupLabelStyle.color, groupLabelStyle.rowColor, 'group titles use the same text color as tool rows')
+  assert.equal(groupLabelStyle.metaSize, groupLabelStyle.size, 'group statistics use the same font size as the group title')
   assert.doesNotMatch(await evaluate(`document.querySelector('#notice').innerText`), /INTERNAL_MODEL_INSTRUCTIONS/)
   assert.doesNotMatch(await evaluate(`document.querySelector('#subagent-completion').innerText`), /MODEL_COMPLETION/)
   assert.doesNotMatch(await evaluate(`document.querySelector('#subagent-message').innerText`), /MODEL_MESSAGE/)
@@ -421,13 +441,10 @@ try {
   assert.equal(openedRow.top, openedRow.rowTop, 'the link never drifts to the row foot: ' + JSON.stringify(openedRow))
   assert.ok(openedRow.rowBottom > openedRow.top + 40, 'the open row really grew below the link: ' + JSON.stringify(openedRow))
 
-  // Only the running row can stop work. Both rows send from their child view.
-  assert.equal(await evaluate(`document.querySelector('[data-subagent-id=child-b] [data-subagent-stop]').innerText.trim()`), 'Stop')
-  assert.doesNotMatch(await evaluate(`document.querySelector('[data-subagent-id=child-b]').innerText`), /Guide/)
-  await clickSelector('[data-subagent-id=child-b] [data-subagent-stop]')
-  assert.deepEqual(await evaluate('window.subagentActions.at(-1)'), {
-    sessionPath: '/ui/session', sessionId: 'child-b', expectedRunId: 'run-b', action: 'abort'
-  })
+  // Expanded rows are content-only: no Stop/Delete action lives in the body.
+  // A live run with no output yet just says that it is still running.
+  assert.equal(await evaluate(`document.querySelectorAll('[data-subagent-id=child-b] [data-agent-body] button').length`), 0, 'expanded subagent rows contain no action button')
+  assert.match(await evaluate(`document.querySelector('[data-subagent-id=child-b]').innerText`), /Running/, 'a running row with no content says it is running')
   await evaluate(`document.querySelector('[data-subagent-id=child-a] button[aria-expanded]').click()`)
   await pause(250)
   assert.doesNotMatch(await evaluate(`document.querySelector('[data-subagent-id=child-a]').innerText`), /Continue/)
@@ -643,14 +660,30 @@ try {
   await pause(150)
   await evaluate(`document.querySelector('#silent-task button[aria-expanded]').click()`)
   await pause(150)
-  assert.match(await evaluate(`document.querySelector('#silent-task').innerText`),/65s elapsed/)
-  assert.doesNotMatch(await evaluate(`document.querySelector('#silent-task').innerText`),/65\.5s elapsed/,'elapsed time reads whole seconds only')
+  assert.match(await evaluate(`document.querySelector('#silent-task').innerText`),/66s elapsed/)
+  assert.doesNotMatch(await evaluate(`document.querySelector('#silent-task').innerText`),/\d+\.\d+s elapsed/,'elapsed time rounds to whole seconds only')
   assert.match(await evaluate(`document.querySelector('#silent-task').innerText`),/Cancelled/)
+  assert.equal(await evaluate(`document.querySelector('#succeeded-task [data-tool-result-meta]')?.textContent`),'3s','a succeeded task shows its rounded runtime instead of a redundant status word')
+  assert.doesNotMatch(await evaluate(`document.querySelector('#succeeded-task').innerText`),/Succeeded/,'the succeeded status word is not repeated in the row')
+  assert.equal(await evaluate(`document.querySelector('#quick-task [data-tool-result-meta]') ?? null`),null,'a task under one second shows no duration')
+  await send('DOM.enable')
+  await send('CSS.enable')
+  const { root: documentRoot } = await send('DOM.getDocument',{depth:1})
+  const { nodeId: openLogNode } = await send('DOM.querySelector',{nodeId:documentRoot.nodeId,selector:'#silent-task [data-bash-open-log]'})
+  const openLogStyle = () => evaluate(`(()=>{const s=getComputedStyle(document.querySelector('#silent-task [data-bash-open-log]'));return {background:s.backgroundColor,color:s.color}})()`)
+  const restOpenLog = await openLogStyle()
+  await send('CSS.forcePseudoState',{nodeId:openLogNode,forcedPseudoClasses:['hover']})
+  await pause(250)
+  const hoverOpenLog = await openLogStyle()
+  await send('CSS.forcePseudoState',{nodeId:openLogNode,forcedPseudoClasses:[]})
+  assert.equal(hoverOpenLog.background,restOpenLog.background,'Open log has no hover fill: '+JSON.stringify(hoverOpenLog))
+  assert.notEqual(hoverOpenLog.color,restOpenLog.color,'Open log text darkens on hover: '+JSON.stringify(hoverOpenLog))
+
   assert.doesNotMatch(await evaluate(`document.querySelector('#silent-task').innerText`),/Failed|Output .* ago/,'legacy empty decoder timestamps are not displayed as output')
   assert.match(await evaluate(`document.querySelector('#controls-group').innerText`),/4 completed, 0 failed/)
   assert.doesNotMatch(await evaluate(`document.querySelector('#controls-group').innerText`),/unavailable/,'successful control queries remain available even when their snapshots refer to a running process')
   const controlDuration = action => evaluate(`document.querySelector('#control-${action} [data-tool-result-meta]')?.textContent ?? null`)
-  for(const [action,label,duration] of [['list','List tasks',null],['status','Check status',null],['output','Read output','1.0s'],['stop','Stop task','1.3s']]){
+  for(const [action,label,duration] of [['list','List tasks',null],['status','Check status',null],['output','Read output','1s'],['stop','Stop task','1s']]){
     assert.match(await evaluate(`document.querySelector('#control-${action}').innerText`),new RegExp(label))
     assert.equal(await controlDuration(action),duration,`${action}: show the tool's duration from one second onward`)
   }
@@ -658,12 +691,39 @@ try {
   await pause(100)
   assert.match(await evaluate(`document.querySelector('#control-status').innerText`),/查看状态/)
   assert.match(await evaluate(`document.querySelector('#control-output').innerText`),/读取输出/)
-  assert.equal(await controlDuration('output'),'1.0 秒','the one-second duration follows the active locale')
+  assert.equal(await controlDuration('output'),'1 秒','the one-second duration follows the active locale')
   assert.match(await evaluate(`document.querySelector('#control-stop').innerText`),/停止任务/)
-  assert.match(await evaluate(`document.querySelector('#silent-task').innerText`),/已运行 65 秒/)
-  assert.doesNotMatch(await evaluate(`document.querySelector('#silent-task').innerText`),/65\.5/,'elapsed time reads whole seconds only')
+  assert.match(await evaluate(`document.querySelector('#silent-task').innerText`),/已运行 66 秒/)
+  assert.doesNotMatch(await evaluate(`document.querySelector('#silent-task').innerText`),/\d+\.\d+ 秒/,'elapsed time rounds to whole seconds only')
   assert.doesNotMatch(await evaluate(`document.querySelector('#silent-task').innerText`),/秒前有输出/)
   console.log('PASS: stopped tasks remain cancelled with their full runtime, empty output has no invented timestamp, and successful control calls retain their own action/status/duration.')
+  // A group's tally is its own node inside the sentence: a settling call or a
+  // new sibling ticks the count that changed and leaves the row (and its
+  // height) in place instead of re-interpolating the whole label.
+  await evaluate('window.startGroupStatsFixture()')
+  await pause(150)
+  const groupProbe = `(()=>{const trigger=document.querySelector('#group-stats [data-agent-trigger]');const counts=[...trigger.querySelectorAll('[data-summary-count]')];return {same:window.groupTrigger===trigger,label:trigger.textContent,height:Math.round(trigger.getBoundingClientRect().height),counts:counts.map(count=>count.textContent),transform:getComputedStyle(counts[0]).transform}})()`
+  await evaluate(`(()=>{window.groupTrigger=document.querySelector('#group-stats [data-agent-trigger]');return true})()`)
+  const groupBefore = await evaluate(groupProbe)
+  assert.deepEqual({ label: groupBefore.label, counts: groupBefore.counts },
+    { label: 'Exploration2 tools · read · 2 completed, 0 failed', counts: ['2', '2', '0'] },
+    'the settled tally reads as one sentence, each count rendered once: ' + JSON.stringify(groupBefore))
+  if (process.env.PI_BASH_SCREENSHOT_DIR) {
+    await writeFile(join(process.env.PI_BASH_SCREENSHOT_DIR, 'group-stats.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'))
+  }
+  await evaluate('window.setGroupCount(3)')
+  await pause(40)
+  const groupMid = await evaluate(groupProbe)
+  assert.notEqual(groupMid.transform, groupBefore.transform, 'a changed count rises into place instead of swapping instantly')
+  await pause(300)
+  const groupAfter = await evaluate(groupProbe)
+  assert.equal(groupAfter.same, true, 'a tally change never remounts the summary row')
+  assert.equal(groupAfter.height, groupBefore.height, 'the rolling count keeps the row height')
+  assert.equal(groupAfter.transform, groupBefore.transform, 'the count comes to rest on the text baseline')
+  assert.deepEqual({ label: groupAfter.label, counts: groupAfter.counts },
+    { label: 'Exploration3 tools · read · 3 completed, 0 failed', counts: ['3', '3', '0'] },
+    'the tally settles on the new counts: ' + JSON.stringify(groupAfter))
+  console.log('PASS: tool-group tallies tick the counts that change without remounting or resizing the row.')
   await evaluate('window.startForegroundFixture()')
   await pause(100)
   const foregroundReads = await evaluate('window.outputReads')
@@ -832,6 +892,7 @@ try {
       sameRows: group.isConnected && prose.isConnected && tool.isConnected,
       openTool: tool.getAttribute('aria-expanded') === 'true',
       bubbles: [...document.querySelectorAll('#turn-fixture [data-turn-steer]')].map(bubble => bubble.textContent),
+      shots: document.querySelectorAll('#turn-fixture [data-turn-steer] img').length,
       text: group.innerText,
     });
   })()`)
@@ -842,13 +903,17 @@ try {
     assert.equal(frame.sameRows, true, label + ': previous prose and tool rows stay mounted')
     assert.equal(frame.openTool, true, label + ': the expanded tool stays open')
     assert.deepEqual(frame.bubbles, ['user steer'], label + ': exactly one steering bubble')
+    // A steered image rides the delivery echo: the persisted message lands
+    // after the next model call, so the bubble cannot wait for it.
+    assert.equal(frame.shots, 1, label + ': the steering bubble paints its image immediately')
     assert.match(frame.text, order, label + ': visible transcript order')
   }
-  const steer = JSON.stringify({ text: 'user steer', originalText: 'user steer', filePaths: [], imageCount: 0 })
+  const steerImage = { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==' }
+  const steer = JSON.stringify({ text: 'user steer', originalText: 'user steer', filePaths: [], imageCount: 1 })
   await step(`{type:'queue_update',steering:[${steer}],followUp:[]}`)
-  await step(`{type:'queue_update',steering:[],followUp:[],delivered:[{...${steer},queuedDelivery:'steer'}]}`)
+  await step(`{type:'queue_update',steering:[],followUp:[],delivered:[{...${steer},images:[${JSON.stringify(steerImage)}],queuedDelivery:'steer'}]}`)
   await assertLiveSteer('optimistic delivery', /Text before steering\..*Earlier tool output\..*user steer/s)
-  await step(`{type:'message_end',message:{role:'user',timestamp:22,completedAt:30,sessionEntryId:'steer-entry',queuedDelivery:'steer',content:'user steer'}}`)
+  await step(`{type:'message_end',message:{role:'user',timestamp:22,completedAt:30,sessionEntryId:'steer-entry',queuedDelivery:'steer',content:[{type:'text',text:'user steer'},${JSON.stringify(steerImage)}]}}`)
   await assertLiveSteer('committed delivery', /Text before steering\..*Earlier tool output\..*user steer/s)
   await step(`{type:'message_start',message:window.round(40,[])}`)
   await step(`{type:'message_update',message:window.round(40,window.prose('Continuing after the steer.'))}`)

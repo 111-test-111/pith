@@ -10,7 +10,7 @@ import { useOverlayMotion } from '@/lib/overlay-motion'
 import { PresenceGate } from '@/lib/presence-gate'
 import { cn } from '@/lib/utils'
 import { ProviderIcon } from './ProviderIcon'
-import { ModelInputBadges } from './ModelInputBadges'
+import { modelInputLabelKeys } from './ModelInputBadges'
 import type { ModelDTO, ThinkingLevel } from '../../../../shared/types'
 
 type Translate = ReturnType<typeof useI18n>['t']
@@ -460,9 +460,11 @@ export function ModelPicker({
                 {activeProvider?.models.map((model) => {
                   const key = modelKey(model)
                   const selected = key === value
+                  const inputLabels = modelInputLabelKeys(model.input).map((key) => t(key)).join(t('model.inputSeparator'))
                   const description = [
                     t(model.reasoning ? 'model.reasoning' : 'model.standard'),
-                    model.contextWindow ? t('model.contextK', { k: Math.round(model.contextWindow / 1000) }) : null
+                    model.contextWindow ? t('model.contextK', { k: Math.round(model.contextWindow / 1000) }) : null,
+                    inputLabels || null
                   ].filter(Boolean).join(' · ')
                   return (
                     <Button
@@ -476,9 +478,8 @@ export function ModelPicker({
                     >
                       <span className="flex min-w-0 flex-1 flex-col">
                         <span className="truncate font-medium text-foreground" title={model.name}>{model.name}</span>
-                        <span className="flex min-h-[var(--app-line-ui)] min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                          <span className="truncate" title={description}>{description}</span>
-                          <ModelInputBadges input={model.input} textClassName="text-caption" />
+                        <span className="flex min-h-[var(--app-line-ui)] min-w-0 items-center text-xs text-muted-foreground">
+                          <span data-model-meta className="min-w-0 truncate" title={description}>{description}</span>
                         </span>
                       </span>
                       {selected ? <Check aria-hidden="true" className="size-4 shrink-0 text-primary" /> : null}

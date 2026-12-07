@@ -216,7 +216,7 @@
 }
 
 .composer-attachment {
-  --composer-attachment-size: 7.5rem;
+  --composer-attachment-size: 7.25rem;
 }
 
 @media (max-height: 640px) {
@@ -1181,6 +1181,14 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) .window-titlebar {
 /* Share link decoration across Markdown surfaces, including beUI message wrappers. */
 [data-markdown] a {
   text-decoration: none;
+}
+/* Keep decorated links together and preserve the surrounding text baseline. */
+[data-markdown] a:has(> [data-markdown-link-icon]) {
+  display: inline-block;
+  max-inline-size: 100%;
+  overflow-inline: clip;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* Align the icons to the prose cap height and include the trailing gap in the selection box. */
 [data-markdown-link-icon] > img {

@@ -171,6 +171,12 @@ function optimisticUserMessage(content: UserMsg['content'], queuedDelivery?: Use
   return { role: 'user', content, timestamp: Date.now(), queuedDelivery, __optimistic: true }
 }
 
+/** Echo content: the text plus the payload's image parts, so a bubble never
+ * paints text-only and fills its images in later. */
+function echoContent(text: string, images: readonly ImageContent[] | undefined): UserMsg['content'] {
+  return images?.length ? [{ type: 'text', text }, ...images] : text
+}
+
 /**
  * Prose part of a user message — the text before any inlined `<file path>`
  * block. Used to match an optimistic echo against its persisted twin without
@@ -749,7 +755,7 @@ export class PiStore {
 
   /** Immediately show the outgoing prompt; replaced by the real message_end. */
   appendOptimisticUser(text: string, images: ImageContent[]): UserMsg {
-    const optimistic = optimisticUserMessage(images.length ? [{ type: 'text', text }, ...images] : text)
+    const optimistic = optimisticUserMessage(echoContent(text, images))
     // The waiting row rides the echo: the run this prompt opens is already a
     // fact in the UI, so the spinner and its sentence appear in the same
     // commit as the bubble instead of waiting for `agent_start`.
@@ -1088,9 +1094,11 @@ export class PiStore {
 
       case 'queue_update': {
         // Echo consumed rows with their delivery mode in the same commit as
-        // removal. A steer belongs to the running turn from its first frame.
+        // removal. A steer belongs to the running turn from its first frame,
+        // images included: the persisted message lands later, so a text-only
+        // echo would show the bubble without them for that whole gap.
         const echoes = event.delivered?.map((item) =>
-          optimisticUserMessage(optimisticEchoText(item.originalText || item.text, item.filePaths), item.queuedDelivery)
+          optimisticUserMessage(echoContent(optimisticEchoText(item.originalText || item.text, item.filePaths), item.images), item.queuedDelivery)
         )
         this.set({
           queue: { steering: [...event.steering], followUp: [...event.followUp] },
