@@ -57,7 +57,7 @@ const withFiles=params.has('files');
 const fence=(language,source)=>'\x60\x60\x60'+language+'\n'+source+'\n\x60\x60\x60';
 const lastReply=params.has('mermaid')
  ? fence('mermaid','flowchart TD\n'+Array.from({length:4},(_,i)=>'  N'+i+' --> N'+(i+1)).join('\n'))
- : params.has('code') ? fence('javascript','const message = "'+'long line of code '.repeat(120)+'";') : null;
+ : params.has('code') ? fence('javascript','const message = "'+'long line of code '.repeat(120)+'";\nconsole.log(message);\nconsole.log(message.length);') : null;
 for(let i=params.has('short')?27:0;i<28;i++){
  const timestamp=1000+i*100;
  const changeScopeId='scope-'+i;
@@ -134,8 +134,8 @@ try {
   // Sample the first painted frame, after that delivery (no smooth-scroll wait).
   const afterPaint = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0))))
 
-  // The conversation editor and its wrappers stay borderless during hover
-  // and focus, while the composer retains its geometry and fill in both themes.
+  // The form draws a single frame. The editable region inside it stays
+  // borderless and focus does not change the frame in either theme.
   const surface = () => page.evaluate(() => {
     const editor=document.querySelector('[data-prompt-editor]')
     const form=editor.closest('form'), style=getComputedStyle(form)
@@ -155,7 +155,7 @@ try {
     }
     return {fill:style.backgroundColor,pageFill:getComputedStyle(form.closest('.chat-gutter')).backgroundColor,
       borders:[style.borderTopWidth,style.borderRightWidth,style.borderBottomWidth,style.borderLeftWidth],
-      shadow:style.boxShadow,transition:style.transitionDuration,transform:style.transform,
+      color:style.borderColor,shadow:style.boxShadow,transition:style.transitionDuration,transform:style.transform,
       editorEdges,
       bounds:[bounds.x,bounds.y,bounds.width,bounds.height]}
   })
@@ -168,13 +168,14 @@ try {
     await afterPaint()
     const before=await surface()
     assert.notEqual(before.fill,before.pageFill,'editor fill is distinct from the page')
-    assert.deepEqual(before.borders,['0px','0px','0px','0px'])
+    assert.deepEqual(before.borders,Array(4).fill('1px'))
+    assert.notEqual(before.color, 'rgba(0, 0, 0, 0)')
     assert.equal(before.shadow,'none')
     assert.equal(before.transition,'0s')
     assert.deepEqual(before.editorEdges, [], 'the editor and its wrappers carry no painted lines at rest')
     await page.locator('[data-prompt-viewport]').hover()
     await afterPaint()
-    assert.deepEqual(await surface(), before, 'hover keeps the borderless surface unchanged')
+    assert.deepEqual(await surface(), before, 'hover keeps the composer frame unchanged')
     await page.mouse.move(0, 0)
     await page.evaluate(() => {
       const editor=document.querySelector('[data-prompt-editor]')
@@ -184,7 +185,7 @@ try {
       getSelection().removeAllRanges();getSelection().addRange(range)
     })
     await afterPaint()
-    assert.deepEqual(await surface(),before,'focus keeps the borderless surface unchanged')
+    assert.deepEqual(await surface(),before,'focus keeps the composer frame unchanged')
     assert.ok(await page.evaluate(() => document.activeElement===window.surfaceEditor && getSelection().anchorNode===window.surfaceEditor),'native focus and selection survive')
   }
   await page.evaluate(() => document.documentElement.classList.remove('dark'))
@@ -209,7 +210,8 @@ try {
       assert.ok(Math.abs(columns.transcript.left-columns[part].left)<=1 && Math.abs(columns.transcript.right-columns[part].right)<=1, `${width}px conversation aligns ${part}: ${JSON.stringify(columns)}`)
     }
     assert.ok(columns.stable, 'resizing preserves the native editor')
-    assert.ok(columns.transcript.width<=768, 'reading column stays bounded')
+    assert.ok(columns.transcript.width<=704, 'reading column stays bounded')
+    if (width === 820) assert.equal(columns.transcript.width, 704, 'the wide conversation uses the full reading width')
   }
   await page.locator('[data-ask-user-action="collapse"]').click()
   await afterPaint()
@@ -330,6 +332,9 @@ try {
   await queueToggle.waitFor()
   await afterPaint()
   assert.equal((await state()).top, queueTop, 'arrival of the queue strip preserves the reading position')
+  assert.equal(await page.locator('[data-queue-panel]').evaluate(queue =>
+    parseFloat(getComputedStyle(queue).borderBottomWidth) + parseFloat(getComputedStyle(queue.nextElementSibling).borderTopWidth)
+  ), 1, 'the queue and the composer share a single divider')
   await queueToggle.click()
   await afterPaint()
   assert.equal((await state()).top, queueTop, 'opening the queue preserves the reading position')
@@ -455,8 +460,9 @@ try {
       'the control is already visible: ' + JSON.stringify({ bounds, viewBounds }))
     await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
   }
-  const wheelAwayFromBottom = async (delta = -200) => {
-    await page.mouse.wheel(0, delta)
+  const wheelAwayFromBottom = async () => {
+    // Leave follow mode while keeping the block header available for a pointer click.
+    await page.mouse.wheel(0, -120)
     await page.waitForFunction(() => {
       const v = document.querySelector('[data-slot="message-scroller"] section')
       return v.scrollHeight - v.scrollTop - v.clientHeight > 100
@@ -519,7 +525,7 @@ try {
   const unwrappedAgain = await toggleWrap(false)
   assert.ok(wrapped.bodyHeight - unwrappedAgain.bodyHeight > 56 && unwrappedAgain.distance <= 1,
     'unwrapping shrinks the code block and keeps readers at the bottom: ' + JSON.stringify(unwrappedAgain))
-  const codeAway = await wheelAwayFromBottom(-120)
+  const codeAway = await wheelAwayFromBottom()
   assert.equal((await toggleWrap(true)).top, codeAway.top, 'wrapping code does not move readers above the bottom')
   console.log('PASS: ordinary Markdown code wrapping and unwrapping preserve bottom follow and reading position')
 

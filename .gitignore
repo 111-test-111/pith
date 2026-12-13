@@ -7,6 +7,9 @@
 /dist/
 /src/renderer/public/file-icons/
 /src/renderer/public/pdfjs-cmaps/
+/src/renderer/public/pdfjs-iccs/
+/src/renderer/public/pdfjs-standard-fonts/
+/src/renderer/public/pdfjs-wasm/
 /.vite/
 /.test-results/
 *.tsbuildinfo

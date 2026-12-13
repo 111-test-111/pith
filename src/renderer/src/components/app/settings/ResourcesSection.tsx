@@ -48,7 +48,7 @@ export function ResourcesSection({ active }: { active: boolean }) {
   const cpuPending = !runtime || runtime.partial || runtime.cpuPercent == null
   const paths = storage?.roots.filter((root, index, roots) => roots.findIndex(other => other.path === root.path) === index) ?? []
   return (
-    <div data-resource-settings className="space-y-6">
+    <div data-resource-settings className="space-y-10">
       <SettingsGroup title={t('resources.runtime')} description={t('resources.refreshHint')}>
         <SettingsRow label={t('resources.cpu')} description={runtime ? t('resources.cpuHint', { cores: runtime.logicalCores }) : t('resources.loading')}>
           <div className="flex flex-col items-end tabular-nums" data-resource-cpu>
@@ -85,7 +85,7 @@ export function ResourcesSection({ active }: { active: boolean }) {
             <RefreshCw className="size-3.5" />{t(scanning ? 'resources.scanning' : 'resources.rescan')}
           </Button>
         </SettingsRow>
-        {storage?.partial ? <div role="alert" className="space-y-1 px-4 py-3 text-xs text-destructive"><p>{t('resources.diskPartial', { count: number(storage.issueCount) })}</p>{storage.issues.map((issue, index) => <p key={index} className="break-all">{issue.path} · {t(issue.reason === 'changed' ? 'resources.issueChanged' : issue.reason === 'overflow' ? 'resources.issueOverflow' : 'resources.pathUnreadable')}</p>)}</div> : null}
+        {storage?.partial ? <div role="alert" className="space-y-1 pb-3 text-xs text-destructive"><p>{t('resources.diskPartial', { count: number(storage.issueCount) })}</p>{storage.issues.map((issue, index) => <p key={index} className="break-all">{issue.path} · {t(issue.reason === 'changed' ? 'resources.issueChanged' : issue.reason === 'overflow' ? 'resources.issueOverflow' : 'resources.pathUnreadable')}</p>)}</div> : null}
         {storage ? <>
           <SettingsRow label={t('resources.allocated')} description={t('resources.allocationHint')}><span data-resource-allocated><ByteValue bytes={storage.allocatedBytes} /></span></SettingsRow>
           <SettingsRow label={t('resources.fileSize')} description={t('resources.fileSizeHint')}><span data-resource-logical><ByteValue bytes={storage.logicalBytes} /></span></SettingsRow>
@@ -109,7 +109,7 @@ export function ResourcesSection({ active }: { active: boolean }) {
               {showPaths ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}{t('resources.details')}
             </Button>
           </SettingsRow>
-          {showPaths ? <div id="resource-storage-paths">{paths.map(root => <SettingsRow key={root.path} label={t(ROOT_KEYS[root.kind])} description={<span className="break-all">{root.path}</span>}>
+          {showPaths ? <div id="resource-storage-paths" className="divide-y divide-border/70">{paths.map(root => <SettingsRow key={root.path} label={t(ROOT_KEYS[root.kind])} description={<span className="break-all">{root.path}</span>}>
             <span className="text-xs text-muted-foreground">{t(root.status === 'ok' ? 'resources.pathIncluded' : root.status === 'missing' ? 'resources.pathMissing' : 'resources.pathUnreadable')}</span>
           </SettingsRow>)}</div> : null}
         </> : null}

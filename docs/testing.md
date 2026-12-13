@@ -52,10 +52,27 @@ npm run test:native -- --strict-skips
 Native suites use this existing virtual environment when present. The runner never creates it or installs packages automatically.
 
 ```sh
-npm run test:live                    # Explicit real-provider subagent and background wait scenarios
+npm run test:live                    # All real-provider checks, including image generation and editing
+npm test -- --suite context-accuracy-live  # Raw history, Pi default and tuned summary comparison
+npm test -- --suite context-retrieval-live # Paired attachment questions with model-selected tools
+npm test -- --suite context-tools-live  # DeepSeek Flash, tool presets and a pinned QuickJS filter
+npm test -- --suite context-live     # DeepSeek Flash, synthetic text attachment comparison
+npm test -- --suite image-live       # OpenRouter only, two billed image requests
 ```
 
 The live group borrows the configured Pi provider and can incur model charges. It is never selected by standard/all tests or CI. Optional live Jev, extension and Claude experiments remain direct script invocations with their documented environment variables; they are not prerequisites for a repository regression pass.
+
+The offline `context-policy` suite uses Pi's threshold checks and cache warmer with synthetic usage and local transport. The opt-in `context-accuracy-live` suite uses one synthetic release history, three matching questions and twelve exact fields, including corrected decisions, missing information and authorization. It compares the full transcript with Pi's default and tuned recent tails at a fixed manual boundary. The input totals include both history and split-turn summary calls. The follow-up prefix comparisons start after each boundary. The 32K window is a controlled fixture limit.
+
+The opt-in `context-retrieval-live` suite alternates which side goes first on five paired log tasks. Only read and grep on one synthetic log can run. The model chooses the tool, search pattern and ranges. The scorer checks the entire JSON object, including field names, numeric types, order within arrays and nulls. These live tests bound calls and reject host paths before sending. They measure small controlled samples. Provider caching, tool selection, formatting and summary quality can vary between runs. Total input, cache reads, output and billed cost are separate quantities.
+
+The offline `context-presets` suite checks SDK declarations, nested admission, Plan, live browser settings, reload and restoration. The opt-in `context-tools-live` suite runs DeepSeek Flash with the actual General and Coding declarations plus Codemode, without MCP or personal extensions. The model reads a synthetic log directly or invokes a specified filtering script. A guard permits only the exact requested operation and its one fixture read. The comparison includes the script and both provider calls through the first correct answer. Follow-up requests check the provider prefix and cache reads. This controlled test measures the cost of each strategy, leaving the model's unprompted tool preferences unmeasured.
+
+The `context-efficiency` suite runs offline. The opt-in `context-live` suite uses a direct DeepSeek key and an isolated SDK fixture with only a single, validated file read permitted. It measures total reported input through the first correct answer, including tool requests, for the same synthetic line lookup with and without references. It also verifies the provider payload prefix and checks reported cache reads on a follow-up. The reduced tool set and pointed lookup are deliberate controls. Results will vary with the model, full tool roster, cache state and task.
+
+The `image-live` suite uses the configured OpenRouter credential in an isolated profile. It requests a synthetic 512-tier image through automatic routing, then edits that generated file through chat at 1K. It checks both committed files against their private SHA-256 receipts and compares reported charges. It deletes the images and temporary credentials on exit. Running the test again can incur additional charges.
+
+For a packaged macOS or Linux smoke test, set `PITH_TEST_VISUALIZATION_PACKAGED_EXECUTABLE` to the built executable and select `visualization-ui`. That check uses a local provider fixture, confirms the profile is isolated and reads the bundled skill through the shipped app.
 
 ## CI
 

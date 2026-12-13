@@ -549,7 +549,8 @@ await import(${JSON.stringify(pathToFileURL(join(repo, 'out/main/index.mjs')).hr
   const projectPicker = () => page.getByRole('button', { name: '选择项目', exact: true })
   const waitLanding = async (scope, text) => {
     await projectPicker().waitFor()
-    await waitFor(async () => (await projectPicker().innerText()).trim() === scope, `landing ${scope}`)
+    const label = scope === noProject ? '无项目' : scope
+    await waitFor(async () => (await projectPicker().innerText()).trim() === label, `landing ${scope}`)
     await waitDraft(text)
   }
   const chooseLanding = async (scope, text) => {

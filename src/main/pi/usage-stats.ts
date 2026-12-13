@@ -1,3 +1,4 @@
+import { addReportedOutput, type OutputUsage } from '../../shared/output-usage'
 import type {
   UsageDayPointDTO,
   UsageModelSeriesDTO,
@@ -46,7 +47,7 @@ export interface UsageAccumulator {
 }
 
 /** Per-file turn accumulator (turns never span session files). */
-interface TurnAccumulator {
+interface TurnAccumulator extends OutputUsage {
   totalFromProvider?: boolean
   startTs: number | null
   endTs: number
@@ -119,6 +120,8 @@ function recordUsage(
   point.totalFromProvider = (point.requests === 0 || point.totalFromProvider === true) && reported
   bucket.totalFromProvider = (bucket.totalRequests === 0 || bucket.totalFromProvider === true) && reported
   turn.totalFromProvider = (turn.requests === 0 || turn.totalFromProvider === true) && reported
+  addReportedOutput(point, usage)
+  addReportedOutput(turn, usage)
   point.tokens += tokens
   point.cost += cost
   point.requests += 1
@@ -162,6 +165,7 @@ export function accumulateSessionFile(acc: UsageAccumulator, text: string): void
         endTs: turn.endTs,
         models: [...turn.models.values()].sort((a, b) => b.tokens - a.tokens),
         tokens: turn.tokens,
+        ...addReportedOutput({}, turn),
         cost: turn.cost, totalFromProvider: turn.totalFromProvider,
         requests: turn.requests
       })

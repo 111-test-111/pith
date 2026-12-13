@@ -18,7 +18,7 @@ const sdk = fileURLToPath(import.meta.resolve('@earendil-works/pi-coding-agent')
  * The fake stream is installed inside the mocked createAgentSessionFromServices
  * so it exists before PiManager takes ownership of the session.
  */
-export async function createPlanFixture({ respond: initialRespond, extensionFactories = [], withRewind = false, keepRecentTokens = 20000, providerCallbacks = false, prepareAgentDir, loadDiscoveredExtensions = false, loadSkills = false, loadPromptTemplates = false, loadContextFiles = false, imageSkillPath, temporaryRoot, reuseBundle = false, sessionPath, keepFiles = false, autoNameSessions = false, modelInput = ['text'], sdkSettings = {} } = {}) {
+export async function createPlanFixture({ respond: initialRespond, providerStream, disableMcp = false, extensionFactories = [], withRewind = false, keepRecentTokens = 20000, providerCallbacks = false, prepareAgentDir, loadDiscoveredExtensions = false, loadSkills = false, loadPromptTemplates = false, loadContextFiles = false, imageSkillPath, temporaryRoot, reuseBundle = false, sessionPath, keepFiles = false, autoNameSessions = false, modelInput = ['text'], contextWindow = 200000, sdkSettings = {} } = {}) {
   const temporary = temporaryRoot ?? await mkdtemp(join(tmpdir(), 'pith-plan-mode-'))
   const agentDir = join(temporary, 'agent')
   const project = join(temporary, 'project')
@@ -39,6 +39,7 @@ export async function createPlanFixture({ respond: initialRespond, extensionFact
     stdin: {
       contents: `export { PiManager } from './src/main/pi/manager';
 export { loadSettings } from './src/main/settings';
+export { __setBrowserServiceForTests } from './src/main/browser/service';
 export { debugAdapterSpec } from './src/main/debug/adapters';
 export { PlanStorage } from './src/main/pi/plan-storage';
 export { GoalStorage } from './src/main/pi/goals/storage';
@@ -93,7 +94,7 @@ export function createAgentSessionServices(options){
       noPromptTemplates:${!loadPromptTemplates},
       noThemes:true,
       noContextFiles:${!loadContextFiles},
-      extensionFactories:[...(options.resourceLoaderOptions.extensionFactories??[]), ...fixtureExtensionFactories]
+      extensionFactories:[...(options.resourceLoaderOptions.extensionFactories??[])${disableMcp ? ".filter(factory => factory.name !== 'native-mcp')" : ''}, ...fixtureExtensionFactories]
     }
   });
 }
@@ -129,6 +130,7 @@ export async function createAgentSessionFromServices(options){
   setPlanFixtureStream((model, context, options) => {
     try { requests.push(JSON.parse(JSON.stringify(context))) }
     catch { throw new Error('Fixture request context must stay JSON-serializable') }
+    if (providerStream) return providerStream(model, context, options)
     const content = respond(requests.length, context)
     const message = {
       role: 'assistant',
@@ -181,7 +183,7 @@ export async function createAgentSessionFromServices(options){
     reasoning: false,
     input: modelInput,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: 200000,
+    contextWindow,
     maxTokens: 4096
   }
   runtime.getAvailableSnapshot = () => [model]
@@ -200,7 +202,7 @@ export async function createAgentSessionFromServices(options){
     (error) => {
       throw new Error(error)
     },
-    typeof imageSkillPath === 'function' ? imageSkillPath(agentDir) : imageSkillPath
+    imageSkillPath ? { image: typeof imageSkillPath === 'function' ? imageSkillPath(agentDir) : imageSkillPath } : undefined
   )
   app.runtime = async () => runtime
   // Auxiliary naming has its own integration suite and synthetic provider.

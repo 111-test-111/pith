@@ -147,9 +147,18 @@ export const shell = {};`
   assert.equal(loadSettings().startup, 'resume')
   assert.throws(() => launch().setStartupMode('sometimes'), /Invalid startup preference/)
   const { writeFileSync } = await import('node:fs')
-  writeFileSync(settingsFile(), JSON.stringify({ cwd: project, folders: [project] }))
+  const windowBounds = { x: 20, y: 30, width: 1200, height: 850 }
+  writeFileSync(settingsFile(), JSON.stringify({
+    cwd: project, folders: [project], windowBounds,
+    pictureInPicture: { frameRate: 5 }, pictureInPictureLast: { x: 10, y: 10, scale: 0.5 }
+  }))
   assert.equal(loadSettings().startup, 'resume', 'settings written before this preference resume')
   assert.equal(loadSettings().startupSession, null, 'and carry no stale session')
+
+  launch().setStartupMode('new')
+  const saved = readSettings()
+  assert.deepEqual(saved.windowBounds, windowBounds, 'upgrading preserves the main window placement')
+  assert.ok(!('pictureInPicture' in saved) && !('pictureInPictureLast' in saved), 'a normal save removes obsolete window preferences')
 
   console.log('PASS: startup preference — resume wins over the newest file, new always starts fresh, missing/foreign sessions fall back deterministically')
 } finally {

@@ -32,9 +32,9 @@ try {
   const fixture = `<!doctype html><html><head><style>body{margin:0}#root{height:100vh;position:relative}</style></head><body><div id="root"></div><script type="module">
 import React from 'react';import {createRoot} from 'react-dom/client';
 import {SettingsPage} from '/src/components/app/settings/SettingsPage.tsx';
-import {I18nProvider,useI18n} from '/src/i18n/index.tsx';import {setUiStyle} from '/src/lib/ui-style.ts';import '/src/styles.css';
-localStorage.setItem('pi-app:locale','en');setUiStyle('square');window.setUiStyle=setUiStyle;
-function App(){const {setLocale}=useI18n();window.setLocale=setLocale;return React.createElement(SettingsPage,{open:true,onBack:()=>{},accent:'violet',onAccentChange:()=>{},uiStyle:'square',onUiStyleChange:setUiStyle})}
+import {I18nProvider,useI18n} from '/src/i18n/index.tsx';import '/src/styles.css';
+localStorage.setItem('pi-app:locale','en');
+function App(){const {setLocale}=useI18n();window.setLocale=setLocale;return React.createElement(SettingsPage,{open:true,onBack:()=>{},accent:'violet',onAccentChange:()=>{}})}
 createRoot(document.getElementById('root')).render(React.createElement(I18nProvider,null,React.createElement(App)));
 </script></body></html>`
   server = await createServer({ configFile: false, root: join(repo, 'src/renderer'), logLevel: 'error', cacheDir: join(temp, 'vite'),
@@ -130,8 +130,8 @@ const window=new BrowserWindow({width:1200,height:960,show:false,webPreferences:
   await application.evaluate(() => { globalThis.resourceFailures.runtime = false })
   await panel.getByRole('alert').filter({ hasText: 'Could not refresh running resources' }).waitFor({ state: 'hidden' })
   await panel.getByRole('button', { name: 'Details', exact: true }).first().click()
-  for (const [locale, style, dark] of [['en', 'square', false], ['zh-CN', 'square', false], ['zh-TW', 'squircle', true]]) {
-    await page.evaluate(([locale, style, dark]) => { window.setLocale(locale); window.setUiStyle(style); document.documentElement.classList.toggle('dark', dark) }, [locale, style, dark])
+  for (const [locale, dark] of [['en', false], ['zh-CN', false], ['zh-TW', true]]) {
+    await page.evaluate(([locale, dark]) => { window.setLocale(locale); document.documentElement.classList.toggle('dark', dark) }, [locale, dark])
     await page.waitForTimeout(200)
     assert.equal(await page.locator('[data-resource-storage] tbody tr').count(), 11, 'all storage categories remain rendered in each locale')
     assert.equal(await page.locator('[data-resource-settings]').evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, 'resource page fits its settings column')
@@ -139,10 +139,10 @@ const window=new BrowserWindow({width:1200,height:960,show:false,webPreferences:
       await storageDetails.click()
       assert.equal(await page.locator('[data-resource-storage]').count(), 0, 'storage details can collapse independently of the totals')
       await mkdir(screenshots, { recursive: true }); await page.locator('[data-settings-scrollport]').evaluateAll(nodes => nodes.forEach(node => { node.scrollTop = 0 }))
-      await page.screenshot({ path: join(screenshots, `resources-${locale}-${style}.png`) })
+      await page.screenshot({ path: join(screenshots, `resources-${locale}.png`) })
       await storageDetails.click()
       await page.locator('[data-resource-storage]').evaluate(node => node.scrollIntoView({ block: 'start' }))
-      await page.screenshot({ path: join(screenshots, `resources-storage-${locale}-${style}.png`) })
+      await page.screenshot({ path: join(screenshots, `resources-storage-${locale}.png`) })
     }
   }
   assert.deepEqual(errors, [], 'resource settings have no renderer exceptions')

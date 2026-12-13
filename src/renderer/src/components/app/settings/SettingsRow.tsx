@@ -20,28 +20,33 @@ export function SettingsRow({
   controlClassName?: string
 }) {
   return (
-    <div {...props} className={cn('flex items-center justify-between gap-4 px-4 py-3', className)}>
-      <div className="min-w-0">
+    <div {...props} data-settings-row className={cn('flex flex-wrap items-center justify-between gap-x-6 gap-y-3 py-3.5', className)}>
+      <div className="min-w-0 flex-[1_1_12rem]">
         <p className="text-sm font-medium text-foreground">{label}</p>
         {description ? (
-          <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
+          <p className="mt-1 max-w-[44em] text-pretty text-sm leading-ui text-muted-foreground">{description}</p>
         ) : null}
       </div>
-      {children ? <div className={cn('flex shrink-0 items-center gap-1.5', controlClassName)}>{children}</div> : null}
+      {children ? <div className={cn('flex max-w-full shrink-0 items-center gap-1.5', controlClassName)}>{children}</div> : null}
     </div>
   )
 }
 
-export function SettingsCard({ children }: { children: ReactNode }) {
-  // Inline pickers need to extend beyond the card when open.
+/** Untitled lists start without a rule. A subheading or a preceding
+ * group of rows can supply the first divider. Keep status text with its row. */
+export function SettingsList({ children, leadingDivider, ...props }: Omit<ComponentPropsWithoutRef<'div'>, 'className'> & {
+  leadingDivider?: boolean
+}) {
   return (
-    <div className="min-w-0 divide-y divide-border/60 rounded-control border border-border/70 bg-card">
+    <div {...props} className={cn(
+      'min-w-0 *:border-border/70 [&>:not(:first-child,[role=alert],[role=status])]:border-t',
+      leadingDivider && '[&>:first-child]:border-t'
+    )}>
       {children}
     </div>
   )
 }
 
-/** A titled group of settings, rendered as a divided card. */
 export function SettingsGroup({
   title,
   children,
@@ -55,14 +60,14 @@ export function SettingsGroup({
 }) {
   return (
     <section className="min-w-0">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-foreground">{title}</h3>
-          {description ? <p className="mt-1 text-xs leading-ui-tight text-muted-foreground">{description}</p> : null}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0 flex-[1_1_16rem]">
+          <h3 className="text-base font-semibold text-foreground">{title}</h3>
+          {description ? <p className="mt-1 text-sm leading-ui text-muted-foreground [overflow-wrap:anywhere]">{description}</p> : null}
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-1.5">{actions}</div> : null}
       </div>
-      <SettingsCard>{children}</SettingsCard>
+      <SettingsList leadingDivider>{children}</SettingsList>
     </section>
   )
 }

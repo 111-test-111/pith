@@ -30,7 +30,8 @@ export function RangeSlider({ showTicks = true, className, ...options }: RangeSl
   const appReduce = useReduceMotion();
   const systemReduce = useSystemReducedMotion();
   const reduce = appReduce || systemReduce;
-  const { percent, min, max, step, dragging, trackProps, sliderProps } = useSlider(options);
+  // local patch (pi-app): pointer values follow the thumb centre's travel.
+  const { percent, min, max, step, dragging, trackProps, sliderProps } = useSlider(options, THUMB / 2);
   const [trackWidth, setTrackWidth] = useState(292);
   useLayoutEffect(() => {
     const track = trackProps.ref.current;
@@ -55,7 +56,7 @@ export function RangeSlider({ showTicks = true, className, ...options }: RangeSl
   const travel = Math.max(0, trackWidth - THUMB);
   const thumbX = useTransform(pos, (p) => (travel * p) / 100);
   // The fill is a full-width bar clipped by the rail, translated so its right
-  // edge tracks the handle centre — the rounded cap never stretches.
+  // edge tracks the handle centre without stretching the themed corners.
   const fillX = useTransform(pos, (p) => (travel * p) / 100 + THUMB / 2 - trackWidth);
 
   // Floor rather than round, so a range the step does not divide (0 to 10 by 4)
@@ -80,9 +81,9 @@ export function RangeSlider({ showTicks = true, className, ...options }: RangeSl
         className,
       )}
     >
-      {/* The rail carries the clipped accent fill; both stay hairline-thin. */}
-      <div aria-hidden="true" className="relative h-1 w-full overflow-hidden rounded-full bg-foreground/10">
-        <motion.div className="absolute inset-0 rounded-full bg-primary" style={{ x: fillX }} />
+      {/* local patch (pi-app): the fill shares the rail's native theme corners. */}
+      <div aria-hidden="true" className="relative h-1 w-full overflow-hidden rounded-detail bg-foreground/10">
+        <motion.div className="absolute inset-0 rounded-inherit bg-primary" style={{ x: fillX }} />
       </div>
 
       {/* Tick centres follow the same travel path as the handle centre. */}
@@ -99,20 +100,17 @@ export function RangeSlider({ showTicks = true, className, ...options }: RangeSl
         })}
       </div>
 
-      {/* The disc grows under the pointer and while dragged. The scale lives
-          on an inner element: a native `scale` on the positioned element would
-          multiply the motion translation and fling the disc sideways. */}
+      {/* local patch (pi-app): keep the thumb geometry fixed on hover and drag. */}
       <motion.div
         {...sliderProps}
-        // local patch (pi-app): controls retain their geometry during dragging.
         className="absolute left-0 top-1/2 size-3 outline-none"
         style={{ x: thumbX, y: "-50%" }}
       >
         <div
           className={cn(
-            "size-full rounded-full bg-primary shadow-sm ring-ring ring-offset-1 ring-offset-background group-focus-within:ring-1",
-            !reduce && "transition-[scale] duration-150",
-            dragging ? "scale-125" : !reduce && "group-hover:scale-110",
+            "size-full rounded-full ring-ring ring-offset-1 ring-offset-background group-focus-within:ring-1",
+            !reduce && "transition-colors duration-150",
+            dragging ? "bg-primary/85" : "bg-primary group-hover:bg-primary/90",
           )}
         />
       </motion.div>

@@ -1,14 +1,12 @@
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 
 import { AnimatedNumber } from '@/components/motion/animated-number'
 import { Button } from '@/components/motion/button'
 import { NumberTicker } from '@/components/motion/number-ticker'
-import { Tooltip } from '@/components/motion/tooltip'
+import { ContextMeter } from '@/components/agents/context-meter'
+import { MorphPopover, MorphPopoverContent, MorphPopoverTrigger } from '@/components/motion/popover-morph'
 import { useI18n } from '@/i18n'
-import type { ContextUsageDTO } from '../../../../shared/types'
-
-/** Hover-open delay mirrors the reference ring: brief pauses don't flicker. */
-const HOVER_DELAY_MS = 350
+import type { ContextDetailDTO, ContextUsageDTO } from '../../../../shared/types'
 
 /**
  * Placeholder a translated sentence marks, then has swapped for a live number
@@ -40,28 +38,49 @@ function formatCost(cost: number, reported = false): string | null {
   return `$${cost.toFixed(4)}`
 }
 
-/**
- * Composer context-usage ring (bottom-right of the input box): a 16px arc of
- * the context window that fills as the session grows. Hovering opens a beUI
- * Tooltip with the full readout — percent used, estimated tokens of the window
- * (the in-flight message included), cache hit rate and session cost — all
- * straight from the SDK's AgentSession.getContextUsage() plus the session's
- * accumulated usage. The value is refreshed by the main process' 2s poll and on
- * every turn boundary, so hovering just reveals a readout that is already
- * current.
- *
- * Clicking opens the rail's context tab, which is the same readout plus the
- * fields the bubble has no room for. The trigger is therefore a real button
- * when a caller wires one up. A child composer pins its compact readout on
- * click using the same bubble as hover.
- *
- * The numbers are printed at full precision (exact token count, one decimal of
- * percent) on purpose: on a large window a coarse readout moves so rarely that a
- * live ring reads as frozen.
- */
-export function ContextRing({ usage, onOpen, compact = false }: {
+// Only mounted while the popover is open. Pi's captured request (or branch
+// projection) is an independent estimate, never scaled to match live usage.
+function Composition({ usage, sessionPath }: { usage: ContextUsageDTO; sessionPath: string | null }) {
+  const { t, locale } = useI18n()
+  const [detail, setDetail] = useState<Pick<ContextDetailDTO, 'breakdown' | 'request'> | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let current = true
+    void window.pi.contextDetail(sessionPath ?? undefined).then(({ breakdown, request }) => {
+      if (current) {
+        setDetail({ breakdown, request })
+        setFailed(false)
+      }
+    }, () => { if (current) setFailed(true) })
+    return () => { current = false }
+  }, [sessionPath, usage])
+
+  // Keep the same rows from the first measurement. The top popover is
+  // positioned by its height, so adding the list after IPC would shift it.
+  const breakdown = failed ? null : detail?.breakdown
+  const caption = failed ? 'contextDetail.error' : !detail ? 'contextDetail.breakdown'
+    : detail.request ? 'context.requestEstimate' : 'context.sessionEstimate'
+  return (
+    <div className="mt-3" aria-busy={!failed && !detail}>
+      <div className="mb-1.5 text-muted-foreground">{t(caption)}</div>
+      <ContextMeter
+        limit={usage.contextWindow}
+        freeLabel={t('context.free')}
+        formatTokens={n => n.toLocaleString(locale)}
+        segments={[
+          { key: 'other', label: t('contextDetail.breakdownOther'), tokens: breakdown?.other ?? null },
+          { key: 'user', label: t('contextDetail.breakdownUser'), tokens: breakdown?.user ?? null },
+          { key: 'assistant', label: t('contextDetail.breakdownAssistant'), tokens: breakdown?.assistant ?? null },
+          { key: 'toolResults', label: t('contextDetail.breakdownTools'), tokens: breakdown?.toolResults ?? null }
+        ]}
+      />
+    </div>
+  )
+}
+
+export function ContextRing({ usage, sessionPath, compact = false }: {
   usage: ContextUsageDTO | null
-  onOpen?: () => void
+  sessionPath: string | null
   compact?: boolean
 }) {
   const { t } = useI18n()
@@ -85,39 +104,63 @@ export function ContextRing({ usage, onOpen, compact = false }: {
     usage.cacheHitRate !== null ? `${(usage.cacheHitRate * 100).toFixed(1)}%` : null
 
   return (
-    <Tooltip
-      side="top"
-      delay={HOVER_DELAY_MS}
-      openOnClick={compact}
-      className={`${compact ? 'w-max whitespace-nowrap' : 'w-56 whitespace-normal'} rounded-xl px-3.5 py-3 text-left font-normal`}
-      content={
-        <div>
-          <p className="text-sm font-medium tabular-nums text-foreground">
-            {percent !== null
-              ? fillSlot(
-                  t('context.used', { percent: NUMBER_SLOT }),
-                  <AnimatedNumber value={percent} format={(n) => n.toFixed(1)} duration={0.7} />
-                )
-              : '—'}
-          </p>
-          <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">
-            {usedTokens !== null
-              ? fillSlot(
-                  t('context.tokens', {
-                    used: NUMBER_SLOT,
-                    total: formatTokens(usage.contextWindow)
-                  }),
-                  <NumberTicker value={usedTokens} prefix="~" locale duration={0.7} />
-                )
-              : '—'}
-          </p>
-          {compact ? null : <div className="mt-2.5 grid grid-cols-2 gap-3 border-t border-border pt-2.5">
+    <MorphPopover>
+      <MorphPopoverTrigger>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={t('context.label')}
+        >
+          <svg width={16} height={16} viewBox="0 0 16 16" style={{ transform: 'rotate(-90deg)' }} aria-hidden="true">
+            <circle cx={8} cy={8} r={radius} fill="none" strokeWidth={2} className="stroke-muted-foreground/30" />
+            {used > 0 ? (
+              <circle
+                cx={8}
+                cy={8}
+                r={radius}
+                fill="none"
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeDasharray={`${used * circumference} ${circumference}`}
+                className="stroke-primary transition-[stroke-dasharray] duration-500"
+              />
+            ) : null}
+          </svg>
+        </Button>
+      </MorphPopoverTrigger>
+      <MorphPopoverContent side="top" align="end" radius="var(--app-radius-card)"
+        className="w-[27.5em] max-w-[calc(100vw-2rem)] text-xs">
+        <div className="px-3.5 py-3 text-left font-normal">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-2 whitespace-nowrap">
+            <p className="text-sm font-medium tabular-nums text-foreground">
+              {percent !== null
+                ? fillSlot(
+                    t('context.used', { percent: NUMBER_SLOT }),
+                    <AnimatedNumber value={percent} format={(n) => n.toFixed(1)} duration={0.7} />
+                  )
+                : '—'}
+            </p>
+            <p className="tabular-nums text-muted-foreground">
+              {usedTokens !== null
+                ? fillSlot(
+                    t('context.tokens', {
+                      used: NUMBER_SLOT,
+                      total: formatTokens(usage.contextWindow)
+                    }),
+                    <NumberTicker value={usedTokens} prefix="~" locale duration={0.7} />
+                  )
+                : '—'}
+            </p>
+          </div>
+          <Composition usage={usage} sessionPath={sessionPath} />
+          {compact ? null : <div className="mt-2.5 flex justify-between gap-3 border-t border-border pt-2.5">
             <div className="min-w-0">
-              <p className="truncate text-micro font-medium uppercase tracking-wide text-muted-foreground/70">
+              <p className="truncate text-muted-foreground">
                 {t('context.cacheHitLabel')}
               </p>
               <p
-                className={`mt-0.5 text-xs font-medium tabular-nums ${
+                className={`mt-0.5 font-medium tabular-nums ${
                   cacheHit !== null && usage.cacheHitRate! >= 0.8
                     ? 'text-emerald-600 dark:text-emerald-400'
                     : 'text-foreground'
@@ -126,41 +169,17 @@ export function ContextRing({ usage, onOpen, compact = false }: {
                 {cacheHit ?? '—'}
               </p>
             </div>
-            <div className="min-w-0">
-              <p className="truncate text-micro font-medium uppercase tracking-wide text-muted-foreground/70">
+            <div className="min-w-0 text-right">
+              <p className="truncate text-muted-foreground">
                 {t('context.costLabel')}{cost && ` · ${t(usage.totalFromProvider ? 'billing.reported' : 'billing.estimated')}`}
               </p>
-              <p className="mt-0.5 truncate text-xs font-medium tabular-nums text-foreground">
+              <p className="mt-0.5 truncate font-medium tabular-nums text-foreground">
                 {cost ?? '—'}
               </p>
             </div>
           </div>}
         </div>
-      }
-    >
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        aria-label={t('context.label')}
-        onClick={onOpen}
-      >
-        <svg width={16} height={16} viewBox="0 0 16 16" style={{ transform: 'rotate(-90deg)' }} aria-hidden="true">
-          <circle cx={8} cy={8} r={radius} fill="none" strokeWidth={2} className="stroke-muted-foreground/30" />
-          {used > 0 ? (
-            <circle
-              cx={8}
-              cy={8}
-              r={radius}
-              fill="none"
-              strokeWidth={2}
-              strokeLinecap="round"
-              strokeDasharray={`${used * circumference} ${circumference}`}
-              className="stroke-primary transition-[stroke-dasharray] duration-500"
-            />
-          ) : null}
-        </svg>
-      </Button>
-    </Tooltip>
+      </MorphPopoverContent>
+    </MorphPopover>
   )
 }

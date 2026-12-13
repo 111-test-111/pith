@@ -85,7 +85,10 @@ const model = name => ({ id: 'fixture', name: 'fixture', api: name, provider: 'f
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } })
 const context = { messages: [{ role: 'user', content: 'Diagnose a disconnect', timestamp: 1 }] }
 const jwt = `fixture.${Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'fixture' } })).toString('base64url')}.fixture`
+const googlePartial = event('step.start', { event_type: 'step.start', index: 0, step: { type: 'model_output' } })
+  + event('step.delta', { event_type: 'step.delta', index: 0, delta: { type: 'text', text: 'Partial text before disconnect' } })
 const adapters = [
+  ['google-interactions', googlePartial],
   ['anthropic-messages', thinking], ['openai-completions', chatPartial],
   ['openai-responses', responseThinking], ['openai-codex-responses', responseThinking]
 ]
@@ -93,6 +96,7 @@ for (const [name, prefix] of adapters) {
   const native = await api(name)
   let fetches = 0
   const stream = native.stream(model(name), context, { apiKey: name === 'openai-codex-responses' ? jwt : 'fixture',
+    ...(name === 'google-interactions' ? { headers: { Authorization: 'Bearer fixture' } } : {}),
     maxRetries: 0, transport: 'sse', timeoutMs: 1000, fetch: async () => { fetches++; return disconnected(prefix) } })
   const events = []
   for await (const value of stream) events.push(value)

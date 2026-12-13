@@ -120,8 +120,7 @@ export function ExpandableButton({
         aria-expanded={isExpanded}
         disabled={disabled}
         className={cn(
-          // local patch (pi-app): capsule-by-design trigger, so the shape
-          // token follows the UI style.
+          // local patch (pi-app): capsule-by-design trigger.
           // local patch (pi-app): the control keeps its width but paints no
           // frame; the pointer state is a fill.
           "relative inline-flex h-11 min-w-11 items-center overflow-hidden rounded-capsule border border-transparent bg-transparent p-1 pr-1 text-sm font-medium text-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
@@ -199,8 +198,7 @@ export function ExpandableChip({
       <motion.div
         layout
         className={cn(
-          // local patch (pi-app): capsule-by-design chip surface, so the shape
-          // token follows the UI style.
+          // local patch (pi-app): capsule-by-design chip surface.
           "inline-flex h-10 items-center overflow-hidden rounded-capsule border border-transparent bg-transparent text-sm text-foreground has-[:focus-visible]:ring-1 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring",
           className,
         )}

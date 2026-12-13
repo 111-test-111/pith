@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <style>@media(prefers-color-scheme:dark){:root{--paint-0:#77dcb5;--paint-1:#ff9899;--paint-2:#bfaeff}}</style>
+  <circle cx="8" cy="4" r="2.62" fill="none" stroke="var(--paint-0,#40a27e)" stroke-width="1.64"/>
+  <circle cx="4" cy="11" r="2.62" fill="none" stroke="var(--paint-1,#df6e72)" stroke-width="1.64"/>
+  <circle cx="12" cy="11" r="2.62" fill="none" stroke="var(--paint-2,#8d78d6)" stroke-width="1.64"/>
+</svg>

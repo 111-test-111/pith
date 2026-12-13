@@ -123,13 +123,9 @@ await win.loadURL(${JSON.stringify(url)}+'?session='+encodeURIComponent(f.manage
   assert.equal(await page.locator('[data-trajectory-timing], [data-trajectory-axis], [data-trajectory-zoom-in], [data-trajectory-zoom-out], [data-trajectory-zoom-reset]').count(), 0, 'trajectory shows no timeline or zoom controls')
   assert(await page.locator('[data-trajectory-preview]').first().textContent(), 'list rows render their content excerpts')
   await assert.rejects(page.evaluate(sessionPath => window.pi.trajectoryNode({ sessionPath, recordId: 'bad', trail: ['0'.repeat(64)] }), sessionPath))
-  // Both appearance presets preserve controls, status marks and focusability.
-  for (const corners of ['square', 'squircle']) {
-    await page.evaluate(corners => document.documentElement.dataset.corners = corners, corners)
-    assert.equal(await page.locator('[data-status-ring]').count(), 80)
-    const roots = await page.locator('[data-trajectory-fields] button').count()
-    assert(roots <= 40)
-  }
+  assert.equal(await page.locator('[data-status-ring]').count(), 80)
+  const roots = await page.locator('[data-trajectory-fields] button').count()
+  assert(roots <= 40)
   // A scalar detail uses the exact resting fill and padding of a hovered
   // parameter row. The document title stays opaque through node reads.
   await app.evaluate(async () => {
@@ -278,71 +274,68 @@ await win.loadURL(${JSON.stringify(url)}+'?session='+encodeURIComponent(f.manage
   await page.evaluate(()=>{localStorage.removeItem('pi-app:trajectory-split');const workspace=document.querySelector('[data-trajectory-workspace]');workspace.style.removeProperty('--trajectory-master-height');workspace.style.removeProperty('--trajectory-master-width')})
   for (const locale of ['en', 'zh-CN']) {
     await page.evaluate(locale => window.setLocale(locale), locale)
-    for (const corners of ['square', 'squircle']) {
-      for (const dark of [false, true]) {
-        await page.evaluate(({corners,dark}) => {
-          document.documentElement.dataset.corners = corners
-          document.documentElement.classList.toggle('dark', dark)
-          window.inspectorBefore = document.querySelector('[data-trajectory-inspector]')
-          window.selectedBefore = document.querySelector('[data-trajectory-record][aria-pressed=true]')
-        }, {corners,dark})
-        // Inspect resting selection fills after beUI's color transition.
-        await page.waitForTimeout(200)
-        for (const width of [260, 400, 575, 576, 767, 768, 1200, 1800]) {
-          await page.evaluate(width => document.getElementById('trajectory-wrap').style.width = width+'px', width)
-          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-          const geometry = await page.evaluate(() => {
-            const pane = document.querySelector('[data-trajectory-pane]')
-            const master = document.querySelector('[data-trajectory-master]').getBoundingClientRect()
-            const inspector = document.querySelector('[data-trajectory-inspector]').getBoundingClientRect()
-            const toolbar = document.querySelector('[data-trajectory-toolbar]')
-            const list = document.querySelector('[data-trajectory-list]')
-            const workspace = document.querySelector('[data-trajectory-workspace]').getBoundingClientRect()
-            const choice = document.querySelector('[data-trajectory-record][aria-pressed=true]')
-            const other = document.querySelector('[data-trajectory-record][aria-pressed=false]')
-            const doc = document.querySelector('[data-trajectory-document][aria-pressed=true]')
-            const previews = [...pane.querySelectorAll('[data-trajectory-preview]')].map(el => ({
-              clipped:el.scrollWidth>el.clientWidth+1,mask:getComputedStyle(el).maskImage,height:el.getBoundingClientRect().height,
-              whitespace:getComputedStyle(el).whiteSpace,text:el.textContent,rowHeight:el.closest('[data-trajectory-record]').getBoundingClientRect().height
-            }))
-            return { master: {x:master.x,y:master.y,width:master.width,height:master.height},
-              inspector: {x:inspector.x,y:inspector.y,width:inspector.width,height:inspector.height},
-              workspace: {y:workspace.y,height:workspace.height,width:workspace.width},
-              toolbarBottom:toolbar.getBoundingClientRect().bottom,paneBottom:pane.getBoundingClientRect().bottom,
-              choiceFill:getComputedStyle(choice).backgroundColor,otherFill:getComputedStyle(other).backgroundColor,
-              docFill:getComputedStyle(doc).backgroundColor,choiceBorderWidth:getComputedStyle(choice).borderTopWidth,
-              docBorderWidth:getComputedStyle(doc).borderTopWidth,previews,
-              overflow: [pane, toolbar, list, ...pane.querySelectorAll('[data-trajectory-fields], [data-trajectory-pagination]')].some(el => el.scrollWidth > el.clientWidth+1),
-              listHeight:list.clientHeight,toolbarHeight:toolbar.clientHeight,
-              sameInspector:window.inspectorBefore===document.querySelector('[data-trajectory-inspector]'),
-              sameSelected:window.selectedBefore===document.querySelector('[data-trajectory-record][aria-pressed=true]') }
-          })
-          assert(!geometry.overflow, `no horizontal overflow at ${width}px: ${JSON.stringify(geometry)}`)
-          assert(geometry.listHeight >= 64, `at least two records fit at ${width}px`)
-          assert(geometry.previews.some(preview => preview.clipped && preview.text.startsWith('Completed round')), 'long model output is visible as a clipped excerpt')
-          assert(geometry.previews.some(preview => !preview.clipped && preview.text.startsWith('question')), 'short message excerpts fit without fading')
-          for (const preview of geometry.previews) {
-            assert.equal(preview.mask!=='none',preview.clipped,`fade only an actually clipped excerpt at ${width}px`)
-            assert.equal(preview.whitespace,'nowrap','excerpts remain one line')
-            assert(preview.height<=18 && preview.rowHeight<=48,'contentful rows remain compact')
-          }
-          assert(geometry.sameInspector && geometry.sameSelected, 'resizing preserves the selected record and inspector DOM')
-          assert(Math.abs(geometry.workspace.y-geometry.toolbarBottom)<1, 'list and detail begin directly below the filters')
-          assert(Math.abs(geometry.workspace.y+geometry.workspace.height-geometry.paneBottom)<1, 'list and detail fill the remaining pane height')
-          assert.equal(Math.round(geometry.workspace.width), width, 'list and detail workspace spans the full pane')
-          assert.notEqual(geometry.choiceFill, geometry.otherFill, 'selected record has a persistent background')
-          assert.equal(geometry.docFill, geometry.choiceFill, 'record and document choices share their selected background')
-          assert.equal(geometry.choiceBorderWidth, '0px', 'selected record has no border')
-          assert.equal(geometry.docBorderWidth, '0px', 'selected document has no border')
-          if (width >= 768) {
-            assert(Math.abs(geometry.master.y-geometry.inspector.y)<1, 'wide master and inspector share their top edge')
-            assert(geometry.inspector.x>=geometry.master.x+geometry.master.width-1, 'wide inspector is beside the list')
-            assert(geometry.master.width<=384, 'navigation has a bounded width in fullscreen')
-            assert(geometry.toolbarHeight<=50, 'wide filters fit one compact row')
-          } else {
-            assert(Math.abs(geometry.master.x-geometry.inspector.x)<1, 'narrow master and inspector share their left edge')
-            assert(geometry.inspector.y>=geometry.master.y+geometry.master.height-1, 'narrow inspector is below the list')
-          }
+    for (const dark of [false, true]) {
+      await page.evaluate((dark) => {
+        document.documentElement.classList.toggle('dark', dark)
+        window.inspectorBefore = document.querySelector('[data-trajectory-inspector]')
+        window.selectedBefore = document.querySelector('[data-trajectory-record][aria-pressed=true]')
+      }, dark)
+      // Inspect resting selection fills after beUI's color transition.
+      await page.waitForTimeout(200)
+      for (const width of [260, 400, 575, 576, 767, 768, 1200, 1800]) {
+        await page.evaluate(width => document.getElementById('trajectory-wrap').style.width = width+'px', width)
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        const geometry = await page.evaluate(() => {
+          const pane = document.querySelector('[data-trajectory-pane]')
+          const master = document.querySelector('[data-trajectory-master]').getBoundingClientRect()
+          const inspector = document.querySelector('[data-trajectory-inspector]').getBoundingClientRect()
+          const toolbar = document.querySelector('[data-trajectory-toolbar]')
+          const list = document.querySelector('[data-trajectory-list]')
+          const workspace = document.querySelector('[data-trajectory-workspace]').getBoundingClientRect()
+          const choice = document.querySelector('[data-trajectory-record][aria-pressed=true]')
+          const other = document.querySelector('[data-trajectory-record][aria-pressed=false]')
+          const doc = document.querySelector('[data-trajectory-document][aria-pressed=true]')
+          const previews = [...pane.querySelectorAll('[data-trajectory-preview]')].map(el => ({
+            clipped:el.scrollWidth>el.clientWidth+1,mask:getComputedStyle(el).maskImage,height:el.getBoundingClientRect().height,
+            whitespace:getComputedStyle(el).whiteSpace,text:el.textContent,rowHeight:el.closest('[data-trajectory-record]').getBoundingClientRect().height
+          }))
+          return { master: {x:master.x,y:master.y,width:master.width,height:master.height},
+            inspector: {x:inspector.x,y:inspector.y,width:inspector.width,height:inspector.height},
+            workspace: {y:workspace.y,height:workspace.height,width:workspace.width},
+            toolbarBottom:toolbar.getBoundingClientRect().bottom,paneBottom:pane.getBoundingClientRect().bottom,
+            choiceFill:getComputedStyle(choice).backgroundColor,otherFill:getComputedStyle(other).backgroundColor,
+            docFill:getComputedStyle(doc).backgroundColor,choiceBorderWidth:getComputedStyle(choice).borderTopWidth,
+            docBorderWidth:getComputedStyle(doc).borderTopWidth,previews,
+            overflow: [pane, toolbar, list, ...pane.querySelectorAll('[data-trajectory-fields], [data-trajectory-pagination]')].some(el => el.scrollWidth > el.clientWidth+1),
+            listHeight:list.clientHeight,toolbarHeight:toolbar.clientHeight,
+            sameInspector:window.inspectorBefore===document.querySelector('[data-trajectory-inspector]'),
+            sameSelected:window.selectedBefore===document.querySelector('[data-trajectory-record][aria-pressed=true]') }
+        })
+        assert(!geometry.overflow, `no horizontal overflow at ${width}px: ${JSON.stringify(geometry)}`)
+        assert(geometry.listHeight >= 64, `at least two records fit at ${width}px`)
+        assert(geometry.previews.some(preview => preview.clipped && preview.text.startsWith('Completed round')), 'long model output is visible as a clipped excerpt')
+        assert(geometry.previews.some(preview => !preview.clipped && preview.text.startsWith('question')), 'short message excerpts fit without fading')
+        for (const preview of geometry.previews) {
+          assert.equal(preview.mask!=='none',preview.clipped,`fade only an actually clipped excerpt at ${width}px`)
+          assert.equal(preview.whitespace,'nowrap','excerpts remain one line')
+          assert(preview.height<=18 && preview.rowHeight<=48,'contentful rows remain compact')
+        }
+        assert(geometry.sameInspector && geometry.sameSelected, 'resizing preserves the selected record and inspector DOM')
+        assert(Math.abs(geometry.workspace.y-geometry.toolbarBottom)<1, 'list and detail begin directly below the filters')
+        assert(Math.abs(geometry.workspace.y+geometry.workspace.height-geometry.paneBottom)<1, 'list and detail fill the remaining pane height')
+        assert.equal(Math.round(geometry.workspace.width), width, 'list and detail workspace spans the full pane')
+        assert.notEqual(geometry.choiceFill, geometry.otherFill, 'selected record has a persistent background')
+        assert.equal(geometry.docFill, geometry.choiceFill, 'record and document choices share their selected background')
+        assert.equal(geometry.choiceBorderWidth, '0px', 'selected record has no border')
+        assert.equal(geometry.docBorderWidth, '0px', 'selected document has no border')
+        if (width >= 768) {
+          assert(Math.abs(geometry.master.y-geometry.inspector.y)<1, 'wide master and inspector share their top edge')
+          assert(geometry.inspector.x>=geometry.master.x+geometry.master.width-1, 'wide inspector is beside the list')
+          assert(geometry.master.width<=384, 'navigation has a bounded width in fullscreen')
+          assert(geometry.toolbarHeight<=50, 'wide filters fit one compact row')
+        } else {
+          assert(Math.abs(geometry.master.x-geometry.inspector.x)<1, 'narrow master and inspector share their left edge')
+          assert(geometry.inspector.y>=geometry.master.y+geometry.master.height-1, 'narrow inspector is below the list')
         }
       }
     }
@@ -434,8 +427,8 @@ await win.loadURL(${JSON.stringify(url)}+'?session='+encodeURIComponent(f.manage
     ...rowRecords.map((record,index)=>({...record,parentId:'model-calls',toolCallId:'row-call-'+index}))]
   await page.evaluate(records=>window.mountRecords(records),linkedRows)
   await page.waitForSelector('[data-trajectory-tool-call=row-call-23]')
-  for(const locale of ['en','zh-CN'])for(const dark of [false,true])for(const corners of ['square','squircle']){
-    await page.evaluate(({locale,dark,corners})=>{window.setLocale(locale);document.documentElement.classList.toggle('dark',dark);document.documentElement.dataset.corners=corners},{locale,dark,corners})
+  for(const locale of ['en','zh-CN'])for(const dark of [false,true]){
+    await page.evaluate(({locale,dark})=>{window.setLocale(locale);document.documentElement.classList.toggle('dark',dark)},{locale,dark})
     const model=page.locator('[data-trajectory-record=model-calls]'),call=page.locator('[data-trajectory-tool-call=row-call-0]')
     assert((await model.textContent()).includes(locale==='en'?'Model tool calls':'模型工具调用'),'first line explicitly identifies model tool calls')
     assert.equal(await model.locator('[data-trajectory-preview]').count(),0,'no duplicate argument excerpt')

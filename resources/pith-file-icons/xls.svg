@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <style>@media(prefers-color-scheme:dark){:root{--c0:#19795e;--c1:#27a37c;--c2:#65d4aa;--c3:#a6ebc6;--c5:#f3fff9}}</style>
+  <rect x="4" y="1.25" width="11" height="13.5" rx="2.3" fill="var(--c1,#1b926c)"/>
+  <path fill="var(--c3,#99e3bd)" d="M4 3.55Q4 1.25 6.3 1.25H12.7Q15 1.25 15 3.55V5.75H4Z"/>
+  <path fill="var(--c2,#53c49a)" d="M10.5 1.25V5.75H15V3.55Q15 1.25 12.7 1.25Z"/>
+  <path fill="var(--c2,#53c49a)" d="M4 5.75H10.5V10.25H4Z"/>
+  <path fill="var(--c0,#10684f)" d="M10.5 10.25H15V12.45Q15 14.75 12.7 14.75H10.5Z"/>
+  <path fill="var(--c1,#1b926c)" d="M10.5 5.75H15V10.25H10.5Z"/>
+  <defs><linearGradient id="tile" x2="0.55" y2="1"><stop stop-color="var(--c1,#1b926c)"/><stop offset="1" stop-color="var(--c0,#10684f)"/></linearGradient></defs>
+  <rect x="0.76" y="3.35" width="9.82" height="9.82" rx="2.48" fill="url(#tile)"/>
+  <g transform="translate(5.67 8.24) scale(0.835)"><path d="M-2.67 -3.32L2.67 3.32M2.67 -3.32L-2.67 3.32" fill="none" stroke="var(--c5,#ffffff)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+</svg>

@@ -1,7 +1,8 @@
+import { isToolPreset, type ToolPreset } from '../shared/tool-preset'
 import { app } from 'electron'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { BASH_DEFAULT_MAX_WAIT_MS, BASH_MIN_WAIT_MS, BASH_MAX_WAIT_MS, SUBAGENT_MAX_TURNS_LIMIT, DEFAULT_PICTURE_IN_PICTURE_PREFERENCES, normalizePictureInPicturePreferences, type StartupSessionMode, type JevPreferences, type PictureInPicturePreferencesDTO } from '../shared/types'
+import { BASH_DEFAULT_MAX_WAIT_MS, BASH_MIN_WAIT_MS, BASH_MAX_WAIT_MS, SUBAGENT_MAX_TURNS_LIMIT, type StartupSessionMode, type JevPreferences } from '../shared/types'
 import { ASK_USER_DEFAULT_TIMEOUT_S, clampAskUserTimeoutSeconds } from '../shared/ask-user'
 import { RESPONSE_TIMEOUT_DEFAULT_S, clampResponseTimeoutSeconds } from '../shared/response-timeout'
 import { DEFAULT_SANDBOX_MODE, isSandboxMode } from './sandbox/mode'
@@ -58,9 +59,6 @@ export interface AppSettings {
   /** Image analysis fallback for text-only sessions; null disables the bridge. */
   visionModel: VisionModelSelection | null
   library: LibraryPreferences
-  pictureInPicture: PictureInPicturePreferencesDTO
-  /** Last native small-window location and scale relative to its source. */
-  pictureInPictureLast: { x: number; y: number; scale: number } | null
   jev: JevPreferences
   checkpointsEnabled: boolean
   /** Initial blocking ceiling; commands keep running after this wait expires. */
@@ -74,6 +72,8 @@ export interface AppSettings {
   /** Inject AGENTS.md / CLAUDE.md context files into the system prompt
    * (global agent dir + ancestor directories). Default true. */
   contextFiles: boolean
+  referenceLargeFiles: boolean
+  newChatToolPreset: ToolPreset
   memoryEnabled: boolean
   /** What a boot opens: the session that was active at quit, or always a new
    * one. Persisted so the choice holds across launches. */
@@ -140,14 +140,14 @@ const defaults: AppSettings = {
   sessionNamingModel: null,
   visionModel: null,
   library: DEFAULT_LIBRARY_PREFERENCES,
-  pictureInPicture: DEFAULT_PICTURE_IN_PICTURE_PREFERENCES,
-  pictureInPictureLast: null,
   jev: { mode: 'off', choice: true, score: true, noul: true },
   checkpointsEnabled: true,
   bashMaxWaitMs: BASH_DEFAULT_MAX_WAIT_MS,
   cwd: null,
   folders: [],
   contextFiles: true,
+  referenceLargeFiles: true,
+  newChatToolPreset: 'general',
   memoryEnabled: true,
   startup: 'resume',
   startupSession: null,
@@ -176,6 +176,9 @@ function settingsPath(): string {
 export function loadSettings(): AppSettings {
   try {
     const raw = JSON.parse(readFileSync(settingsPath(), 'utf8'))
+    // Drop retired window settings on the next save while preserving unrelated keys.
+    delete raw.pictureInPicture
+    delete raw.pictureInPictureLast
     const wait = raw.bashMaxWaitMs
     const bashMaxWaitMs = Number.isInteger(wait) && wait >= BASH_MIN_WAIT_MS && wait <= BASH_MAX_WAIT_MS
       ? wait : BASH_DEFAULT_MAX_WAIT_MS
@@ -199,12 +202,9 @@ export function loadSettings(): AppSettings {
       score: raw.jev?.score !== false,
       noul: raw.jev?.noul !== false
     }
-    const pictureInPictureLast = raw.pictureInPictureLast
-    const validLast = pictureInPictureLast &&
-      Number.isFinite(pictureInPictureLast.x) && Number.isFinite(pictureInPictureLast.y) &&
-      Number.isFinite(pictureInPictureLast.scale) && pictureInPictureLast.scale > 0 && pictureInPictureLast.scale <= 6
-      ? { x: pictureInPictureLast.x, y: pictureInPictureLast.y, scale: pictureInPictureLast.scale } : null
     return { ...defaults, ...raw, autoNameSessions: raw.autoNameSessions !== false, sessionNamingModel: normalizeSessionNamingModel(raw.sessionNamingModel), visionModel: normalizeVisionModel(raw.visionModel), library: normalizeLibraryPreferences(raw.library), jev, bashMaxWaitMs, startup, startupSession, subagentMaxConcurrent, askUserTimeoutSeconds,
+      referenceLargeFiles: raw.referenceLargeFiles !== false,
+      newChatToolPreset: isToolPreset(raw.newChatToolPreset) ? raw.newChatToolPreset : 'general',
       composerPredictions: raw.composerPredictions === true,
       memoryEnabled: raw.memoryEnabled !== false,
       officePreviewEnabled: raw.officePreviewEnabled === true,
@@ -212,7 +212,6 @@ export function loadSettings(): AppSettings {
       responseTimeoutSeconds,
       allowMidRunChanges: raw.allowMidRunChanges === true,
       browserSearchEngine: isBrowserSearchEngine(raw.browserSearchEngine) ? raw.browserSearchEngine : DEFAULT_BROWSER_SEARCH_ENGINE,
-      pictureInPicture: normalizePictureInPicturePreferences(raw.pictureInPicture), pictureInPictureLast: validLast,
       sandboxMode: isSandboxMode(raw.sandboxMode) ? raw.sandboxMode : DEFAULT_SANDBOX_MODE }
   } catch {
     return { ...defaults }
@@ -222,11 +221,4 @@ export function loadSettings(): AppSettings {
 export function saveSettings(settings: AppSettings): void {
   mkdirSync(app.getPath('userData'), { recursive: true })
   writeFileSync(settingsPath(), JSON.stringify(settings, null, 2), 'utf8')
-}
-
-export function updatePictureInPicturePreferences(update: unknown): PictureInPicturePreferencesDTO {
-  const settings = loadSettings()
-  const next = normalizePictureInPicturePreferences(update, settings.pictureInPicture)
-  saveSettings({ ...settings, pictureInPicture: next })
-  return next
 }

@@ -1,0 +1,232 @@
+{
+  "archive": {
+    "glyph": "file-archive",
+    "light": "#5f656c",
+    "dark": "#a3a8ae"
+  },
+  "binary": {
+    "glyph": "file-digit",
+    "light": "#5f656c",
+    "dark": "#a3a8ae"
+  },
+  "bugs": {
+    "glyph": "bug",
+    "light": "#34928f",
+    "dark": "#7bd0cd"
+  },
+  "cache": {
+    "glyph": "database",
+    "light": "#5f656c",
+    "dark": "#a3a8ae"
+  },
+  "changelog": {
+    "glyph": "history",
+    "light": "#34928f",
+    "dark": "#7bd0cd"
+  },
+  "codeowners": {
+    "glyph": "users",
+    "light": "#34928f",
+    "dark": "#7bd0cd"
+  },
+  "config": {
+    "glyph": "cog",
+    "light": "#833f76",
+    "dark": "#c280b6"
+  },
+  "config-src": {
+    "glyph": "cog",
+    "light": "#5f9c2a",
+    "dark": "#a1d971"
+  },
+  "ctags": {
+    "glyph": "tag",
+    "light": "#833f76",
+    "dark": "#c280b6"
+  },
+  "data": {
+    "glyph": "file-code",
+    "light": "#833f76",
+    "dark": "#c280b6"
+  },
+  "data-markup": {
+    "glyph": "code",
+    "light": "#833f76",
+    "dark": "#c280b6"
+  },
+  "data-template": {
+    "glyph": "settings",
+    "light": "#bf8b21",
+    "dark": "#ebcb8b"
+  },
+  "database": {
+    "glyph": "database",
+    "light": "#833f76",
+    "dark": "#c280b6"
+  },
+  "database-src": {
+    "glyph": "database",
+    "light": "#5f9c2a",
+    "dark": "#a1d971"
+  },
+  "debug": {
+    "glyph": "bug",
+    "light": "#5f656c",
+    "dark": "#a3a8ae"
+  },
+  "diff": {
+    "glyph": "file-diff",
+    "light": "#5f9c2a",
+    "dark": "#a1d971"
+  },
+  "doc": {
+    "glyph": "file",
+    "light": "#34928f",
+    "dark": "#7bd0cd"
+  },
+  "file": {
+    "glyph": "file",
+    "light": "#5f656c",
+    "dark": "#a3a8ae"
+  },
+  "font": {
+    "glyph": "a-large-small",
+    "light": "#316190",
+    "dark": "#73a1cf"
+  },
+  "headers": {
+    "glyph": "file-code",
+    "light": "#bf8b21",
+    "dark": "#ebcb8b"
+  },
+  "ignore": {
+    "glyph": "ban",
+    "light": "#951824",
+    "dark": "#e0404f"
+  },
+  "image": {
+    "glyph": "file-image",
+    "light": "#316190",
+    "dark": "#73a1cf"
+  },
+  "image-src": {
+    "glyph": "file-image",
+    "light": "#5f9c2a",
+    "dark": "#a1d971"
+  },
+  "info": {
+    "glyph": "info",
+    "light": "#34928f",
+    "dark": "#7bd0cd"
+  },
+  "license": {
+    "glyph": "scale",
+    "light": "#34928f",
+    "dark": "#7bd0cd"
+  },
+  "linker": {
+    "glyph": "external-link",
+    "light": "#5f656c",
+    "dark": "#a3a8ae"
+  },
+  "lock": {
+    "glyph": "lock",
+    "light": "#951824",
+    "dark": "#e0404f"
+  },
+  "mail": {
+    "glyph": "mail",
+    "light": "#34928f",
+    "dark": "#7bd0cd"
+  },
+  "map": {
+    "glyph": "map-pin",
+    "light": "#bf8b21",
+    "dark": "#ebcb8b"
+  },
+  "markdown": {
+    "glyph": "file-text",
+    "light": "#34928f",
+    "dark": "#7bd0cd"
+  },
+  "markup": {
+    "glyph": "code",
+    "light": "#5f9c2a",
+    "dark": "#a1d971"
+  },
+  "media": {
+    "glyph": "play",
+    "light": "#316190",
+    "dark": "#73a1cf"
+  },
+  "notebook": {
+    "glyph": "notebook",
+    "light": "#833f76",
+    "dark": "#c280b6"
+  },
+  "package": {
+    "glyph": "package",
+    "light": "#833f76",
+    "dark": "#c280b6"
+  },
+  "pdf": {
+    "glyph": "file-text",
+    "light": "#34928f",
+    "dark": "#7bd0cd"
+  },
+  "ruby": {
+    "glyph": "gem",
+    "light": "#951824",
+    "dark": "#e0404f"
+  },
+  "script": {
+    "glyph": "terminal",
+    "light": "#d93905",
+    "dark": "#fc9776"
+  },
+  "search": {
+    "glyph": "search",
+    "light": "#5f656c",
+    "dark": "#a3a8ae"
+  },
+  "security": {
+    "glyph": "shield",
+    "light": "#34928f",
+    "dark": "#7bd0cd"
+  },
+  "sheet": {
+    "glyph": "list",
+    "light": "#833f76",
+    "dark": "#c280b6"
+  },
+  "src": {
+    "glyph": "file-code",
+    "light": "#5f9c2a",
+    "dark": "#a1d971"
+  },
+  "stylesheet": {
+    "glyph": "palette",
+    "light": "#bf8b21",
+    "dark": "#ebcb8b"
+  },
+  "support": {
+    "glyph": "heart",
+    "light": "#951824",
+    "dark": "#e0404f"
+  },
+  "template": {
+    "glyph": "code",
+    "light": "#bf8b21",
+    "dark": "#ebcb8b"
+  },
+  "test": {
+    "glyph": "flask-conical",
+    "light": "#5f9c2a",
+    "dark": "#a1d971"
+  },
+  "todo": {
+    "glyph": "list-checks",
+    "light": "#34928f",
+    "dark": "#7bd0cd"
+  }
+}

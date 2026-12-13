@@ -28,6 +28,7 @@ export function GitPane({ git, store }: { git: GitStore; store: PiStore }) {
   useEffect(() => { git.setVisible(true); return () => git.setVisible(false) }, [git])
   const repo = state.repository, view = state.view
   const visibleBusy = state.busy?.action === 'switch' ? null : state.busy
+  const stagedCount = repo?.files.filter(file => !file.conflict && !file.untracked && file.index !== '.').length ?? 0
   const disabled = !!visibleBusy || !!state.error || !!repo?.blocked || shell.subagentChild || shell.scheduledTaskSession
   const iconAction = (label: string, Icon: typeof Plus, action: () => void, off = disabled) => <Tooltip content={label}><Button variant="ghost" size="icon" className="size-7 shrink-0" aria-label={label} disabled={off} onClick={action}><Icon aria-hidden className="size-4" /></Button></Tooltip>
   const discard = async (paths: string[]) => { const preview = await git.prepareDiscard(paths); if (preview && state.cwd && repo) setDialog({ kind: 'discard', preview, cwd: state.cwd, revision: repo.revision }) }
@@ -83,9 +84,16 @@ export function GitPane({ git, store }: { git: GitStore; store: PiStore }) {
         <div data-git-master data-pane-master className="git-master flex min-h-0 min-w-0 flex-col">{view === 'changes' ? <GitFileList files={repo.files} selection={state.selection} disabled={disabled} onSelect={selection => void git.select(selection)} onStage={paths => void git.execute('stage', { paths })} onUnstage={paths => void git.execute('unstage', { paths })} onDiscard={paths => void discard(paths)} /> : <GitHistoryList state={state} store={git} />}</div>
         {split.handle}
         {view === 'history' ? state.commit ? <GitCommitDetail state={state} store={git} view="history" /> : null : state.selection ? <GitDiffPreview state={state} store={git} /> : null}
-      {view === 'changes' ? <div data-git-composer className="git-composer min-w-0 space-y-2 border-t border-border/60 p-3">
-        <Input multiline rows={2} maxRows={6} value={state.draft} onChange={value => git.setDraft(value)} aria-label={t('git.commitMessage')} placeholder={t('git.commitPlaceholder')} disabled={!!visibleBusy} classNames={{ field: 'py-2', input: 'text-xs' }} />
-        <div className="flex items-center justify-between gap-2"><p className="min-w-0 text-xs text-muted-foreground">{t('git.commitHint', { count: repo.files.filter(file => file.index !== '.' && !file.untracked && !file.conflict).length })}</p><Button size="sm" disabled={disabled || !!repo.operation || repo.files.some(file => file.conflict) || !state.draft.trim() || !repo.files.some(file => file.index !== '.' && !file.untracked)} onClick={() => void git.execute('commit', { message: state.draft })}>{t('git.commit')}</Button></div>
+      {view === 'changes' ? <div data-git-composer className="git-composer min-w-0 border-t border-border/60 p-3">
+        <Input multiline rows={2} maxRows={6} value={state.draft} onChange={value => git.setDraft(value)}
+          aria-label={t('git.commitMessage')} placeholder={t('git.commitPlaceholder')} disabled={!!visibleBusy}
+          classNames={{ field: 'py-2', input: 'text-xs' }}
+          footer={<div className="mt-2 flex justify-end px-2">
+            <Button size="sm" disabled={disabled || !!repo.operation || repo.files.some(file => file.conflict) || !state.draft.trim() || !stagedCount}
+              onClick={() => void git.execute('commit', { message: state.draft })}>
+              {t(stagedCount === 1 ? 'git.commitOne' : 'git.commitFiles', { count: stagedCount })}
+            </Button>
+          </div>} />
       </div> : null}
       </div>}
     </>}

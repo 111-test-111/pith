@@ -46,9 +46,9 @@ export function CopyConfigDialog({
     const keyword = query.trim().toLocaleLowerCase()
     return models.filter(model =>
       !(model.providerId === providerId && model.id === excludeModelId) &&
-      (!keyword || [model.id, model.name, model.providerName, model.providerId].join(' ').toLocaleLowerCase().includes(keyword))
+      (!keyword || [model.id, model.name, model.label, model.providerName, model.providerId].join(' ').toLocaleLowerCase().includes(keyword))
     ).sort((a, b) => Number(b.providerId === providerId) - Number(a.providerId === providerId) ||
-      a.providerName.localeCompare(b.providerName) || (a.name || a.id).localeCompare(b.name || b.id))
+      a.providerName.localeCompare(b.providerName) || (a.rank ?? 0) - (b.rank ?? 0) || (a.name || a.id).localeCompare(b.name || b.id))
   }, [models, query, providerId, excludeModelId])
   const shown = matched.slice(0, SHOWN_LIMIT)
 
@@ -84,7 +84,7 @@ export function CopyConfigDialog({
               <Button variant="ghost" data-copy-model={model.id}
                 className="h-auto w-full min-w-0 justify-between gap-3 px-3 py-2.5 text-left" onClick={() => onPick(model)}>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-foreground">{model.name || model.id}</span>
+                  <span className="block truncate text-foreground">{model.name || model.id}{model.label && <span className="ml-2 text-muted-foreground">{model.label}</span>}</span>
                   <span className="mt-0.5 block truncate font-mono text-xs font-normal text-muted-foreground">{model.id}</span>
                   <span className="mt-1 flex flex-wrap items-center gap-2 text-caption font-normal text-muted-foreground">
                     {model.contextWindow ? <span>{t('model.contextK', { k: Math.round(model.contextWindow / 1000) })}</span> : null}

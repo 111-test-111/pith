@@ -2,6 +2,18 @@
 
 `src/main/pi/context-budget.ts` applies a soft budget to the provider request copy. SDK history, tool output and JSONL remain complete. Normal, child and scheduled sessions use the same wrappers through `PiManager`.
 
+## Limit new input before it enters history
+
+Settings → General → Session → **Reference large text attachments** defaults on. New and edited project messages with the first-party reader send a path, byte size and version for text over 32 KiB, including plain-text `.log` attachments. The version is a short hash of file identity, size and timestamps. Passing it to `read` detects a stale file before the read and the reader checks the path again after reading. This is a reference to a local file, without a stored content snapshot. Reattach a changed file to select the new version. A retry keeps the original block. The model may need extra requests to retrieve text. Disable references for work that depends on the original inline text.
+
+Small text, the disabled setting, projectless chats, child sessions, side questions, saved Goal inputs and unavailable or replaced readers retain the inline path with its 512 KiB text cap. Images keep their existing pipeline. Project instructions, append prompts and other user prose stay intact.
+
+The first-party `read` default is 240 lines or 12 KiB. Prefer a targeted search and explicit `offset` and `limit`. Explicit line limits retain Pi's 2,000-line and 50 KiB ceilings. Large first lines use UTF-8 byte pages. Scripts must follow typed cursors and `eof` as described in [codemode](native-mcp-codemode.md).
+
+A successful foreground `bash` receipt shows up to 4,096 UTF-16 units of recent output. A truncated receipt identifies its cursor and the `bash_task` log action. Retrieve retained output by task ID and byte cursor. Failed and pending receipts, typed tail data, log retention and `wait` semantics are unchanged.
+
+These choices affect new input only. [Plan revisions](plan-mode-implementation.md) reuse committed results. [Room history](rooms.md) separates the private dialogue limit from the model window.
+
 ## Policy
 
 Input space is the declared model window minus the reply reserve and a 4096-token safety margin. An explicit request `maxTokens` determines the reserve; otherwise it is the smaller of the model reply limit and the SDK's model-specific compaction reserve. Recent context uses the SDK's `keepRecentTokens`. Unknown windows produce diagnostics without shortening.

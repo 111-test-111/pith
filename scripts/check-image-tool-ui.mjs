@@ -32,7 +32,6 @@ import '/src/styles.css';
 const params=new URLSearchParams(location.search);
 localStorage.setItem('pi-app:locale',params.get('locale')??'en');
 localStorage.setItem('pi-app:reduce-motion',params.get('instant')??'on');initReduceMotion();
-document.documentElement.dataset.corners=params.get('style')??'squircle';
 document.documentElement.classList.toggle('dark',params.has('dark'));
 window.pi={openPath:async path=>{window.__external=path},openExternal:async()=>{},onBashTask:()=>()=>{},listBashTasks:async()=>[]};
 const replayListeners=new Set();
@@ -563,9 +562,40 @@ app.on('window-all-closed',()=>app.quit());`
   assert(await evaluate(`(()=>{const dialog=document.querySelector('[role=dialog][aria-modal=true]'),frame=dialog.getBoundingClientRect();return [...dialog.querySelectorAll('button')].every(button=>{const rect=button.getBoundingClientRect();return rect.left>=frame.left&&rect.right<=frame.right})})()`),'preview navigation and zoom controls remain reachable in a narrow window')
   await closeDialog()
   await load('');await evaluate('window.showCollections()');await pause(250)
+  // Compare the actual clip with the opened image in both axes. Window changes
+  // can switch the limiting dimension without changing the decoded image.
+  const assertBubbleFit = async index => {
+    const fit = await evaluate(`(() => {
+      const image = document.querySelectorAll('#user-group img')[${index}]
+      const thumb = image.closest('button')
+      const full = document.querySelector('[role=dialog] img')
+      function corners(node) {
+        const style = getComputedStyle(node)
+        const [x, y = x] = style.borderTopLeftRadius.split(' ')
+        const {width, height} = node.getBoundingClientRect()
+        const fraction = (radius, side) => parseFloat(radius) / (radius.endsWith('%') ? 100 : side)
+        return {x: fraction(x, width), y: fraction(y, height), shape: style.cornerShape}
+      }
+      const {width, height} = thumb.getBoundingClientRect()
+      return {thumb: corners(thumb), full: corners(full), width, height, ratio: image.naturalWidth / image.naturalHeight}
+    })()`)
+    assert(Math.abs(fit.width - fit.height * fit.ratio) < 1, 'the bubble retains the complete image frame')
+    assert.equal(fit.thumb.shape, fit.full.shape)
+    for (const axis of ['x','y']) {
+      assert(Math.abs(fit.thumb[axis] - fit.full[axis]) < 0.0001, 'bubble and preview corner fractions differ: '+JSON.stringify(fit))
+    }
+  }
+  await openPreview('#user-group img')
+  await assertBubbleFit(0)
+  await send('Emulation.clearDeviceMetricsOverride')
+  await assertBubbleFit(0)
+  await press('ArrowRight')
+  await assertBubbleFit(1)
+  await closeDialog()
   await evaluate("document.querySelector('#tool-group [data-agent-trigger]').click()");await pause(100)
   for (const id of ['user-group','custom-group','tool-group','notebook-group']) {
-    await openPreview('#'+id+' img',1)
+    // A read row also displays the file icon in its header.
+    await openPreview(id === 'tool-group' ? '#tool-group [data-tool-images] img' : '#'+id+' img',1)
     assert.equal((await preview()).position,'2/2',id+' opens at the clicked image')
     await press('ArrowRight');assert.equal((await preview()).position,'2/2',id+' respects its own boundary')
     await press('ArrowLeft');assert.equal((await preview()).position,'1/2')

@@ -32,6 +32,9 @@ const models=[
  {providerId:'p2',providerName:'Provider Two',id:'m3',name:'Model Three',reasoning:false,available:true,input:['text','image']},
  {providerId:'p2',providerName:'Provider Two',id:'hidden',name:'Unavailable',reasoning:false,available:false},
  ...Array.from({length:12},(_,i)=>({providerId:'p3',providerName:'Provider Three',id:'m'+i,name:'Model '+i,reasoning:false,available:true,input:['text','image']})),
+ {providerId:'router',providerName:'Router',id:'draft',name:'Alpha',label:'draft for Qwen',rank:3,reasoning:false,available:true,input:['text']},
+ {providerId:'router',providerName:'Router',id:'loaded',name:'Qwen',label:'preset',rank:-1,reasoning:false,available:true,input:['text']},
+ {providerId:'router',providerName:'Router',id:'astra',name:'GPT-6.3 Astra',reasoning:true,available:true,input:['text','image'],thinkingLevels:['low','medium','high','xhigh','max']},
  ...Array.from({length:8},(_,i)=>({providerId:'extra'+i,providerName:'Z Provider '+i,id:'m'+i,name:'Model '+i,reasoning:false,available:true}))];
 function Fixture(){
  const {setLocale}=useI18n();window.setLocale=setLocale;
@@ -42,7 +45,7 @@ function Fixture(){
  // level list) arrive one snapshot round trip later, after a controllable
  // delay — exactly the window in which the level list still describes the
  // PREVIOUS model and must not be pickable.
- const pick=(m)=>{window.changes.push(m.id);return new Promise(r=>setTimeout(()=>{setValue(m.providerId+'/'+m.id);setLevels(m.reasoning?['off','high','max']:['off']);r()},window.modelDelay))};
+ const pick=(m)=>{window.changes.push(m.id);return new Promise(r=>setTimeout(()=>{setValue(m.providerId+'/'+m.id);setLevels(m.thinkingLevels??(m.reasoning?['off','high','max']:['off']));r()},window.modelDelay))};
  // The stage stands in for the composer: a centred, max-width-bounded box whose
  // pickers are shrink-to-fit flex items (the composer's leading-action row), so
  // a width change moves the triggers WITHOUT resizing them — exactly the way
@@ -259,6 +262,34 @@ try {
   })`)
   assert.deepEqual(fitted, [true, true], 'both panels fit inside a narrow, short viewport')
   await closePicker()
+
+  await openPicker()
+  await chooseProvider('router')
+  assert.deepEqual(await visibleModels(), ['router/loaded','router/astra','router/draft'], 'rank defaults to zero and demotes drafts')
+  assert.match(await evaluate(`${option('router/draft')}.textContent`), /draft for Qwen/)
+  assert.equal(await evaluate(`Boolean(${PANEL}.querySelector('button:not([data-model-provider]):not([role=option])'))`), false,
+    'the picker only offers providers and model options, without a search button')
+  for (const modifier of ['metaKey', 'ctrlKey']) {
+    assert.equal(await evaluate(`${PANEL}.dispatchEvent(new KeyboardEvent('keydown',{key:'f',${modifier}:true,bubbles:true,cancelable:true}))`),
+      true, 'the picker leaves the find shortcut alone')
+  }
+  assert.equal(await evaluate(`Boolean(${PANEL}.querySelector('input'))`), false, 'find shortcuts do not reveal a search field')
+  await evaluate(`${option('router/loaded')}.focus()`)
+  const press = async (key, windowsVirtualKeyCode) => {
+    const event = { key, code: key, windowsVirtualKeyCode }
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', ...event, text: key === 'Enter' ? '\r' : undefined })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
+  }
+  await press('ArrowDown', 40)
+  assert.equal(await evaluate(`document.activeElement===${option('router/astra')}`), true, 'arrow keys navigate the ranked model rows')
+  const before = await evaluate('window.changes.length')
+  await press('Enter', 13)
+  await waitFor(`Boolean(${MENU}) && ${MODEL}.textContent.includes('Astra')`)
+  assert.equal(await evaluate('window.changes.length'), before + 1, 'Enter selects the focused model exactly once')
+  assert.deepEqual(await menuLevels(), ['Low','Medium','High','Extra high','Max'])
+  await waitFor(`${MENU}.querySelector('[data-thinking-option="max"]')?.disabled === false`)
+  await evaluate(`${MENU}.querySelector('[data-thinking-option="max"]').click()`)
+  await waitFor(`${PANEL}.getAttribute('aria-hidden')==='true' && ${MODEL}.textContent.includes('Max')`)
 
   assert.deepEqual(exceptions, [], 'no uncaught renderer exceptions')
   console.log('PASS: model picker — provider rail, independent scrolling, typography, viewport fitting and SDK thinking levels')

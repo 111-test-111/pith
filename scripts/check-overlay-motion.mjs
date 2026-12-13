@@ -35,7 +35,6 @@ import {ContextMenu,ContextMenuTrigger,ContextMenuContent,ContextMenuItem} from 
 import {TooltipSurface} from '@/components/motion/tooltip-surface';
 import {CenterMorphModal,CenterMorphModalContent} from '@/components/motion/center-morph-modal';
 import {MorphingModal} from '@/components/motion/morphing-modal';
-import {CommandPalette} from '@/components/motion/command-palette';
 import {initReduceMotion,setReduceMotion} from '@/lib/reduce-motion';
 import '@/styles.css';
 const h=React.createElement;
@@ -59,8 +58,7 @@ function Fixture({side,portal}){
   h(ContextMenu,{open},h(ContextMenuTrigger,null,h('button',{id:'context-trigger',style:{position:'absolute',left:24,top:400}},'Context')),h(ContextMenuContent,{ariaLabel:'Motion menu'},h(ContextMenuItem,null,'Context action'))),
   h(AnimatePresence,null,open?h(TooltipSurface,{key:'tip',side,className:'pointer-events-none',style:{position:'fixed',left:280,top:420}},'Tooltip'):null),
   h(CenterMorphModal,{open},h(CenterMorphModalContent,{ariaLabel:'Motion center',showCloseButton:false},h('button',null,'Center action'))),
-  h(MorphingModal,{viewId:open?'motion':null,onClose:()=>{},placement:'center',className:'motion-modal'},h('button',null,'Modal action')),
-  h(CommandPalette,{open,shortcut:null,items:[{id:'one',label:'Palette action',onSelect:()=>{}}]})
+  h(MorphingModal,{viewId:open?'motion':null,onClose:()=>{},placement:'center',className:'motion-modal'},h('button',null,'Modal action'))
  );
 }
 const root=createRoot(document.getElementById('root'));
@@ -79,7 +77,7 @@ function nodes(){
   combo:document.querySelector('[data-combobox-content]'),multi:document.querySelector('[data-multi-select-content]'),
   popover:document.querySelector('[data-morph-popover-portal]'),context:document.querySelector('[data-context-menu-portal] [role=menu]'),
   tooltip:document.querySelector('[role=tooltip]'),center:document.querySelector('[aria-label="Motion center"]'),
-  modal:document.querySelector('.motion-modal'),palette:document.querySelector('[data-shortcut-passthrough=commandPalette]')
+  modal:document.querySelector('.motion-modal')
  };
 }
 window.sample=()=>Object.fromEntries(Object.entries(nodes()).map(([name,node])=>{
@@ -92,11 +90,11 @@ window.sample=()=>Object.fromEntries(Object.entries(nodes()).map(([name,node])=>
   rows:rows.map(row=>{const c=getComputedStyle(row);return{opacity:+c.opacity,filter:c.filter,transform:c.transform}})}];
 }));
 window.sampleModalSurfaces=()=>{
- const {center,modal,palette}=nodes();
+ const {center,modal}=nodes();
  const canvas=document.createElement('canvas');
  canvas.width=canvas.height=1;
  const ctx=canvas.getContext('2d');
- return Object.fromEntries(Object.entries({CenterMorphModal:center,MorphingModal:modal,CommandPalette:palette}).map(([name,node])=>{
+ return Object.fromEntries(Object.entries({CenterMorphModal:center,MorphingModal:modal}).map(([name,node])=>{
   if(!node)return[name,null];
   const css=getComputedStyle(node);
   ctx.clearRect(0,0,1,1);
@@ -291,7 +289,7 @@ try {
   }
 
   // Sample the settled scrims once. A one-pixel canvas normalizes computed colors to sRGB.
-  const backdropLabels = ['Dismiss modal', 'Close modal', 'Close command palette']
+  const backdropLabels = ['Dismiss modal', 'Close modal']
   const backdrops = await evaluate(`(() => {
     const canvas = document.createElement('canvas')
     canvas.width = canvas.height = 1

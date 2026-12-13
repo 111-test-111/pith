@@ -1,4 +1,4 @@
-/** Offline SDK 1.6 provider catalog and complete OAuth login bridge check. */
+/** Offline SDK provider catalog and complete OAuth login bridge check. */
 import assert from 'node:assert/strict'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -82,13 +82,19 @@ try {
 
   runtime.checkAuth = async () => undefined // isolated fixture: never consult real credentials
   const providerRows = await f.app.providers()
+  assert(providerRows.some(row => row.id === 'google-ai-ultra' && row.canLogin && row.authTypes.includes('oauth')))
   const openaiRow = providerRows.find(row => row.id === 'openai')
   const radiusRow = providerRows.find(row => row.id === 'radius')
   assert(openaiRow?.authTypes.includes('oauth') && openaiRow.canLogin, 'Settings exposes OpenAI OAuth')
   assert(radiusRow?.authTypes.includes('oauth') && radiusRow.canLogin && radiusRow.builtin, 'Settings exposes Radius account sign-in as a built-in provider')
   const currentModel = openai.getModels().find(model => model.id === 'gpt-6.1-sol')
-  runtime.getAvailable = async () => [currentModel]
+  runtime.getAvailable = async () => [{ ...currentModel, label: 'preset', rank: -1 }]
   const modelRows = await f.app.models()
+  const labelled = modelRows.find(row => row.providerId === 'openai' && row.id === currentModel.id)
+  assert.equal(labelled.label,'preset')
+  assert.equal(labelled.rank,-1)
+  const astra = modelRows.find(row => row.providerId === 'openai' && row.id === 'gpt-6.3-astra')
+  assert.deepEqual(astra?.thinkingLevels, ['low', 'medium', 'high', 'xhigh', 'max'])
   assert(modelRows.some(row => row.providerId === 'openai' && row.id === 'gpt-6.1-sol' && row.available), 'the app model picker receives the SDK model')
 
   const authEvents = []
@@ -179,7 +185,20 @@ try {
       assert.deepEqual((await f.app.providerModels('openrouter')).map(row => row.id), [id])
       assert.deepEqual(account.getModelsOfType('image', 'openrouter').map(model => model.id), imageIds)
     }
-    assert(!(await readFile(storePath, 'utf8')).includes(key))
+    const stored = await readFile(storePath, 'utf8')
+    assert(!stored.includes(key))
+    // Reproduce an offline pre-1.8 account cache with a chat-only image model.
+    const saved = JSON.parse(stored).openrouter
+    const image = saved.models.find(model => model.api === 'openrouter-chat-images')
+    assert(image)
+    const legacyPath = join(dir, 'legacy-model-store.json')
+    await writeFile(legacyPath, JSON.stringify({ openrouter: { ...saved, models: [{ ...image, api: 'openrouter-images' }] } }))
+    const offline = await ModelRuntime.create({ authPath: join(dir, 'offline-auth.json'), modelsPath: join(dir, 'offline-models.json'),
+      modelsStorePath: legacyPath, refreshOnCreate: false, allowModelNetwork: false })
+    await offline.setRuntimeApiKey('openrouter', key)
+    assert.deepEqual(offline.getModelsOfType('image', 'openrouter').map(row => [row.id, row.api]), [[image.id, 'openrouter-chat-images']])
+    await offline.setRuntimeApiKey('openrouter', 'other-account')
+    assert.deepEqual(offline.getModelsOfType('image', 'openrouter').map(row => row.id), imageIds, 'an unrelated key sees only the built-in catalog')
     code = 403
     assert((await f.app.discoverProviderModels('openrouter')).length > 1, 'SDK falls back for unsupported or restricted endpoints')
     assert.equal(calls, 3)
@@ -188,7 +207,7 @@ try {
     if (previousOffline === undefined) delete process.env.PI_OFFLINE
     else process.env.PI_OFFLINE = previousOffline
   }
-  console.log('PASS: 1.6 profile migration, account catalogs, cache isolation, model pricing, OpenAI ChatGPT auth, Anthropic browser/copy-code selection and complete login IPC callbacks')
+  console.log('PASS: profile migration, account catalogs, cache isolation, model pricing, OpenAI ChatGPT auth, Anthropic browser/copy-code selection and complete login IPC callbacks')
 } finally {
   await f.close()
 }

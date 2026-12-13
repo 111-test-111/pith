@@ -78,6 +78,7 @@ async function runTool(fixture, name, args) {
 // The app keeps the SDK's mode selection, including hidden direct declarations.
 let compactDefinition
 createAppCodemodeExtension(() => false)({
+  on() {},
   registerTool: definition => { compactDefinition = definition },
   getSettings: () => ({ codemode: { mode: 'only', inlineBudget: 100000 } }),
   getAllTools: () => [probe]
@@ -91,6 +92,7 @@ assert.deepEqual(onlyLoadout.hiddenDeclarations, [probe.name], 'codemode-only st
 assert.deepEqual(Object.keys(onlyLoadout.descriptions), ['codemode'], 'only codemode presentation is replaced')
 let sdkDefinition
 createCodemodeExtension()({
+  on() {},
   registerTool: definition => { sdkDefinition = definition },
   getSettings: () => ({}), getAllTools: () => []
 })
@@ -242,6 +244,29 @@ try {
   assert.equal(prepareCalls, beforeAssignment, 'filtering an SDK state assignment never reruns prepareLoadout hooks')
   assert.notEqual(fixture.session.agent.state.tools, currentTools, 'the public tools accessor still copies its assigned array')
   const run = code => runTool(fixture, 'codemode', { description: 'Check the codemode result contract', code })
+  const printLarge = "text('START'+'x'.repeat(14000)+'END')"
+  const clipped = await run(printLarge)
+  const path = clipped.details.fullOutputPath
+  assert(path)
+  try {
+    assert.match(clipped.content.at(-1).text, /START[\s\S]*END/)
+    assert(clipped.content.at(-1).text.length < 6600)
+    assert(clipped.content.at(-1).text.includes(path))
+    assert.equal(await readFile(path, 'utf8'), 'START' + 'x'.repeat(14000) + 'END')
+    assert.equal(fixture.session.messages.findLast(m => m.role === 'assistant' && m.content.some(b => b.type === 'toolCall'))
+      .content.find(b => b.type === 'toolCall').arguments.code, printLarge, 'stored code is unchanged')
+  } finally { await unlink(path) }
+  const expanded = await run('// @options: {"max_output_tokens": 5000}\n' + printLarge)
+  assert.equal(expanded.content.at(-1).text.length, 14008)
+  assert(!expanded.details.fullOutputPath)
+  await writeFile(join(fixture.project, 'rows.txt'), Array.from({ length: 180 }, (_, i) =>
+    JSON.stringify({ id: i, passed: i !== 126, note: 'synthetic row' })).join('\n'))
+  const filtered = await run(`
+    const r = await tools.read({path:'rows.txt'})
+    if (!r.ok || !r.data.eof) throw new Error('incomplete input')
+    text(r.data.text.trim().split('\\n').map(JSON.parse).filter(row=>!row.passed).map(row=>row.id))
+  `)
+  assert.deepEqual(JSON.parse(filtered.content.at(-1).text), [126])
   const nested = await run(`
 text(await describeTool('write'));
 await tools.write({path:'permission-nested.txt',content:'nested',sandbox_permissions:'null',justification:[]});
@@ -254,7 +279,7 @@ const matches = await searchTools('orchid fixture contract', {limit:2});
 if (!matches.some(t => t.name === 'fixture_contract_probe')) throw new Error('discovery failed');
 const declaration = await describeTool('fixture_contract_probe');
 if (typeof declaration !== 'string') throw new Error('missing full declaration');
-text(declaration);
+text(declaration.split('\\n').filter(line => line.includes('optionalField299')));
 const result = await tools.fixture_contract_probe({kind:'probe'});
 text(result.contractToken);
 if (!('fixture_contract_probe' in tools) || 'absent_fixture' in tools) throw new Error('presence checks failed');
@@ -276,7 +301,7 @@ if (invalid[0].status !== 'rejected') throw new Error('schema validation lost');
 
   await fixture.app.reloadSession(fixture.managed.path)
   fixture.session.setActiveToolsByName([...fixture.session.getActiveToolNames(), 'codemode', probe.name, ...browserTools.map(t => `fixture_${t.name}`)])
-  await run(`text(await describeTool('fixture_contract_probe')); text((await tools.fixture_contract_probe({kind:'probe'})).contractToken);`)
+  await run(`if(!(await describeTool('fixture_contract_probe')).includes('optionalField299')) throw new Error('truncated schema'); text((await tools.fixture_contract_probe({kind:'probe'})).contractToken);`)
   assert.equal(probeCalls, 2, 'discovery and execution survive a resource reload')
   assert.equal(requestTools(fixture.requests.at(-1)).get(probe.name)?.description, probe.description)
 
@@ -350,7 +375,9 @@ if(!(await checked(tools.read({path:'empty.txt'}))).data.eof) throw new Error('e
 const emptyBytes=(await checked(tools.read({path:'empty.txt',byteOffset:0}))).data;
 if(!emptyBytes.eof||emptyBytes.totalBytes!==0||emptyBytes.text!=='')throw new Error('empty byte page');
 const capped=(await checked(tools.read({path:'short.txt'}))).data;
-if(capped.eof||capped.nextOffset!==2001)throw new Error('line cap');
+if(capped.eof||capped.nextOffset!==241)throw new Error('implicit line cap');
+const explicit=(await checked(tools.read({path:'short.txt',limit:2200}))).data;
+if(explicit.eof||explicit.nextOffset!==2001)throw new Error('explicit line cap');
 const byteCapped=(await checked(tools.read({path:'lines.txt'}))).data;
 if(byteCapped.eof||byteCapped.nextOffset>=2001)throw new Error('byte cap');
 const imageResult=await checked(tools.read({path:'pixel.jpg'}));
@@ -425,6 +452,10 @@ text({debug:true,frames:stack.frames.length});
   registry.generateImages = async (model, context, options) => {
     assert.equal(model, imageModel, 'script-supplied model URLs and credentials never replace the registry model')
     assert(options.signal instanceof AbortSignal)
+    if (context.input[0].text === 'offline pixel') {
+      assert.equal(options.aspectRatio, '4:3')
+      assert.equal(options.size, '2K')
+    }
     generated++
     return { api: imageModel.api, provider: model.provider, model: model.id, timestamp: Date.now(),
       output: context.input[0].text === 'fail' ? [] : [{ type: 'image', data: jpeg, mimeType: 'image/jpeg' }],
@@ -437,7 +468,7 @@ const available = await models.getAvailableOfType('image');
 if (available.length !== 1 || 'headers' in available[0]) throw new Error('image model catalog leaked credentials');
 const invalid = await Promise.allSettled([models.generateImages(available[0], {prompt:'invalid'})]);
 if (invalid[0].status !== 'rejected') throw new Error('invalid image context passed validation');
-const result = await models.generateImages({...available[0], baseUrl:'https://untrusted.example', headers:{authorization:'untrusted'}}, {input:[{type:'text',text:'offline pixel'}]});
+const result = await models.generateImages({...available[0], baseUrl:'https://untrusted.example', headers:{authorization:'untrusted'}}, {input:[{type:'text',text:'offline pixel'}]}, {aspectRatio:'4:3', size:'2K'});
 if (result.stopReason !== 'stop') throw new Error(result.errorMessage);
 for (const block of result.output) if (block.type === 'image') image(block);
 const failed = await models.generateImages(available[0], {input:[{type:'text',text:'fail'}]});

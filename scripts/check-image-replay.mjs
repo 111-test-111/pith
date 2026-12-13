@@ -16,7 +16,7 @@ try {
   const module = join(temporary, 'check.mjs')
   await build({ stdin: { contents: `export * from './src/shared/image-replay';
 export {parsePresentResult} from './src/shared/present';
-export {capturePresentedImage,hydrateImagePresentations,imagePresentationDetails,presentedGeneration,imageReplayRecords} from './src/main/pi/image-replay';
+export {capturePresentedImage,hydrateImagePresentations,imagePresentationDetails,presentedGeneration,imageReplayArguments,imageReplayRecords} from './src/main/pi/image-replay';
 export {uncoveredWrites} from './src/main/rewind/coverage';`, resolveDir: planRepoRoot },
     outfile: module, bundle: true, platform: 'node', format: 'esm' })
   const api = await import(pathToFileURL(module).href)
@@ -28,19 +28,20 @@ export {uncoveredWrites} from './src/main/rewind/coverage';`, resolveDir: planRe
   const modelOfType = runtime.getModelOfType.bind(runtime)
   runtime.getAuth = async () => undefined
   runtime.getModelOfType = (type, provider, id) => type === 'image'
-    ? { type, provider, id, api: 'openrouter-native-images' } : modelOfType(type, provider, id)
+    ? { type, provider, id, api: 'openrouter-images' } : modelOfType(type, provider, id)
   const billed = { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 12,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.014 } }
   const requests = []
   let mode = 'success', releaseProvider
   runtime.generateImages = async (model, context, options) => {
-    requests.push({ model: structuredClone(model), input: structuredClone(context.input), parameters: structuredClone(options.metadata.openrouterImage) })
+    const parameters = await options.onPayload({ aspect_ratio: options.aspectRatio, resolution: options.size, n: 1 })
+    requests.push({ model: structuredClone(model), input: structuredClone(context.input), parameters })
     if (mode === 'hold') await new Promise(resolve => { releaseProvider = resolve })
-    return { ...model, output: mode === 'failure' ? [] : Array.from({ length: options.metadata.openrouterImage.n ?? 1 }, () => ({ type: 'image', data: png.toString('base64'), mimeType: 'image/png' })),
-      stopReason: mode === 'failure' ? 'error' : 'stop', ...(mode === 'failure' ? { errorMessage: 'Fixture generation failure' } : {}),
+    return { ...model, output: mode === 'failure' ? [] : Array.from({ length: parameters.n }, () => ({ type: 'image', data: png.toString('base64'), mimeType: 'image/png' })),
+      stopReason: mode === 'failure' ? 'error' : 'stop', ...(mode === 'failure' ? { errorMessage: 'Fixture generation failure: use the chat/completions endpoint' } : {}),
       usage: billed, timestamp: Date.now() }
   }
-  const original = { action: 'edit', prompt: 'Blue sailboats\nPreserve the reference colors exactly.', model: 'fixture/image', protocol: 'native',
+  const original = { action: 'edit', prompt: 'Blue sailboats\nPreserve the reference colors exactly.', model: 'fixture/image', protocol: 'auto',
     input_images: ['reference.png'], n: 2, resolution: '2K', aspect_ratio: '4:3', size: '2048x1536', quality: 'high',
     output_format: 'png', background: 'opaque', output_compression: 80, seed: 35, allow_fallbacks: false,
     require_parameters: true, data_collection: 'deny', only: ['fixture-provider'], order: ['fixture-provider'], ignore: ['other'], output_path: 'images/' }
@@ -55,6 +56,15 @@ export {uncoveredWrites} from './src/main/rewind/coverage';`, resolveDir: planRe
   assert(!generated.isError)
   const recorded = fixture.manager.getBranch().filter(entry => entry.type === 'custom' && entry.customType === api.IMAGE_GENERATION_ENTRY)
     .map(entry => api.parseImageGenerationRecord(entry.data)).find(record => record.id === 'original-image')
+  const legacyChat = {
+    ...recorded,
+    arguments: { action: 'generate', prompt: 'landscape', protocol: 'auto', size: '2K', resolution: '2K', aspect_ratio: '4:3', only: ['trusted'] },
+    result: { ...recorded.result, protocol: 'chat', ignoredParameters: ['resolution', 'size', 'aspect_ratio'] }
+  }
+  const effective = api.imageReplayArguments(legacyChat)
+  assert.deepEqual(effective, { action: 'generate', prompt: 'landscape', model: recorded.result.model, protocol: 'chat', n: 1, only: ['trusted'] })
+  assert.deepEqual(api.imageReplayArguments({ ...legacyChat, arguments: effective, result: { ...legacyChat.result, ignoredParameters: [] } }), effective)
+  assert.equal(legacyChat.arguments.aspect_ratio, '4:3', 'historical calls remain intact')
   assert.equal(recorded.fileHashes[generated.details.files[0].path], createHash('sha256').update(png).digest('hex'), 'committed image identity is saved privately at generation time')
   assert(!JSON.stringify(generated.details).includes('fileHashes'), 'file fingerprints never enter public tool results')
   const delivered = fixture.session.messages.find(message => message.role === 'toolResult' && message.toolCallId === 'deliver-images')
@@ -139,6 +149,8 @@ export {uncoveredWrites} from './src/main/rewind/coverage';`, resolveDir: planRe
   assert.equal(failed.result.files.length, 0)
   assert(!failed.cancelled, 'a provider failure is not a manual stop')
   assert(failed.error.includes('Fixture generation failure'))
+  assert.equal(failed.result.protocol, 'native', 'an auto generation replays on its successful endpoint even after a mismatch')
+  assert.equal(requests.length, requestCount + 1, 'a paid replay never probes a second endpoint')
   const restoredFailure = api.imageReplayRecords(SessionManager.open(request.sessionPath)).at(-1)
   assert.equal(restoredFailure.error, failed.error, 'failed attempt diagnostics survive disk restoration')
   assert(!restoredFailure.cancelled)

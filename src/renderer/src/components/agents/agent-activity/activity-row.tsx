@@ -1,6 +1,6 @@
 // local patch (pi-app): shared scalable typography for content and code.
 // local patch (pi-app): keep UI frames and focus rings in this component at 1px.
-// local patch (pi-app): use the shared Hugeicons adapter at its native 1.5 stroke.
+// local patch (pi-app): use the shared icon adapter for the configured icon family.
 import {
   Check,
   Circle,

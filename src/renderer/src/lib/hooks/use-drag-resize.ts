@@ -29,13 +29,14 @@ export function useDragResize<T extends HTMLElement>(options: {
   onResize: (delta: number) => void
   onStart?: () => void
   onEnd?: () => void
+  onCancel?: () => void
   /** Travel that turns a press into a drag rather than a click. */
   threshold?: number
 }): DragResizeHandlers<T> {
   const [dragging, setDragging] = useState(false)
   const gesture = useRef<{ startX: number; startY: number; moved: boolean } | null>(null)
   const dragged = useRef(false)
-  const listeners = useRef<{ move: (event: PointerEvent) => void; end: () => void } | null>(null)
+  const listeners = useRef<{ move: (event: PointerEvent) => void; end: (event: Event) => void } | null>(null)
   // Keep the callbacks in refs: the handlers stay identity-stable, so the DOM
   // listeners are attached once per gesture instead of churning per render.
   const optionsRef = useRef(options)
@@ -47,18 +48,25 @@ export function useDragResize<T extends HTMLElement>(options: {
     window.removeEventListener('pointermove', active.move, true)
     window.removeEventListener('pointerup', active.end, true)
     window.removeEventListener('pointercancel', active.end, true)
+    window.removeEventListener('blur', active.end)
     listeners.current = null
   }, [])
 
   const onPointerDown = useCallback(
     (event: ReactPointerEvent<T>) => {
       if (event.button !== 0 || gesture.current) return
+      // A drag released off the strip may never deliver its trailing click.
+      // A fresh press must never inherit the last gesture's click suppression.
+      dragged.current = false
       gesture.current = { startX: event.clientX, startY: event.clientY, moved: false }
       optionsRef.current.onStart?.()
 
       const move = (native: PointerEvent) => {
         const current = gesture.current
-        if (!current) return
+        if (!current || native.pointerId !== event.pointerId) return
+        // Mouse hover events share the drag's pointer ID. A stale sample with
+        // no primary button down must never trigger a fold or fullscreen.
+        if (native.pointerType === 'mouse' && !(native.buttons & 1)) return
         const grow = optionsRef.current.grow
         const travel = (grow === 'right' || grow === 'left' ? native.clientX - current.startX : native.clientY - current.startY)
           * (grow === 'right' || grow === 'down' ? 1 : -1)
@@ -69,20 +77,23 @@ export function useDragResize<T extends HTMLElement>(options: {
         }
         optionsRef.current.onResize(travel)
       }
-      const end = () => {
+      const end = (native: Event) => {
+        if (native instanceof PointerEvent && native.pointerId !== event.pointerId) return
         detach()
         const moved = gesture.current?.moved ?? false
         gesture.current = null
-        if (!moved) return
+        if (!moved) { optionsRef.current.onCancel?.(); return }
         dragged.current = true
         setDragging(false)
-        optionsRef.current.onEnd?.()
+        if (native.type !== 'pointerup' && optionsRef.current.onCancel) optionsRef.current.onCancel()
+        else optionsRef.current.onEnd?.()
       }
 
       listeners.current = { move, end }
       window.addEventListener('pointermove', move, true)
       window.addEventListener('pointerup', end, true)
       window.addEventListener('pointercancel', end, true)
+      window.addEventListener('blur', end)
     },
     [detach]
   )

@@ -92,6 +92,8 @@ export interface RadioGroupItemProps {
   disabled?: boolean;
   className?: string;
   id?: string;
+  // local patch (pi-app): Ask cards apply the selected frame and mark immediately.
+  animateSelection?: boolean;
 }
 
 export function RadioGroupItem({
@@ -100,12 +102,14 @@ export function RadioGroupItem({
   disabled,
   className,
   id: idProp,
+  animateSelection = true,
 }: RadioGroupItemProps) {
   const { value: groupValue, setValue, layoutId } = useRadioGroup();
   const autoId = useId();
   const id = idProp ?? autoId;
   const reduce = useReducedMotion();
   const selected = groupValue === value;
+  const markClassName = "size-1.5 rounded-capsule bg-primary";
 
   return (
     <label
@@ -130,16 +134,9 @@ export function RadioGroupItem({
         className={cn(
           // local patch (pi-app): text-sized (14px box, 6px mark) rather than
           // the vendored 20px box, which read heavier than the line it marks.
-          // The frame stays on `rounded-control`: a single-choice control IS a
-          // circle in the squircle style, and the frame is what carries that.
-          // `corner-round` is required for a TRUE circle: the base rule turns on
-          // `corner-shape: squircle`, so the semantic radius alone would render a
-          // squarish circle on this square box. It is a no-op at the square
-          // style's 0px radius, so that style stays pixel-identical.
-          // Only the point is capsule-by-design — a square point in the square
-          // style, a circular one in the squircle style (see
-          // --app-radius-capsule in styles.css).
-          "relative inline-flex size-3.5 shrink-0 items-center justify-center rounded-control corner-round border outline-none transition-colors duration-200",
+          // Use a true circular frame and point inside the squircle UI.
+          "relative inline-flex size-3.5 shrink-0 items-center justify-center rounded-control corner-round border outline-none",
+          animateSelection && "transition-colors duration-200",
           "focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
           "disabled:cursor-not-allowed disabled:opacity-60",
           // local patch (pi-app): keep the dot and visible frame at rest;
@@ -149,13 +146,13 @@ export function RadioGroupItem({
             : "border-muted-foreground/50 bg-muted/50 hover:bg-muted",
         )}
       >
-        {selected ? (
+        {selected && (animateSelection ? (
           <motion.span
             layoutId={layoutId}
-            className="size-1.5 rounded-capsule bg-primary"
+            className={markClassName}
             transition={reduce ? { duration: 0 } : SPRING_LAYOUT}
           />
-        ) : null}
+        ) : <span className={markClassName} />)}
       </motion.button>
       {label ? (
         <span className={cn("select-none text-sm text-foreground", disabled && "opacity-60")}>

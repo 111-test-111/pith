@@ -1,6 +1,16 @@
-# Manual context compaction
+# Context compaction
 
-The titlebar and command palette share one request handler. Idle sessions compact immediately. During an agent run, a manual request waits until the current assistant response and its entire tool batch have finished and their results are persisted. The SDK's next request uses the summary; compaction adds no user message or new turn. A final response without tools is also a valid boundary.
+## Model-aware defaults
+
+Pith uses Pi's compaction engine and its model-specific settings. For managed sessions with automatic compaction enabled, `src/main/pi/compaction-policy.ts` applies in-memory defaults on startup, reload, model selection and ordinary input. Pi's global, trusted project and per-model values take precedence field by field, including explicit zeroes. No setting is saved to the shared Pi profile. Virtual selections and models without usable limits keep the SDK settings.
+
+The default reply reserve is bounded by the model's maximum output plus the request safety margin and half the context window. The recent tail target is bounded by two thirds of the remaining window. Neither change increases Pi's defaults. A short-output model can therefore go longer before a threshold summary, and a small window has room for old work to summarize. For a 32,768-token window and 4,096-token output cap, Pi checks for more than 24,576 tokens and targets 16,384 recent tokens. The cut depends on message boundaries and the resulting size also includes the summary.
+
+The context pane shows the effective trigger and tail target. The native threshold check, overflow retry, summary instructions, tools, billing, cancellation and explicit extension decisions are unchanged. Compaction creates a new prefix. Shorter retained history can trade exact recall for space, and a larger summary input may cost more on the first request. For work requiring exact old evidence, retain the source files or configure a larger Pi `compaction.modelOverrides` tail for that model.
+
+## Manual requests
+
+The titlebar starts manual compaction. Idle sessions compact immediately. During an agent run, a manual request waits until the current assistant response and its entire tool batch have finished and their results are persisted. The SDK's next request uses the summary; compaction adds no user message or new turn. A final response without tools is also a valid boundary.
 
 `main/pi/manual-compaction.ts` owns one transient request per session and awaits the core `turn_end` listener. Repeated clicks share the pending operation. Navigation keeps it with the original session. Stop and queue recall with Stop cancel the request; disposal also settles the caller. Failed or truncated responses retain SDK recovery priority, with an idle fallback when the run has no successful boundary.
 
@@ -16,4 +26,4 @@ The row title shows the context size before summarization, followed on success b
 
 `main/pi/compaction-process.ts` observes the SDK's public `session_before_compact` preparation hook and the existing trajectory recorder's request metadata. It does not consume stream chunks, replace summaries or alter admission. Request attempts are bounded, and `compaction_process_update` has a separate revision without `eventSequence`; snapshots and background-session caches merge the same revision. Cancellation and failures settle the current process. Successful process receipts are private branch entries linked to the actual compaction entry, outside model context and visible messages; reopening, peeking and copied branches retain their recorded statistics. Old branches do not borrow another summary's data.
 
-Run the `context-compaction`, `transcript-order`, `plan-mode`, `session-lifecycle`, `bash-task-ui`, `transcript-rhythm` and `window-chrome` suites after typecheck and build. Fixtures use the real SDK and an offline provider; they do not establish real-provider summary quality.
+Run the `context-policy`, `context-compaction`, `transcript-order`, `plan-mode`, `session-lifecycle`, `bash-task-ui`, `transcript-rhythm` and `window-chrome` suites after typecheck and build. These fixtures use an offline provider. See [testing](testing.md) for the opt-in real-provider continuity comparison.

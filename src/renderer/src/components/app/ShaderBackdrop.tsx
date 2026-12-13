@@ -42,9 +42,7 @@ type ShaderBackdropVariant = 'warp' | 'dithering'
 
 /**
  * A soft, theme-aware wash behind the welcome and new-chat landing surfaces.
- * The palette follows the live theme tokens (`class`/`data-accent` on <html>,
- * plus `style`: the custom accent's derived tokens ride inline custom
- * properties there, so dragging the color well must repaint the wash),
+ * The palette follows the live theme tokens (class and data-accent on <html>),
  * the layer is pointer-transparent and hidden from assistive tech, and a radial
  * mask keeps it reading as light rather than as an image.
  *

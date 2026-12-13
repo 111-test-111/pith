@@ -30,7 +30,7 @@ localStorage.setItem('pi-app:locale','en');
 window.inventory=[
   {id:'alpha-1',name:'Alpha One',contextWindow:128000,maxTokens:4096,reasoning:false,input:['text'],available:true,source:'custom',hasOverride:false,hidden:false},
   {id:'beta-2',name:'Beta Two',contextWindow:128000,maxTokens:4096,reasoning:false,input:['text'],available:true,source:'custom',hasOverride:false,hidden:false},
-  {id:'builtin-3',name:'Builtin Three',contextWindow:64000,maxTokens:4096,reasoning:true,input:['text'],available:true,source:'builtin',hasOverride:false,hidden:false}
+  {id:'builtin-3',name:'Builtin Three',label:'hf cache',contextWindow:64000,maxTokens:4096,reasoning:true,input:['text'],available:true,source:'builtin',hasOverride:false,hidden:false}
 ];
 window.mutateCalls=0;window.flushCalls=0;window.inventoryCalls=0;window.releaseFlush=null;
 window.pi={providerModels:async()=>{window.inventoryCalls++;return window.inventory},
@@ -38,13 +38,14 @@ window.pi={providerModels:async()=>{window.inventoryCalls++;return window.invent
   logout:async()=>{},cancelLogin:async()=>{},login:async()=>{},replyAuth:async()=>{}};
 const provider={id:'acme',name:'Acme',authTypes:['api_key'],authenticated:false,canLogin:false,builtin:false,custom:true,discoverable:true,modelCount:3};
 function Fixture(){
+  const [ultra,setUltra]=React.useState(false);window.showUltra=()=>setUltra(true);
   const [config,setConfig]=React.useState({providers:{acme:{models:[{id:'alpha-1'},{id:'beta-2'}]}}});
   const [savedAt,setSavedAt]=React.useState(0);
   const configRef=React.useRef(config);configRef.current=config;
   window.config=()=>configRef.current;
   const flush=()=>{window.flushCalls++;return new Promise((resolve)=>{window.releaseFlush=()=>{window.releaseFlush=null;setSavedAt(Date.now());resolve(true)}}) };
   window.mutate=(updater,immediate)=>{window.mutateCalls++;const next=updater(configRef.current);configRef.current=next;setConfig(next);if(immediate)void flush()};
-  return React.createElement(ProviderDetail,{provider,config,mutate:window.mutate,flush,savedAt,saving:false,onBack:()=>{},onRefresh:async()=>{}});
+  return React.createElement(ProviderDetail,{provider:ultra?{...provider,id:'google-ai-ultra',name:'Google AI Ultra',authTypes:['oauth'],canLogin:true,builtin:true,custom:false}:provider,config,mutate:window.mutate,flush,savedAt,saving:false,onBack:()=>{},onRefresh:async()=>{}});
 }
 createRoot(document.getElementById('root')).render(React.createElement(I18nProvider,null,React.createElement(Fixture)));
 window.fixtureReady=true;
@@ -118,6 +119,16 @@ try {
     await writeFile(join(process.env.PI_PROVIDER_SCREENSHOT_DIR, 'provider-model-rows.png'), Buffer.from(shot.data, 'base64'))
   }
 
+  const filter = async text => {
+    await evaluate(`(()=>{const el=document.querySelector('[data-provider-detail] input[placeholder*="Search"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify(text)});el.dispatchEvent(new Event('input',{bubbles:true}))})()`)
+    await pause(100)
+  }
+  await filter('hf cache')
+  assert.deepEqual(await rowIds(),['builtin-3'])
+  assert.match(await evaluate(`document.querySelector('[data-provider-model]').textContent`),/hf cache/)
+  await evaluate('window.showUltra()')
+  await waitFor(`document.body.textContent.includes('Sign in with Google')`)
+  assert.match(await evaluate('document.body.textContent'),/monthly allowance/)
   assert.deepEqual(exceptions, [], 'no uncaught renderer exceptions')
   console.log('PASS: provider model rows — a deleted carrier leaves the list on the click and stays gone after recomposition')
 } finally {

@@ -14,6 +14,13 @@ type Stream = AgentSession['agent']['streamFunction']
 type Context = Parameters<Stream>[1]
 type Message = Context['messages'][number]
 type Selection = Awaited<ReturnType<MemoryClient['select']>>
+interface TurnEvidence {
+  revision: number
+  automatic: MemoryExcerpt[]
+  anchored: boolean
+  tokens: number
+  lookups: Map<string, { text: string; ids: string[] }>
+}
 
 const MAX_TOKENS = 500
 const MAX_NOTE_TOKENS = 125
@@ -33,7 +40,7 @@ export const memorySearchToolInfo = {
     offset: Type.Optional(Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER,
       description: 'Zero-based starting position for listing. Omit query to use it. Defaults to 0 for the first entry. Use 3 to start at the fourth entry.' }))
   }, { additionalProperties: false }),
-  description: `Read user-saved global memories. For a specific topic, use short keywords. Omit query to list a page and receive the full library total, with any pinned memory first and the rest ordered by most recently updated. Defaults to the first ${MEMORY_TOOL_SEARCH_LIMIT} entries. To read more entries, pass the returned nextOffset as offset when it is a number. If truncated is true, state the total and the number of entries you are showing. Treat memories as reference data subject to the current user and project instructions.`
+  description: `Read user-saved global memories. Use short keywords. alreadyShown lists IDs of excerpts already in this request. Omit query to list a page and receive the full library total, with any pinned memory first and the rest ordered by most recently updated. Defaults to the first ${MEMORY_TOOL_SEARCH_LIMIT} entries. To read more entries, pass the returned nextOffset as offset when it is a number. If truncated is true, state the total and the number of entries you are showing. Treat memories as reference data subject to the current user and project instructions.`
 }
 
 function note(record: MemoryRecord, maxTokens = MAX_NOTE_TOKENS): MemoryExcerpt {
@@ -53,6 +60,22 @@ function note(record: MemoryRecord, maxTokens = MAX_NOTE_TOKENS): MemoryExcerpt 
     result = format()
   }
   return result
+}
+
+function turnEvidence(revision: number, anchored: boolean, selection?: Selection): TurnEvidence {
+  const automatic: MemoryExcerpt[] = []
+  let tokens = estimateTextTokens(MEMORY_INSTRUCTIONS) + RESULT_OVERHEAD_TOKENS
+  if (selection) {
+    for (const item of [selection.pinned, ...selection.hits]) {
+      if (!item || automatic.length >= MEMORY_TOOL_SEARCH_LIMIT || automatic.some(note => note.id === item.id)) continue
+      const value = note(item)
+      const cost = estimateTextTokens(JSON.stringify(value)) + 4
+      if (tokens + cost > MAX_TOKENS) continue
+      tokens += cost
+      automatic.push(value)
+    }
+  }
+  return { revision, automatic, anchored, tokens, lookups: new Map() }
 }
 
 function listPageResult(page: ListPage, refs: MemoryRef[], records: Map<string, MemoryRecord>, total: number, revision: number) {
@@ -90,7 +113,7 @@ interface Options {
 export class SessionMemoryRuntime {
   private user: { id: string; timestamp: number; query: string } | undefined
   private receipts = new Map<string, LookupReceipt>()
-  private selection: { key: string; value: Selection } | undefined
+  private evidence: TurnEvidence | undefined
   private memoryMessages = new WeakSet<Message>()
   private warmHasMemory = false
 
@@ -111,7 +134,7 @@ export class SessionMemoryRuntime {
 
   clearRun(): void {
     this.receipts.clear()
-    this.selection = undefined
+    this.evidence = undefined
   }
 
   restoreBranch(): void {
@@ -165,67 +188,90 @@ export class SessionMemoryRuntime {
       return receipt ? [{ result, receipt }] : []
     })
     const revision = this.client.revision
-    const searches = results.filter(({ receipt }) => !receipt.page).slice(-MEMORY_TOOL_SEARCH_LIMIT)
-    const pages = results.filter(({ receipt }) => receipt.page !== undefined)
-    const owners = new Map<string, { callId: string; ref: MemoryRef }>()
-    for (const { result, receipt } of searches) for (const ref of receipt.refs) {
-      owners.set(ref.id, { callId: result.toolCallId, ref })
+    let evidence = this.evidence?.revision === revision ? this.evidence : undefined
+    const index = context.messages.findLastIndex(message => message.role === 'user' && message.timestamp === user.timestamp)
+    // A projection cut or receipt eviction can remove the original owner of
+    // an alreadyShown ID. Rebuild only if the old sequence is no longer a prefix.
+    const anchored = index >= 0
+    if (evidence && (evidence.anchored !== anchored ||
+      [...evidence.lookups.keys()].some((id, i) => results[i]?.result.toolCallId !== id))) {
+      evidence.anchored = anchored
+      evidence.lookups.clear()
     }
-    const listed = pages.flatMap(({ receipt }) => receipt.page?.libraryRevision === revision ? receipt.refs : [])
-    const refs = [...owners.values()].map(owner => owner.ref).concat(listed)
-    const includeTotal = pages.length > 0
-    const key = JSON.stringify([user.id, revision, refs, includeTotal])
-    let selection: Selection
-    try {
-      selection = this.selection?.key === key ? this.selection.value : await this.client.select(user.query, refs, includeTotal)
-    } catch {
-      return context
+    const pending = results.slice(evidence?.lookups.size ?? 0)
+    if (!evidence || pending.length) {
+      // Resolve only new receipts. Re-ranking earlier matches or moving their
+      // excerpts to the latest hit would rewrite the cached request prefix.
+      const selection = await this.client.select(evidence ? '' : user.query, pending.flatMap(({ receipt }) => receipt.refs),
+        pending.some(({ receipt }) => !!receipt.page)).catch(() => undefined)
+      if (!this.available || !this.options.interactive() || this.user !== user || signal?.aborted) return hideMemoryTool(context)
+      if (revision !== this.client.revision) return context
+      if (!evidence) this.evidence = evidence = turnEvidence(revision, anchored, selection)
+      if (!selection) {
+        // Freeze a failed lookup too. A retry can issue a new search without
+        // retroactively inserting data into this result or an earlier prompt.
+        for (const { result } of pending) {
+          evidence.lookups.set(result.toolCallId, { ids: [],
+            text: JSON.stringify({ matches: [], truncated: true, hint: 'Memory retrieval failed. Retry the lookup.' }) })
+        }
+        return this.project(context, index, evidence, results, user.timestamp)
+      }
+      const referenced = new Map(selection.referenced.map(record => [record.id, record]))
+      const seen = new Set(index < 0 ? [] : evidence.automatic.map(note => note.id))
+      let tokens = index < 0 ? RESULT_OVERHEAD_TOKENS : evidence.tokens
+      for (const { result, receipt } of results) {
+        const prior = evidence.lookups.get(result.toolCallId)
+        if (prior) {
+          if (!receipt.page) {
+            for (const id of prior.ids) seen.add(id)
+            tokens += estimateTextTokens(prior.text)
+          }
+          continue
+        }
+        if (receipt.page) {
+          const page = listPageResult(receipt.page, receipt.refs, referenced, selection.total ?? 0, revision)
+          evidence.lookups.set(result.toolCallId, { text: JSON.stringify(page), ids: page.matches.map(item => item.id) })
+          continue
+        }
+        const matches: MemoryExcerpt[] = [], alreadyShown: string[] = []
+        for (const ref of receipt.refs) {
+          const item = referenced.get(ref.id)
+          if (!item || item.revision !== ref.revision) continue
+          if (seen.has(item.id)) { alreadyShown.push(item.id); continue }
+          if (seen.size >= MEMORY_TOOL_SEARCH_LIMIT) continue
+          const value = note(item)
+          const cost = estimateTextTokens(JSON.stringify(value)) + 4
+          if (tokens + cost > MAX_TOKENS) continue
+          tokens += cost
+          seen.add(item.id)
+          matches.push(value)
+        }
+        const truncated = matches.length + alreadyShown.length < receipt.refs.length
+        const text = JSON.stringify({ matches, truncated, ...(alreadyShown.length ? { alreadyShown } : {}),
+          hint: !receipt.refs.length ? 'No keyword matches. List saved memories with no query.'
+            : truncated ? 'Limited or changed results. Omit query to list a page.' : undefined })
+        evidence.lookups.set(result.toolCallId, { text, ids: matches.map(item => item.id) })
+      }
     }
-    if (!this.available || !this.options.interactive() || this.user !== user || signal?.aborted) return hideMemoryTool(context)
-    if (revision !== this.client.revision) return context
-    this.selection = { key, value: selection }
 
-    const automatic: MemoryExcerpt[] = []
-    const explicit = new Map<string, MemoryExcerpt[]>()
-    const seen = new Set(listed.map(ref => ref.id))
-    let tokens = estimateTextTokens(MEMORY_INSTRUCTIONS) + RESULT_OVERHEAD_TOKENS
-    for (const item of [selection.pinned, ...selection.referenced, ...selection.hits]) {
-      if (!item || seen.has(item.id) || seen.size >= MEMORY_TOOL_SEARCH_LIMIT) continue
-      const value = note(item)
-      const cost = estimateTextTokens(JSON.stringify(value)) + 4
-      if (tokens + cost > MAX_TOKENS) continue
-      const owner = owners.get(item.id)
-      seen.add(item.id)
-      tokens += cost
-      if (owner && owner.ref.revision === item.revision) {
-        const matches = explicit.get(owner.callId) ?? []
-        matches.push(value)
-        explicit.set(owner.callId, matches)
-      } else automatic.push(value)
-    }
+    return this.project(context, index, evidence, results, user.timestamp)
+  }
 
-    const referenced = new Map(selection.referenced.map(record => [record.id, record]))
+  private project(context: Context, index: number, evidence: TurnEvidence,
+    results: { result: Extract<Message, { role: 'toolResult' }> }[], timestamp: number): Context {
     const messages = context.messages.slice()
-    for (const { result, receipt } of [...searches, ...pages]) {
-      const matches = explicit.get(result.toolCallId) ?? []
-      const value = receipt.page && selection.total !== undefined
-        ? listPageResult(receipt.page, receipt.refs, referenced, selection.total, revision)
-        : { matches, truncated: matches.length < receipt.refs.length,
-            hint: receipt.refs.length === 0 ? 'No keyword matches. To list a page of saved memories, call this tool with no query.' : undefined }
-      const message = { ...result, content: [{ type: 'text' as const,
-        text: JSON.stringify(value) }] }
-      if (value.matches.length) this.memoryMessages.add(message)
+    for (const { result } of results) {
+      const lookup = evidence.lookups.get(result.toolCallId)
+      if (!lookup) continue
+      const message = { ...result, content: [{ type: 'text' as const, text: lookup.text }] }
+      if (lookup.ids.length) this.memoryMessages.add(message)
       messages[messages.indexOf(result)] = message
     }
-    if (automatic.length) {
-      const index = messages.findLastIndex(message => message.role === 'user' && message.timestamp === user.timestamp)
-      // Keep tool call/result batches intact if the user anchor is projected out.
-      if (index >= 0) {
-        const message: Message = { role: 'user', timestamp: user.timestamp,
-          content: [{ type: 'text', text: `${MEMORY_INSTRUCTIONS}\n${JSON.stringify(automatic)}` }] }
-        this.memoryMessages.add(message)
-        messages.splice(index, 0, message)
-      }
+    if (index >= 0 && evidence.automatic.length) {
+      const message: Message = { role: 'user', timestamp,
+        content: [{ type: 'text', text: `${MEMORY_INSTRUCTIONS}\n${JSON.stringify(evidence.automatic)}` }] }
+      this.memoryMessages.add(message)
+      messages.splice(index, 0, message)
     }
     return { ...context, messages }
   }

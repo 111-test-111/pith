@@ -43,7 +43,6 @@ import { LabelTooltip } from './LabelTooltip'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { NewSessionHeader, type NewSessionContext } from './NewSession'
-import { ShaderBackdrop } from './ShaderBackdrop'
 
 type AuxiliaryComposer = {
   modelKey: string | null
@@ -78,9 +77,6 @@ interface ComposerProps {
    * overlay owns the surface, so Esc there does not abort a background run. */
   escapeStopsRun?: boolean
   contextUsage?: ContextUsageDTO | null
-  /** Open the rail's context detail pane (the ring's click); omitted where no
-   * rail exists, which leaves the ring a plain readout. */
-  onOpenContext?: () => void
   /** This session's DSH file-sandbox mode, and what the host can enforce. */
   plan?: PlanStateDTO | null
   onPlanState?: (path: string, state: PlanStateDTO) => void
@@ -137,7 +133,6 @@ export function Composer({
   allowMidRunChanges = false,
   escapeStopsRun = true,
   contextUsage,
-  onOpenContext,
   plan = null,
   onPlanState,
   sandboxMode = DEFAULT_SANDBOX_MODE,
@@ -474,7 +469,6 @@ export function Composer({
   return (
     <div data-subagent-composer={child ? '' : undefined}
       className={cn('chat-gutter relative isolate shrink-0 bg-background pb-3', start && '@container flex min-h-0 flex-1 flex-col overflow-hidden')}>
-      {start ? <ShaderBackdrop variant="dithering" /> : null}
       {/* Keep the composer in one tree position when the first turn begins;
           moving it between landing/transcript branches discards draft state. */}
       <div className={cn('chat-column', start && 'my-auto py-8')}>
@@ -504,11 +498,7 @@ export function Composer({
             onStop={!auxiliary || stopAuxiliary ? () => void handleStop() : undefined}
             onSubmit={() => dispatch(behavior)}
             onQueueSubmit={onQueue ? () => dispatch(behavior) : undefined}
-            images={images}
-            files={files}
-            onAttach={attachFiles}
-            onRemoveImage={removeImage}
-            onRemoveFile={removeFile}
+            attachmentIntake={{ images, files, onAttach: attachFiles, onRemoveImage: removeImage, onRemoveFile: removeFile }}
             beforeInput={hasSessionControls && queued ? <QueuePanel
               key={sessionPath}
               steering={queued.steering}
@@ -637,7 +627,7 @@ export function Composer({
                       <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
                     </span>
                   </LabelTooltip>
-                ) : <ContextRing usage={contextUsage ?? null} onOpen={onOpenContext} compact={child !== undefined} />}
+                ) : <ContextRing key={sessionPath} usage={contextUsage ?? null} sessionPath={sessionPath} compact={child !== undefined} />}
               </span>
             }
           />

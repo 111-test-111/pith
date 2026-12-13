@@ -301,7 +301,7 @@ try {
   fixture.managed.trajectory.previous = async (model, context, options) => {
     const message = { role: 'assistant', content: [{ type: 'text', text: 'Final text without streamed output' }], api: model.api,
       provider: model.provider, model: model.id, timestamp: Date.now(), stopReason: 'stop',
-      usage: { input: 1, output: 1000, cacheRead: 10, cacheWrite: 20, totalTokens: 1031, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } }
+      usage: { input: 1, output: 1000, reasoning: 300, imageOutput: 20, cacheRead: 10, cacheWrite: 20, totalTokens: 1031, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } }
     return { async *[Symbol.asyncIterator]() {
       await options.onPayload({ model: model.id, messages: context.messages }, model)
       yield { type: 'text_delta', contentIndex: 0, delta: '', partial: message }
@@ -315,6 +315,9 @@ try {
   const emptyRequests = emptyTrace.items.filter(x => !existingRequests.has(x.id))
   assert.equal(emptyRequests.length, 1)
   assert.equal(emptyRequests[0].firstTokenAt, undefined)
+  assert.equal(emptyRequests[0].usage.reasoning, 300)
+  assert.equal(emptyRequests[0].usage.imageOutput, 20)
+  assert.equal(emptyRequests[0].usage.output, 1000)
   assert.equal((await fixture.app.contextDetail(fixture.managed.path)).request.inputTokens, 31, 'reported input includes cache reads/writes and excludes output')
   let started
   const starting = new Promise(resolve => { started = resolve })

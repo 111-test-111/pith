@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <style>@media(prefers-color-scheme:dark){:root{--paint-0:#2b5d5a;--paint-1:#81ddd4;--paint-2:#70d9d0;--paint-3:#ffd477}}</style>
+  <circle cx="8" cy="8" r="7.24" fill="var(--paint-0,#b4e8e3)"/>
+  <g transform="translate(8 8) scale(0.84) translate(-8 -8)">
+    <ellipse cx="8" cy="8" rx="6.85" ry="2.68" transform="rotate(0 8 8)" fill="none" stroke="var(--paint-1,#40a49e)" stroke-width="1.36"/>
+    <ellipse cx="8" cy="8" rx="6.85" ry="2.68" transform="rotate(60 8 8)" fill="none" stroke="var(--paint-2,#148a84)" stroke-width="1.47"/>
+    <ellipse cx="8" cy="8" rx="6.85" ry="2.68" transform="rotate(-60 8 8)" fill="none" stroke="var(--paint-2,#148a84)" stroke-width="1.47"/>
+    <circle cx="8" cy="8" r="1.51" fill="var(--paint-3,#d69a32)"/>
+  </g>
+</svg>

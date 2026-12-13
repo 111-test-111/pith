@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button } from '@/components/motion/button'
 import { Input } from '@/components/motion/input'
 import { useI18n } from '@/i18n'
 import type { MessageKey } from '@/i18n/locales/en'
@@ -26,7 +25,7 @@ function FontSizeField({ kind, value, label, description, onCommit }: {
     setDraft(String(next))
     if (next !== value) onCommit(next)
   }
-  return <SettingsRow label={label} description={`${description} ${t('settings.fontSizeRange', { min, max })}`}>
+  return <SettingsRow label={label} description={`${description} ${t('settings.fontSizeRange', { min, max, defaultSize: DEFAULT_FONT_SIZES[kind] })}`}>
     <Input value={draft} onChange={raw => setDraft(raw.replace(/[^0-9]/g, '').slice(0, 2))}
       aria-label={label} data-font-size-field={kind} inputMode="numeric" pattern="[0-9]*" maxLength={2}
       onBlur={event => { if (cancelBlur.current) cancelBlur.current = false; else commit(event.currentTarget.value) }}
@@ -43,19 +42,10 @@ function FontSizeField({ kind, value, label, description, onCommit }: {
 }
 
 /** The base-size rows of the Appearance → Fonts group. Kept as its own
- *  component (no card of its own — the fonts group supplies that) because
- *  check-font-sizes mounts these fields standalone. */
+ *  component because check-font-sizes mounts these fields standalone. */
 export function FontSizesGroup() {
   const { t } = useI18n()
   const [sizes, setSizes] = useFontSizes()
-  const defaults = fields.every(field => sizes[field.key] === DEFAULT_FONT_SIZES[field.key])
-  return <>
-    {fields.map(field => <FontSizeField key={field.key} kind={field.key} value={sizes[field.key]}
-      label={t(field.label)} description={t(field.description)} onCommit={value => setSizes({ [field.key]: value })} />)}
-    <div className="flex justify-end px-3 py-2">
-      <Button variant="ghost" size="sm" data-font-size-reset disabled={defaults} onClick={() => setSizes(DEFAULT_FONT_SIZES)}>
-        {t('settings.fontSizesReset')}
-      </Button>
-    </div>
-  </>
+  return fields.map(field => <FontSizeField key={field.key} kind={field.key} value={sizes[field.key]}
+    label={t(field.label)} description={t(field.description)} onCommit={value => setSizes({ [field.key]: value })} />)
 }

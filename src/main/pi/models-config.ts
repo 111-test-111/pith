@@ -10,6 +10,7 @@ import type {
   CustomProviderDTO,
   DiscoveredModelDTO,
   ModelCostDTO,
+  ModelListMetadata,
   ModelConfigSourceDTO,
   ModelsConfigDTO,
   ProviderModelDTO,
@@ -214,6 +215,14 @@ export function hiddenModelKeys(config: ModelsConfigDTO): Set<string> {
   return hidden
 }
 
+export function modelListMetadata(model: ModelListMetadata): ModelListMetadata {
+  const label = typeof model.label === 'string' ? model.label.trim() : ''
+  return {
+    ...(label ? { label } : {}),
+    ...(Number.isFinite(model.rank) ? { rank: model.rank } : {})
+  }
+}
+
 /**
  * Composed per-model view of one provider, merged the way the runtime
  * composes it (registry + models.json carriers + modelOverrides), with the
@@ -255,6 +264,7 @@ export async function providerInventory(runtime: ModelRuntime, providerId: strin
     return {
       id: model.id,
       name: anyModel.name ?? model.id,
+      ...modelListMetadata(model),
       contextWindow: anyModel.contextWindow ?? 0,
       maxTokens: anyModel.maxTokens ?? 0,
       reasoning: Boolean(anyModel.reasoning),
@@ -277,7 +287,7 @@ export async function providerInventory(runtime: ModelRuntime, providerId: strin
   })
 
   models.sort(
-    (a, b) => modelNameCollator.compare(a.name || a.id, b.name || b.id) || modelNameCollator.compare(a.id, b.id)
+    (a, b) => (a.rank ?? 0) - (b.rank ?? 0) || modelNameCollator.compare(a.name || a.id, b.name || b.id) || modelNameCollator.compare(a.id, b.id)
   )
   return models
 }
@@ -952,6 +962,7 @@ export async function configuredModels(runtime: ModelRuntime): Promise<ModelConf
         providerName: providerNames.get(anyModel.provider) ?? anyModel.provider,
         id: model.id,
         name: anyModel.name ?? model.id,
+        ...modelListMetadata(model),
         reasoning: Boolean(anyModel.reasoning),
         contextWindow: anyModel.contextWindow ?? 0,
         maxTokens: anyModel.maxTokens ?? 0,
@@ -974,6 +985,7 @@ export async function configuredModels(runtime: ModelRuntime): Promise<ModelConf
   models.sort(
     (a, b) =>
       sourceNameCollator.compare(a.providerName, b.providerName) ||
+      (a.rank ?? 0) - (b.rank ?? 0) ||
       sourceNameCollator.compare(a.name || a.id, b.name || b.id) ||
       sourceNameCollator.compare(a.id, b.id)
   )

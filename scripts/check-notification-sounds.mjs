@@ -228,12 +228,12 @@ window.__checked = (label) => {
   return { state: box.getAttribute('data-state'), mark: !!mark };
 };
 window.__clickToggle = (label) => { const box = window.__row(label); if (!box) return null; box.click(); return true; };
-// System alerts and every sound cue share one untitled card, so labels are
-// read straight off the card in row order.
+// System alerts and every sound cue share one untitled list, so labels are
+// read straight off the list in row order.
 window.__labels = () =>
   [...document.querySelectorAll('#root [role="checkbox"][aria-label]')].map((box) => box.getAttribute('aria-label'));
-window.__oneCard = () =>
-  document.querySelectorAll('#root .divide-y').length === 1 && document.querySelectorAll('#root section').length === 0;
+window.__oneList = () =>
+  new Set([...document.querySelectorAll('#root [data-settings-row]')].map(row => row.parentElement)).size === 1 && document.querySelectorAll('#root section').length === 0;
 window.__previewLabel = (rowLabel) => {
   const box = window.__row(rowLabel);
   const row = box ? box.closest('div') : null;
@@ -566,14 +566,14 @@ app.on('window-all-closed',()=>app.quit());`
   await evaluate('window.__setSettings({ enabled: true, turnComplete: true, askUser: true, scheduledTask: true })')
   await frame()
 assert.equal(
-await evaluate('window.__oneCard()'),
+await evaluate('window.__oneList()'),
 true,
-'system alerts and sounds share one card without inner group headings'
+'system alerts and sounds share one list without inner group headings'
 )
 assert.deepEqual(
 await evaluate('window.__labels()'),
 [SYSTEM_NOTIFICATIONS_LABEL, SOUNDS_LABEL, TURN_LABEL, ASK_LABEL, SCHEDULED_LABEL],
-'the card holds the system switch, the sounds master and one switch per cue'
+'the list holds the system switch, the sounds master and one switch per cue'
 )
   assert.deepEqual(
     await evaluate(`({ turn: window.__checked(${json(TURN_LABEL)}), ask: window.__checked(${json(ASK_LABEL)}), sched: window.__checked(${json(SCHEDULED_LABEL)}) })`),
@@ -595,7 +595,7 @@ await evaluate('window.__labels()'),
 assert.equal(
 (await evaluate('window.__labels()'))[0],
 SYSTEM_NOTIFICATIONS_LABEL,
-'the system-notification switch is the card’s first row, independent of the sounds master'
+'the system-notification switch is the first row, independent of the sounds master'
 )
   assert.equal(
     (await evaluate(`window.__checked(${json(SYSTEM_NOTIFICATIONS_LABEL)})`)).state,
@@ -659,7 +659,7 @@ SYSTEM_NOTIFICATIONS_LABEL,
 assert.deepEqual(
 await evaluate('window.__labels()'),
 [SYSTEM_NOTIFICATIONS_LABEL_ZH, SOUNDS_LABEL_ZH, TURN_LABEL_ZH, ASK_LABEL_ZH, SCHEDULED_LABEL_ZH],
-'the Chinese labels map to the same five switches on one card'
+'the Chinese labels map to the same five switches on one list'
 )
 assert.equal(await evaluate(`window.__previewLabel(${json(TURN_LABEL_ZH)})`), PREVIEW_ZH, 'and the sound preview action is translated')
   assert.equal(

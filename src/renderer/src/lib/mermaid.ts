@@ -14,7 +14,6 @@ export interface MermaidAppearance {
   line: string
   fontFamily: string
   fontSize: number
-  cornerShape: 'squircle' | 'round'
   nodeRadius: number
   labelRadius: number
   groupRadius: number
@@ -46,7 +45,6 @@ function readAppearance(): string {
     muted: mix(5), border: mix(22), line: mix(55),
     fontFamily: css.getPropertyValue('--app-font-ui').trim() || css.fontFamily,
     fontSize: parseFloat(css.getPropertyValue('--app-text-ui-xs')) || 12,
-    cornerShape: css.getPropertyValue('--app-corner-shape').trim() === 'squircle' ? 'squircle' : 'round',
     nodeRadius: parseFloat(css.getPropertyValue('--app-radius-item')) || 0,
     labelRadius: parseFloat(css.getPropertyValue('--app-radius-inner')) || 0,
     groupRadius: parseFloat(css.getPropertyValue('--app-radius-card')) || 0,
@@ -68,7 +66,7 @@ function subscribeAppearance(listener: () => void): () => void {
       appearanceSnapshot = next
       appearanceListeners.forEach(notify => notify())
     })
-    appearanceObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-accent', 'data-corners'] })
+    appearanceObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-accent'] })
   }
   return () => {
     appearanceListeners.delete(listener)
@@ -94,7 +92,7 @@ export function mermaidConfig(appearance: MermaidAppearance): MermaidConfig {
     secure: ['secure', 'securityLevel', 'startOnLoad', 'suppressErrorRendering', 'maxTextSize', 'maxEdges',
       'htmlLabels', 'theme', 'themeVariables', 'themeCSS', 'fontFamily', 'fontSize', 'look', 'layout'],
     theme: 'base', look: 'classic', layout: 'elk', htmlLabels: false, fontFamily, fontSize,
-    flowchart: { curve: appearance.nodeRadius ? 'rounded' : 'linear', padding: 16, nodeSpacing: 40, rankSpacing: 54, useMaxWidth: false },
+    flowchart: { curve: 'rounded', padding: 16, nodeSpacing: 40, rankSpacing: 54, useMaxWidth: false },
     sequence: { useMaxWidth: false, actorFontFamily: fontFamily, actorFontSize: fontSize, noteFontFamily: fontFamily, noteFontSize: fontSize, messageFontFamily: fontFamily, messageFontSize: fontSize },
     // classDef/style colors compile to inline styles and stay authoritative.
     // Only defaults, geometry and typography belong to the app.

@@ -315,7 +315,6 @@ export function BrowserOverlays({
         side="bottom"
         align="end"
         sideOffset={6}
-        radius="var(--app-radius-control)"
         className={cn('p-1', view === 'history' ? 'w-72' : view === 'device' ? 'w-64' : 'w-56')}
       >
         {view === 'history' ? (

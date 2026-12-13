@@ -116,6 +116,21 @@ window.resize=width=>{const node=document.querySelector('#rail');node.style.widt
   assert.equal(await headerRows(),1,'a narrow pane truncates the branch label instead of wrapping a header group')
   assert.equal(await page.locator('[data-git-upstream]').isVisible(),false,'the widest optional hint steps aside before anything wraps')
   const branchPicker=page.getByRole('combobox',{name:'Search branches…'})
+  const branchFrame=()=>switchBranch.evaluate(button=>{
+    const style=getComputedStyle(button)
+    return [style.backgroundColor,style.borderTopColor]
+  })
+  await page.mouse.move(0,0)
+  const transparent='rgba(0, 0, 0, 0)'
+  await expectBranchFrame(false)
+  await switchBranch.hover()
+  await expectBranchFrame(true)
+  async function expectBranchFrame(hovered){
+    await switchBranch.evaluate(button=>Promise.all(button.getAnimations().filter(animation=>animation instanceof CSSTransition).map(animation=>animation.finished)))
+    const [background,border]=await branchFrame()
+    assert.equal(border,transparent,'branch trigger has no visible border')
+    assert.equal(background!==transparent,hovered,'branch trigger shows its background only on hover')
+  }
   const selectMainWithKeyboard=async()=>{
     await branchPicker.fill('mai')
     await page.waitForFunction(()=>{const input=document.querySelector('[data-git-branches] [role="combobox"]'),id=input?.getAttribute('aria-activedescendant'),option=id&&document.getElementById(id);return option&&!option.disabled&&option.textContent.trim()==='main'})
@@ -126,7 +141,26 @@ window.resize=width=>{const node=document.querySelector('#rail');node.style.widt
   await page.waitForFunction(()=>document.activeElement?.getAttribute('role')==='combobox')
   assert.equal(await page.getByRole('option',{name:'main Current',exact:true}).isDisabled(),true)
   assert.equal(await page.locator('[data-git-confirm]').count(),0,'branch selection opens directly without a confirmation modal')
-  const anchor=await switchBranch.boundingBox(),popup=await page.locator('[data-git-branches]').boundingBox()
+  await branchPicker.evaluate(input=>{
+    const picker=input.closest('[data-git-branches]')
+    const option=picker.querySelector('[data-combobox-item]'),create=picker.querySelector('[role="group"] button')
+    const edges=node=>{const rect=node.getBoundingClientRect();return [rect.left,rect.right]}
+    return {search:edges(input.parentElement),option:edges(option),create:edges(create),heights:[option.offsetHeight,create.offsetHeight]}
+  }).then(({search,option,create,heights})=>{
+    assert.deepEqual(search,option,'branch search aligns with the option edges')
+    assert.deepEqual(create,option,'create branch aligns with the option edges')
+    assert.equal(heights[0],heights[1],'create branch matches the option height')
+  })
+  const branchPanel=page.locator('[role="dialog"]:has([data-git-branches])')
+  const anchor=await switchBranch.boundingBox(),popup=await branchPanel.boundingBox()
+  for (const width of [420,780,420]) {
+    await page.evaluate(width=>window.resize(width),width)
+    await page.waitForFunction(()=>{
+      const panel=document.querySelector('[data-git-branches]').closest('[role="dialog"]')
+      const trigger=document.getElementById(panel.getAttribute('aria-labelledby')).getBoundingClientRect(),box=panel.getBoundingClientRect()
+      return Math.abs(trigger.left-box.left)<1 && Math.abs(trigger.right-box.right)<1
+    })
+  }
   assert(popup.y>=anchor.y+anchor.height && popup.y-anchor.y<80,'branch dropdown is anchored to the toolbar')
   await capture('git-switch-current');await branchPicker.press('Escape');await page.waitForSelector('[data-git-branches]',{state:'hidden'})
   assert.equal(await switchBranch.evaluate(button=>button===document.activeElement),true,'branch dropdown restores focus')
@@ -168,6 +202,13 @@ window.resize=width=>{const node=document.querySelector('#rail');node.style.widt
   await assertWrap(true)
   assert.equal(await page.evaluate(() => window.restoredGitWrap()), true, 'Git wrap is restored from the saved conversation layout')
   const draft=page.getByRole('textbox',{name:'Commit message'}), commitMessage='UI commit draft\n\nDetailed commit body';await draft.fill(commitMessage)
+  const commitButton=page.locator('[data-git-composer] .app-input-field button')
+  assert.equal(await commitButton.innerText(),'Commit 0 files')
+  assert(await commitButton.isDisabled(),'a message alone cannot commit without staged files')
+  assert(await commitButton.evaluate(button=>{
+    const field=button.closest('.app-input-field'), area=field.querySelector('textarea').getBoundingClientRect(), rect=button.getBoundingClientRect()
+    return rect.top>=area.bottom && field.getBoundingClientRect().right-rect.right<=10
+  }),'commit sits inside the field at the right, below the editable rows')
   // The commit box reads at the panel's shared size, like the change rows above it.
   const fontSizes=await page.evaluate(()=>({input:getComputedStyle(document.querySelector('[data-git-composer] textarea')).fontSize,row:getComputedStyle(document.querySelector('[data-git-path="README.md"]')).fontSize}))
   assert.equal(fontSizes.input, fontSizes.row, 'the commit message uses the panel text size: ' + JSON.stringify(fontSizes))
@@ -212,8 +253,12 @@ window.resize=width=>{const node=document.querySelector('#rail');node.style.widt
   assert.equal(git(project,'show',':README.md'),workingReadme.trimEnd());assert.deepEqual(await counts('[data-git-path="README.md"][data-git-area="staged"] [data-git-file-stats]'),[1,1]);assert.deepEqual(await counts('[data-git-summary] [data-git-file-stats]'),[2,1])
   await page.waitForFunction(() => window.git.getState().selection?.area === 'staged' && !!document.querySelector('[data-git-diff] [data-slot="file-diff-viewport"]'))
   await assertWrap(true)
+  assert.equal(await commitButton.innerText(),'Commit 1 file')
+  await draft.fill('   ');assert(await commitButton.isDisabled(),'whitespace does not enable commit')
+  await draft.fill(commitMessage);assert(await commitButton.isEnabled())
   await page.getByRole('button',{name:'Unstage README.md',exact:true}).click()
   await page.waitForFunction(()=>window.git.getState().repository.files.find(file=>file.path==='README.md')?.index==='.'&&!window.git.getState().busy)
+  assert.equal(await commitButton.innerText(),'Commit 0 files')
   assert.equal(git(project,'diff','--cached'),'')
   await page.getByRole('button',{name:'Discard working changes in README.md',exact:true}).click()
   await page.waitForSelector('[role="dialog"]')
@@ -226,7 +271,7 @@ window.resize=width=>{const node=document.querySelector('#rail');node.style.widt
   assert.equal(await readFile(join(project,'README.md'),'utf8'),'original\n')
   await page.getByRole('button',{name:'Stage new file.txt',exact:true}).click();await page.waitForFunction(()=>window.git.getState().repository.files.find(file=>file.path==='new file.txt')?.index==='A'&&!window.git.getState().busy)
   assert.equal(await statusColor('A'), addedColor, 'added and untracked entries share green')
-  await page.getByRole('button',{name:'Commit',exact:true}).click();await page.waitForFunction(()=>window.git.getState().repository.files.length===0&&!window.git.getState().busy)
+  await page.getByRole('button',{name:'Commit 1 file',exact:true}).click();await page.waitForFunction(()=>window.git.getState().repository.files.length===0&&!window.git.getState().busy)
   assert.equal(git(project,'log','-1','--format=%s'),'UI commit draft');assert.equal(git(project,'log','-1','--format=%b'),'Detailed commit body');assert.equal(await draft.inputValue(),'')
   await page.getByRole('tab',{name:'History',exact:true}).click();await page.waitForFunction(()=>!window.git.getState().historyLoading)
   const listSelector='[data-git-history][data-mode="list"]',historyList=await page.locator(listSelector).elementHandle(),historyHead=git(project,'rev-parse','HEAD'),historyRoot=git(project,'rev-parse','HEAD^')

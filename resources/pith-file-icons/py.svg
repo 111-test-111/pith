@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <style>@media(prefers-color-scheme:dark){:root{--paint-0:#a5b7ff;--paint-1:#202327;--paint-2:#d8a53c;--paint-3:#adbcf8}}</style>
+  <path fill="var(--paint-0,#5669b8)" d="M4.3 4.2V3.52Q4.3 1.1 7.9 1.1Q11.52 1.1 11.52 3.43V5.2Q11.52 7.55 9.22 7.55H6.5Q3.52 7.55 3.52 10.65V11.4Q1 11.4 1 8.03Q1 4.98 3.35 4.98H8.05V4.2Z"/>
+  <circle cx="6.1" cy="2.85" r="0.69" fill="var(--paint-1,#ffffff)"/>
+  <g transform="rotate(180 8 8)">
+    <path fill="var(--paint-2,#f1bb50)" d="M4.3 4.2V3.52Q4.3 1.1 7.9 1.1Q11.52 1.1 11.52 3.43V5.2Q11.52 7.55 9.22 7.55H6.5Q3.52 7.55 3.52 10.65V11.4Q1 11.4 1 8.03Q1 4.98 3.35 4.98H8.05V4.2Z"/>
+    <circle cx="6.1" cy="2.85" r="0.69" fill="var(--paint-1,#ffffff)"/>
+  </g>
+  <path fill="var(--paint-3,#7486cc)" d="M4.3 3.52Q4.3 1.1 7.9 1.1Q11.52 1.1 11.52 3.43V4.2H4.3Z"/>
+  <circle cx="6.1" cy="2.85" r="0.69" fill="var(--paint-1,#ffffff)"/>
+</svg>

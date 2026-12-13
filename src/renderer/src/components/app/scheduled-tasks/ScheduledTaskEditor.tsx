@@ -240,7 +240,7 @@ export const ScheduledTaskEditor = memo(function ScheduledTaskEditor({
 
               {field(t('scheduledTasks.editor.target'), undefined, (
                 <Select value={targetKind} onValueChange={(value) => setTargetKind(value as typeof targetKind)}>
-                  <SelectTrigger aria-label={t('scheduledTasks.editor.target')} className="h-9 text-sm">
+                  <SelectTrigger aria-label={t('scheduledTasks.editor.target')}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent portal>
@@ -258,7 +258,7 @@ export const ScheduledTaskEditor = memo(function ScheduledTaskEditor({
                     >
                       <SelectTrigger
                         aria-label={t('scheduledTasks.editor.project')}
-                        className={`h-9 text-sm ${errors.project ? 'text-destructive hover:bg-destructive/10' : ''}`}
+                        aria-invalid={!!errors.project || undefined}
                       >
                         <SelectValue className={`truncate ${errors.project ? 'text-destructive' : ''}`} placeholder={t('scheduledTasks.editor.projectPlaceholder')} />
                       </SelectTrigger>
@@ -283,7 +283,7 @@ export const ScheduledTaskEditor = memo(function ScheduledTaskEditor({
 
               {targetKind === 'new_session' && project !== dedicatedRoot ? field(t('scheduledTasks.editor.environment'), undefined, (
                 <Select value={environment} onValueChange={(value) => setEnvironment(value as typeof environment)}>
-                  <SelectTrigger aria-label={t('scheduledTasks.editor.environment')} className="h-9 text-sm"><SelectValue /></SelectTrigger>
+                  <SelectTrigger aria-label={t('scheduledTasks.editor.environment')}><SelectValue /></SelectTrigger>
                   <SelectContent portal>
                     <SelectItem value="local" className="text-sm">{t('scheduledTasks.editor.environmentLocal')}</SelectItem>
                     <SelectItem value="worktree" className="text-sm">{t('scheduledTasks.editor.environmentWorktree')}</SelectItem>
@@ -296,7 +296,7 @@ export const ScheduledTaskEditor = memo(function ScheduledTaskEditor({
 
               {field(t('scheduledTasks.editor.scheduleType'), undefined, (
                 <Select value={scheduleKind} onValueChange={(value) => setScheduleKind(value as ScheduleKind)}>
-                  <SelectTrigger aria-label={t('scheduledTasks.editor.scheduleType')} className="h-9 text-sm">
+                  <SelectTrigger aria-label={t('scheduledTasks.editor.scheduleType')}>
                     {scheduleKind === 'weekly' ? t('scheduledTasks.editor.schedule.weekly') : <SelectValue />}
                   </SelectTrigger>
                   <SelectContent portal>
@@ -312,10 +312,8 @@ export const ScheduledTaskEditor = memo(function ScheduledTaskEditor({
 
                 {scheduleKind === 'interval'
                   ? field(t('scheduledTasks.editor.minutes'), errors.minutes, (
-                      // The time and date triggers set the row's 36px floor; sharing it
-                      // (rather than a fixed height) keeps the shared editor row from
-                      // resizing when the schedule kind changes, at every text size.
-                      <Input value={minutes} onChange={setMinutes} inputMode="numeric" aria-invalid={!!errors.minutes || undefined} classNames={{ field: 'flex min-h-9 items-center' }} />
+                      // Reserve the date/time row's space outside the smaller input frame.
+                      <Input value={minutes} onChange={setMinutes} inputMode="numeric" aria-invalid={!!errors.minutes || undefined} className="min-h-[var(--app-field-height)] justify-center text-sm" />
                     ))
                   : null}
 
@@ -384,7 +382,7 @@ export const ScheduledTaskEditor = memo(function ScheduledTaskEditor({
 
               {field(t('scheduledTasks.editor.status'), undefined, (
                 <Select value={status} onValueChange={(value) => setStatus(value as typeof status)} disabled={saving}>
-                  <SelectTrigger aria-label={t('scheduledTasks.editor.status')} className="h-9 text-sm"><SelectValue /></SelectTrigger>
+                  <SelectTrigger aria-label={t('scheduledTasks.editor.status')}><SelectValue /></SelectTrigger>
                   <SelectContent portal>
                     <SelectItem value="active" className="text-sm">{t('scheduledTasks.status.active')}</SelectItem>
                     <SelectItem value="paused" className="text-sm">{t('scheduledTasks.status.paused')}</SelectItem>

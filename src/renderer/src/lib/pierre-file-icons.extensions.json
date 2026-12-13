@@ -8,7 +8,8 @@
     "pith-audio": "purple",
     "pith-video": "indigo",
     "python": "blue",
-    "sass": "pink"
+    "sass": "pink",
+    "zip": "orange"
   },
   "extensions": {
     "3g2": "pith-video",

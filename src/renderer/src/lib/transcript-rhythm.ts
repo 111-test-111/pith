@@ -18,7 +18,7 @@ export const TRANSCRIPT_ROW = 'transcript-row flex flex-col justify-center'
  * edit/write diff: thousands of columns of `whitespace-pre`) therefore grew the
  * row AND its scrollport to the diff's full width, which left the diff with
  * `scrollWidth === clientWidth` — nothing to scroll — clipped by the column's
- * `overflow-x-clip`, and pushed the transcript column past its 768px cap.
+ * `overflow-x-clip`, and pushed the transcript column past its width limit.
  *
  * A row that may hold an unbroken wide line is a full-width flex item instead:
  * `w-full` gives it the column's width, and `min-w-0` drops the content-based

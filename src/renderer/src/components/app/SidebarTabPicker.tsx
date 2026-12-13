@@ -37,8 +37,8 @@ function RecentSection({ title, clearLabel, onClear, disabled, children }: {
   return (
     <section aria-label={title} className="min-w-0">
       <div className="mb-1 flex items-center justify-between gap-2 border-b border-border px-1 pb-1">
-        <h2 className="text-xs font-medium text-muted-foreground">{title}</h2>
-        <Button variant="ghost" size="sm" className="h-6 shrink-0 border border-border px-2" aria-label={clearLabel}
+        <h2 className="text-xs font-normal text-muted-foreground">{title}</h2>
+        <Button variant="ghost" size="sm" className="h-6 shrink-0 border border-border px-2 font-normal" aria-label={clearLabel}
           disabled={disabled} onClick={onClear}>
           {t('sidebar.clearRecent')}
         </Button>
@@ -52,7 +52,7 @@ function RecentRow({ name, detail, destination, icon, onOpen }: {
   name: string; detail: string; destination: string; icon: ReactNode; onOpen: () => void
 }) {
   return (
-    <Button variant="ghost" className="flex h-auto min-h-10 w-full justify-start gap-2 rounded-item px-1.5 py-1.5 text-left"
+    <Button variant="ghost" className="flex h-auto min-h-10 w-full justify-start gap-2 rounded-item px-1.5 py-1.5 text-left font-normal"
       data-sidebar-recent={destination} onClick={onOpen}>
       <span className="grid size-7 shrink-0 place-items-center rounded-control bg-muted">{icon}</span>
       <span className="flex min-w-0 flex-1 flex-col leading-ui-tight">

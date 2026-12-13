@@ -12,7 +12,11 @@ const NO_EXPANDED_CONTEXT: ReadonlySet<string> = new Set()
 export function useDiffControls(patch?: string) {
   const handle = useRef<DiffNavigation | null>(null)
   const [available, setAvailable] = useState({ hasChanges: false, canFold: false })
-  const [context, setContext] = useState<{ patch?: string; expanded: ReadonlySet<string> } | null>(null)
+  // Start folded on every surface. A new patch keeps the fold mode but
+  // drops individual ranges expanded in the previous patch.
+  const [context, setContext] = useState<{ patch?: string; expanded: ReadonlySet<string> } | null>(
+    () => ({ patch, expanded: NO_EXPANDED_CONTEXT })
+  )
   const expandedContext = context ? context.patch === patch ? context.expanded : NO_EXPANDED_CONTEXT : null
   const navigationRef = useCallback((navigation: DiffNavigation | null) => {
     handle.current = navigation

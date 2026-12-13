@@ -16,6 +16,7 @@ import {
   FolderTree,
   Gavel,
   Globe,
+  HourglassCog,
   Image,
   Keyboard,
   Layers,
@@ -43,6 +44,7 @@ import {
   type IconComponent
 } from '@/lib/icons'
 import { cn } from '@/lib/utils'
+import { VISUALIZE_TOOL } from '../../../shared/visualization'
 
 /**
  * Systematic tool → icon mapping for every place a tool is listed in the UI
@@ -69,7 +71,9 @@ const TOOL_ICONS: Record<string, IconComponent> = {
   // lib/tool-categories.ts), so a folded run and its rows are distinguishable.
   bash: Terminal,
   bash_task: Terminal,
-  wait: Timer,
+  // `wait` parks on background work, so it wears the hourglass-and-cog rather
+  // than the plain timer `browser_wait_for` uses.
+  wait: HourglassCog,
   ssh_connect: Terminal,
   ssh_session: Terminal,
   // A submitted plan wears the plan mode's own control glyph, so the tool row
@@ -82,6 +86,7 @@ const TOOL_ICONS: Record<string, IconComponent> = {
   get_goal: Target,
   update_goal: Target,
   present: CoPresent,
+  [VISUALIZE_TOOL]: CoPresent,
   // The app's image tool paints a picture rather than declaring one, so it
   // takes the image glyph instead of `present`'s co-present one.
   image: Image,

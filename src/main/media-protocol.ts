@@ -1,4 +1,4 @@
-import { protocol } from 'electron'
+import { protocol, type CustomScheme } from 'electron'
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
@@ -25,7 +25,7 @@ import { MEDIA_SCHEME, isGzippedMedia, mediaMimeType, mediaPathFromUrl } from '.
  * Reading the requested slice ourselves is what makes seeking work.
  */
 
-export function registerMediaScheme(): void {
+export function registerMediaScheme(additional: CustomScheme[] = []): void {
   protocol.registerSchemesAsPrivileged([
     {
       scheme: MEDIA_SCHEME,
@@ -35,7 +35,8 @@ export function registerMediaScheme(): void {
         // Without `stream` the scheme cannot back a <video>/<audio> element.
         stream: true
       }
-    }
+    },
+    ...additional
   ])
 }
 

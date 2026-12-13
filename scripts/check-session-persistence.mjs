@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import { SessionManager } from '@earendil-works/pi-coding-agent'
@@ -88,6 +88,7 @@ try {
   const fork = app.activeSession.session.sessionManager
   assert.equal(forkResult.baseLabel, 'Original question')
   assert.notEqual(fork.getSessionFile(), original)
+  assert.equal(dirname(fork.getSessionFile()), dirname(original), 'a fork stays in the source session store')
   assert.equal(source.getSessionFile(), original, 'fork must not redirect the live source')
   assert.equal(source.getSessionId(), originalId)
   assert.equal(source.getLeafId(), originalLeaf, 'fork must not rewind the source')

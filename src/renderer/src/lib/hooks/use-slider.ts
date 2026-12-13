@@ -51,7 +51,7 @@ export function useSlider({
   disabled = false,
   "aria-label": ariaLabel,
   formatValueText,
-}: SliderOptions) {
+}: SliderOptions, trackInset = 0) {
   const trackRef = useRef<HTMLDivElement>(null);
   const sliderEl = useRef<HTMLElement | null>(null);
   // The state drives visuals. Move reads this ref instead, so the first
@@ -82,10 +82,13 @@ export function useSlider({
     (clientX: number) => {
       const rect = trackRef.current?.getBoundingClientRect();
       if (!rect || rect.width === 0) return;
-      const ratio = clamp((clientX - rect.left) / rect.width, 0, 1);
+      // Match the interval traversed by the handle centre. A narrower track
+      // has no usable inset, so keep its full width available for pointer input.
+      const inset = rect.width > trackInset * 2 ? trackInset : 0;
+      const ratio = clamp((clientX - rect.left - inset) / (rect.width - inset * 2), 0, 1);
       commit(lo + ratio * (hi - lo));
     },
-    [commit, lo, hi],
+    [commit, lo, hi, trackInset],
   );
 
   const onPointerDown = useCallback(
@@ -121,13 +124,17 @@ export function useSlider({
   const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLElement>) => {
       if (disabled) return;
+      // When max falls between steps, treat it as the final keyboard stop.
+      // Moving backward should reach the preceding aligned step first.
+      const endStep = Math.ceil(Number(((hi - lo) / stride).toFixed(6)));
+      const decrementBase = current === hi ? lo + endStep * stride : current;
       const map: Record<string, number> = {
         ArrowRight: current + stride,
         ArrowUp: current + stride,
-        ArrowLeft: current - stride,
-        ArrowDown: current - stride,
+        ArrowLeft: decrementBase - stride,
+        ArrowDown: decrementBase - stride,
         PageUp: current + stride * 10,
-        PageDown: current - stride * 10,
+        PageDown: decrementBase - stride * 10,
         Home: lo,
         End: hi,
       };

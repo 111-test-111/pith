@@ -103,7 +103,7 @@ export function SkillsSection() {
           // the skills list's own last row.
           className="grid gap-4 sm:grid-cols-[12rem_minmax(0,1fr)]"
         >
-          <TabsList className="flex h-max flex-col items-stretch gap-1 rounded-2xl p-1.5 sm:sticky sm:top-0">
+          <TabsList className="flex h-max flex-col items-stretch gap-1 rounded-card p-1.5 sm:sticky sm:top-0">
             {filtered.map((skill) => (
               <TabsTrigger
                 key={skill.filePath}
@@ -253,7 +253,7 @@ function SkillDetail({
         {readError ? (
           <p className="text-xs text-destructive">{t('settings.skillReadFailed')}</p>
         ) : content ? (
-          <div className="app-input-line-multiline grow basis-96 overflow-y-auto px-4 py-3 outline-none">
+          <div className="app-input-field rounded-card grow basis-96 overflow-y-auto px-4 py-3 outline-none">
             <Markdown>{body}</Markdown>
             {content.truncated ? (
               <p className="mt-2 text-xs text-muted-foreground/70">

@@ -75,8 +75,8 @@ try {
     const listed = paths(buildSidebarGroups(all, folders, { ...rich, view }))
     assert(!listed.includes('a0'), view + ': archive hides even pinned sessions')
     assert.equal(new Set(listed).size, listed.length, view + ': each session appears only once')
-    assert.deepEqual(paths(buildSidebarGroups(all, folders, { ...rich, view }, { archived: true })), ['a0'], view + ': archive stays accessible')
   }
+  assert(!canMoveSidebarResource(rich, sessions, move('a0', 'a1')), 'archived sessions cannot be moved')
   assert.equal(JSON.stringify(all), before, 'archive/group/unread actions leave SDK data untouched')
   rich = setSessionArchived(rich, 'a0', false)
   assert.deepEqual(rich, unarchived, 'unarchive restores pin, group, unread mark and manual position')
@@ -89,7 +89,6 @@ try {
   assert(!canMoveSidebarResource({ ...rich, view: 'groups', pinned: [], groups: [{ id: 'group:a', name: 'a', sessions: ['a0'] }] }, sessions, move('a0', 'a1')), 'drag never changes custom group membership')
   assert(!canMoveSidebarResource({ ...rich, sort: 'updated', pinned: [] }, sessions, move('a0', 'a1')), 'date-sorted rows reject manual moves')
   assert(!canMoveSidebarResource({ ...rich, view: 'timeline', pinned: [] }, sessions, move('a0', 'a1')), 'timeline rows reject manual moves')
-  assert(!canMoveSidebarResource(rich, sessions, move('a0', 'a1'), true), 'archive has no drag side effects')
   const projectMove = move('folder:/one/project', 'folder:/two/project')
   assert(canMoveSidebarResource(rich, sessions, projectMove))
   rich = reorderSidebarResource(rich, sessions, projectMove, folders)

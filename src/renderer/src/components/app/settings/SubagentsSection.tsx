@@ -262,7 +262,7 @@ export function SubagentsSection() {
     )
 
   return (
-    <div className="space-y-6" data-subagents-section>
+    <div className="space-y-10" data-subagents-section>
       <SettingsGroup title={t('subagent.delegationGroup')}>
         <SettingsRow label={t('subagent.settingsTitle')} description={t('subagent.settingsDesc')}>
           <Checkbox
@@ -292,7 +292,7 @@ export function SubagentsSection() {
           />
         </SettingsRow>
         {concurrentError ? (
-          <p role="alert" className="px-4 text-xs text-destructive">{t('subagent.concurrencyFailed')}</p>
+          <p role="alert" className="pb-3 text-xs text-destructive">{t('subagent.concurrencyFailed')}</p>
         ) : null}
         <div data-subagent-max-turns-row>
           <SettingsRow label={t('subagent.maxTurns')} description={t('subagent.maxTurnsDesc')}>
@@ -309,7 +309,7 @@ export function SubagentsSection() {
             />
           </SettingsRow>
           {maxTurnsError ? (
-            <p role="alert" className="px-4 text-xs text-destructive">{t('subagent.maxTurnsFailed')}</p>
+            <p role="alert" className="pb-3 text-xs text-destructive">{t('subagent.maxTurnsFailed')}</p>
           ) : null}
         </div>
         <div data-subagent-turn-limit-override-row>
@@ -330,7 +330,7 @@ export function SubagentsSection() {
             />
           </SettingsRow>
           {turnLimitOverrideError ? (
-            <p role="alert" className="px-4 text-xs text-destructive">{t('subagent.turnLimitOverrideFailed')}</p>
+            <p role="alert" className="pb-3 text-xs text-destructive">{t('subagent.turnLimitOverrideFailed')}</p>
           ) : null}
         </div>
         <div data-subagent-reuse-row>
@@ -370,12 +370,10 @@ export function SubagentsSection() {
       </SettingsGroup>
 
       <section>
-        <div className="flex items-start justify-between gap-3 px-1 pb-2">
-          <div className="min-w-0">
-            <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              {t('subagent.profilesGroup')}
-            </p>
-            <p className="mt-1 text-xs leading-ui-tight text-muted-foreground/70">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-4 mb-4">
+          <div className="min-w-0 flex-[1_1_12rem]">
+            <h3 className="text-base font-semibold text-foreground">{t('subagent.profilesGroup')}</h3>
+            <p className="mt-1 text-sm leading-ui text-muted-foreground">
               {t('subagent.profilesDesc')}
             </p>
           </div>
@@ -449,7 +447,7 @@ export function SubagentsSection() {
               variant="pill"
               className="grid gap-4 sm:grid-cols-[12rem_minmax(0,1fr)] sm:items-start"
             >
-            <TabsList className="flex h-max flex-col items-stretch gap-1 rounded-2xl p-1.5 sm:sticky sm:top-0">
+            <TabsList className="flex h-max flex-col items-stretch gap-1 rounded-card p-1.5 sm:sticky sm:top-0">
               {profiles?.map((profile) => (
                 // TabsTrigger does not forward arbitrary props, so the profile
                 // marker rides a wrapper div around each trigger.
@@ -699,7 +697,7 @@ function ProfileDetail({
         <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
           {t('subagent.systemPrompt')}
         </p>
-        <div className="app-input-line-multiline max-h-96 overflow-y-auto px-4 py-3 outline-none">
+        <div className="app-input-field rounded-card max-h-96 overflow-y-auto px-4 py-3 outline-none">
           {profile.systemPrompt ? (
             <Markdown>{profile.systemPrompt}</Markdown>
           ) : (
@@ -941,7 +939,6 @@ function ToolOption({
   return (
     <div data-subagent-tool={option.label} className="flex items-center gap-2 py-0.5">
       <Checkbox
-        mark="point"
         checked={checked}
         disabled={disabled}
         onCheckedChange={(value) => onToggle(option, value === true)}
@@ -987,7 +984,6 @@ function ToolFamily({
     <div data-subagent-tool-family={prefix} data-family-state={all ? 'all' : chosen > 0 ? 'some' : 'none'}>
       <div className="flex items-center gap-2 py-0.5">
         <Checkbox
-          mark="point"
           checked={all}
           indeterminate={!all && chosen > 0}
           disabled={disabled}

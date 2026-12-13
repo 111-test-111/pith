@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
-import { createExtensionRuntime, createSyntheticSourceInfo, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent'
+import { createExtensionRuntime, createSyntheticSourceInfo, ModelRuntime, SessionManager, SettingsManager, SHELL_COMMAND_ENV_VAR } from '@earendil-works/pi-coding-agent'
 
 const temporary = await mkdtemp(join(tmpdir(), 'pith-bash-check-'))
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -194,6 +194,19 @@ export { CheckoutCoordinator } from './src/main/rewind/coordinator';`, resolveDi
   await assert.rejects(run('pre-abort', { command: 'exit 0' }, stopped.signal), /cancelled/)
   const failedSpawn = await tasks.start({ ...owner, toolCallId: 'spawn-error', command: 'x', cwd: temporary, shell: '/not-a-shell', args: ['-c'], env: {} })
   assert.equal(failedSpawn.status, 'failed')
+  // Exercise the two non-argv launch paths on every host, even without Git Bash or WSL.
+  const longCommand = '中文\n' + 'x'.repeat(12000) + '\nlast line'
+  const env = { ...process.env, [SHELL_COMMAND_ENV_VAR]: 'original' }
+  for (const commandTransport of ['env', 'stdin']) {
+    const source = commandTransport === 'env' ? `process.env[${JSON.stringify(SHELL_COMMAND_ENV_VAR)}]` : 'require("fs").readFileSync(0, "utf8")'
+    const task = await tasks.start({ ...owner, toolCallId: commandTransport, command: longCommand, commandTransport,
+      cwd: temporary, shell: process.execPath, args: ['-e', `if (process.argv.length !== 1) process.exit(2); process.stdout.write(${source})`], env })
+    await tasks.wait(owner.sessionPath, task.id)
+    const output = tasks.output(owner.sessionPath, task.id, 0, 65536)
+    assert.equal(output.task.status, 'succeeded')
+    assert.equal(output.output, longCommand)
+    assert.equal(env[SHELL_COMMAND_ENV_VAR], 'original')
+  }
   console.log('PASS: foreground, forced/explicit background, one process, output cursors/Unicode, failure/timeout, cancellation, process tree, bounded logs and completion-during-read EOF.')
 
   // Use the real SDK event loop and replace only its model stream. Every
@@ -227,6 +240,7 @@ export { CheckoutCoordinator } from './src/main/rewind/coordinator';`, resolveDi
     // Exercise the production registration/binding path. A hand-picked SDK
     // active list missed duplicate bash entries in PiManager.buildSession.
     const app = Object.create(PiManager.prototype)
+    app.bundledSkills = {}
     // This constructor-free fixture keeps Jev explicitly off and network-free.
     app.jevPreferences = { mode: 'off', choice: true, score: true, noul: true }
     app.trajectory = { write: async () => {}, settle: async () => {}, dispose: async () => {} }

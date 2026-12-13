@@ -13,8 +13,7 @@
  * This check renders the real surfaces and asserts:
  *
  *   geometry     the waiting arc is an r=9 circle at 1.5 stroke in the 24 box,
- *                and settled glyphs keep Hugeicons' native r=10 success/error
- *                and r=9 cancellation rings in that same box at 1.5 stroke
+ *                and settled Lucide glyphs use native r=10 circles at 1.5 stroke
  *
  *   family       settled marks ARE adapter glyphs (`data-app-icon`) and waiting
  *                arcs are not — one owner per mark, no second drawing
@@ -27,6 +26,7 @@
  * model calls or test framework. Requires a graphical session.
  */
 import assert from 'node:assert/strict'
+import { interfaceIconFamily } from './lib/icon-families.mjs'
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -49,10 +49,7 @@ import {AskUserRecordList} from '/src/components/app/AskUserRecordList.tsx';
 import {BashTaskList} from '/src/components/app/BashTaskView.tsx';
 import {Checkbox} from '/src/components/motion/checkbox.tsx';
 import {I18nProvider} from '/src/i18n/index.tsx';
-import {setUiStyle} from '/src/lib/ui-style.ts';
 import '/src/styles.css';
-window.setUiStyle=setUiStyle;
-setUiStyle('squircle');
 const now = Date.now();
 const STATUSES = ['running','success','error','cancelled'];
 const records = [
@@ -183,8 +180,8 @@ app.on('window-all-closed',()=>app.quit());`)
 
   /**
    * Every status mark inside one surface, reduced to the facts that matter. A
-   * settled mark is an adapter glyph (one Hugeicons drawing on the family's 24 grid,
-   * no circle element); a waiting mark is the drawn 24-box 3/4 arc. `box` is the
+   * settled mark is an adapter glyph on the family's 24 grid. A waiting mark
+   * is the drawn 24-box 3/4 arc. `box` is the
    * mark's own user-space box and `side` that box rendered into the 24 box, so
    * both owners can be measured against the one circle they draw.
    */
@@ -208,9 +205,8 @@ app.on('window-all-closed',()=>app.quit());`)
   const PURITY = '12 12 9 1.5'
   const ARC_BOX = '3 3 18 18'
   const ARC_STROKE = 1.5
-  // Native Hugeicons rings: r=10 for success/error, r=9 for cancellation,
-  // all at the same 1.5 stroke as the waiting arc.
-  const GLYPH_SIDE = { success: 20, error: 20, cancelled: 18 }
+  const family = interfaceIconFamily()
+  const SETTLED_DIAMETER = { pith: 18, tabler: 18, lucide: 20, hugeicons: 20 }
   const SETTLED = { success: 'CircleCheck', error: 'CircleX', cancelled: 'Ban' }
   const isArc = mark => mark.status === 'running'
   const assertArc = (mark, where) => {
@@ -222,11 +218,18 @@ app.on('window-all-closed',()=>app.quit());`)
     assert.equal(mark.box, ARC_BOX, where + ': the waiting arc spans the shared mark box')
   }
   const assertGlyph = (mark, where) => {
-    assert.equal(mark.glyph, SETTLED[mark.status], where + ': Hugeicons ' + SETTLED[mark.status])
+    assert.equal(mark.glyph, SETTLED[mark.status], where + ': ' + SETTLED[mark.status])
+    assert.equal(mark.family, family, where + ': uses the active family')
     assert.equal(mark.viewBox, '0 0 24 24', where + ': the glyph draws in the same 24 box')
+    if (family === 'remix') {
+      assert.equal(mark.fill, 'currentColor', where + ': native filled outline')
+      assert.equal(mark.outline, 'none', where + ': no doubled stroke')
+      assert.equal(mark.stroke, null, where + ': no stroke width')
+      return
+    }
     assert.equal(mark.stroke, String(ARC_STROKE), where + ': the glyph is drawn at the arc\'s weight')
     assert.ok(mark.paths >= 1, where + ': the glyph draws real geometry')
-    assert.ok(Math.abs(mark.side - GLYPH_SIDE[mark.status]) < 1, where + ": the glyph's ring is the row's own circle")
+    assert.ok(Math.abs(mark.side - SETTLED_DIAMETER[mark.family]) < 1, where + ": the glyph's ring uses the pack's native diameter")
     assert.equal(mark.reads, true, where + ': the mark follows the row colour')
   }
 
@@ -254,7 +257,7 @@ app.on('window-all-closed',()=>app.quit());`)
     else assertGlyph(mark, where)
   }
 
-  // 3. One owner per mark: a settled row is the adapter's Hugeicons glyph, and
+  // 3. One owner per mark: a settled row is the adapter's glyph, and
   //    only the waiting arc is drawn app-side.
   for (const mark of [...rows, ...bash, ...qa]) {
     assert.equal(mark.glyph, isArc(mark) ? null : SETTLED[mark.status], mark.status + ': one owner per mark')
@@ -281,9 +284,9 @@ app.on('window-all-closed',()=>app.quit());`)
     [done, 'a completed todo row', 'CircleCheck'],
     [dropped, 'a dropped todo row', 'Ban']
   ]) {
-    assert.equal(mark.glyph, glyph, where + ' is Hugeicons ' + glyph)
+    assert.equal(mark.glyph, glyph, where + ' uses ' + glyph)
     assert.equal(mark.viewBox, '0 0 24 24', where + ' draws in the shared 24 box')
-    assert.equal(mark.stroke, String(ARC_STROKE), where + " is drawn at the arc's weight")
+    assert.equal(mark.stroke, family === 'remix' ? null : String(ARC_STROKE), where + " uses the shared stroke weight for outline packs")
     assert.ok(mark.paths >= 1, where + ' draws real geometry')
     assert.equal(mark.spin, false, where + ' never spins')
   }
@@ -310,26 +313,18 @@ app.on('window-all-closed',()=>app.quit());`)
   }
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('#todo [data-todo-progress]')).transform`), 'none',
     'a running todo row stops spinning under reduced motion')
-  // A live interface switch replaces settled artwork on every surface while
-  // preserving the waiting owner and reduced-motion state.
-  await evaluate("window.setUiStyle('square')")
-  await pause(100)
   for (const surface of ['rows','bash','qa']) {
     for (const mark of await marks(surface)) {
-      if (isArc(mark)) { assertArc(mark, surface + ': Remix waiting arc'); continue }
-      assert.equal(mark.glyph, SETTLED[mark.status], surface + ': shared semantic status')
-      assert.equal(mark.family, 'remix', surface + ': live Remix status')
-      assert.equal(mark.fill, 'currentColor', surface + ': native filled outline')
-      assert.equal(mark.outline, 'none', surface + ': no doubled stroke')
-      assert.equal(mark.stroke, null, surface + ': stroke-family weight does not leak')
+      if (isArc(mark)) { assertArc(mark, surface + ': waiting arc'); continue }
+      assertGlyph(mark, surface + ': settled status')
       assert.ok(mark.paths > 0, surface + ': real settled geometry')
-      assert.equal(mark.spin, false, surface + ': reduced motion survives switching')
+      assert.equal(mark.spin, false, surface + ': reduced motion keeps the mark still')
     }
   }
-  assert.equal(await evaluate(`Array.from(document.querySelectorAll('#todo [data-app-icon="CircleCheck"],#todo [data-app-icon="Ban"]')).every(svg=>svg.dataset.iconFamily==='remix')`),true,'todo outcomes switch with the other surfaces')
+  assert.equal(await evaluate(`Array.from(document.querySelectorAll('#todo [data-app-icon="CircleCheck"],#todo [data-app-icon="Ban"]')).every(svg=>svg.dataset.iconFamily===${JSON.stringify(family)})`),true,'todo outcomes follow the active family')
   if (process.env.PI_STATUS_RING_SCREENSHOT_DIR) {
     const capture = await send('Page.captureScreenshot')
-    await writeFile(join(process.env.PI_STATUS_RING_SCREENSHOT_DIR, 'square-status-rings.png'), Buffer.from(capture.data, 'base64'))
+    await writeFile(join(process.env.PI_STATUS_RING_SCREENSHOT_DIR, 'still-status-rings.png'), Buffer.from(capture.data, 'base64'))
   }
   await evaluate('window.checkRoot.unmount()')
   log('waiting arcs spin, hold still under reduced motion, and settled marks are adapter artwork')

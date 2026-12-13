@@ -3,7 +3,7 @@
 // beui.dev/components/motion/multi-select
 
 // local patch (pi-app): glyphs come from the app's icon adapter
-// (lib/icons.tsx), which uses Hugeicons Stroke Rounded in both interface styles.
+// (lib/icons.tsx), which selects the artwork for the configured icon family.
 import { ChevronsUpDown, Search, X } from "@/lib/icons";
 import { AnimatePresence, motion } from "motion/react";
 import type {
@@ -15,7 +15,7 @@ import type {
 import { EASE_OUT, SPRING_LAYOUT, SPRING_SWAP } from "@/lib/ease";
 import { cn } from "@/lib/utils";
 // local patch (pi-app): searchable fields share the sidebar filter style.
-import { SINGLE_LINE_INPUT_PADDING, SINGLE_LINE_INPUT_TEXT } from "@/lib/input-style";
+import { COMBOBOX_TRIGGER_FRAME, SINGLE_LINE_INPUT_TEXT } from "@/lib/input-style";
 import { mergeRefs, useMultiSelectContext } from "./context";
 
 export interface MultiSelectTriggerProps {
@@ -49,10 +49,9 @@ export function MultiSelectTrigger({
         context.setOpen(true);
       }}
       className={cn(
-        // local patch (pi-app): the editable picker shares single-line field chrome.
-        "app-input-line relative z-20 flex w-full min-w-52 cursor-text items-center gap-2 text-foreground",
-        SINGLE_LINE_INPUT_TEXT,
-        SINGLE_LINE_INPUT_PADDING,
+        // local patch (pi-app): editable pickers share the borderless trigger.
+        COMBOBOX_TRIGGER_FRAME,
+        "relative z-20 flex w-full min-w-52 cursor-text items-center gap-2 py-0.5 text-foreground",
         context.disabled && "pointer-events-none opacity-50",
         className,
       )}
@@ -133,7 +132,8 @@ export function MultiSelectValue({
                     }
               }
               className={cn(
-                "inline-flex h-7 max-w-full items-center gap-1 rounded-lg bg-muted px-2 text-xs font-medium text-foreground",
+                // local patch (pi-app): chips stay distinct against the muted field.
+                "inline-flex h-[calc(var(--app-field-line)+0.75rem)] max-w-full items-center gap-1 rounded-lg bg-card px-2 text-xs font-medium text-foreground",
                 chipClassName,
               )}
             >

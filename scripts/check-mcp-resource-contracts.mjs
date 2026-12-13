@@ -13,11 +13,19 @@ const temp = await mkdtemp(join(tmpdir(), 'pith-sdk-patch-'))
 try {
   await writeFile(join(temp, 'package.json'), JSON.stringify({ version: '0.99.2' }))
   await assert.rejects(preparePiSdk(temp), /Review pi-app SDK patches/)
-  await writeFile(join(temp, 'package.json'), JSON.stringify({ version: '1.6.0' }))
+  await cp(join(sdkRoot, 'package.json'), join(temp, 'package.json'))
   // Earlier patch targets must exist so this check reaches the MCP drift.
   await cp(join(sdkRoot, 'dist'), join(temp, 'dist'), { recursive: true })
   const dir = join(temp, 'dist/extensions/mcp')
   const original = await readFile(join(dir, 'index.js'), 'utf8')
+  // Reintroduce a retired patch before a later drift. No file may be
+  // rewritten until the entire SDK and provider set has been validated.
+  const declarations = join(temp, 'dist/core/agent-session.d.ts')
+  const prior = (await readFile(declarations, 'utf8')).replace('export interface SessionStats {', 'export interface SessionStats {\n    totalFromProvider: boolean;')
+  await writeFile(declarations, prior)
+  await writeFile(join(dir, 'index.js'), original + '\n' + original)
+  await assert.rejects(preparePiSdk(temp), /patch drift: dist\/extensions\/mcp\/index\.js/)
+  assert.equal(await readFile(declarations, 'utf8'), prior, 'ambiguous installed patches leave every file intact')
   await writeFile(join(dir, 'index.js'), original.replace('unavailableReason: (name)', 'upstreamChanged: (name)'))
   await assert.rejects(preparePiSdk(temp), /patch drift: dist\/extensions\/mcp\/index\.js/)
 } finally { await rm(temp, { recursive: true, force: true }) }

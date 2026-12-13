@@ -1,62 +1,27 @@
 import { forwardRef, type ReactNode } from 'react'
 import { motion, type SVGMotionProps } from 'motion/react'
-import {
-  Cancel01Icon,
-  CheckIcon,
-  CheckmarkCircle02Icon,
-  LoaderCircleIcon,
-  MinusSignIcon
-} from '@hugeicons/core-free-icons'
-import { UI_ICON_SIZE, UI_ICON_STROKE } from './icon-metrics'
-import { Check, CircleCheck, LoaderCircle, Minus, X } from './icons'
-import { useUiStyle } from './ui-style'
-
-// Stroke Rounded can draw its centerlines in; Remix Line's filled outlines reveal
-// as a whole. Both branches preserve the pack's actual geometry and weight.
-const artwork = {
-  check: CheckIcon,
-  minus: MinusSignIcon,
-  cancel: Cancel01Icon,
-  complete: CheckmarkCircle02Icon,
-  spinner: LoaderCircleIcon
-} as const
+import { UI_ICON_SIZE } from './icon-metrics'
+import { animatedGlyph, type AnimatedGlyph } from './icons'
 
 const MOTION_TAGS = {
   path: motion.path,
   circle: motion.circle
 } as const
 
-const SQUARE_GLYPHS = {
-  check: Check,
-  minus: Minus,
-  cancel: X,
-  complete: CircleCheck,
-  spinner: LoaderCircle
-} as const
-
-type Artwork = keyof typeof artwork
 type DrawProps = Pick<SVGMotionProps<SVGPathElement>, 'initial' | 'animate' | 'transition'>
 
-export function IconPaths({ icon, ...props }: { icon: Artwork } & SVGMotionProps<SVGPathElement>) {
-  return artwork[icon].map(([tag, attributes], index) => {
-    const Tag = MOTION_TAGS[tag as keyof typeof MOTION_TAGS]
-    return <Tag {...attributes} {...props} key={attributes.key ?? index} />
-  })
-}
-
 export const AnimatedIcon = forwardRef<SVGSVGElement, Omit<SVGMotionProps<SVGSVGElement>, 'children'> & {
-  icon: Artwork
+  icon: AnimatedGlyph
   draw?: DrawProps
   children?: ReactNode
 }>(({ icon, draw, children, ...props }, ref) => {
-  const [style] = useUiStyle()
-  const square = style === 'square'
-  const Glyph = SQUARE_GLYPHS[icon]
+  const glyph = animatedGlyph(icon)
+  const filled = glyph.family === 'remix'
+  const strokeWidth = filled ? undefined : props.strokeWidth ?? glyph.strokeWidth
   const reveal = (value: DrawProps['initial'] | DrawProps['animate']) =>
     value && typeof value === 'object' && 'pathLength' in value
       ? { opacity: value.pathLength }
       : undefined
-  // Keep the motion SVG mounted during style switches, including an exit.
   // The nested native SVG fits the common 24-unit animation canvas without
   // rewriting paths; inline sizing prevents ancestor SVG utilities resizing it.
   return (
@@ -71,19 +36,22 @@ export const AnimatedIcon = forwardRef<SVGSVGElement, Omit<SVGMotionProps<SVGSVG
       aria-hidden="true"
       focusable="false"
       data-app-icon={icon}
-      data-icon-family={square ? 'remix' : 'hugeicons'}
+      data-icon-family={glyph.family}
       {...props}
-      fill={square ? 'currentColor' : props.fill ?? 'none'}
-      stroke={square ? 'none' : props.stroke ?? 'currentColor'}
-      strokeWidth={square ? undefined : props.strokeWidth ?? UI_ICON_STROKE}
+      fill={filled ? 'currentColor' : props.fill ?? 'none'}
+      stroke={filled ? 'none' : props.stroke ?? 'currentColor'}
+      strokeWidth={strokeWidth}
     >
-      {square ? (
+      {/* Filled Remix outlines reveal together. Stroke icons draw along the
+          same centerlines as their static counterparts. */}
+      {filled ? (
         <motion.g initial={reveal(draw?.initial)} animate={reveal(draw?.animate)} transition={draw?.transition}>
-          <Glyph size={24} style={{ width: '100%', height: '100%' }} data-app-icon={undefined} data-icon-family={undefined} />
+          <glyph.Glyph size={24} style={{ width: '100%', height: '100%' }} aria-hidden="true" focusable="false" stroke="none" />
         </motion.g>
-      ) : (
-        <IconPaths icon={icon} {...draw} strokeWidth={props.strokeWidth ?? UI_ICON_STROKE} />
-      )}
+      ) : glyph.paths.map(([tag, { key, ...attributes }], index) => {
+        const Tag = MOTION_TAGS[tag as keyof typeof MOTION_TAGS]
+        return <Tag key={key ?? index} {...attributes} {...draw} strokeWidth={strokeWidth} />
+      })}
       {children}
     </motion.svg>
   )

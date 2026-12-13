@@ -500,7 +500,7 @@ export function BrowserAnnotate({ wv, wrapEl, pageZoom, active, onExit, page }: 
         data-browser-annotate-hint
         className="pointer-events-none absolute inset-x-0 top-2 z-30 flex justify-center"
       >
-        <span className="rounded-control border border-border/60 bg-background/90 px-2.5 py-1 text-xs text-muted-foreground shadow-overlay">
+        <span className="rounded-card border border-border/60 bg-background/90 px-2.5 py-1 text-xs text-muted-foreground shadow-overlay">
           {t('browser.annotateHint')}
           <span className="ml-1.5 text-muted-foreground/70">{t('browser.annotateExit')}</span>
         </span>

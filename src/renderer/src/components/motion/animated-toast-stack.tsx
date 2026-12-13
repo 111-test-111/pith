@@ -394,8 +394,7 @@ const ToastItem = memo(function ToastItem({
             <motion.span
               layout
               className={cn(
-                // local patch (pi-app): capsule-by-design toast icon tile, so
-                // the shape token follows the UI style.
+                // local patch (pi-app): capsule-by-design toast icon tile.
                 "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-capsule",
                 hasDetails && "mt-0.5",
                 STATUS_CLASS[status],
@@ -479,8 +478,7 @@ const ToastItem = memo(function ToastItem({
                   type="button"
                   onClick={() => toast.action?.onClick(toast)}
                   className={cn(
-                    // local patch (pi-app): capsule-by-design toast action, so
-                    // the shape token follows the UI style; actions use neutral fills.
+                    // local patch (pi-app): capsule-by-design toast action.
                     "mt-2 inline-flex h-7 items-center rounded-capsule bg-muted px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent",
                     classNames?.action,
                   )}

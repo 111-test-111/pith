@@ -122,7 +122,7 @@ app.whenReady().then(()=>{
  ipcMain.handle('pi:contextDetail',(_,path)=>({
    sessionPath:path,sessionId:snapshot(path).sessionId,provider:'fixture',model:model.id,thinkingLevel:'high',
    usage,breakdown:{user:12,assistant:10,toolResults:0,other:20,total:42},categories:[],
-   tokens:{input:32,output:10,reasoning:0,cacheRead:0,cacheWrite:0,total:42},cost:0,
+   tokens:{input:32,output:10,reasoning:0,imageOutput:null,cacheRead:0,cacheWrite:0,total:42},cost:0,
    userMessages:1,assistantMessages:1,toolCalls:0,toolResults:0,totalMessages:2,createdAt:null,lastActivity:null
  }));
  ipcMain.handle('pi:systemPrompt',(_,path)=>{
@@ -200,10 +200,10 @@ app.whenReady().then(()=>{
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 })
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
   }
-  const screenshot = async (name) => {
+  const screenshot = async (name, clip) => {
     if (!process.env.PI_SCHEDULED_SCREENSHOT_DIR) return
     await mkdir(process.env.PI_SCHEDULED_SCREENSHOT_DIR, { recursive: true })
-    await writeFile(join(process.env.PI_SCHEDULED_SCREENSHOT_DIR, `${name}.png`), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'))
+    await writeFile(join(process.env.PI_SCHEDULED_SCREENSHOT_DIR, `${name}.png`), Buffer.from((await send('Page.captureScreenshot', { clip })).data, 'base64'))
   }
 
   await send('Runtime.enable')
@@ -215,10 +215,24 @@ app.whenReady().then(()=>{
   await click(scheduledButton)
   await waitFor(`[...document.querySelectorAll('button')].some(b=>/^(New task|新建任务)$/.test(b.textContent?.trim()??''))`)
   await waitFor(`document.querySelector('[data-scheduled-prompt] h2')`)
+  const taskFilters = await evaluate(`(() => {
+    const view = document.querySelector('[data-scheduled-tasks-view]')
+    const search = view.querySelector('input[aria-label="Search tasks"],input[aria-label="搜索任务"],input[aria-label="搜尋任務"]')
+    const filter = view.querySelector('button[aria-haspopup="listbox"][aria-label="All"],button[aria-haspopup="listbox"][aria-label="全部"]')
+    const left = search.parentElement.getBoundingClientRect()
+    const right = filter.getBoundingClientRect()
+    return {
+      search: {font:getComputedStyle(search).fontSize,top:left.top,bottom:left.bottom},
+      filter: {font:getComputedStyle(filter).fontSize,top:right.top,bottom:right.bottom},
+      clip: {x:left.left-4,y:left.top-4,width:right.right-left.left+8,height:left.height+8,scale:1}
+    }
+  })()`)
+  assert.deepEqual(taskFilters.search,taskFilters.filter,'the task search and status filter share the same text size and frame edges')
+  await screenshot('task-filters', taskFilters.clip)
   const promptFacts = await evaluate(`(()=>{const p=document.querySelector('[data-scheduled-prompt]'),r=p.getBoundingClientRect();return{client:p.clientHeight,scroll:p.scrollHeight,tabIndex:p.tabIndex,label:p.getAttribute('aria-label'),heading:p.querySelector('h2')?.textContent,strong:p.querySelector('strong')?.textContent,items:p.querySelectorAll('li').length,runHistoryVisible:!!document.querySelector('[data-scheduled-run-detail]'),x:r.x+r.width/2,y:r.y+r.height/2}})()`)
   assert.ok(promptFacts.scroll > promptFacts.client + 300 && promptFacts.client < 800, `long prompt is independently scrollable: ${JSON.stringify(promptFacts)}`)
   assert.ok(promptFacts.tabIndex === 0 && promptFacts.label && promptFacts.heading === 'Overview' && promptFacts.strong === 'rendered' && promptFacts.items === 48 && !promptFacts.runHistoryVisible, `task detail contains rendered instructions without run history: ${JSON.stringify(promptFacts)}`)
-  assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-scheduled-prompt]').parentElement).borderLeftWidth`), '0px', 'the rendered task prompt has no left rule')
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-scheduled-prompt]').parentElement).borderWidth`), '1px', 'the read-only task prompt has four borders')
   const promptLink = href => `document.querySelector(${JSON.stringify(`[data-scheduled-prompt] a[href="${href}"]`)})`
   const siteLink = promptLink(website)
   const favicon = `${siteLink}?.firstElementChild?.querySelector('img')`
@@ -343,11 +357,11 @@ app.whenReady().then(()=>{
     const field = ${source}.parentElement;
     const style = getComputedStyle(field);
     return {
-      leftRule: style.borderLeftStyle === 'solid' && parseFloat(style.borderLeftWidth) > 0,
+      border: style.borderWidth,
       transparent: [field, field.parentElement].every(node => getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)')
     };
   })()`)
-  assert.deepEqual(sourceStyle, { leftRule: false, transparent: true }, 'the source editor has a transparent surface with no left rule')
+  assert.deepEqual(sourceStyle, { border: '1px', transparent: true }, 'the source editor shares the four-sided preview frame')
   await screenshot('task-prompt-source')
   await replaceSource('  ')
   await click(saveContent)
@@ -398,6 +412,18 @@ app.whenReady().then(()=>{
   assert.ok(layout.width > 800 && layout.height < 700, `compact wide dialog: ${JSON.stringify(layout)}`)
   assert.ok(layout.scroll <= layout.client + 2, `default editor fits without body scrolling: ${JSON.stringify(layout)}`)
   assert.ok(layout.model && layout.sandbox, 'editor uses the shared composer model and permission controls')
+  const pickerFaces = await evaluate(`(() => {
+    const editor = document.querySelector(${JSON.stringify(modal)})
+    return [...editor.querySelectorAll('button[aria-haspopup="listbox"],button[aria-controls="scheduled-model-picker-panel"],[data-scheduled-time] button[aria-haspopup="dialog"]')]
+      .map(button => {
+        const style = getComputedStyle(button)
+        return { height:button.getBoundingClientRect().height, fill:style.backgroundColor, border:style.borderWidth }
+      })
+  })()`)
+  assert.ok(pickerFaces.length >= 6 && new Set(pickerFaces.map(face=>face.height)).size === 1,
+    `the form's selects, model, permission and time pickers share one height: ${JSON.stringify(pickerFaces)}`)
+  assert.ok(pickerFaces.every(face => face.border === '0px' && face.fill !== 'rgba(0, 0, 0, 0)'),
+    'form pickers have a fill without a border, including the model and permission controls')
   // The model trigger is elastic: it shows the whole label whenever the row has
   // room and only truncates inside the row's width.
   const modelFit = () => evaluate(`(()=>{const trigger=document.querySelector(${JSON.stringify(`${modal} button[aria-controls="scheduled-model-picker-panel"]`)}),field=trigger.closest('div.flex.flex-col'),box=trigger.getBoundingClientRect(),fieldBox=field.getBoundingClientRect(),labels=[...trigger.querySelectorAll('span.truncate')];return{button:+box.width.toFixed(1),field:+fieldBox.width.toFixed(1),inside:+(fieldBox.right-box.right).toFixed(1),labels:labels.map(label=>({client:label.clientWidth,scroll:label.scrollWidth}))}})()`)
@@ -726,6 +752,13 @@ app.whenReady().then(()=>{
   assert.deepEqual(await evaluate('window.__scheduledFixture.mutationCalls()'), [], 'disabled controls and Enter cannot dispatch scheduled-session mutations')
   await click(`document.querySelector('[data-titlebar-more]')`)
   await click(`document.querySelector('button[aria-label="Context usage"],button[aria-label="上下文用量"]')`)
+  // The ring shows an estimate. System prompt inspection lives in the Context rail.
+  const estimate = `/Session context estimate|会话上下文估算|工作階段上下文估算/.test(document.body.innerText)`
+  await waitFor(estimate)
+  for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await waitFor(`!(${estimate})`)
+  for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'C', code: 'KeyC', modifiers: 10, windowsVirtualKeyCode: 67 })
+  await waitFor(`document.querySelector('[data-sidebar-tab="context"] [role=tab][aria-selected="true"]')`)
   const promptToggle = "document.querySelector('[data-context-system-prompt] button[aria-expanded]')"
   await waitFor(`(() => {
     const button = ${promptToggle};

@@ -1,5 +1,6 @@
-import { forwardRef, type ForwardRefExoticComponent, type RefAttributes } from 'react'
-import { HugeiconsIcon, type HugeiconsIconProps, type IconSvgElement } from '@hugeicons/react'
+import { createElement, forwardRef, type ForwardRefExoticComponent, type RefAttributes, type SVGProps } from 'react'
+import * as Lucide from 'lucide'
+import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react'
 import {
   AddCircleIcon,
   AiContentGenerator01Icon,
@@ -26,9 +27,7 @@ import {
   BadgeCheckIcon,
   BanIcon,
   BellIcon,
-  Blockchain04Icon,
   BookDownloadIcon,
-  BookOpenTextIcon,
   BookSearchIcon,
   Bookmark01Icon,
   BoxesIcon,
@@ -58,6 +57,7 @@ import {
   Clock03Icon,
   CloudDownloadIcon,
   CodesandboxIcon,
+  CodeSquareIcon,
   Columns3CogIcon,
   Comment03Icon,
   CompassIcon,
@@ -75,9 +75,11 @@ import {
   EyeIcon,
   EyeOffIcon,
   FileAddIcon,
+  FileCheckIcon,
   FileClockIcon,
   FileCodeIcon,
   FileDiffIcon,
+  FileEmpty02Icon,
   FilePenIcon,
   FileSearchCornerIcon,
   FileSearchIcon,
@@ -96,6 +98,7 @@ import {
   FolderArchiveIcon,
   FolderKanbanIcon,
   FolderPlusIcon,
+  FolderRemoveIcon,
   FolderSearchIcon,
   FolderTreeIcon,
   FunctionSquareIcon,
@@ -109,6 +112,7 @@ import {
   HelpCircleIcon,
   HashIcon,
   Home03Icon,
+  HourglassIcon,
   Hospital02Icon,
   Image03Icon,
   InboxIcon,
@@ -159,7 +163,6 @@ import {
   PenTool02Icon,
   PencilEdit02Icon,
   PencilLineIcon,
-  PictureInPictureOnIcon,
   PlayIcon,
   PlusIcon,
   PlusMinus02Icon,
@@ -212,6 +215,7 @@ import {
   UserArrowLeftRightIcon,
   UserEdit01Icon,
   UserIcon,
+  UserMultipleIcon,
   VolumeHighIcon,
   VolumeXIcon,
   WandSparklesIcon,
@@ -242,8 +246,6 @@ import {
   RiHashtag,
   RiInboxUnarchiveLine,
   RiBarChartBoxLine,
-  RiBookOpenLine,
-  RiBookReadLine,
   RiBookmark3Line,
   RiBox3Line,
   RiBracesLine,
@@ -293,12 +295,14 @@ import {
   RiEyeLine,
   RiEyeOffLine,
   RiFileAddLine,
+  RiFileCheckLine,
   RiFileCloseLine,
   RiFileCodeLine,
   RiFileCopyLine,
   RiFileDownloadLine,
   RiFileEditLine,
   RiFileHistoryLine,
+  RiFileLine,
   RiFileSearchLine,
   RiFileShield2Line,
   RiFileTextLine,
@@ -312,6 +316,7 @@ import {
   RiFolder3Line,
   RiFolderAddLine,
   RiFolderChartLine,
+  RiFolderCloseLine,
   RiFolderInfoLine,
   RiFolderKeyholeLine,
   RiFolderTransferLine,
@@ -327,6 +332,7 @@ import {
   RiHand,
   RiHistoryLine,
   RiHome4Line,
+  RiHourglassLine,
   RiImage2Line,
   RiImageAddLine,
   RiInbox2Line,
@@ -343,8 +349,8 @@ import {
   RiLoader3Line,
   RiLoader4Line,
   RiLogoutBoxLine,
-  RiMacbookLine,
   RiMagicLine,
+  RiMarkdownLine,
   RiMoonLine,
   RiMore2Line,
   RiMoreLine,
@@ -355,7 +361,6 @@ import {
   RiPauseLine,
   RiPenNibLine,
   RiPencilAiLine,
-  RiPictureInPicture2Line,
   RiPlayLine,
   RiPlayReverseLargeLine,
   RiPlug3Line,
@@ -421,28 +426,37 @@ import {
   type AppArtworkComponent
 } from './app-artwork'
 import { KEYCAP_ARTWORK } from './keycap-artwork'
-import { useUiStyle } from './ui-style'
+import { createContourGlyphs, createContourInkGlyphs } from './pith-contour'
+import { PITH_SOFT, type SoftGlyph as PithGlyph } from './pith-soft'
+import { TABLER_OUTLINE, type OutlineArtwork } from './tabler-outline'
 
 /**
- * The single entry point for app and beUI glyphs. Square interfaces use Remix Line;
- * rounded and squircle interfaces share Hugeicons Stroke Rounded on its native 24 grid.
- * GLYPHS pairs both drawings under stable semantic names. Remix choices favour
- * centered, nearly square silhouettes with a readable semantic match. Both
- * families keep their native 24-grid drawings at every UI size. Native paths
- * are never stretched, clipped or rounded to match the interface's corners.
- *
- * Remix Line draws filled outlines; Hugeicons preserves native 1.5 strokes and filled
- * details. Stroke overrides belong only to the stroke family. SVG refs, CSS
- * sizing, colour and accessibility pass through both official renderers.
- * File types use FileTypeIcon's native/angular Pierre adapter. Keyboard-only
- * Lucide artwork and provider/Pith branding keep their own geometry in all styles.
+ * App and beUI glyphs use native 24-unit outlines through stable names.
+ * Pith Contour is the default. Build flags retain Soft and the other packs.
  */
-export type IconProps = Omit<HugeiconsIconProps, 'ref' | 'icon' | 'altIcon' | 'showAlt'>
+export type IconProps = Omit<SVGProps<SVGSVGElement>, 'ref' | 'size' | 'strokeWidth'> & {
+  size?: number | string
+  strokeWidth?: number
+  absoluteStrokeWidth?: boolean
+}
 export type IconComponent = ForwardRefExoticComponent<IconProps & RefAttributes<SVGSVGElement>>
 
-// Glyphs marked with this symbol use their rounded artwork in every style.
-const sharedArtwork = Symbol('shared artwork')
-type Glyph = { rounded: IconSvgElement | AppArtworkComponent; square: RemixiconComponentType | typeof sharedArtwork | null }
+type StyledGlyph = {
+  // Missing Remix drawings fall back to Hugeicons.
+  remix: RemixiconComponentType | AppArtworkComponent | null
+  lucide: Lucide.IconNode
+  tabler: keyof typeof TABLER_OUTLINE
+  hugeicons: IconSvgElement | AppArtworkComponent
+}
+type Glyph = StyledGlyph | { keycap: IconSvgElement } | { brand: AppArtworkComponent }
+
+const OUTLINE_STROKE_WIDTH = 2
+// Vite inlines MODE even when no family is configured. Guard on that constant
+// so Node fixtures need no env shim and unused drawings drop out of builds.
+const configuredFamily: string | undefined = import.meta.env?.MODE && import.meta.env.VITE_PITH_UI_ICON_FAMILY
+
+export const iconFamily = configuredFamily === 'legacy' ? 'hugeicons'
+  : configuredFamily === 'lucide' || configuredFamily === 'tabler' || configuredFamily === 'remix' ? configuredFamily : 'pith'
 
 // Position whole pack drawings on the 24 grid. Leave room above the arrow
 // head and tail for separate scope marks.
@@ -473,308 +487,356 @@ const RestoreFilesAndConversationSquareArtwork = /* @__PURE__ */ restoreSquareAr
   {restoreConversationSquareBadge}
 </>)
 
-/** Deliberately prefer a balanced silhouette over a literal semantic match. */
+const fileTextGlyph = { remix: RiFileTextLine, lucide: Lucide.FileText, tabler: 'file-text', hugeicons: FileTextIcon } satisfies StyledGlyph
+
+/** Choose recognizable silhouettes at chrome sizes. */
 const GLYPHS = {
-  AlertCircle: { rounded: AlertCircleIcon, square: RiErrorWarningLine },
-  AlertTriangle: { rounded: Alert01Icon, square: RiAlertLine },
-  Anonymous: { rounded: AnonymousIcon, square: RiRobot2Line },
-  Appearance: { rounded: PaletteIcon, square: RiDrawLine },
-  ArrowBigRightDash: { rounded: ArrowBigRightDashIcon, square: RiArrowRightLine },
-  ArrowDown: { rounded: ArrowDown02Icon, square: RiArrowDownLine },
-  ArrowDownToLine: { rounded: ArrowDownToLineIcon, square: RiDownload2Line },
-  ArrowDownUp: { rounded: ArrowUpDownIcon, square: RiArrowUpDownLine },
-  ArrowDownWideNarrow: { rounded: ArrowDownWideNarrowIcon, square: RiSortDesc },
-  ArrowLeft: { rounded: ArrowLeft02Icon, square: RiArrowLeftLine },
-  ArrowLeftFromLine: { rounded: LinkBackwardIcon, square: RiLogoutBoxLine },
-  ArrowRight: { rounded: ArrowRight02Icon, square: RiArrowRightLine },
-  ArrowUp: { rounded: ArrowUp02Icon, square: RiArrowUpLine },
-  ArrowUpFromLine: { rounded: ArrowUpFromLineIcon, square: RiUpload2Line },
-  ArrowUpNarrowWide: { rounded: ArrowUpNarrowWideIcon, square: RiSortAsc },
-  ArrowUpRight: { rounded: ArrowUpRight01Icon, square: RiArrowRightUpLine },
-  ArrowsInLineHorizontal: { rounded: FoldHorizontalIcon, square: RiContractLeftRightLine },
-  ArrowsOutLineHorizontal: { rounded: UnfoldHorizontalIcon, square: RiExpandLeftRightLine },
-  Article: { rounded: NewspaperIcon, square: RiArticleLine },
-  Archive: { rounded: FolderArchiveIcon, square: RiArchive2Line },
-  ArchiveRestore: { rounded: Unarchive03Icon, square: RiInboxUnarchiveLine },
+  AlertCircle: { remix: RiErrorWarningLine, lucide: Lucide.CircleExclamationPoint, tabler: 'alert-circle', hugeicons: AlertCircleIcon },
+  AlertTriangle: { remix: RiAlertLine, lucide: Lucide.TriangleAlert, tabler: 'alert-triangle', hugeicons: Alert01Icon },
+  Anonymous: { remix: RiRobot2Line, lucide: Lucide.HatGlasses, tabler: 'spy', hugeicons: AnonymousIcon },
+  Appearance: { remix: RiDrawLine, lucide: Lucide.Paintbrush, tabler: 'brush', hugeicons: PaletteIcon },
+  ArrowBigRightDash: { remix: RiArrowRightLine, lucide: Lucide.ArrowBigRightDash, tabler: 'arrow-big-right-lines', hugeicons: ArrowBigRightDashIcon },
+  ArrowDown: { remix: RiArrowDownLine, lucide: Lucide.ArrowDown, tabler: 'arrow-down', hugeicons: ArrowDown02Icon },
+  ArrowDownToLine: { remix: RiDownload2Line, lucide: Lucide.ArrowDownToLine, tabler: 'arrow-bar-to-down', hugeicons: ArrowDownToLineIcon },
+  ArrowDownUp: { remix: RiArrowUpDownLine, lucide: Lucide.ArrowDownUp, tabler: 'arrows-up-down', hugeicons: ArrowUpDownIcon },
+  ArrowDownWideNarrow: { remix: RiSortDesc, lucide: Lucide.ArrowDownWideNarrow, tabler: 'sort-descending', hugeicons: ArrowDownWideNarrowIcon },
+  ArrowLeft: { remix: RiArrowLeftLine, lucide: Lucide.ArrowLeft, tabler: 'arrow-left', hugeicons: ArrowLeft02Icon },
+  ArrowLeftFromLine: { remix: RiLogoutBoxLine, lucide: Lucide.ArrowLeftFromLine, tabler: 'arrow-bar-left', hugeicons: LinkBackwardIcon },
+  ArrowRight: { remix: RiArrowRightLine, lucide: Lucide.ArrowRight, tabler: 'arrow-right', hugeicons: ArrowRight02Icon },
+  ArrowUp: { remix: RiArrowUpLine, lucide: Lucide.ArrowUp, tabler: 'arrow-up', hugeicons: ArrowUp02Icon },
+  ArrowUpFromLine: { remix: RiUpload2Line, lucide: Lucide.ArrowUpFromLine, tabler: 'arrow-bar-up', hugeicons: ArrowUpFromLineIcon },
+  ArrowUpNarrowWide: { remix: RiSortAsc, lucide: Lucide.ArrowUpNarrowWide, tabler: 'sort-ascending', hugeicons: ArrowUpNarrowWideIcon },
+  ArrowUpRight: { remix: RiArrowRightUpLine, lucide: Lucide.ArrowUpRight, tabler: 'arrow-up-right', hugeicons: ArrowUpRight01Icon },
+  ArrowsInLineHorizontal: { remix: RiContractLeftRightLine, lucide: Lucide.FoldHorizontal, tabler: 'arrows-minimize', hugeicons: FoldHorizontalIcon },
+  ArrowsOutLineHorizontal: { remix: RiExpandLeftRightLine, lucide: Lucide.UnfoldHorizontal, tabler: 'arrows-horizontal', hugeicons: UnfoldHorizontalIcon },
+  Article: { remix: RiArticleLine, lucide: Lucide.Newspaper, tabler: 'news', hugeicons: NewspaperIcon },
+  Archive: { remix: RiArchive2Line, lucide: Lucide.Archive, tabler: 'archive', hugeicons: FolderArchiveIcon },
+  ArchiveRestore: { remix: RiInboxUnarchiveLine, lucide: Lucide.ArchiveRestore, tabler: 'restore', hugeicons: Unarchive03Icon },
   // Reference a previewed file into the composer draft.
-  AttachFile: { rounded: Attachment01Icon, square: RiAttachmentLine },
-  Hash: { rounded: HashIcon, square: RiHashtag },
+  AttachFile: { remix: RiAttachmentLine, lucide: Lucide.Paperclip, tabler: 'paperclip', hugeicons: Attachment01Icon },
+  Hash: { remix: RiHashtag, lucide: Lucide.Hash, tabler: 'hash', hugeicons: HashIcon },
   // The sandbox modes: hands off the filesystem, allowed to edit the workspace.
-  // Hugeicons' hand and user-with-pencil carry the rounded styles; the square
-  // family draws the same read-only hand and the file-edit glyph it always had.
-  Hand: { rounded: HandIcon, square: RiHand },
-  UserEdit: { rounded: UserEdit01Icon, square: RiFileEditLine },
-  ListFilter: { rounded: ListFilterIcon, square: RiFilter3Line },
-  Backspace: { rounded: KEYCAP_ARTWORK.Backspace, square: null },
-  BadgeCheck: { rounded: BadgeCheckIcon, square: RiVerifiedBadgeLine },
-  Ban: { rounded: BanIcon, square: RiProhibitedLine },
-  Bell: { rounded: BellIcon, square: RiNotification3Line },
-  BookDownload: { rounded: BookDownloadIcon, square: RiFileDownloadLine },
-  BookOpen: { rounded: Blockchain04Icon, square: RiMacbookLine },
-  // The read tool keeps its square book artwork; rounded styles use the document glyph.
-  BookOpenCheck: { rounded: FileTextIcon, square: RiBookOpenLine },
-  BookOpenText: { rounded: BookOpenTextIcon, square: RiBookReadLine },
-  Bug: { rounded: BugIcon, square: RiBug2Line },
-  Bookmark: { rounded: Bookmark01Icon, square: RiBookmark3Line },
-  BookSearch: { rounded: BookSearchIcon, square: RiFileSearchLine },
-  Bot: { rounded: AnonymousIcon, square: RiRobot2Line },
-  Boxes: { rounded: BoxesIcon, square: RiBox3Line },
-  Braces: { rounded: BracesIcon, square: RiBracesLine },
-  Brain: { rounded: Brain03Icon, square: RiBrainLine },
-  CalendarCheck: { rounded: TimeScheduleIcon, square: RiCalendarCheckLine },
-  Camera: { rounded: CameraIcon, square: RiCameraLine },
-  Chart: { rounded: Analytics03Icon, square: RiBarChartBoxLine },
-  ChartAnalysis: { rounded: ChartAnalysisIcon, square: RiBarChartBoxLine },
-  Chat01: { rounded: Chatting01Icon, square: RiChat4Line },
-  ChatAdd: { rounded: MessengerIcon, square: RiChatNewLine },
-  Chats: { rounded: AnonymousIcon, square: RiChat4Line },
-  Check: { rounded: CheckIcon, square: RiCheckLine },
-  CheckCircle2: { rounded: CheckmarkCircle02Icon, square: RiCheckboxCircleLine },
-  CheckSquareOffset: { rounded: CircleCheckIcon, square: RiCheckboxLine },
-  ChevronDown: { rounded: ChevronDownIcon, square: RiArrowDownSLine },
-  ChevronLeft: { rounded: ChevronLeftIcon, square: RiArrowLeftSLine },
-  ChevronRight: { rounded: ChevronRightIcon, square: RiArrowRightSLine },
-  ChevronUp: { rounded: ChevronUpIcon, square: RiArrowUpSLine },
-  ChevronsDownUp: { rounded: ChevronsDownUpIcon, square: RiContractUpDownLine },
-  ChevronsUpDown: { rounded: UnfoldMoreIcon, square: RiExpandUpDownLine },
-  Circle: { rounded: CircleIcon, square: RiCheckboxBlankCircleLine },
-  CircleAlert: { rounded: AlertCircleIcon, square: RiErrorWarningLine },
-  CircleCheck: { rounded: CheckmarkCircle02Icon, square: RiCheckboxCircleLine },
-  CircleDashed: { rounded: CircleDashedIcon, square: RiLoader3Line },
-  CircleHelp: { rounded: HelpCircleIcon, square: RiQuestionLine },
-  CircleOff: { rounded: CircleOffIcon, square: RiProhibitedLine },
-  CircleX: { rounded: CancelCircleIcon, square: RiCloseCircleLine },
-  Clock: { rounded: Clock01Icon, square: RiTimeLine },
-  Clock3: { rounded: Clock03Icon, square: RiTimeLine },
-  CloudDownload: { rounded: CloudDownloadIcon, square: RiDownloadCloud2Line },
-  Codesandbox: { rounded: CodesandboxIcon, square: RiBox3Line },
-  Columns3Cog: { rounded: Columns3CogIcon, square: RiLayoutColumnLine },
-  Command: { rounded: KEYCAP_ARTWORK.Command, square: null },
-  CommandLine: { rounded: SourceCodeCircleIcon, square: RiTerminalBoxLine },
-  Compass: { rounded: CompassIcon, square: RiCompass3Line },
-  Control: { rounded: KEYCAP_ARTWORK.Control, square: null },
-  CoPresent: { rounded: CoPresentIcon, square: RiPresentationLine },
-  Copy: { rounded: Copy01Icon, square: RiFileCopyLine },
-  Dashboard: { rounded: LayoutDashboardIcon, square: RiDashboardLine },
-  Database: { rounded: DatabaseIcon, square: RiDatabase2Line },
-  Diff: { rounded: DiffIcon, square: DiffArtwork },
-  DiffPlusMinus: { rounded: PlusMinus02Icon, square: DiffArtwork },
-  DiffSideBySide: { rounded: DiffSideBySideRoundedArtwork, square: DiffSideBySideSquareArtwork },
-  DiffStacked: { rounded: DiffStackedRoundedArtwork, square: DiffStackedSquareArtwork },
-  Download: { rounded: Download01Icon, square: RiDownloadLine },
-  Edit02: { rounded: Edit02Icon, square: RiEditBoxLine },
-  ExternalLink: { rounded: SquareArrowUpRightIcon, square: RiArrowRightUpBoxLine },
-  Eye: { rounded: EyeIcon, square: RiEyeLine },
-  EyeOff: { rounded: EyeOffIcon, square: RiEyeOffLine },
-  FileCode2: { rounded: FileCodeIcon, square: RiFileCodeLine },
-  FileDiff: { rounded: FileDiffIcon, square: DiffArtwork },
-  FileHistory: { rounded: FileClockIcon, square: RiFileHistoryLine },
-  FilePen: { rounded: FilePenIcon, square: RiFileEditLine },
-  FilePlus2: { rounded: FileAddIcon, square: RiFileAddLine },
-  FileSearch: { rounded: FileSearchIcon, square: RiFileSearchLine },
-  FileSearch2: { rounded: FileSearchCornerIcon, square: RiFileSearchLine },
-  FileText: { rounded: FileTextIcon, square: RiFileTextLine },
-  FileX: { rounded: FileXIcon, square: RiFileCloseLine },
-  FirstAidKit: { rounded: FirstAidKitIcon, square: RiFirstAidKitLine },
-  Flask: { rounded: FlaskConicalIcon, square: RiFlaskLine },
-  FlowSquare: { rounded: FlowSquareIcon, square: RiFlowChart },
-  Focus: { rounded: FocusIcon, square: RiFocus3Line },
-  Folder: { rounded: Folder01Icon, square: RiFolder3Line },
-  FolderInput: { rounded: FolderAddIcon, square: RiFolderTransferLine },
-  FolderKanban: { rounded: FolderKanbanIcon, square: RiFolderChartLine },
-  FolderOpen: { rounded: Folder02Icon, square: RiFolder2Line },
-  FolderPlus: { rounded: FolderPlusIcon, square: RiFolderAddLine },
-  FolderSearch: { rounded: FolderSearchIcon, square: RiFolderInfoLine },
-  FolderTree: { rounded: FolderTreeIcon, square: RiListView },
-  Gavel: { rounded: GavelIcon, square: RiHammerLine },
-  Subagent: { rounded: CrowdfundingIcon, square: RiGroupLine },
-  GitFork: { rounded: GitForkIcon, square: RiGitBranchLine },
-  GitGraph: { rounded: GitMergeIcon, square: RiGitMergeLine },
-  GitPullRequest: { rounded: GitPullRequestIcon, square: RiGitPullRequestLine },
-  Globe: { rounded: GlobalIcon, square: RiChromeLine },
-  Globe2: { rounded: GlobalIcon, square: RiChromeLine },
-  Skills: { rounded: ArcherIcon, square: RiGraduationCapLine },
-  SkillsMark: { rounded: ArcherIcon, square: RiRemixLine },
-  History: { rounded: Clock02Icon, square: RiHistoryLine },
-  Home: { rounded: Home03Icon, square: RiHome4Line },
-  Image: { rounded: Image03Icon, square: RiImage2Line },
-  Inbox: { rounded: InboxIcon, square: RiInbox2Line },
-  ImageIcon: { rounded: Image03Icon, square: RiImage2Line },
-  ImagePlus: { rounded: Image03Icon, square: RiImageAddLine },
-  Info: { rounded: InfoIcon, square: RiInformationLine },
-  InstallingUpdates: { rounded: InstallingUpdatesIcon, square: RiDownloadCloud2Line },
-  Keyboard: { rounded: KeyboardIcon, square: RiKeyboardBoxLine },
-  KeyArrowLeft: { rounded: KEYCAP_ARTWORK.KeyArrowLeft, square: null },
-  KeyArrowRight: { rounded: KEYCAP_ARTWORK.KeyArrowRight, square: null },
-  KeyArrowUp: { rounded: KEYCAP_ARTWORK.KeyArrowUp, square: null },
-  KeyArrowDown: { rounded: KEYCAP_ARTWORK.KeyArrowDown, square: null },
-  KeyRound: { rounded: KeyRoundIcon, square: RiKey2Line },
-  Layers: { rounded: LayersIcon, square: RiStackLine },
-  LicensePin: { rounded: LicensePinIcon, square: sharedArtwork },
-  Lightbulb: { rounded: LightbulbIcon, square: RiLightbulbFlashLine },
-  Link2: { rounded: Link02Icon, square: RiLink },
-  LinkBackward: { rounded: LinkBackwardIcon, square: LinkBackwardSquareArtwork },
-  LinkForward: { rounded: LinkForwardIcon, square: sharedArtwork },
-  LinkSimple: { rounded: Link02Icon, square: RiLink },
-  ListChecks: { rounded: ListChecksIcon, square: RiListCheck3 },
-  ListIndentIncrease: { rounded: ListIndentIncreaseIcon, square: RiIndentIncrease },
-  ListTodo: { rounded: ListChecksIcon, square: RiTodoLine },
-  ListTree: { rounded: ListTreeIcon, square: RiListView },
-  Loader2: { rounded: LoaderCircleIcon, square: RiLoader4Line },
-  LoaderCircle: { rounded: LoaderCircleIcon, square: RiLoader4Line },
-  LogOut: { rounded: LogoutCircle01Icon, square: RiLogoutBoxLine },
-  Maximize2: { rounded: ArrowExpand01Icon, square: RiExpandDiagonalLine },
-  Mcp: { rounded: ConnectIcon, square: McpSquareArtwork },
-  MessageCirclePlus: { rounded: MessageCirclePlusIcon, square: RiChatNewLine },
-  MessageMultiple: { rounded: MessageMultiple02Icon, square: RiChat4Line },
-  MessageIncoming: { rounded: MailReceive02Icon, square: RiChatDownloadLine },
-  MessageOutgoing: { rounded: MailReply02Icon, square: RiChatUploadLine },
-  MessageSquare: { rounded: MessageSquareIcon, square: RiChat4Line },
-  MessageSquareDashed: { rounded: BubbleChatNotificationIcon, square: RiChat4Line },
-  MessageSquarePlus: { rounded: AddCircleIcon, square: RiChatNewLine },
-  MessageSquareText: { rounded: MessageSquareTextIcon, square: RiChat4Line },
-  Minimize2: { rounded: ArrowShrink01Icon, square: RiCollapseDiagonalLine },
-  Minus: { rounded: MinusSignIcon, square: RiSubtractLine },
-  Monitor: { rounded: MonitorIcon, square: RiComputerLine },
-  Moon: { rounded: Moon02Icon, square: RiMoonLine },
-  MoreHorizontal: { rounded: MoreHorizontalIcon, square: RiMoreLine },
-  MoreVertical: { rounded: MoreVerticalIcon, square: RiMore2Line },
-  MousePointer2: { rounded: MousePointer01Icon, square: RiCursorLine },
-  MousePointerClick: { rounded: MousePointerClickIcon, square: RiCursorLine },
-  MusicNote: { rounded: MusicNoteIcon, square: RiMusic2Line },
-  Navigation: { rounded: NavigationIcon, square: RiNavigationLine },
-  Network: { rounded: NetworkIcon, square: RiListView },
-  Option: { rounded: KEYCAP_ARTWORK.Option, square: null },
-  Palette: { rounded: PaletteIcon, square: RiPaletteLine },
-  Printer: { rounded: PrinterIcon, square: RiPrinterLine },
-  PanelLeftClose: { rounded: PanelLeftCloseIcon, square: RiSidebarFoldLine },
-  PanelLeftOpen: { rounded: PanelLeftOpenIcon, square: RiSidebarUnfoldLine },
-  PanelRightClose: { rounded: PanelRightCloseIcon, square: RiLayoutRight2Line },
-  PanelRightOpen: { rounded: PanelRightOpenIcon, square: RiLayoutRight2Line },
-  Paperclip: { rounded: PaperclipIcon, square: RiAttachmentLine },
-  PenNib: { rounded: PenTool02Icon, square: RiPenNibLine },
-  Pencil: { rounded: PencilEdit02Icon, square: RiEditLine },
-  PencilLine: { rounded: PencilLineIcon, square: RiEdit2Line },
-  PencilSparkles: { rounded: AiEditingIcon, square: RiPencilAiLine },
-  Pause: { rounded: PauseIcon, square: RiPauseLine },
-  Play: { rounded: PlayIcon, square: RiPlayLine },
-  PiMark: { rounded: PiMarkArtwork, square: sharedArtwork },
-  Pin: { rounded: PinArtwork, square: RiPushpinLine },
-  PinLocation: { rounded: PinArtwork, square: RiPushpinLine },
-  PinOff: { rounded: PinOffArtwork, square: RiUnpinLine },
-  PictureInPicture2: { rounded: PictureInPictureOnIcon, square: RiPictureInPicture2Line },
-  Plug: { rounded: ConnectIcon, square: RiPlug3Line },
-  PlugZap: { rounded: ConnectIcon, square: RiPlug3Line },
-  Plus: { rounded: PlusIcon, square: RiAddLine },
-  Power: { rounded: PowerIcon, square: RiShutDownLine },
-  Providers: { rounded: KeyRoundIcon, square: RiFolderKeyholeLine },
-  Puzzle: { rounded: PuzzleIcon, square: RiStore2Line },
-  QuillWrite: { rounded: QuillWrite01Icon, square: RiQuillPenLine },
-  RefreshCw: { rounded: RefreshCwIcon, square: RiRefreshLine },
-  Replace: { rounded: ReplaceAllIcon, square: RiFindReplaceLine },
-  RestoreConversation: { rounded: RestoreConversationRoundedArtwork, square: RestoreConversationSquareArtwork },
-  RestoreFiles: { rounded: RestoreFilesRoundedArtwork, square: RestoreFilesSquareArtwork },
-  RestoreFilesAndConversation: { rounded: RestoreFilesAndConversationRoundedArtwork, square: RestoreFilesAndConversationSquareArtwork },
-  Rewind: { rounded: LinkBackwardIcon, square: RiPlayReverseLargeLine },
-  RotateCcw: { rounded: Refresh04Icon, square: RiRefreshLine },
-  Safari: { rounded: SafariIcon, square: RiCompass3Line },
-  ScanSearch: { rounded: ScanSearchIcon, square: RiScan2Line },
-  ScanText: { rounded: ScanTextIcon, square: RiScanLine },
-  ScrollText: { rounded: ScrollTextIcon, square: RiArticleLine },
-  Search: { rounded: Search01Icon, square: RiSearchLine },
-  SearchCode: { rounded: SearchCodeIcon, square: RiFileSearchLine },
-  SearchX: { rounded: SearchXIcon, square: RiSearchLine },
-  Selection: { rounded: SquareDashedIcon, square: RiDragMove2Line },
-  Send: { rounded: SendIcon, square: RiSendPlane2Line },
-  Settings: { rounded: Settings01Icon, square: RiSettings3Line },
-  Smartphone: { rounded: SmartphoneIcon, square: RiDeviceLine },
-  Settings2: { rounded: Settings02Icon, square: RiEqualizer3Line },
-  Shapes: { rounded: GeometricShapes01Icon, square: RiShapesLine },
-  ShieldCheck: { rounded: ShieldCheckIcon, square: RiShieldCheckLine },
-  FileShield: { rounded: FileSecurityIcon, square: RiFileShield2Line },
-  SideChat: { rounded: MessengerIcon, square: RiChat2Line },
-  Shift: { rounded: KEYCAP_ARTWORK.Shift, square: null },
-  NotebookPen: { rounded: EnergyEllipseIcon, square: RiDraftLine },
-  Notifications: { rounded: BellIcon, square: RiVolumeVibrateLine },
-  Sparkles: { rounded: SparklesIcon, square: RiSparklingLine },
-  SourceCodeCircle: { rounded: SourceCodeCircleIcon, square: RiCodeBoxLine },
-  SourceCode: { rounded: SourceCodeIcon, square: RiCodeBoxLine },
-  Square: { rounded: SquareIcon, square: RiCheckboxBlankLine },
-  SquareArrowOutUpRight: { rounded: SquareArrowUpRightIcon, square: RiArrowRightUpBoxLine },
-  SquareDot: { rounded: SquareDotIcon, square: SquareDotArtwork },
-  SquareFunction: { rounded: FunctionSquareIcon, square: RiFunctions },
-  SquarePlus: { rounded: SquarePlusIcon, square: RiAddBoxLine },
-  SquareTerminal: { rounded: ComputerTerminal02Icon, square: RiTerminalBoxLine },
-  Stamp: { rounded: StampIcon, square: RiVerifiedBadgeLine },
-  StepForward: { rounded: StepForwardIcon, square: RiSkipForwardLine },
-  Stethoscope: { rounded: Hospital02Icon, square: RiStethoscopeLine },
-  StickyNotePlus: { rounded: NoteAddIcon, square: RiStickyNoteAddLine },
-  Subtitle: { rounded: SubtitleIcon, square: RiClosedCaptioningLine },
-  Sun: { rounded: Sun01Icon, square: RiSunLine },
-  Target: { rounded: Target01Icon, square: RiTargetLine },
-  Terminal: { rounded: TerminalIcon, square: RiTerminalLine },
-  TextAlignCenter: { rounded: AiContentGenerator01Icon, square: RiQuoteText },
-  TextFont: { rounded: TextFontIcon, square: RiFontFamily },
-  TextSearch: { rounded: TextSearchIcon, square: RiFileSearchLine },
-  Type: { rounded: TextIcon, square: RiFontSize },
-  WrapText: { rounded: TextWrapIcon, square: RiTextWrap },
-  ThumbsDown: { rounded: ThumbsDownIcon, square: RiThumbDownLine },
-  ThumbsUp: { rounded: ThumbsUpIcon, square: RiThumbUpLine },
-  Timer: { rounded: TimerIcon, square: RiTimer2Line },
-  Tools: { rounded: Wrench01Icon, square: RiWrenchLine },
-  Trash2: { rounded: Delete02Icon, square: RiDeleteBin6Line },
-  Undo2: { rounded: Undo02Icon, square: RiArrowGoBackLine },
-  Upload: { rounded: UploadIcon, square: RiUploadLine },
-  User: { rounded: UserIcon, square: RiUser3Line },
-  UserRoundArrowLeft: { rounded: UserArrowLeftRightIcon, square: RiUserReceivedLine },
-  Volume2: { rounded: VolumeHighIcon, square: RiVolumeUpLine },
-  VolumeX: { rounded: VolumeXIcon, square: RiVolumeMuteLine },
-  WandSparkles: { rounded: WandSparklesIcon, square: RiMagicLine },
-  Waypoints: { rounded: Navigator02Icon, square: RiRouteLine },
-  Wrench: { rounded: Wrench01Icon, square: RiWrenchLine },
-  X: { rounded: Cancel01Icon, square: RiCloseLargeLine },
-  XCircle: { rounded: CancelCircleIcon, square: RiCloseCircleLine },
-  XSquare: { rounded: CancelSquareIcon, square: RiCloseLargeLine },
-  Zap: { rounded: FlashIcon, square: RiFlashlightLine },
-  ZoomIn: { rounded: ZoomInIcon, square: RiZoomInLine },
-  ZoomOut: { rounded: ZoomOutIcon, square: RiZoomOutLine },
+  Hand: { remix: RiHand, lucide: Lucide.Hand, tabler: 'hand-stop', hugeicons: HandIcon },
+  UserEdit: { remix: RiFileEditLine, lucide: Lucide.UserRoundPen, tabler: 'user-edit', hugeicons: UserEdit01Icon },
+  ListFilter: { remix: RiFilter3Line, lucide: Lucide.ListFilter, tabler: 'filter', hugeicons: ListFilterIcon },
+  Backspace: { keycap: KEYCAP_ARTWORK.Backspace },
+  BadgeCheck: { remix: RiVerifiedBadgeLine, lucide: Lucide.BadgeCheck, tabler: 'rosette-discount-check', hugeicons: BadgeCheckIcon },
+  Ban: { remix: RiProhibitedLine, lucide: Lucide.Ban, tabler: 'ban', hugeicons: BanIcon },
+  Bell: { remix: RiNotification3Line, lucide: Lucide.Bell, tabler: 'bell', hugeicons: BellIcon },
+  BookDownload: { remix: RiFileDownloadLine, lucide: Lucide.BookDown, tabler: 'book-download', hugeicons: BookDownloadIcon },
+  BookOpen: { remix: RiFileLine, lucide: Lucide.File, tabler: 'file', hugeicons: FileEmpty02Icon },
+  BookOpenCheck: { remix: RiFileCheckLine, lucide: Lucide.FileCheck, tabler: 'file-check', hugeicons: FileCheckIcon },
+  BookOpenText: fileTextGlyph,
+  Bug: { remix: RiBug2Line, lucide: Lucide.Bug, tabler: 'bug', hugeicons: BugIcon },
+  Bookmark: { remix: RiBookmark3Line, lucide: Lucide.Bookmark, tabler: 'bookmark', hugeicons: Bookmark01Icon },
+  BookSearch: { remix: RiFileSearchLine, lucide: Lucide.BookSearch, tabler: 'book-2', hugeicons: BookSearchIcon },
+  Bot: { remix: RiRobot2Line, lucide: Lucide.Bot, tabler: 'spy', hugeicons: AnonymousIcon },
+  Boxes: { remix: RiBox3Line, lucide: Lucide.Boxes, tabler: 'packages', hugeicons: BoxesIcon },
+  Braces: { remix: RiBracesLine, lucide: Lucide.Braces, tabler: 'braces', hugeicons: BracesIcon },
+  Brain: { remix: RiBrainLine, lucide: Lucide.Brain, tabler: 'brain', hugeicons: Brain03Icon },
+  CalendarCheck: { remix: RiCalendarCheckLine, lucide: Lucide.CalendarCheck, tabler: 'calendar-check', hugeicons: TimeScheduleIcon },
+  Camera: { remix: RiCameraLine, lucide: Lucide.Camera, tabler: 'camera', hugeicons: CameraIcon },
+  Chart: { remix: RiBarChartBoxLine, lucide: Lucide.ChartColumnIncreasing, tabler: 'chart-bar', hugeicons: Analytics03Icon },
+  ChartAnalysis: { remix: RiBarChartBoxLine, lucide: Lucide.ChartNoAxesCombined, tabler: 'chart-line', hugeicons: ChartAnalysisIcon },
+  Chat01: { remix: RiChat4Line, lucide: Lucide.MessageCircle, tabler: 'message', hugeicons: Chatting01Icon },
+  ChatAdd: { remix: RiChatNewLine, lucide: Lucide.MessageCirclePlus, tabler: 'message-circle-plus', hugeicons: MessengerIcon },
+  Chats: { remix: RiChat4Line, lucide: Lucide.MessagesCircle, tabler: 'message', hugeicons: AnonymousIcon },
+  Check: { remix: RiCheckLine, lucide: Lucide.Check, tabler: 'check', hugeicons: CheckIcon },
+  CheckCircle2: { remix: RiCheckboxCircleLine, lucide: Lucide.CircleCheckBig, tabler: 'circle-check', hugeicons: CheckmarkCircle02Icon },
+  CheckSquareOffset: { remix: RiCheckboxLine, lucide: Lucide.SquareCheckBig, tabler: 'square-check', hugeicons: CircleCheckIcon },
+  ChevronDown: { remix: RiArrowDownSLine, lucide: Lucide.ChevronDown, tabler: 'chevron-down', hugeicons: ChevronDownIcon },
+  ChevronLeft: { remix: RiArrowLeftSLine, lucide: Lucide.ChevronLeft, tabler: 'chevron-left', hugeicons: ChevronLeftIcon },
+  ChevronRight: { remix: RiArrowRightSLine, lucide: Lucide.ChevronRight, tabler: 'chevron-right', hugeicons: ChevronRightIcon },
+  ChevronUp: { remix: RiArrowUpSLine, lucide: Lucide.ChevronUp, tabler: 'chevron-up', hugeicons: ChevronUpIcon },
+  ChevronsDownUp: { remix: RiContractUpDownLine, lucide: Lucide.ChevronsDownUp, tabler: 'chevrons-up', hugeicons: ChevronsDownUpIcon },
+  ChevronsUpDown: { remix: RiExpandUpDownLine, lucide: Lucide.ChevronsUpDown, tabler: 'selector', hugeicons: UnfoldMoreIcon },
+  Circle: { remix: RiCheckboxBlankCircleLine, lucide: Lucide.Circle, tabler: 'circle', hugeicons: CircleIcon },
+  CircleAlert: { remix: RiErrorWarningLine, lucide: Lucide.CircleExclamationPoint, tabler: 'alert-circle', hugeicons: AlertCircleIcon },
+  CircleCheck: { remix: RiCheckboxCircleLine, lucide: Lucide.CircleCheck, tabler: 'circle-check', hugeicons: CheckmarkCircle02Icon },
+  CircleDashed: { remix: RiLoader3Line, lucide: Lucide.CircleDashed, tabler: 'circle-dashed', hugeicons: CircleDashedIcon },
+  CircleHelp: { remix: RiQuestionLine, lucide: Lucide.CircleQuestionMark, tabler: 'help-circle', hugeicons: HelpCircleIcon },
+  CircleOff: { remix: RiProhibitedLine, lucide: Lucide.CircleOff, tabler: 'circle-off', hugeicons: CircleOffIcon },
+  CircleX: { remix: RiCloseCircleLine, lucide: Lucide.CircleX, tabler: 'circle-x', hugeicons: CancelCircleIcon },
+  Clock: { remix: RiTimeLine, lucide: Lucide.Clock, tabler: 'clock', hugeicons: Clock01Icon },
+  Clock3: { remix: RiTimeLine, lucide: Lucide.Clock3, tabler: 'clock-hour-3', hugeicons: Clock03Icon },
+  CloudDownload: { remix: RiDownloadCloud2Line, lucide: Lucide.CloudDownload, tabler: 'cloud-download', hugeicons: CloudDownloadIcon },
+  Codesandbox: { remix: RiBox3Line, lucide: Lucide.Box, tabler: 'brand-codesandbox', hugeicons: CodesandboxIcon },
+  Columns3Cog: { remix: RiLayoutColumnLine, lucide: Lucide.Columns3Cog, tabler: 'columns-3', hugeicons: Columns3CogIcon },
+  Command: { keycap: KEYCAP_ARTWORK.Command },
+  CommandLine: { remix: RiTerminalBoxLine, lucide: Lucide.SquareTerminal, tabler: 'terminal-2', hugeicons: SourceCodeCircleIcon },
+  Compass: { remix: RiCompass3Line, lucide: Lucide.Compass, tabler: 'compass', hugeicons: CompassIcon },
+  Control: { keycap: KEYCAP_ARTWORK.Control },
+  CoPresent: { remix: RiPresentationLine, lucide: Lucide.Presentation, tabler: 'presentation', hugeicons: CoPresentIcon },
+  Copy: { remix: RiFileCopyLine, lucide: Lucide.Copy, tabler: 'copy', hugeicons: Copy01Icon },
+  CopyMarkdown: { remix: RiMarkdownLine, lucide: Lucide.SquareCode, tabler: 'markdown', hugeicons: CodeSquareIcon },
+  Dashboard: { remix: RiDashboardLine, lucide: Lucide.LayoutDashboard, tabler: 'layout-dashboard', hugeicons: LayoutDashboardIcon },
+  Database: { remix: RiDatabase2Line, lucide: Lucide.Database, tabler: 'database', hugeicons: DatabaseIcon },
+  // The navigation rail, room title bar and room rows share one discussion mark.
+  Discuss: { remix: RiGroupLine, lucide: Lucide.UsersRoundCollaboration, tabler: 'users-group', hugeicons: UserMultipleIcon },
+  Diff: { remix: DiffArtwork, lucide: Lucide.Diff, tabler: 'file-diff', hugeicons: DiffIcon },
+  DiffPlusMinus: { remix: DiffArtwork, lucide: Lucide.Diff, tabler: 'plus-minus', hugeicons: PlusMinus02Icon },
+  DiffSideBySide: { remix: DiffSideBySideSquareArtwork, lucide: Lucide.Columns2, tabler: 'columns-2', hugeicons: DiffSideBySideRoundedArtwork },
+  DiffStacked: { remix: DiffStackedSquareArtwork, lucide: Lucide.Rows2, tabler: 'layout-rows', hugeicons: DiffStackedRoundedArtwork },
+  Download: { remix: RiDownloadLine, lucide: Lucide.Download, tabler: 'download', hugeicons: Download01Icon },
+  Edit02: { remix: RiEditBoxLine, lucide: Lucide.SquarePen, tabler: 'edit-circle', hugeicons: Edit02Icon },
+  ExternalLink: { remix: RiArrowRightUpBoxLine, lucide: Lucide.ExternalLink, tabler: 'external-link', hugeicons: SquareArrowUpRightIcon },
+  Eye: { remix: RiEyeLine, lucide: Lucide.Eye, tabler: 'eye', hugeicons: EyeIcon },
+  EyeOff: { remix: RiEyeOffLine, lucide: Lucide.EyeOff, tabler: 'eye-off', hugeicons: EyeOffIcon },
+  FileCode2: { remix: RiFileCodeLine, lucide: Lucide.FileCodeCorner, tabler: 'file-code', hugeicons: FileCodeIcon },
+  FileDiff: { remix: DiffArtwork, lucide: Lucide.FileDiff, tabler: 'file-diff', hugeicons: FileDiffIcon },
+  FileHistory: { remix: RiFileHistoryLine, lucide: Lucide.FileClock, tabler: 'file-time', hugeicons: FileClockIcon },
+  FilePen: { remix: RiFileEditLine, lucide: Lucide.FilePen, tabler: 'file-pencil', hugeicons: FilePenIcon },
+  FilePlus2: { remix: RiFileAddLine, lucide: Lucide.FilePlusCorner, tabler: 'file-plus', hugeicons: FileAddIcon },
+  FileSearch: { remix: RiFileSearchLine, lucide: Lucide.FileSearch, tabler: 'file-search', hugeicons: FileSearchIcon },
+  FileSearch2: { remix: RiFileSearchLine, lucide: Lucide.FileSearchCorner, tabler: 'file-search', hugeicons: FileSearchCornerIcon },
+  FileText: fileTextGlyph,
+  FileX: { remix: RiFileCloseLine, lucide: Lucide.FileX, tabler: 'file-x', hugeicons: FileXIcon },
+  FirstAidKit: { remix: RiFirstAidKitLine, lucide: Lucide.BriefcaseMedical, tabler: 'first-aid-kit', hugeicons: FirstAidKitIcon },
+  Flask: { remix: RiFlaskLine, lucide: Lucide.FlaskConical, tabler: 'flask', hugeicons: FlaskConicalIcon },
+  FlowSquare: { remix: RiFlowChart, lucide: Lucide.Workflow, tabler: 'hierarchy-2', hugeicons: FlowSquareIcon },
+  Focus: { remix: RiFocus3Line, lucide: Lucide.Focus, tabler: 'focus', hugeicons: FocusIcon },
+  Folder: { remix: RiFolder3Line, lucide: Lucide.Folder, tabler: 'folder', hugeicons: Folder01Icon },
+  FolderInput: { remix: RiFolderTransferLine, lucide: Lucide.FolderInput, tabler: 'folder-down', hugeicons: FolderAddIcon },
+  FolderKanban: { remix: RiFolderChartLine, lucide: Lucide.FolderKanban, tabler: 'folder-cog', hugeicons: FolderKanbanIcon },
+  FolderOpen: { remix: RiFolder2Line, lucide: Lucide.FolderOpen, tabler: 'folder-open', hugeicons: Folder02Icon },
+  FolderPlus: { remix: RiFolderAddLine, lucide: Lucide.FolderPlus, tabler: 'folder-plus', hugeicons: FolderPlusIcon },
+  FolderSearch: { remix: RiFolderInfoLine, lucide: Lucide.FolderSearch, tabler: 'folder-search', hugeicons: FolderSearchIcon },
+  FolderTree: { remix: RiListView, lucide: Lucide.FolderTree, tabler: 'sitemap', hugeicons: FolderTreeIcon },
+  FolderX: { remix: RiFolderCloseLine, lucide: Lucide.FolderX, tabler: 'folder-x', hugeicons: FolderRemoveIcon },
+  Gavel: { remix: RiHammerLine, lucide: Lucide.Gavel, tabler: 'gavel', hugeicons: GavelIcon },
+  Subagent: { remix: RiGroupLine, lucide: Lucide.UsersRound, tabler: 'users', hugeicons: CrowdfundingIcon },
+  GitFork: { remix: RiGitBranchLine, lucide: Lucide.GitFork, tabler: 'git-fork', hugeicons: GitForkIcon },
+  GitGraph: { remix: RiGitMergeLine, lucide: Lucide.GitGraph, tabler: 'git-merge', hugeicons: GitMergeIcon },
+  GitPullRequest: { remix: RiGitPullRequestLine, lucide: Lucide.GitPullRequest, tabler: 'git-pull-request', hugeicons: GitPullRequestIcon },
+  Globe: { remix: RiChromeLine, lucide: Lucide.Globe, tabler: 'brand-chrome', hugeicons: GlobalIcon },
+  Globe2: { remix: RiChromeLine, lucide: Lucide.Earth, tabler: 'world', hugeicons: GlobalIcon },
+  Skills: { remix: RiGraduationCapLine, lucide: Lucide.GraduationCap, tabler: 'basket-star', hugeicons: ArcherIcon },
+  SkillsMark: { remix: RiRemixLine, lucide: Lucide.GraduationCap, tabler: 'basket-star', hugeicons: ArcherIcon },
+  History: { remix: RiHistoryLine, lucide: Lucide.History, tabler: 'history', hugeicons: Clock02Icon },
+  Home: { remix: RiHome4Line, lucide: Lucide.Home, tabler: 'home', hugeicons: Home03Icon },
+  HourglassCog: { remix: RiHourglassLine, lucide: Lucide.HourglassCog, tabler: 'hourglass', hugeicons: HourglassIcon },
+  Image: { remix: RiImage2Line, lucide: Lucide.Image, tabler: 'photo', hugeicons: Image03Icon },
+  Inbox: { remix: RiInbox2Line, lucide: Lucide.Inbox, tabler: 'inbox', hugeicons: InboxIcon },
+  ImageIcon: { remix: RiImage2Line, lucide: Lucide.Image, tabler: 'photo', hugeicons: Image03Icon },
+  ImagePlus: { remix: RiImageAddLine, lucide: Lucide.ImagePlus, tabler: 'photo-plus', hugeicons: Image03Icon },
+  Info: { remix: RiInformationLine, lucide: Lucide.Info, tabler: 'info-circle', hugeicons: InfoIcon },
+  InstallingUpdates: { remix: RiDownloadCloud2Line, lucide: Lucide.HardDriveDownload, tabler: 'download', hugeicons: InstallingUpdatesIcon },
+  Keyboard: { remix: RiKeyboardBoxLine, lucide: Lucide.Keyboard, tabler: 'keyboard', hugeicons: KeyboardIcon },
+  KeyArrowLeft: { keycap: KEYCAP_ARTWORK.KeyArrowLeft },
+  KeyArrowRight: { keycap: KEYCAP_ARTWORK.KeyArrowRight },
+  KeyArrowUp: { keycap: KEYCAP_ARTWORK.KeyArrowUp },
+  KeyArrowDown: { keycap: KEYCAP_ARTWORK.KeyArrowDown },
+  KeyRound: { remix: RiKey2Line, lucide: Lucide.KeyRound, tabler: 'key', hugeicons: KeyRoundIcon },
+  Layers: { remix: RiStackLine, lucide: Lucide.Layers, tabler: 'stack-2', hugeicons: LayersIcon },
+  LicensePin: { remix: null, lucide: Lucide.Pin, tabler: 'pinned', hugeicons: LicensePinIcon },
+  Lightbulb: { remix: RiLightbulbFlashLine, lucide: Lucide.Lightbulb, tabler: 'bulb', hugeicons: LightbulbIcon },
+  Link2: { remix: RiLink, lucide: Lucide.Link2, tabler: 'link', hugeicons: Link02Icon },
+  LinkBackward: { remix: LinkBackwardSquareArtwork, lucide: Lucide.Undo2, tabler: 'arrow-back-up', hugeicons: LinkBackwardIcon },
+  LinkForward: { remix: null, lucide: Lucide.Redo2, tabler: 'arrow-forward-up', hugeicons: LinkForwardIcon },
+  LinkSimple: { remix: RiLink, lucide: Lucide.Link2, tabler: 'link', hugeicons: Link02Icon },
+  ListChecks: { remix: RiListCheck3, lucide: Lucide.ListChecks, tabler: 'list-check', hugeicons: ListChecksIcon },
+  ListIndentIncrease: { remix: RiIndentIncrease, lucide: Lucide.ListIndentIncrease, tabler: 'indent-increase', hugeicons: ListIndentIncreaseIcon },
+  ListTodo: { remix: RiTodoLine, lucide: Lucide.ListTodo, tabler: 'list-details', hugeicons: ListChecksIcon },
+  ListTree: { remix: RiListView, lucide: Lucide.ListTree, tabler: 'sitemap', hugeicons: ListTreeIcon },
+  Loader2: { remix: RiLoader4Line, lucide: Lucide.LoaderCircle, tabler: 'loader-2', hugeicons: LoaderCircleIcon },
+  LoaderCircle: { remix: RiLoader4Line, lucide: Lucide.LoaderCircle, tabler: 'loader-2', hugeicons: LoaderCircleIcon },
+  LogOut: { remix: RiLogoutBoxLine, lucide: Lucide.LogOut, tabler: 'logout', hugeicons: LogoutCircle01Icon },
+  Maximize2: { remix: RiExpandDiagonalLine, lucide: Lucide.Maximize2, tabler: 'maximize', hugeicons: ArrowExpand01Icon },
+  Mcp: { remix: McpSquareArtwork, lucide: Lucide.Plug, tabler: 'plug-connected', hugeicons: ConnectIcon },
+  MessageCirclePlus: { remix: RiChatNewLine, lucide: Lucide.MessageCirclePlus, tabler: 'message-circle-plus', hugeicons: MessageCirclePlusIcon },
+  MessageMultiple: { remix: RiChat4Line, lucide: Lucide.MessagesCircle, tabler: 'message', hugeicons: MessageMultiple02Icon },
+  MessageIncoming: { remix: RiChatDownloadLine, lucide: Lucide.MessageSquareReply, tabler: 'message-reply', hugeicons: MailReceive02Icon },
+  MessageOutgoing: { remix: RiChatUploadLine, lucide: Lucide.MessageSquareShare, tabler: 'message-share', hugeicons: MailReply02Icon },
+  MessageSquare: { remix: RiChat4Line, lucide: Lucide.MessageSquare, tabler: 'message', hugeicons: MessageSquareIcon },
+  MessageSquareDashed: { remix: RiChat4Line, lucide: Lucide.MessageSquareDot, tabler: 'message-dots', hugeicons: BubbleChatNotificationIcon },
+  MessageSquarePlus: { remix: RiChatNewLine, lucide: Lucide.MessageSquarePlus, tabler: 'message-plus', hugeicons: AddCircleIcon },
+  MessageSquareText: { remix: RiChat4Line, lucide: Lucide.MessageSquareText, tabler: 'message-2', hugeicons: MessageSquareTextIcon },
+  Minimize2: { remix: RiCollapseDiagonalLine, lucide: Lucide.Minimize2, tabler: 'minimize', hugeicons: ArrowShrink01Icon },
+  Minus: { remix: RiSubtractLine, lucide: Lucide.Minus, tabler: 'minus', hugeicons: MinusSignIcon },
+  Monitor: { remix: RiComputerLine, lucide: Lucide.Monitor, tabler: 'device-desktop', hugeicons: MonitorIcon },
+  Moon: { remix: RiMoonLine, lucide: Lucide.Moon, tabler: 'moon', hugeicons: Moon02Icon },
+  MoreHorizontal: { remix: RiMoreLine, lucide: Lucide.Ellipsis, tabler: 'dots', hugeicons: MoreHorizontalIcon },
+  MoreVertical: { remix: RiMore2Line, lucide: Lucide.EllipsisVertical, tabler: 'dots-vertical', hugeicons: MoreVerticalIcon },
+  MousePointer2: { remix: RiCursorLine, lucide: Lucide.MousePointer2, tabler: 'pointer', hugeicons: MousePointer01Icon },
+  MousePointerClick: { remix: RiCursorLine, lucide: Lucide.MousePointerClick, tabler: 'click', hugeicons: MousePointerClickIcon },
+  MusicNote: { remix: RiMusic2Line, lucide: Lucide.Music, tabler: 'music', hugeicons: MusicNoteIcon },
+  Navigation: { remix: RiNavigationLine, lucide: Lucide.Navigation, tabler: 'navigation', hugeicons: NavigationIcon },
+  Network: { remix: RiListView, lucide: Lucide.Network, tabler: 'network', hugeicons: NetworkIcon },
+  Option: { keycap: KEYCAP_ARTWORK.Option },
+  Palette: { remix: RiPaletteLine, lucide: Lucide.Palette, tabler: 'palette', hugeicons: PaletteIcon },
+  Printer: { remix: RiPrinterLine, lucide: Lucide.Printer, tabler: 'printer', hugeicons: PrinterIcon },
+  PanelLeftClose: { remix: RiSidebarFoldLine, lucide: Lucide.PanelLeftClose, tabler: 'layout-sidebar-left-collapse', hugeicons: PanelLeftCloseIcon },
+  PanelLeftOpen: { remix: RiSidebarUnfoldLine, lucide: Lucide.PanelLeftOpen, tabler: 'layout-sidebar-left-expand', hugeicons: PanelLeftOpenIcon },
+  PanelRightClose: { remix: RiLayoutRight2Line, lucide: Lucide.PanelRightClose, tabler: 'layout-sidebar-right-collapse', hugeicons: PanelRightCloseIcon },
+  PanelRightOpen: { remix: RiLayoutRight2Line, lucide: Lucide.PanelRightOpen, tabler: 'layout-sidebar-right-expand', hugeicons: PanelRightOpenIcon },
+  Paperclip: { remix: RiAttachmentLine, lucide: Lucide.Paperclip, tabler: 'paperclip', hugeicons: PaperclipIcon },
+  PenNib: { remix: RiPenNibLine, lucide: Lucide.PenTool, tabler: 'ballpen', hugeicons: PenTool02Icon },
+  Pencil: { remix: RiEditLine, lucide: Lucide.Pencil, tabler: 'pencil', hugeicons: PencilEdit02Icon },
+  PencilLine: { remix: RiEdit2Line, lucide: Lucide.PencilLine, tabler: 'pencil', hugeicons: PencilLineIcon },
+  PencilSparkles: { remix: RiPencilAiLine, lucide: Lucide.PencilSparkles, tabler: 'pencil-star', hugeicons: AiEditingIcon },
+  Pause: { remix: RiPauseLine, lucide: Lucide.Pause, tabler: 'player-pause', hugeicons: PauseIcon },
+  Play: { remix: RiPlayLine, lucide: Lucide.Play, tabler: 'player-play', hugeicons: PlayIcon },
+  PiMark: { brand: PiMarkArtwork },
+  Pin: { remix: RiPushpinLine, lucide: Lucide.Pin, tabler: 'pinned', hugeicons: PinArtwork },
+  PinLocation: { remix: RiPushpinLine, lucide: Lucide.Pin, tabler: 'pin', hugeicons: PinArtwork },
+  PinOff: { remix: RiUnpinLine, lucide: Lucide.PinOff, tabler: 'pinned-off', hugeicons: PinOffArtwork },
+  Plug: { remix: RiPlug3Line, lucide: Lucide.Plug, tabler: 'plug-connected', hugeicons: ConnectIcon },
+  PlugZap: { remix: RiPlug3Line, lucide: Lucide.PlugZap, tabler: 'plug-connected', hugeicons: ConnectIcon },
+  Plus: { remix: RiAddLine, lucide: Lucide.Plus, tabler: 'plus', hugeicons: PlusIcon },
+  Power: { remix: RiShutDownLine, lucide: Lucide.Power, tabler: 'power', hugeicons: PowerIcon },
+  Providers: { remix: RiFolderKeyholeLine, lucide: Lucide.KeyRound, tabler: 'key', hugeicons: KeyRoundIcon },
+  Puzzle: { remix: RiStore2Line, lucide: Lucide.Puzzle, tabler: 'puzzle', hugeicons: PuzzleIcon },
+  QuillWrite: { remix: RiQuillPenLine, lucide: Lucide.Feather, tabler: 'feather', hugeicons: QuillWrite01Icon },
+  RefreshCw: { remix: RiRefreshLine, lucide: Lucide.RefreshCw, tabler: 'refresh', hugeicons: RefreshCwIcon },
+  Replace: { remix: RiFindReplaceLine, lucide: Lucide.Replace, tabler: 'replace', hugeicons: ReplaceAllIcon },
+  RestoreConversation: { remix: RestoreConversationSquareArtwork, lucide: Lucide.MessageCircleReply, tabler: 'message-circle-share', hugeicons: RestoreConversationRoundedArtwork },
+  RestoreFiles: { remix: RestoreFilesSquareArtwork, lucide: Lucide.FileClock, tabler: 'file-time', hugeicons: RestoreFilesRoundedArtwork },
+  RestoreFilesAndConversation: { remix: RestoreFilesAndConversationSquareArtwork, lucide: Lucide.MessageSquareDiff, tabler: 'file-diff', hugeicons: RestoreFilesAndConversationRoundedArtwork },
+  Rewind: { remix: RiPlayReverseLargeLine, lucide: Lucide.History, tabler: 'history', hugeicons: LinkBackwardIcon },
+  RotateCcw: { remix: RiRefreshLine, lucide: Lucide.RotateCcw, tabler: 'rotate-2', hugeicons: Refresh04Icon },
+  Safari: { remix: RiCompass3Line, lucide: Lucide.Compass, tabler: 'compass', hugeicons: SafariIcon },
+  ScanSearch: { remix: RiScan2Line, lucide: Lucide.ScanSearch, tabler: 'scan-eye', hugeicons: ScanSearchIcon },
+  ScanText: { remix: RiScanLine, lucide: Lucide.ScanText, tabler: 'text-scan-2', hugeicons: ScanTextIcon },
+  ScrollText: { remix: RiArticleLine, lucide: Lucide.ScrollText, tabler: 'file-text', hugeicons: ScrollTextIcon },
+  Search: { remix: RiSearchLine, lucide: Lucide.Search, tabler: 'search', hugeicons: Search01Icon },
+  SearchCode: { remix: RiFileSearchLine, lucide: Lucide.SearchCode, tabler: 'code', hugeicons: SearchCodeIcon },
+  SearchX: { remix: RiSearchLine, lucide: Lucide.SearchX, tabler: 'search-off', hugeicons: SearchXIcon },
+  Selection: { remix: RiDragMove2Line, lucide: Lucide.SquareDashed, tabler: 'square-dashed', hugeicons: SquareDashedIcon },
+  Send: { remix: RiSendPlane2Line, lucide: Lucide.Send, tabler: 'send', hugeicons: SendIcon },
+  Settings: { remix: RiSettings3Line, lucide: Lucide.Settings, tabler: 'settings', hugeicons: Settings01Icon },
+  Smartphone: { remix: RiDeviceLine, lucide: Lucide.Smartphone, tabler: 'device-mobile', hugeicons: SmartphoneIcon },
+  Settings2: { remix: RiEqualizer3Line, lucide: Lucide.SlidersHorizontal, tabler: 'adjustments-horizontal', hugeicons: Settings02Icon },
+  Shapes: { remix: RiShapesLine, lucide: Lucide.Shapes, tabler: 'triangle-square-circle', hugeicons: GeometricShapes01Icon },
+  ShieldCheck: { remix: RiShieldCheckLine, lucide: Lucide.ShieldCheck, tabler: 'shield-check', hugeicons: ShieldCheckIcon },
+  FileShield: { remix: RiFileShield2Line, lucide: Lucide.ShieldAlert, tabler: 'shield-exclamation', hugeicons: FileSecurityIcon },
+  SideChat: { remix: RiChat2Line, lucide: Lucide.MessageSquareText, tabler: 'message-flame', hugeicons: MessengerIcon },
+  Shift: { keycap: KEYCAP_ARTWORK.Shift },
+  NotebookPen: { remix: RiDraftLine, lucide: Lucide.NotebookPen, tabler: 'notebook', hugeicons: EnergyEllipseIcon },
+  Notifications: { remix: RiVolumeVibrateLine, lucide: Lucide.BellRing, tabler: 'bell-ringing', hugeicons: BellIcon },
+  Sparkles: { remix: RiSparklingLine, lucide: Lucide.Sparkles, tabler: 'sparkles', hugeicons: SparklesIcon },
+  SourceCodeCircle: { remix: RiCodeBoxLine, lucide: Lucide.CodeXml, tabler: 'code-circle-2', hugeicons: SourceCodeCircleIcon },
+  SourceCode: { remix: RiCodeBoxLine, lucide: Lucide.Code, tabler: 'code', hugeicons: SourceCodeIcon },
+  Square: { remix: RiCheckboxBlankLine, lucide: Lucide.Square, tabler: 'square', hugeicons: SquareIcon },
+  SquareArrowOutUpRight: { remix: RiArrowRightUpBoxLine, lucide: Lucide.SquareArrowOutUpRight, tabler: 'external-link', hugeicons: SquareArrowUpRightIcon },
+  SquareDot: { remix: SquareDotArtwork, lucide: Lucide.SquareDot, tabler: 'square-dot', hugeicons: SquareDotIcon },
+  SquareFunction: { remix: RiFunctions, lucide: Lucide.SquareFunction, tabler: 'function', hugeicons: FunctionSquareIcon },
+  SquarePlus: { remix: RiAddBoxLine, lucide: Lucide.SquarePlus, tabler: 'square-plus', hugeicons: SquarePlusIcon },
+  SquareTerminal: { remix: RiTerminalBoxLine, lucide: Lucide.SquareTerminal, tabler: 'terminal-2', hugeicons: ComputerTerminal02Icon },
+  Stamp: { remix: RiVerifiedBadgeLine, lucide: Lucide.Stamp, tabler: 'rubber-stamp', hugeicons: StampIcon },
+  StepForward: { remix: RiSkipForwardLine, lucide: Lucide.StepForward, tabler: 'player-skip-forward', hugeicons: StepForwardIcon },
+  Stethoscope: { remix: RiStethoscopeLine, lucide: Lucide.Stethoscope, tabler: 'stethoscope', hugeicons: Hospital02Icon },
+  StickyNotePlus: { remix: RiStickyNoteAddLine, lucide: Lucide.StickyNotePlus, tabler: 'note', hugeicons: NoteAddIcon },
+  Subtitle: { remix: RiClosedCaptioningLine, lucide: Lucide.Captions, tabler: 'subtitles', hugeicons: SubtitleIcon },
+  Sun: { remix: RiSunLine, lucide: Lucide.Sun, tabler: 'sun', hugeicons: Sun01Icon },
+  Target: { remix: RiTargetLine, lucide: Lucide.Target, tabler: 'target', hugeicons: Target01Icon },
+  Terminal: { remix: RiTerminalLine, lucide: Lucide.Terminal, tabler: 'terminal-2', hugeicons: TerminalIcon },
+  TextAlignCenter: { remix: RiQuoteText, lucide: Lucide.TextAlignCenter, tabler: 'bubble-text', hugeicons: AiContentGenerator01Icon },
+  TextFont: { remix: RiFontFamily, lucide: Lucide.CaseSensitive, tabler: 'letter-case', hugeicons: TextFontIcon },
+  TextSearch: { remix: RiFileSearchLine, lucide: Lucide.TextSearch, tabler: 'text-recognition', hugeicons: TextSearchIcon },
+  Type: { remix: RiFontSize, lucide: Lucide.Type, tabler: 'typography', hugeicons: TextIcon },
+  WrapText: { remix: RiTextWrap, lucide: Lucide.WrapText, tabler: 'text-wrap', hugeicons: TextWrapIcon },
+  ThumbsDown: { remix: RiThumbDownLine, lucide: Lucide.ThumbsDown, tabler: 'thumb-down', hugeicons: ThumbsDownIcon },
+  ThumbsUp: { remix: RiThumbUpLine, lucide: Lucide.ThumbsUp, tabler: 'thumb-up', hugeicons: ThumbsUpIcon },
+  Timer: { remix: RiTimer2Line, lucide: Lucide.Timer, tabler: 'clock-bolt', hugeicons: TimerIcon },
+  Tools: { remix: RiWrenchLine, lucide: Lucide.Wrench, tabler: 'tool', hugeicons: Wrench01Icon },
+  Trash2: { remix: RiDeleteBin6Line, lucide: Lucide.Trash2, tabler: 'trash', hugeicons: Delete02Icon },
+  Undo2: { remix: RiArrowGoBackLine, lucide: Lucide.Undo2, tabler: 'arrow-back-up', hugeicons: Undo02Icon },
+  Upload: { remix: RiUploadLine, lucide: Lucide.Upload, tabler: 'upload', hugeicons: UploadIcon },
+  User: { remix: RiUser3Line, lucide: Lucide.User, tabler: 'user', hugeicons: UserIcon },
+  UserRoundArrowLeft: { remix: RiUserReceivedLine, lucide: Lucide.UserRoundArrowLeft, tabler: 'user-share', hugeicons: UserArrowLeftRightIcon },
+  Volume2: { remix: RiVolumeUpLine, lucide: Lucide.Volume2, tabler: 'volume', hugeicons: VolumeHighIcon },
+  VolumeX: { remix: RiVolumeMuteLine, lucide: Lucide.VolumeX, tabler: 'volume-off', hugeicons: VolumeXIcon },
+  WandSparkles: { remix: RiMagicLine, lucide: Lucide.WandSparkles, tabler: 'wand', hugeicons: WandSparklesIcon },
+  Waypoints: { remix: RiRouteLine, lucide: Lucide.Waypoints, tabler: 'route', hugeicons: Navigator02Icon },
+  Wrench: { remix: RiWrenchLine, lucide: Lucide.Wrench, tabler: 'tool', hugeicons: Wrench01Icon },
+  X: { remix: RiCloseLargeLine, lucide: Lucide.X, tabler: 'x', hugeicons: Cancel01Icon },
+  XCircle: { remix: RiCloseCircleLine, lucide: Lucide.CircleX, tabler: 'circle-x', hugeicons: CancelCircleIcon },
+  XSquare: { remix: RiCloseLargeLine, lucide: Lucide.SquareX, tabler: 'square-x', hugeicons: CancelSquareIcon },
+  Zap: { remix: RiFlashlightLine, lucide: Lucide.Zap, tabler: 'bolt', hugeicons: FlashIcon },
+  ZoomIn: { remix: RiZoomInLine, lucide: Lucide.ZoomIn, tabler: 'zoom-in', hugeicons: ZoomInIcon },
+  ZoomOut: { remix: RiZoomOutLine, lucide: Lucide.ZoomOut, tabler: 'zoom-out', hugeicons: ZoomOutIcon },
 } satisfies Record<string, Glyph>
 
-function createIcon(name: string, glyph: Glyph): IconComponent {
+type GlyphName = keyof typeof GLYPHS
+type OutlineName = { [K in GlyphName]: (typeof GLYPHS)[K] extends StyledGlyph ? K : never }[GlyphName]
+// Both complete sets must cover every outline name. Only the experimental
+// Ink subset uses Soft as a fallback. Motion reads the same map as static UI.
+const pithGlyphs: Record<OutlineName, PithGlyph> =
+  configuredFamily === 'soft' ? PITH_SOFT
+    : configuredFamily === 'contour-ink' ? { ...PITH_SOFT, ...createContourInkGlyphs() }
+      : /* @__PURE__ */ createContourGlyphs()
+const pithByName: Partial<Record<GlyphName, PithGlyph>> = pithGlyphs
+
+function drawOutline(paths: OutlineArtwork, weightScale: number) {
+  return paths.map(([tag, attributes], key) => {
+    const { strokeWidth } = attributes
+    if (typeof strokeWidth === 'number' && weightScale !== 1) {
+      return createElement(tag, { ...attributes, strokeWidth: strokeWidth * weightScale, key })
+    }
+    return createElement(tag, { ...attributes, key })
+  })
+}
+
+function createIcon(name: GlyphName, glyph: Glyph): IconComponent {
   const Component = forwardRef<SVGSVGElement, IconProps>(({ size = UI_ICON_SIZE.normal, ...props }, ref) => {
-    const [style] = useUiStyle()
-    const SquareGlyph = glyph.square
-    // Stroke-only props describe the stroke family. Filled drawings — Remix's
-    // outlines and the app-owned pins — keep their own geometry and weight: a
-    // stroke (or a foreign viewBox) would thicken or crop them, most visibly
-    // at 16px in chrome.
-    const { strokeWidth: _strokeWidth, absoluteStrokeWidth: _absoluteStrokeWidth, stroke: _stroke, fill: _fill, strokeLinecap: _strokeLinecap, strokeLinejoin: _strokeLinejoin, viewBox: _viewBox, children: _children, ...svgProps } = props
-    if (style === 'square' && SquareGlyph && SquareGlyph !== sharedArtwork) {
+    const shared = {
+      ref,
+      'aria-hidden': props['aria-label'] || props['aria-labelledby'] ? undefined : true,
+      focusable: 'false' as const,
+      'data-app-icon': name
+    }
+    const { strokeWidth, absoluteStrokeWidth, stroke, fill, strokeLinecap, strokeLinejoin, viewBox: _viewBox, children: _children, ...svgProps } = props
+    const RemixGlyph = 'remix' in glyph ? glyph.remix : null
+    if (iconFamily === 'remix' && RemixGlyph) {
       return (
-        <SquareGlyph
-          ref={ref}
+        <RemixGlyph
+          {...shared}
           size={size}
-          aria-hidden={props['aria-label'] || props['aria-labelledby'] ? undefined : true}
-          focusable="false"
-          data-app-icon={name}
           data-icon-family="remix"
           {...svgProps}
           stroke="none"
         />
       )
     }
-    if (typeof glyph.rounded === 'function') {
-      const AppGlyph = glyph.rounded
-      // App-owned rounded-family artwork keeps its upstream canvas: the vendored
-      // pins are filled drawings on Phosphor's 256 grid, so the family's 24
-      // grid, default stroke and `fill="none"` root must not be applied.
+    if ((iconFamily === 'pith' || iconFamily === 'tabler' || iconFamily === 'lucide') && 'lucide' in glyph) {
+      const pith = iconFamily === 'pith' ? pithByName[name] : undefined
+      const nativeWeight = pith?.strokeWidth ?? OUTLINE_STROKE_WIDTH
+      const numericSize = Number(size)
+      const weight = (strokeWidth ?? nativeWeight) * (absoluteStrokeWidth && numericSize > 0 ? 24 / numericSize : 1)
+      const artwork = pith?.paths ?? (iconFamily === 'tabler' ? TABLER_OUTLINE[glyph.tabler] : glyph.lucide)
+      const scale = weight / nativeWeight
+      return (
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width={size}
+          height={size}
+          viewBox="0 0 24 24"
+          fill={fill ?? 'none'}
+          stroke={stroke ?? props.color ?? 'currentColor'}
+          strokeWidth={weight}
+          strokeLinecap={strokeLinecap ?? 'round'}
+          strokeLinejoin={strokeLinejoin ?? 'round'}
+          {...shared}
+          data-icon-family={iconFamily}
+          data-optical-size={pith?.compact ? 'auto' : undefined}
+          {...svgProps}
+        >
+          {pith?.compact ? <>
+            <g data-cut="standard">{drawOutline(artwork, scale)}</g>
+            <g data-cut="compact" display="none">{drawOutline(pith.compact, scale)}</g>
+          </> : drawOutline(artwork, scale)}
+        </svg>
+      )
+    }
+
+    const artwork = 'brand' in glyph ? glyph.brand : 'keycap' in glyph ? glyph.keycap : glyph.hugeicons
+    // Branding and the legacy Phosphor pins retain their own filled canvases.
+    if (typeof artwork === 'function') {
+      const AppGlyph = artwork
       return (
         <AppGlyph
-          ref={ref}
+          {...shared}
           size={size}
-          aria-hidden={props['aria-label'] || props['aria-labelledby'] ? undefined : true}
-          focusable="false"
-          data-app-icon={name}
           data-icon-family="app-artwork"
           {...svgProps}
         />
@@ -782,22 +844,42 @@ function createIcon(name: string, glyph: Glyph): IconComponent {
     }
     return (
       <HugeiconsIcon
-        ref={ref}
+        {...shared}
         size={size}
         // Wrench's tiny handle dot is encoded at 2px; keep the stroke-only
         // drawing at the family's 1.5px weight without outlining filled details.
-        strokeWidth={glyph.rounded === Wrench01Icon ? UI_ICON_STROKE : undefined}
-        aria-hidden={props['aria-label'] || props['aria-labelledby'] ? undefined : true}
-        focusable="false"
-        data-app-icon={name}
-        data-icon-family={SquareGlyph === null ? 'lucide-keycap' : 'hugeicons'}
+        strokeWidth={artwork === Wrench01Icon ? UI_ICON_STROKE : undefined}
+        data-icon-family={'keycap' in glyph ? 'lucide-keycap' : 'hugeicons'}
         {...props}
-        icon={glyph.rounded}
+        icon={artwork}
       />
     )
   })
   Component.displayName = name
   return Component
+}
+
+const ANIMATED_GLYPHS = {
+  check: 'Check',
+  minus: 'Minus',
+  cancel: 'X',
+  complete: 'CircleCheck',
+  spinner: 'LoaderCircle'
+} as const
+
+export type AnimatedGlyph = keyof typeof ANIMATED_GLYPHS
+
+export function animatedGlyph(name: AnimatedGlyph) {
+  const key = ANIMATED_GLYPHS[name]
+  const glyph = GLYPHS[key]
+  if (iconFamily === 'pith') {
+    const { paths, strokeWidth } = pithGlyphs[key]
+    return { family: iconFamily, paths: paths as OutlineArtwork, strokeWidth } as const
+  }
+  if (iconFamily === 'remix') return { family: iconFamily, Glyph: glyph.remix } as const
+  if (iconFamily === 'hugeicons') return { family: iconFamily, paths: glyph.hugeicons, strokeWidth: UI_ICON_STROKE } as const
+  const paths: OutlineArtwork = iconFamily === 'tabler' ? TABLER_OUTLINE[glyph.tabler] : glyph.lucide
+  return { family: iconFamily, paths, strokeWidth: OUTLINE_STROKE_WIDTH } as const
 }
 
 // Keep semantic names at call sites; map their artwork only here.
@@ -870,8 +952,10 @@ export const Compass = /* @__PURE__ */ createIcon('Compass', GLYPHS.Compass)
 export const Control = /* @__PURE__ */ createIcon('Control', GLYPHS.Control)
 export const CoPresent = /* @__PURE__ */ createIcon('CoPresent', GLYPHS.CoPresent)
 export const Copy = /* @__PURE__ */ createIcon('Copy', GLYPHS.Copy)
+export const CopyMarkdown = /* @__PURE__ */ createIcon('CopyMarkdown', GLYPHS.CopyMarkdown)
 export const Dashboard = /* @__PURE__ */ createIcon('Dashboard', GLYPHS.Dashboard)
 export const Database = /* @__PURE__ */ createIcon('Database', GLYPHS.Database)
+export const Discuss = /* @__PURE__ */ createIcon('Discuss', GLYPHS.Discuss)
 export const Diff = /* @__PURE__ */ createIcon('Diff', GLYPHS.Diff)
 export const DiffPlusMinus = /* @__PURE__ */ createIcon('DiffPlusMinus', GLYPHS.DiffPlusMinus)
 export const DiffSideBySide = /* @__PURE__ */ createIcon('DiffSideBySide', GLYPHS.DiffSideBySide)
@@ -901,6 +985,7 @@ export const FolderOpen = /* @__PURE__ */ createIcon('FolderOpen', GLYPHS.Folder
 export const FolderPlus = /* @__PURE__ */ createIcon('FolderPlus', GLYPHS.FolderPlus)
 export const FolderSearch = /* @__PURE__ */ createIcon('FolderSearch', GLYPHS.FolderSearch)
 export const FolderTree = /* @__PURE__ */ createIcon('FolderTree', GLYPHS.FolderTree)
+export const FolderX = /* @__PURE__ */ createIcon('FolderX', GLYPHS.FolderX)
 export const Gavel = /* @__PURE__ */ createIcon('Gavel', GLYPHS.Gavel)
 export const Subagent = /* @__PURE__ */ createIcon('Subagent', GLYPHS.Subagent)
 export const GitGraph = /* @__PURE__ */ createIcon('GitGraph', GLYPHS.GitGraph)
@@ -912,6 +997,7 @@ export const Skills = /* @__PURE__ */ createIcon('Skills', GLYPHS.Skills)
 export const SkillsMark = /* @__PURE__ */ createIcon('SkillsMark', GLYPHS.SkillsMark)
 export const History = /* @__PURE__ */ createIcon('History', GLYPHS.History)
 export const Home = /* @__PURE__ */ createIcon('Home', GLYPHS.Home)
+export const HourglassCog = /* @__PURE__ */ createIcon('HourglassCog', GLYPHS.HourglassCog)
 export const Image = /* @__PURE__ */ createIcon('Image', GLYPHS.Image)
 export const Inbox = /* @__PURE__ */ createIcon('Inbox', GLYPHS.Inbox)
 export const Archive = /* @__PURE__ */ createIcon('Archive', GLYPHS.Archive)
@@ -982,7 +1068,6 @@ export const PiMark = /* @__PURE__ */ createIcon('PiMark', GLYPHS.PiMark)
 export const Pin = /* @__PURE__ */ createIcon('Pin', GLYPHS.Pin)
 export const PinLocation = /* @__PURE__ */ createIcon('PinLocation', GLYPHS.PinLocation)
 export const PinOff = /* @__PURE__ */ createIcon('PinOff', GLYPHS.PinOff)
-export const PictureInPicture2 = /* @__PURE__ */ createIcon('PictureInPicture2', GLYPHS.PictureInPicture2)
 export const Plug = /* @__PURE__ */ createIcon('Plug', GLYPHS.Plug)
 export const PlugZap = /* @__PURE__ */ createIcon('PlugZap', GLYPHS.PlugZap)
 export const Plus = /* @__PURE__ */ createIcon('Plus', GLYPHS.Plus)

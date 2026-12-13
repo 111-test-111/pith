@@ -1,16 +1,32 @@
 import { createCodemodeExtension, type ExtensionFactory, type ToolDefinition } from '@earendil-works/pi-coding-agent'
 import { Type, type TObject, type TSchema } from 'typebox'
 
-const DISCOVERY_GUIDANCE = `While MCP connects, await searchTools before inspecting ALL_TOOLS. Keep search limits small (e.g. 4) and avoid printing catalogs or bulk declarations. Use describeTool for the full input/output declaration string before unfamiliar calls or reading their results. Use describeNamespace for server instructions. Test presence with \`"name" in tools\` or \`"name" in models\`. Accessing a missing member throws.`
+const DEFAULT_OUTPUT_TOKENS = 1500
+
+// Supply Pi's native budget only to an execution copy. The SDK owns option
+// validation, script errors, head/tail recovery, spill files and image blocks.
+function executionSource(code: string): string {
+  if (!code.trim() || code.split('\n', 1)[0].trimStart().startsWith('// @options:')) return code
+  return `// @options: {"max_output_tokens": ${DEFAULT_OUTPUT_TOKENS}}\n${code}`
+}
+
+const DISCOVERY_GUIDANCE = `Pass the script in \`code\`. While MCP connects, await api(name) for a specific namespace or tool. A global search returns immediately. Use await searchTools(query, {limit: 4}) for ranked matches, await describeTool(name) for a full declaration and await describeNamespace(name) for server instructions. Prefer one script for large logs or multiple files. Before text(), select fields, matches with line numbers, counts and failures. Use store/load for intermediate results. Plain scripts default to ${DEFAULT_OUTPUT_TOKENS} output tokens. A first-line // @options: JSON directive uses Pi options instead.`
+
+// Pi waits for namespaced MCP calls inside the script. The three shared
+// resource helpers have no namespace and must exist when QuickJS takes its
+// initial tool snapshot. Only scripts naming a helper need the earlier wait.
+const RESOURCE_HELPER = /\b(?:list_mcp_resources|list_mcp_resource_templates|read_mcp_resource)\b/i
+export function codemodeReach(input: Record<string, unknown>): 'all' | readonly string[] {
+  return typeof input.code === 'string' && RESOURCE_HELPER.test(input.code) ? 'all' : []
+}
 
 const RESULT_GUIDANCE = `Result contracts: app read, bash/bash_task, browser_* and debug return {ok,isError,data,content,error?}; native mcp__* returns CallToolResult. Check every resolved result for isError/ok===false and every rejection: fulfilled alone is not success. SDK resource helpers return direct payloads and reject on failure, without ok/isError. Use discovered output schemas; never JSON.parse objects or Error.message.
-models.classify()/generateImages() succeed with stopReason==='stop'; resolved provider failures carry errorMessage. Generated image blocks are in result.output.
+models.classify()/generateImages() succeed with stopReason==='stop'; resolved provider failures carry errorMessage. Generated image blocks are in result.output. For a saved generation or edit use the direct image tool when available. Never repeat a generation through both paths.
 Forward image blocks with image(block); text(result) dumps base64. Page read via data.nextOffset/nextByteOffset with data.version until eof; bash_task log uses UTF-8 byte cursors, separate from the output tail. Running commands remain pending. For debug recipes use help with topic=action; wait observes without repeating control.`
 
 function withAppGuidance(description: string): string {
-  const runtime = description.replace('The input is raw JavaScript', 'The `code` argument is raw JavaScript')
   const discovery = description.includes(DISCOVERY_GUIDANCE) ? '' : `${DISCOVERY_GUIDANCE}\n\n`
-  return `${discovery}${description.includes('Result contracts: app read') ? '' : `${RESULT_GUIDANCE}\n\n`}${runtime}`
+  return `${discovery}${description.includes('Result contracts: app read') ? '' : `${RESULT_GUIDANCE}\n\n`}${description}`
 }
 
 /** Keep complete contracts in Pi's callable registry for on-demand discovery.
@@ -46,11 +62,11 @@ export function createAppCodemodeExtension(planRestricted: () => boolean): Exten
               }
               return args
             },
-            reachesTools: (input) => {
-              const reach = definition.reachesTools?.(input) ?? []
-              return reach !== 'all' && reach.some(name => ['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'].includes(name))
-                ? 'all' : reach
+            execute: (id, input, signal, update, ctx) => {
+              const args = input as { code: string }
+              return definition.execute(id, { ...args, code: executionSource(args.code) }, signal, update, ctx)
             },
+            reachesTools: codemodeReach,
             prepareLoadout: (loadout) => {
               // The SDK prepares the Normal selection before the Plan gate
               // removes codemode. Plan's admitted tools need direct declarations.

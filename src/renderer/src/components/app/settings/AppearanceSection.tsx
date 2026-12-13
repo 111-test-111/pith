@@ -16,20 +16,10 @@ import { useToolGrouping } from '@/lib/tool-grouping'
 import { setDiffStyle, useDiffStyle } from '@/lib/diff-style'
 import { setMermaidDefaultView, useMermaidDefaultView } from '@/lib/mermaid-default-view'
 import { useI18n, LOCALE_NAMES, type Locale } from '@/i18n'
-import { ACCENT_PRESETS, CUSTOM_ACCENT, useCustomAccent } from '@/lib/accent'
-import type { UiStyle } from '@/lib/ui-style'
-import { AccentColorPicker } from './AccentColorPicker'
+import { ACCENT_PRESETS } from '@/lib/accent'
 import { SettingsGroup, SettingsRow } from './SettingsRow'
 import { FontSizesGroup } from './FontSizesGroup'
 import { CodeThemesGroup } from './CodeThemesGroup'
-
-/** Interface style: the corner/radius preset and the icon pack that matches it.
- * They are one choice on purpose — the two dimensions can never disagree. */
-export const UI_STYLE_OPTIONS = [
-  { id: 'square', labelKey: 'settings.uiStyleSquare' },
-  { id: 'rounded', labelKey: 'settings.uiStyleRounded' },
-  { id: 'squircle', labelKey: 'settings.uiStyleSquircle' }
-] as const
 
 /** Free-text family field, shared by the three typefaces; empty leaves the app
  * on its default (the sans-serif tail for the interface, the platform mono for
@@ -75,19 +65,14 @@ function FontPicker({
 /** Language, theme, accent, fonts and transcript display — how the app looks. */
 export function AppearanceSection({
   accent,
-  onAccentChange,
-  uiStyle,
-  onUiStyleChange
+  onAccentChange
 }: {
   accent: string
   onAccentChange: (accent: string) => void
-  uiStyle: UiStyle
-  onUiStyleChange: (style: UiStyle) => void
 }) {
   const { t, locale, setLocale } = useI18n()
   const { theme, setTheme } = useTheme()
   const [fonts, setFonts] = useFontSettings()
-  const [customAccent, setCustomAccent] = useCustomAccent()
   const [sidebarGlass, setSidebarGlass] = useSidebarGlass()
   const reduceMotion = useReduceMotion()
   const compactTools = useCompactTools()
@@ -106,7 +91,7 @@ export function AppearanceSection({
   useEffect(() => setMounted(true), [])
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-10">
       <SettingsGroup title={t('settings.languageThemeGroup')}>
         <SettingsRow label={t('settings.language')} description={t('settings.languageDesc')}>
           <RadioGroup
@@ -130,18 +115,6 @@ export function AppearanceSection({
             <RadioGroupItem value="light" label={t('settings.light')} />
             <RadioGroupItem value="dark" label={t('settings.dark')} />
             <RadioGroupItem value="system" label={t('settings.system')} />
-          </RadioGroup>
-        </SettingsRow>
-        <SettingsRow label={t('settings.uiStyle')} description={t('settings.uiStyleDesc')}>
-          <RadioGroup
-            orientation="horizontal"
-            value={uiStyle}
-            onValueChange={(next) => onUiStyleChange(next as UiStyle)}
-            className="gap-6"
-          >
-            {UI_STYLE_OPTIONS.map((option) => (
-              <RadioGroupItem key={option.id} value={option.id} label={t(option.labelKey)} />
-            ))}
           </RadioGroup>
         </SettingsRow>
       </SettingsGroup>
@@ -178,12 +151,10 @@ export function AppearanceSection({
       </SettingsGroup>
 
       <SettingsGroup title={t('settings.accent')} description={t('settings.accentDesc')}>
-        <div className="px-4 py-3.5">
+        <div className="py-4">
           <div className="flex flex-wrap gap-2.5">
             {ACCENT_PRESETS.map((preset) => (
               <Tooltip key={preset.id} content={t('settings.accentAria', { id: preset.id })}>
-                {/* Compact color samples sit beside the other controls; the last
-                 * well is the custom color, picked through the native color input. */}
                 <button
                   type="button"
                   aria-label={t('settings.accentAria', { id: preset.id })}
@@ -196,18 +167,6 @@ export function AppearanceSection({
                 </button>
               </Tooltip>
             ))}
-            {/* The custom well sits apart from the presets behind a hairline. */}
-            <span aria-hidden="true" className="w-px self-stretch bg-border" />
-            {/* Picking is a draft until confirmed inside the picker's popover —
-             * only then does the accent change. */}
-            <AccentColorPicker
-              color={customAccent}
-              active={accent === CUSTOM_ACCENT}
-              onApply={(hex) => {
-                setCustomAccent(hex)
-                onAccentChange(CUSTOM_ACCENT)
-              }}
-            />
           </div>
         </div>
       </SettingsGroup>

@@ -17,7 +17,6 @@ const fixture = `<!doctype html><html><body><div id="root"></div><script type="m
 import React from 'react';import {createRoot} from 'react-dom/client';
 import {RewindDialog} from '/src/components/app/RewindDialog.tsx';
 import {setDiffStyle} from '/src/lib/diff-style.ts';
-import {setUiStyle} from '/src/lib/ui-style.ts';
 import {ModelEditorDialog} from '/src/components/app/settings/providers/ModelEditorDialog.tsx';
 import {Button} from '/src/components/motion/button/index.tsx';
 import {I18nProvider,useI18n} from '/src/i18n/index.tsx';import '/src/styles.css';
@@ -26,7 +25,6 @@ window.outside=false;window.statsReads=0;window.filePreviews=[];window.binaryInd
 const cp={id:'checkpoint',sessionId:'session',timestamp:1700000000000,trigger:'before-turn',entryId:'before',messageEntryId:'msg-1',description:'Fixture change',files:2,bytes:30,excluded:[],branch:'main',messageTimestamp:42};
 window.checkpoint=cp;window.checkpoints=[cp];
 window.setDiffStyle=setDiffStyle;
-window.setUiStyle=setUiStyle;
 window.statsBatches=[];window.failTotals=false;window.statsDelay=0;window.deck=false;window.patchDelay=0;window.patchFiles=[];window.previewReads=[];window.mixedCoverage=false;window.filePreviewDelay=0;
 window.pi={configuredModels:async()=>[{providerId:'fixture',providerName:'Fixture provider',id:'source',name:'Fixture source',reasoning:true,input:['text'],contextWindow:32768,maxTokens:4096}],
 rewindList:async()=>({value:{checkpoints:window.empty?[]:window.checkpoints,operations:window.operations,pending:window.pending,enabled:true,busy:window.busy,busyReason:window.busyReason,bytes:30,error:window.listError}}),
@@ -35,7 +33,7 @@ rewindPreview:async(path,id,action)=>{const token='preview-'+Date.now();window.p
 rewindPreviewFile:async(path,token,file)=>{window.filePreviews.push({token,file});await new Promise(resolve=>setTimeout(resolve,window.filePreviewDelay));return{value:{token:'single-'+Date.now(),checkpointId:'checkpoint',file,changes:[{path:file,area:'worktree',kind:'modified',binary:false,bytes:30}],excluded:[]}}},
 rewindStats:async(path,token,file,area)=>{window.previewReads.push({token,kind:'stats',file});window.statsReads++;return{value:{added:window.large?6000:1,removed:window.large?0:1,binary:window.binaryIndex&&area==='index'}}},
 rewindStatsBatch:async(path,token,targets)=>{window.previewReads.push({token,kind:'totals'});window.statsBatches.push(targets.length);if(window.failTotals)return{error:{code:'storage'}};const value=targets.map(target=>({added:window.large?6000:1,removed:window.large?0:1,binary:window.binaryIndex&&target.area==='index'}));await new Promise(resolve=>setTimeout(resolve,window.statsDelay));return{value}},
-rewindPatch:async(path,token,file,area)=>{window.previewReads.push({token,kind:'patch',file});window.patchReads++;window.patchFiles.push(file);await new Promise(resolve=>setTimeout(resolve,window.patchDelay));if(window.binaryIndex&&area==='index')return{value:{patch:'',truncated:false,binary:true}};return{value:{patch:window.large||window.deck?'diff --git a/x b/x\\nindex 111..222 100644\\n--- a/x\\n+++ b/x\\n@@ -0,0 +1,6000 @@\\n'+Array.from({length:6000},(_,i)=>'+row '+i).join('\\n'):'--- before\\n+++ after\\n@@ -1 +1 @@\\n-old '+area+'\\n+new '+area,truncated:false}}},
+rewindPatch:async(path,token,file,area)=>{window.previewReads.push({token,kind:'patch',file});window.patchReads++;window.patchFiles.push(file);await new Promise(resolve=>setTimeout(resolve,window.patchDelay));if(window.binaryIndex&&area==='index')return{value:{patch:'',truncated:false,binary:true}};return{value:{patch:window.large||window.deck?'diff --git a/x b/x\\nindex 111..222 100644\\n--- a/x\\n+++ b/x\\n@@ -0,0 +1,6000 @@\\n'+Array.from({length:6000},(_,i)=>'+row '+i).join('\\n'):'--- before\\n+++ after\\n@@ -1,4 +1,4 @@\\n unchanged one\\n unchanged two\\n unchanged three\\n-old '+area+'\\n+new '+area,truncated:false}}},
 rewindRestore:async request=>{window.restores.push(request);if(window.commitMode==='hold')await new Promise(resolve=>window.releaseRestore=resolve);if(window.commitMode==='changed')return{error:{code:'changed',paths:['file.txt']}};const source=window.previewActions[request.token];const op={undoOf:source?.action==='undo'?source.id:undefined,redoOf:source?.action==='redo'?source.id:undefined,skipped:request.skipUncovered&&request.mode!=='conversation'?[{path:'/project/Workspace.tsx',reason:'outside-workspace'}]:undefined,file:request.token.startsWith('single-')?'file.txt':undefined,id:request.operationId,timestamp:Date.now(),sessionId:'session',targetId:'checkpoint',mode:request.mode,status:'committed',beforeEntryId:'before',afterEntryId:'after',canUndo:source?.action!=='undo',canRedo:source?.action==='undo'};window.operations=[op,...window.operations.map(previous=>({...previous,canUndo:false,canRedo:false}))];return{value:{operation:op}}},
 rewindRecover:async()=>{window.pending=[];window.busy=false;return{value:{operation:{id:'recover',timestamp:Date.now(),status:'rolled-back'}}}},openPath:async()=>''};
 window.refresh=()=>listener?.({sessionPath:'/fixture/session'});
@@ -125,6 +123,12 @@ try {
     await until(`!!document.querySelector('[data-rewind-change-count]')`)
   }
   await until(`document.querySelectorAll('[data-review-diff]').length===2`)
+  assert(await evaluate(`[...document.querySelectorAll('[data-review-diff]')].every(diff => {
+    const body = diff.getBoundingClientRect(), parent = diff.parentElement.getBoundingClientRect()
+    const left = body.left - parent.left, right = parent.right - body.right
+    return left > 0 && Math.abs(left - right) < 1
+  })`), 'expanded diffs leave equal space on both sides')
+  assert.equal(await evaluate(`document.querySelectorAll('[data-review-diff] [data-diff-fold]').length`), 2, 'both rewind diffs start with unchanged lines folded')
   const checkpointLayouts = '[data-rewind-panel] [data-diff-layout-toggle]'
   const checkpointWrap = '[data-rewind-toolbar] button[aria-label="Wrap lines"]'
   const splitDiffs = '[data-rewind-panel] [data-review-diff] [data-diff-layout="side-by-side"]'
@@ -146,13 +150,13 @@ try {
   assert.deepEqual(await restoreControls(), [
     ['files', 'Restore files only', 'RestoreFiles', ''],
     ['conversation', 'Restore conversation only', 'RestoreConversation', ''],
-    ['all', 'Restore conversation and files', 'RestoreFilesAndConversation', '']
+    ['all', 'Restore conversation and files', 'Rewind', '']
   ],'each checkpoint scope has one labeled, icon-only action')
   const beforeLayoutReads = await evaluate('window.patchReads')
   await evaluate(`window.checkpointToggle=document.querySelector('${checkpointLayouts}'); checkpointToggle.focus(); checkpointToggle.click()`)
   await until(`checkpointToggle.getAttribute('aria-pressed')==='true' && document.querySelectorAll(${JSON.stringify(splitDiffs)}).length===2`)
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(splitDiffs)}), diff=>Array.from(diff.querySelectorAll('[data-diff-side]'), side=>[side.dataset.diffSide,side.querySelector('[data-diff-inline]').textContent]))`), [[['before','old'],['after','new']],[['before','old'],['after','new']]], 'both checkpoint diffs switch together and keep their inline highlights')
-  assert.equal(await evaluate(`document.activeElement===checkpointToggle && document.querySelector('[data-rewind-panel] [data-diff-hunk]').textContent==='@@ -1 +1 @@'`),true,'the same control keeps focus and the detailed hunk is visible')
+  assert.equal(await evaluate(`document.activeElement===checkpointToggle && document.querySelector('[data-rewind-panel] [data-diff-hunk]').textContent==='@@ -1,4 +1,4 @@'`),true,'the same control keeps focus and the detailed hunk is visible')
   await evaluate(`window.setDiffStyle('simple')`)
   await until(`!document.querySelector('[data-rewind-panel] [data-diff-hunk], [data-rewind-panel] [data-diff-inline]')`)
   assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(splitDiffs)}).length`),2,'simplified mode keeps the chosen checkpoint layout for both files')
@@ -241,7 +245,8 @@ try {
   assert.equal(await evaluate('window.restores.length'),1,'clicking the history row only opens its preview')
   assert(await evaluate(`document.querySelector('[data-rewind-history-preview="undo"]').getAttribute('aria-current')==='true'`),'history selection follows the actual preview operation')
   assert.equal(await evaluate(`document.querySelectorAll('[data-rewind-checkpoint][aria-pressed="true"]').length`),0,'history and checkpoint selection are distinct')
-  assert.deepEqual(await restoreControls(), [['all', 'Undo restore (Files and conversation)', 'LinkBackward', '']], 'Undo has one arrow for the original scope')
+  assert.deepEqual(await restoreControls(), [['all', 'Undo restore (Files and conversation)', 'Rewind', '']], 'Undo uses the rewind icon for the original scope')
+  assert.equal(await evaluate(`document.querySelector('[data-rewind-history-action="undo"] svg').getBoundingClientRect().width`), await evaluate(`document.querySelector('${checkpointLayouts} svg').getBoundingClientRect().width`), 'Undo matches the adjacent layout icon')
   await restoreClick();await until(`!!document.querySelector('[data-rewind-history-preview="redo"]')`)
   assert.equal(await evaluate('window.restores[1].mode'),'all','Undo executes the original scope')
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-rewind-history-status]')].map(node=>node.textContent)`),['Undone','Restored'],'history distinguishes the completed Undo from the original restore')
@@ -513,7 +518,7 @@ try {
     assert(await evaluate(`document.querySelector('[data-rewind-skipped]').textContent.includes('/project/Workspace.tsx')`),'history exposes the durable skipped paths')
     const restored = await evaluate('window.operations[0].id')
     await evaluate(`document.querySelector('[data-rewind-history-preview="undo"]').click()`);await until(`!!document.querySelector('[data-rewind-uncovered]')`)
-    assert.deepEqual((await restoreControls()).map(([mode, , icon]) => [mode, icon]), [[partialMode, 'LinkBackward']])
+    assert.deepEqual((await restoreControls()).map(([mode, , icon]) => [mode, icon]), [[partialMode, 'Rewind']])
     await clickRestore(partialMode);await until(`!!document.querySelector('[data-rewind-partial-confirm]')`)
     assert(await evaluate(`document.querySelector('[data-rewind-partial-confirm]').textContent.includes('/project/Workspace.tsx')`),'Undo retains the skipped-path warning')
     await clickText('Skip these files and restore')
@@ -537,7 +542,7 @@ try {
   await until(`document.body.innerText.includes('Operation completed and verified')`)
   await evaluate(`document.querySelector('[data-rewind-history-preview="undo"]').click()`)
   await until(`!!document.querySelector('[data-rewind-history-action="undo"]')`)
-  assert.deepEqual(await restoreControls(), [['conversation', 'Undo restore (Conversation only)', 'LinkBackward', '']])
+  assert.deepEqual(await restoreControls(), [['conversation', 'Undo restore (Conversation only)', 'Rewind', '']])
   await clickRestore('conversation')
   await until(`window.restores.length===${beforeConversation+2}`)
   assert.equal(await evaluate('window.restores.at(-1).mode'),'conversation','Undo keeps the conversation-only scope')
@@ -550,13 +555,8 @@ try {
   const dark = await send('Page.captureScreenshot',{format:'png'})
   await writeFile(join(temporary,'rewind-zh-dark.png'),Buffer.from(dark.data,'base64'))
   await evaluate(`window.setLocale('en');document.documentElement.classList.remove('dark')`);await pause(300)
-  for (const style of ['square', 'rounded', 'squircle']) {
-    await evaluate(`window.setUiStyle('${style}')`)
-    await pause(150)
-    const light = await send('Page.captureScreenshot',{format:'png'})
-    await writeFile(join(temporary,'rewind-'+style+'-light.png'),Buffer.from(light.data,'base64'))
-  }
-  await evaluate(`window.setUiStyle('square')`)
+  const light = await send('Page.captureScreenshot',{format:'png'})
+  await writeFile(join(temporary,'rewind-light.png'),Buffer.from(light.data,'base64'))
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('[role="dialog"][aria-modal="true"]')).scrollbarWidth`),'none')
   // Both layouts must retain usable controls and a separate diff scrollport.
   await evaluate(`window.checkpoint.description='Fixture change: align the checkpoint preview with Review and keep restore controls visible while scrolling';window.refresh()`)

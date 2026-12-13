@@ -85,8 +85,10 @@ export { setDisableModelInvocation } from './src/main/pi/skill-frontmatter';`, r
   assert.equal(declaredPath, sdkPath, 'the live tool points to its actual installed guidance')
 
   const reading = [sdkPath, join(sdkDirectory, 'references/models.md'), join(sdkDirectory, 'references/parameters.md')]
+  // These checks require complete reference documents. Ask Pi for a full
+  // page explicitly since the default preview may end before the last section.
   fixture.setRespond(n => n <= reading.length
-    ? [{ type: 'toolCall', id: `image-skill-read-${n}`, name: 'read', arguments: { path: reading[n - 1] } }]
+    ? [{ type: 'toolCall', id: `image-skill-read-${n}`, name: 'read', arguments: { path: reading[n - 1], limit: 2000 } }]
     : [{ type: 'text', text: 'Guidance loaded.' }])
   await fixture.session.prompt('Read the image guidance and its references.')
   for (let n = 1; n <= reading.length; n++) {
@@ -117,7 +119,7 @@ export { setDisableModelInvocation } from './src/main/pi/skill-frontmatter';`, r
   const requests = []
   const runtime = {
     getAuth: async () => undefined,
-    getModelOfType: (_type, provider, id) => ({ type: 'image', provider, id, api: 'openrouter-native-images' }),
+    getModelOfType: (_type, provider, id) => ({ type: 'image', provider, id, api: 'openrouter-images' }),
     generateImages: async (model, context, options) => {
       requests.push({ model, context, options })
       return { ...model, output: [], stopReason: 'error', errorMessage: 'fixture stopped before generation', timestamp: Date.now() }
@@ -140,12 +142,13 @@ export { setDisableModelInvocation } from './src/main/pi/skill-frontmatter';`, r
     const request = requests.at(-1)
     assert.equal(request.model.id, example.model)
     assert.equal(request.context.input[0].text, example.prompt)
-    const params = request.options.metadata.openrouterImage
-    for (const [argument, field] of Object.entries({ resolution: 'resolution', aspect_ratio: 'aspectRatio', size: 'size', quality: 'quality', output_format: 'outputFormat', background: 'background', n: 'n' })) {
-      assert.equal(params[field], example[argument])
+    const params = await request.options.onPayload({ resolution: request.options.size, aspect_ratio: request.options.aspectRatio })
+    for (const field of ['resolution','aspect_ratio','size','quality','output_format','background','n']) {
+      if (field === 'n') assert.equal(params.n ?? 1, example.n ?? 1)
+      else assert.equal(params[field], example[field])
     }
-    assert.equal(params.routing?.requireParameters, example.require_parameters)
-    assert.deepEqual(params.routing?.only, example.only)
+    assert.equal(params.provider?.require_parameters, example.require_parameters)
+    assert.deepEqual(params.provider?.only, example.only)
     assert.equal(request.context.input.filter(block => block.type === 'image').length, example.input_images?.length ?? 0)
   }
   console.log('PASS: global skill installation, preserved edits/preferences, deduplicated SDK discovery/read/reload and documented native calls')

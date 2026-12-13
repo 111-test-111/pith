@@ -69,9 +69,9 @@ export function JevSection() {
     {error && <Button variant="outline" size="sm" onClick={() => void load()}>{t('jev.retry')}</Button>}
   </div>
 
-  return <div className="space-y-6" data-jev-settings>
+  return <div className="space-y-10" data-jev-settings>
     <SettingsGroup title={t('jev.mode')} description={t('jev.modeDesc')}>
-      <div className="p-4" role="group" aria-label={t('jev.mode')}>
+      <div className="py-4" role="group" aria-label={t('jev.mode')}>
         {/* The three modes read as one choice row, not a stack: side by side
             (wrapping only when the panel is too narrow). Each option stays
             atomic via `whitespace-nowrap`, so a long label moves to the next
@@ -104,7 +104,7 @@ export function JevSection() {
       {/* Only the pass/fail outcome is surfaced: the answers above are a
           fixture, not a result the reader can act on, and a failure already
           renders as the alert below. */}
-      {result && <p className="px-4 py-3 text-sm" role="status" data-jev-result>{t('jev.testSuccess', { model: result.model, ms: result.elapsedMs, input: result.inputTokens, output: result.outputTokens })}</p>}
+      {result && <p className="pb-3 text-sm" role="status" data-jev-result>{t('jev.testSuccess', { model: result.model, ms: result.elapsedMs, input: result.inputTokens, output: result.outputTokens })}</p>}
     </SettingsGroup>
     {/* Only one alert is ever on screen: while the dialog is open its own field
         carries the failure, and it closes only once the write succeeded. */}

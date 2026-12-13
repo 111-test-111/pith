@@ -16,6 +16,7 @@ const fixturePath = '/__code-themes.html'
 const defaults = { light: 'github-light-high-contrast', dark: 'github-dark-high-contrast' }
 const code = 'const message: string = "Pith"\nexport function square(value: number) {\n  return value * value\n}'
 const source = Array.from({ length: 800 }, (_, i) => `const row${i}: string = "source ${i}"`).join('\n')
+const fence = ['`inline`', '', '```text', 'npm run typecheck', 'long-command '.repeat(30), '```'].join('\n')
 const fixture = `<!doctype html><html><body><div id="root"></div><script type="module">
 import React from 'react';import {createRoot} from 'react-dom/client';import {flushSync} from 'react-dom';
 import {ThemeProvider,useTheme} from 'next-themes';
@@ -24,6 +25,8 @@ import en from '/src/i18n/locales/en.ts';import zh from '/src/i18n/locales/zh-CN
 import {AppearanceSection} from '/src/components/app/settings/AppearanceSection.tsx';
 import {AgentCode,getCachedAgentCodeTokens} from '/src/components/agents/agent-code.tsx';
 import {CodeBlock} from '/src/components/agents/code-block.tsx';
+import {MessageBubble,MessageBubbleContent} from '/src/components/agents/message-bubble.tsx';
+import {StreamingResponse} from '/src/components/agents/streaming-response.tsx';
 import {FileDiff} from '/src/components/agents/file-diff.tsx';
 import {FileSource} from '/src/components/app/FileSource.tsx';
 import {FileNotebook} from '/src/components/app/FileNotebook.tsx';
@@ -39,9 +42,10 @@ const h=React.createElement,store=new FileBrowserStore(),code=${JSON.stringify(c
 const lines=code.split('\\n').map((content,i)=>({id:String(i),content,type:'added',newLine:i+1}));
 const tab={cwd:'/fixture',path:'/fixture/source.ts',view:'source',visit:0,treeOpen:false};
 const notebook=JSON.stringify({metadata:{language_info:{name:'typescript'}},cells:[{cell_type:'code',source:code,outputs:[]}]});
+const fence=${JSON.stringify(fence)};
 function Shell(){const {setTheme}=useTheme(),{setLocale}=useI18n();window.setMode=setTheme;window.setLocale=setLocale;
 return h('main',{style:{display:'grid',gridTemplateColumns:'560px minmax(0,1fr)',gap:20,padding:16,height:'100vh'}},
- h('section',{id:'settings',style:{overflow:'auto'}},h(AppearanceSection,{accent:'indigo',onAccentChange:()=>{},uiStyle:'square',onUiStyleChange:()=>{}})),
+ h('section',{id:'settings',style:{overflow:'auto'}},h(AppearanceSection,{accent:'indigo',onAccentChange:()=>{}})),
  h('section',{id:'surfaces',style:{overflow:'auto',display:'flex',flexDirection:'column',gap:12}},
  h('div',{id:'agent'},h(AgentCode,{code,language:'typescript'})),
  h('div',{id:'block'},h(CodeBlock,{code,language:'typescript',copyable:false})),
@@ -51,7 +55,10 @@ return h('main',{style:{display:'grid',gridTemplateColumns:'560px minmax(0,1fr)'
  h('div',{id:'read'},h(ToolFileOutput,{tool:'read',text:'const readFile: string = "read.ts"',args:{path:'/fixture/read.ts'},cwd:'/fixture'})),
  h('div',{id:'source',style:{height:180,minHeight:180,display:'flex'}},h(FileSource,{text:source,tab,store,wrap:false})),
  h('div',{id:'plain'},h(AgentCode,{code,language:'typescript',highlight:false})),
- h('div',{id:'streaming'},h(CodeBlock,{code,language:'typescript',status:'streaming',copyable:false}))));}
+ h('div',{id:'streaming'},h(CodeBlock,{code,language:'typescript',status:'streaming',copyable:false})),
+ h('div',{id:'bubble'},h(MessageBubble,{variant:'tint'},h(MessageBubbleContent,null,h(Markdown,null,fence)))),
+ h('div',{id:'response'},h(MessageBubble,{variant:'ghost'},h(MessageBubbleContent,null,
+   h(StreamingResponse,{status:'complete',showActions:false},h(Markdown,null,fence)))))));}
 flushSync(()=>createRoot(document.getElementById('root')).render(h(ThemeProvider,{attribute:'class',defaultTheme:'light',enableSystem:false},h(I18nProvider,null,h(Shell)))));
 window.ready=true;
 </script></body></html>`
@@ -87,6 +94,24 @@ try {
   const mirror = app.windows().find(window => window !== page)
   assert.ok(mirror, 'the auxiliary window opens')
   await mirror.waitForFunction(() => window.ready)
+
+  for (const surface of ['bubble', 'response']) {
+    const block = page.locator(`#${surface} pre[data-code-block-pre] > code`)
+    const inline = page.locator(`#${surface} code[data-inline-code]`)
+    const geometry = await block.evaluate(node => {
+      const style = getComputedStyle(node)
+      const viewport = node.closest('pre').parentElement
+      viewport.scrollLeft = viewport.scrollWidth
+      return { background: style.backgroundColor, padding: style.paddingInlineStart,
+        fontSize: style.fontSize, codeSize: getComputedStyle(node.parentElement).fontSize,
+        canScroll: viewport.scrollLeft > 0 }
+    })
+    assert.equal(geometry.background, 'rgba(0, 0, 0, 0)', `${surface} has no second background along the fenced code gutter`)
+    assert.equal(geometry.padding, '0px', `${surface} leaves CodeBlock in charge of its own insets`)
+    assert.equal(geometry.fontSize, geometry.codeSize, `${surface} preserves the fenced code font size`)
+    assert.ok(geometry.canScroll, `${surface} can still scroll unwrapped code horizontally`)
+    assert.notEqual(await inline.evaluate(node => getComputedStyle(node).backgroundColor), geometry.background, 'inline code keeps its background')
+  }
 
   const selectors = ['#agent', '#block', '#markdown', '#diff', '#notebook', '#read', '#source']
   const colors = themes => {
@@ -142,25 +167,16 @@ try {
   assert.ok(await page.evaluate(() => {
     const light = document.querySelector('[data-code-theme-preview="light"]').getBoundingClientRect()
     const dark = document.querySelector('[data-code-theme-preview="dark"]').getBoundingClientRect()
+    const group = document.querySelector('[data-code-theme-preview="light"]').closest('section').getBoundingClientRect()
     return light.width > 0 && dark.width > 0 && light.top === dark.top && light.right <= dark.left
-  }), 'light and dark previews appear side by side')
-  // The preview is a panel inside the group card, not a chip on it: it takes
-  // the same corner radius as the card that surrounds it. Measured in the
-  // Squircle preset, where a detail radius would visibly differ.
-  const cornerPreset = await page.evaluate(() => document.documentElement.dataset.corners ?? '')
-  await page.evaluate(() => { document.documentElement.dataset.corners = 'squircle' })
-  const previewRadius = await page.evaluate(() => {
-    const preview = document.querySelector('[data-code-theme-preview="light"]')
-    const group = preview.closest('section')?.querySelector(':scope > div:last-child')
-    return { preview: getComputedStyle(preview).borderRadius, group: group ? getComputedStyle(group).borderRadius : null }
-  })
-  await page.evaluate((preset) => { document.documentElement.dataset.corners = preset }, cornerPreset)
-  assert.notEqual(parseFloat(previewRadius.group), 0, 'the group card renders its token radius: ' + JSON.stringify(previewRadius))
-  assert.equal(previewRadius.preview, previewRadius.group, 'the preview cards share the surrounding card radius: ' + JSON.stringify(previewRadius))
+      && Math.abs(light.left - group.left) < 1 && Math.abs(dark.right - group.right) < 1
+  }), 'light and dark previews share the full width of their settings group side by side')
   const previewBackgrounds = await page.evaluate(() => ['light', 'dark'].map(mode => {
     const style = getComputedStyle(document.querySelector('[data-code-theme-preview="' + mode + '"]'))
-    return { mode: style.colorScheme, background: style.backgroundColor }
+    return { mode: style.colorScheme, background: style.backgroundColor,
+      framed: [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth].every(width => parseFloat(width) > 0) }
   }))
+  assert.ok(previewBackgrounds.every(preview => preview.framed), 'both previews keep their own edges even on a matching page background')
   assert.equal(previewBackgrounds[0].mode, 'light')
   assert.equal(previewBackgrounds[1].mode, 'dark')
   assert.notEqual(previewBackgrounds[0].background, previewBackgrounds[1].background, 'dark preview has its own dark background in a light app')
@@ -184,7 +200,8 @@ try {
   await assertPaint(page, selected)
   assert.deepEqual(await page.evaluate(() => ['light', 'dark'].map(mode => {
     const style = getComputedStyle(document.querySelector('[data-code-theme-preview="' + mode + '"]'))
-    return { mode: style.colorScheme, background: style.backgroundColor }
+    return { mode: style.colorScheme, background: style.backgroundColor,
+      framed: [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth].every(width => parseFloat(width) > 0) }
   })), previewBackgrounds, 'switching the app to dark preserves both preview color modes')
 
   await page.evaluate(async () => {

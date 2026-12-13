@@ -206,28 +206,35 @@ export interface SelectTriggerProps {
    * picker's) was silently dropped and a trigger was announced as its value.
    */
   "aria-label"?: string;
+  // local patch (pi-app): field validation belongs to the visible trigger.
+  "aria-invalid"?: boolean;
+  // local patch (pi-app): visualization triggers point to a listbox in the
+  // containing app document, where a same-document aria-controls ID cannot resolve.
+  external?: boolean;
+  ref?: React.Ref<HTMLButtonElement>;
   children: ReactNode;
 }
 
-export function SelectTrigger({ className, "aria-label": ariaLabel, children }: SelectTriggerProps) {
+export function SelectTrigger({ className, "aria-label": ariaLabel, "aria-invalid": invalid, external, ref, children }: SelectTriggerProps) {
   const ctx = useSelectContext("SelectTrigger");
   return (
     <motion.button
+      ref={ref}
       type="button"
       id={ctx.triggerId}
       disabled={ctx.disabled}
       aria-label={ariaLabel}
+      aria-invalid={invalid}
       aria-haspopup="listbox"
       aria-expanded={ctx.open}
-      aria-controls={ctx.listId}
+      aria-controls={external ? undefined : ctx.listId}
       onClick={() => ctx.setOpen(!ctx.open)}
       // local patch (pi-app): opening a panel leaves its trigger geometry intact.
       className={cn(
-        // local patch (pi-app): reserve the transparent border's layout space;
-        // pointer hover fills the trigger, keyboard focus keeps a visible ring.
-        "relative z-10 flex w-full items-center justify-between gap-2 rounded-xl border border-transparent bg-background px-3 py-2 text-foreground outline-none transition-colors",
+        // local patch (pi-app): share the value picker's frame and text-driven height.
+        "app-picker-trigger relative z-10 flex w-full items-center justify-between gap-2 rounded-control px-3 text-foreground outline-none transition-colors",
         ctx.textClassName,
-        "hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring",
+        "focus-visible:ring-1 focus-visible:ring-ring",
         "disabled:pointer-events-none disabled:opacity-50",
         className,
       )}
@@ -237,7 +244,7 @@ export function SelectTrigger({ className, "aria-label": ariaLabel, children }: 
         aria-hidden
         animate={{ rotate: ctx.open ? 180 : 0 }}
         transition={ctx.reduce ? { duration: 0 } : OVERLAY_ENTER}
-        className="text-muted-foreground"
+        className="shrink-0 text-muted-foreground"
       >
         <ChevronDown className="h-4 w-4" />
       </motion.span>
@@ -255,7 +262,8 @@ export function SelectValue({ placeholder, className }: SelectValueProps) {
   const label = ctx.labelFor(ctx.value);
   return (
     <span
-      className={cn(label ? "text-foreground" : "text-muted-foreground", className)}
+      // local patch (pi-app): long values leave room for the disclosure arrow.
+      className={cn("min-w-0 truncate", label ? "text-foreground" : "text-muted-foreground", className)}
     >
       {label ?? placeholder ?? "Select"}
     </span>
@@ -269,9 +277,12 @@ export interface SelectContentProps {
   portal?: boolean;
   portalAlign?: "start" | "end";
   portalWidth?: number;
+  // local patch (pi-app): anchor a portalled listbox to a trigger in a guest.
+  portalAnchor?: () => DOMRectReadOnly | undefined;
+  ariaLabel?: string;
 }
 
-export function SelectContent({ className, children, portal = false, portalAlign = "start", portalWidth }: SelectContentProps) {
+export function SelectContent({ className, children, portal = false, portalAlign = "start", portalWidth, portalAnchor, ariaLabel }: SelectContentProps) {
   const ctx = useSelectContext("SelectContent");
   const innerRef = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
@@ -326,10 +337,9 @@ export function SelectContent({ className, children, portal = false, portalAlign
     // local patch (pi-app): keep the last placement visible through the exit.
     if (!open) return;
     const update = () => {
-      const trigger = document.getElementById(ctx.triggerId);
       const panel = ctx.panelRef.current;
-      if (!trigger || !panel) return;
-      const rect = trigger.getBoundingClientRect();
+      const rect = portalAnchor ? portalAnchor() : document.getElementById(ctx.triggerId)?.getBoundingClientRect();
+      if (!rect || !panel) return;
       const width = Math.min(portalWidth ?? rect.width, window.innerWidth - 16);
       panel.style.width = `${width}px`;
       const measuredHeight = panelHeight();
@@ -342,7 +352,8 @@ export function SelectContent({ className, children, portal = false, portalAlign
         portalAlign === "end" ? rect.right - width : rect.left,
         window.innerWidth - width - 8,
       ));
-      const top = nextPlacement === "top" ? rect.top - measuredHeight - 8 : rect.bottom + 8;
+      const anchorTop = nextPlacement === "top" ? rect.top - measuredHeight - 8 : rect.bottom + 8;
+      const top = portalAnchor ? Math.max(8, Math.min(anchorTop, window.innerHeight - measuredHeight - 8)) : anchorTop;
       setFloatingPosition((previous) =>
         previous.left === left && previous.top === top && previous.width === width
           ? previous : { left, top, width },
@@ -352,6 +363,14 @@ export function SelectContent({ className, children, portal = false, portalAlign
     update();
     const observer = new ResizeObserver(update);
     if (innerRef.current) observer.observe(innerRef.current);
+    // local patch (pi-app): a pane resize can change the trigger without resizing the window.
+    const trigger = !portalAnchor && document.getElementById(ctx.triggerId);
+    if (trigger) {
+      observer.observe(trigger);
+      // The right rail slides a fixed-width column into view by growing its clip.
+      const rail = trigger.closest('[data-panel="right"]');
+      if (rail) observer.observe(rail);
+    }
     window.addEventListener("scroll", update, true);
     window.addEventListener("resize", update);
     return () => {
@@ -359,7 +378,14 @@ export function SelectContent({ className, children, portal = false, portalAlign
       window.removeEventListener("scroll", update, true);
       window.removeEventListener("resize", update);
     };
-  }, [portal, open, ctx.triggerId, ctx.panelRef, setPlacement, panelHeight, portalAlign, portalWidth]);
+  }, [portal, open, ctx.triggerId, ctx.panelRef, setPlacement, panelHeight, portalAlign, portalWidth, portalAnchor]);
+
+  // local patch (pi-app): accept keyboard focus transferred from a guest.
+  useEffect(() => {
+    if (!portalAnchor || !portalReady || !open) return;
+    const option = ctx.panelRef.current?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]');
+    option?.focus();
+  }, [portalAnchor, portalReady, open, ctx.panelRef]);
 
   const isTop = ctx.placement === "top";
 
@@ -371,7 +397,8 @@ export function SelectContent({ className, children, portal = false, portalAlign
       ref={ctx.panelRef}
       id={ctx.listId}
       role="listbox"
-      aria-labelledby={ctx.triggerId}
+      aria-label={ariaLabel}
+      aria-labelledby={ariaLabel ? undefined : ctx.triggerId}
       aria-hidden={!open}
       inert={!open}
       {...overlay}
@@ -384,9 +411,9 @@ export function SelectContent({ className, children, portal = false, portalAlign
         visibility: portal && !portalReady ? "hidden" : undefined,
       }}
       className={cn(
-        // local patch (pi-app): all floating surfaces share themed elevation.
+        // local patch (pi-app): the floating list uses the card radius and overlay shadow.
         portal ? "fixed z-[110]" : "absolute left-0 right-0 z-20",
-        "rounded-xl border border-border bg-background shadow-overlay",
+        "rounded-card border border-border bg-background shadow-overlay",
         !portal && (isTop ? "bottom-full mb-2" : "top-full mt-2"),
         className,
       )}

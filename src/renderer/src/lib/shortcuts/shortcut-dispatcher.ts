@@ -6,8 +6,8 @@
  *
  * - Overlay layers (dialogs, menus, listboxes, full-page surfaces marked
  *   `data-shortcut-layer`) block every command — except the ones a layer
- *   explicitly re-admits through `data-shortcut-passthrough` (the palette's
- *   own ⌘K toggles it closed while the rest of the app stays fenced off).
+ *   explicitly re-admits through `data-shortcut-passthrough` (for example,
+ *   session search allows its own shortcut to close the dialog).
  * - The terminal (xterm) consumes keydown before it bubbles, so a capture
  *   listener intercepts ONLY the explicit open-terminal command there; all
  *   shell input continues untouched.

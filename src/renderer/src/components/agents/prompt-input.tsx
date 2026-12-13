@@ -4,7 +4,7 @@
 "use client";
 // beui.dev/components/agents/chat-app
 
-// local patch (pi-app): use the shared Hugeicons icon adapter and size scale.
+// local patch (pi-app): use the shared icon adapter and size scale.
 import { Ban, Plus, Send } from "@/lib/icons";
 import { UI_ICON_SIZE } from "@/lib/icon-metrics";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -103,6 +103,8 @@ export interface PromptInputProps extends Omit<
   // INSIDE the frame, above the first text line — pasting grows the input
   // itself instead of stacking a strip above it.
   attachments?: ReactNode;
+  // local patch (pi-app): context such as a quoted message does not make a draft sendable by itself.
+  draftPreview?: ReactNode;
   className?: string;
 }
 
@@ -153,6 +155,7 @@ export function PromptInput({
   contextIndicator,
   beforeSubmit,
   attachments,
+  draftPreview,
   className,
   disabled,
   placeholder = "Ask the agent to do something…",
@@ -244,15 +247,17 @@ export function PromptInput({
     <form
       onSubmit={submit}
       className={cn(
-        "relative w-full rounded-2xl border border-border/80 bg-background p-2 transition-colors focus-within:border-foreground/25",
+        // local patch (pi-app): one multiline frame with a stable border on focus.
+        "relative w-full rounded-card border border-input bg-background p-2",
         disabled && "opacity-60",
         className,
       )}
     >
-      {attachments ? (
+      {draftPreview || attachments ? (
         // local patch (pi-app): the tray sits in the frame's flow, so the
         // input grows by exactly the previews' height.
         <div className="mb-1 flex flex-wrap items-center gap-2 px-1 pt-0.5">
+          {draftPreview}
           {attachments}
         </div>
       ) : null}
@@ -370,7 +375,8 @@ export function PromptInput({
             textClassName="text-xs"
             className="min-w-0"
           >
-            <SelectTrigger className="h-8 w-auto max-w-52 rounded-xl border-0 bg-transparent px-2 py-0 hover:bg-muted focus-visible:ring-1">
+            {/* local patch (pi-app): preserve the shared value picker frame. */}
+            <SelectTrigger className="w-auto max-w-52 px-2">
               <span className="flex min-w-0 items-center gap-1.5">
                 {currentModel?.icon ? (
                   <span className="grid size-4 shrink-0 place-items-center text-muted-foreground [&_svg]:size-3.5">

@@ -8,8 +8,18 @@ import { splitByToolCategory, type ToolCategoryRun } from './tool-categories'
 
 export type AssistantBlock =
   | { kind: 'thinking'; parts: ThinkingContent[] }
-  | { kind: 'text'; parts: TextContent[] }
+  | { kind: 'text'; parts: TextContent[]; phase?: 'commentary' | 'final_answer' }
   | { kind: 'tool'; parts: ToolCallContent[] }
+
+function textPhase(part: TextContent): 'commentary' | 'final_answer' | undefined {
+  const signature = part.textSignature
+  if (typeof signature !== 'string' || !signature.startsWith('{') || !signature.includes('"phase"')) return
+  try {
+    const metadata = JSON.parse(signature)
+    if (metadata?.v === 1 && typeof metadata.id === 'string' &&
+        (metadata.phase === 'commentary' || metadata.phase === 'final_answer')) return metadata.phase
+  } catch { /* Other providers can use opaque text signatures. */ }
+}
 
 /**
  * Groups a message's content into consecutive same-kind blocks, preserving the
@@ -26,8 +36,9 @@ export function groupContent(content: AssistantMsg['content']): AssistantBlock[]
       else blocks.push({ kind: 'thinking', parts: [part] })
     } else if (part.type === 'text') {
       const last = blocks[blocks.length - 1]
-      if (last?.kind === 'text') last.parts.push(part)
-      else blocks.push({ kind: 'text', parts: [part] })
+      const phase = textPhase(part)
+      if (last?.kind === 'text' && last.phase === phase) last.parts.push(part)
+      else blocks.push({ kind: 'text', parts: [part], phase })
     } else {
       const last = blocks[blocks.length - 1]
       if (last?.kind === 'tool') last.parts.push(part)

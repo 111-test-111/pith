@@ -1,5 +1,5 @@
 // local patch (pi-app): shared scalable typography for UI line metrics.
-// local patch (pi-app): use the shared Hugeicons icon adapter.
+// local patch (pi-app): use the shared icon adapter.
 "use client";
 // beui.dev/components/blocks/infinite-masonry
 

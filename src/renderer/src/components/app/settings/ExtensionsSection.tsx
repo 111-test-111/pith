@@ -110,7 +110,7 @@ export function ExtensionsSection() {
         className="grid gap-4 sm:grid-cols-[12rem_minmax(0,1fr)] sm:items-start"
       >
         <div className="flex flex-col gap-2 sm:sticky sm:top-0">
-          <TabsList className="flex h-max flex-col items-stretch gap-1 rounded-2xl p-1.5">
+          <TabsList className="flex h-max flex-col items-stretch gap-1 rounded-card p-1.5">
             {data.extensions.map((extension) => (
               <TabsTrigger
                 key={extension.id}

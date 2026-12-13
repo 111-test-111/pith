@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <style>@media(prefers-color-scheme:dark){:root{--paint-0:#2e5f4c;--paint-1:#77dcb5}}</style>
+  <path fill="var(--paint-0,#b9ead5)" d="M.7 7.55C.7 5.03 1.79 3.78 3.85 3.61C5.38 3.48 4.76 1.41 7.09 1.41H8.91C11.24 1.41 10.62 3.48 12.15 3.61C14.21 3.78 15.3 5.03 15.3 7.55V10.38C15.3 13 13.93 14.35 11.31 14.35H4.69C2.07 14.35 .7 13 .7 10.38Z"/>
+  <circle cx="8" cy="8.49" r="3.01" fill="none" stroke="var(--paint-1,#218664)" stroke-width="2"/>
+</svg>

@@ -10,13 +10,14 @@ import { installOfficePreviewWiring } from './office-preview-wiring'
 import { installTexPreviewWiring } from './tex-preview-wiring'
 import { guardExternalNavigation } from './navigation'
 import { loadSettings, saveSettings, type WindowBounds } from './settings'
-import { registerPictureInPictureIpc } from './picture-in-picture'
 import { registerQuitShortcut } from './shutdown'
-import { installWindowFocusWiring, windowChromeOptions } from './window-chrome'
+import { installWindowFocusWiring, installWindowResizeWiring, windowChromeOptions } from './window-chrome'
+import { WINDOW_MIN_WIDTH } from '../shared/workspace-layout'
 import { acquireRuntimeLock } from './runtime-lock'
+import { visualizationHost, visualizationScheme } from './visualization-host'
 
 // A privileged scheme has to be declared before the app is ready.
-registerMediaScheme()
+registerMediaScheme([visualizationScheme])
 // Same for the embedded browser's CDP endpoint: the port must be picked and its
 // Chromium switches appended before the app is ready.
 appendCdpSwitches(pickCdpPort())
@@ -36,10 +37,6 @@ process.on('unhandledRejection', (reason) => {
 
 const DEFAULT_WIDTH = 1320
 const DEFAULT_HEIGHT = 880
-// The floor has to leave Settings' 240px rail enough room for its widest
-// content: the usage records table spends five equal columns, so below ~900
-// the date clips and the cost's estimate marker runs into the tokens column.
-const MIN_WIDTH = 900
 const MIN_HEIGHT = 560
 /** Resize/move fire per frame; one write per gesture is enough. */
 const BOUNDS_SAVE_DELAY_MS = 400
@@ -55,7 +52,7 @@ const MIN_VISIBLE_EDGE = 48
  */
 function restoredWindowBounds(saved: WindowBounds | null): { x?: number; y?: number; width: number; height: number } {
   if (!saved) return { width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT }
-  const width = Math.max(MIN_WIDTH, Math.round(saved.width) || DEFAULT_WIDTH)
+  const width = Math.max(WINDOW_MIN_WIDTH, Math.round(saved.width) || DEFAULT_WIDTH)
   const height = Math.max(MIN_HEIGHT, Math.round(saved.height) || DEFAULT_HEIGHT)
   const x = typeof saved.x === 'number' ? Math.round(saved.x) : undefined
   const y = typeof saved.y === 'number' ? Math.round(saved.y) : undefined
@@ -76,7 +73,7 @@ function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
     ...restoredWindowBounds(saved),
     ...windowChromeOptions(),
-    minWidth: MIN_WIDTH,
+    minWidth: WINDOW_MIN_WIDTH,
     minHeight: MIN_HEIGHT,
     show: false,
     title: 'Pith',
@@ -96,6 +93,7 @@ function createWindow(): BrowserWindow {
   })
 
   installWindowFocusWiring(win)
+  installWindowResizeWiring(win)
   registerQuitShortcut(win.webContents, () => app.quit())
 
   // Embedded browser wiring: per-contents window-open routing (this replaces the
@@ -106,6 +104,7 @@ function createWindow(): BrowserWindow {
   // the service initializes in ipc.ts (registerIpc).
   installBrowserWiring(win, broadcast)
   installHtmlPreviewWiring(win)
+  visualizationHost.wire(win)
   installOfficePreviewWiring(win)
   installTexPreviewWiring(win)
 
@@ -180,18 +179,16 @@ app.whenReady().then(async () => {
   const pi = createPiManager()
   // Hydrate the last snapshot and start the worker scan without holding the window.
   pi.startUsageStats()
-  const pictureInPicture = registerPictureInPictureIpc()
-  const isQuitting = registerIpc(pi, () => pictureInPicture.mainWindow(), (preferences) => pictureInPicture.setPreferences(preferences))
-  app.on('before-quit', () => pictureInPicture.dispose())
+  const isQuitting = registerIpc(pi)
   // The scheduler boots with the app: cheap when no tasks are saved (the
   // first tick short-circuits before touching storage or the agent engine).
   pi.startScheduledTasks()
   installMediaProtocol()
+  visualizationHost.install(pi)
   createWindow()
 
   app.on('activate', () => {
     if (isQuitting()) return
-    if (pictureInPicture.focus()) return
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })

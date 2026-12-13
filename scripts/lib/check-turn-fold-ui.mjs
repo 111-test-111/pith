@@ -179,11 +179,11 @@ export async function checkTurnFoldUi(evaluate, pause, capture = async () => {})
           const bubble = bubbleBounds(row);
           return [bubble.top - bubbleBounds(rows[index-1]).bottom, bubbleBounds(rows[index+1]).top - bubble.bottom];
         }),
-        clearance: bubbles.flatMap(row => {
+        actions: bubbles.map(row => {
+          const bubble = bubbleBounds(row);
+          const actionRow = row.querySelector('[data-message-actions]').getBoundingClientRect();
           const next = rows[rows.indexOf(row)+1];
-          if (!next.hasAttribute('data-turn-steer')) return [];
-          const button = row.querySelector('[data-message-actions="overlay"] button').getBoundingClientRect();
-          return [[button.top - bubbleBounds(row).bottom, bubbleBounds(next).top - button.bottom]];
+          return [Math.round(actionRow.top - bubble.bottom), Math.round(bubbleBounds(next).top - actionRow.bottom)];
         }),
         order: rows.map(row => row.textContent).join(' '),
       };
@@ -192,9 +192,12 @@ export async function checkTurnFoldUi(evaluate, pause, capture = async () => {})
     assert.equal(steers.controls, steers.hidden.length, 'the only trigger announces every controlled process section')
     assert.ok(steers.hidden.every(value => value === !open), 'every folded process section follows the same trigger')
     assert.equal(steers.sharedGroup && steers.sameBubbles, true, 'steers remain visible in the same DOM nodes while toggling')
-    assert.deepEqual(steers.gaps, open ? [[24,24],[24,36],[36,24]] : [[24,36],[36,36],[36,24]],
-      'consecutive bubbles have room for actions, including across a folded process section')
-    assert.deepEqual(steers.clearance, open ? [[6,6]] : [[6,6],[6,6]], 'action buttons have equal clearance from both bubbles')
+    // A steering bubble carries the ordinary in-flow action row, so it adds the
+    // same 12px above its actions and 24px row gap below them an ordinary user
+    // message does. Only the gap above a bubble depends on what precedes it.
+    assert.deepEqual(steers.gaps.map(([, below]) => below), [64,64,64],
+      'every steering bubble keeps the ordinary action row and row gap below it')
+    assert.deepEqual(steers.actions, [[12,24],[12,24],[12,24]], 'action rows sit in flow with the ordinary clearance')
     assert.match(steers.order, open
       ? /Work before either steer.*First steering bubble.*Work between the steers.*Second steering bubble.*Third steering bubble.*Answer after both steers/s
       : /First steering bubble.*Second steering bubble.*Third steering bubble.*Answer after both steers/s)
@@ -270,8 +273,8 @@ export async function checkTurnFoldUi(evaluate, pause, capture = async () => {})
     { name: 'stopped with files', rounds: "{...window.round(30,[]),stopReason:'aborted',errorMessage:'Request aborted'}", write: true },
     { name: 'error with files', rounds: "{...window.round(30,[]),stopReason:'error',errorMessage:'provider failed'}", write: true }
   ]
-  for (const corners of ['square', 'squircle']) for (const compact of [false, true]) {
-    await evaluate(`document.documentElement.dataset.corners='${corners}';document.documentElement.dataset.compactTools='${compact}'`)
+  for (const compact of [false, true]) {
+    await evaluate(`document.documentElement.dataset.compactTools='${compact}'`)
     for (const ending of endings) {
       await snapshot(ending.rounds, false, ending.write)
       await pause(260)
@@ -290,7 +293,7 @@ export async function checkTurnFoldUi(evaluate, pause, capture = async () => {})
             ? next.getBoundingClientRect().top - section.getBoundingClientRect().bottom : null
         };
       })()`)
-      const label = ending.name + '/' + corners + '/' + compact
+      const label = ending.name + '/' + compact
       assert.equal(spacing.action, textSpacing.action, label + ': button gap matches normal text')
       assert.equal(spacing.glyph, textSpacing.glyph, label + ': visible glyph gap matches normal text')
       if (spacing.divider !== null) assert.equal(spacing.divider, textSpacing.divider, label + ': divider gap matches normal text')

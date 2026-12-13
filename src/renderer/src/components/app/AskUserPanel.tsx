@@ -1,29 +1,40 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/motion/button'
 import { Checkbox } from '@/components/motion/checkbox'
-import { Input } from '@/components/motion/input'
 import { RadioGroup, RadioGroupItem } from '@/components/motion/radio'
 import { Tabs, TabsList, TabsTrigger } from '@/components/motion/tabs'
-import { Check, ChevronDown, ChevronUp, ChevronsDownUp, ChevronsUpDown, CircleHelp, Clock, PencilLine, X } from '@/lib/icons'
-import { EASE_OUT } from '@/lib/ease'
+import { Check, ChevronsDownUp, ChevronsUpDown, CircleHelp, Clock, X } from '@/lib/icons'
+import { EASE_OUT_CSS } from '@/lib/ease'
+import { useReduceMotion, useSystemReducedMotion } from '@/lib/reduce-motion'
+import { cn } from '@/lib/utils'
 import { useI18n } from '@/i18n'
 import { askUserAnswerText } from '../../../../shared/ask-user'
 import type { AskUserAnswer, AskUserToolDetails, PendingAskUserDTO } from '../../../../shared/ask-user'
 
-/** A single-select pick slides to the next question after this beat; the last
+/** A single-select pick switches to the next question after this beat; the last
  * question never auto-submits — submission belongs to an explicit confirm. */
 const AUTO_ADVANCE_MS = 480
+const QUESTION_RESIZE_MS = 140
+const QUESTION_FADE_MS = 90
 
-/** Directional question slide: the incoming question travels 14px along the
- * travel direction and fades in behind the outgoing one (which exits the
- * other way), so prev/next and the auto-advance each read as one continuous
- * motion instead of a hard swap. */
-const SLIDE_DISTANCE_PX = 14
-const questionVariants = {
-  enter: (direction: number) => ({ opacity: 0, y: SLIDE_DISTANCE_PX * direction }),
-  center: { opacity: 1, y: 0 },
-  exit: (direction: number) => ({ opacity: 0, y: -SLIDE_DISTANCE_PX * direction })
+// Match the beUI selection frame to the first line of a wrapping label.
+const OPTION_CONTROL_CLASS = 'items-start gap-2 px-2 py-1 [&>button]:mt-[calc((var(--app-line-ui)-0.875rem)/2)] [&>span]:wrap-anywhere [&>span]:leading-ui'
+const OPTION_ROW_CLASS = 'rounded-control hover:bg-muted/60 data-[selected=true]:bg-primary/10 data-[selected=true]:hover:bg-primary/15'
+// The free-text choice is a row like every other option, so its control keeps
+// the same inset and splits the option gap around the text column: the field
+// starts exactly where the option labels start.
+const CUSTOM_CONTROL_CLASS = 'shrink-0 self-stretch pl-2 pr-2'
+const CUSTOM_OPTION_VALUE = 'custom'
+
+type AnswerDraft = {
+  selected: number[]
+  customSelected: boolean
+  customText: string
+}
+const EMPTY_ANSWER: AnswerDraft = { selected: [], customSelected: false, customText: '' }
+
+function hasDraftAnswer(draft: AnswerDraft = EMPTY_ANSWER): boolean {
+  return draft.selected.length > 0 || (draft.customSelected && Boolean(draft.customText.trim()))
 }
 
 /**
@@ -57,7 +68,7 @@ export type AskUserRespondPayload = { answers: AskUserAnswer[] } | { cancelled: 
  * turn (or a subagent child in its parent's chat), answered here.
  *
  * Behaviour ported from pi-web's AskUserPanel onto beUI controls: one question
- * visible at a time with a header chip row for jumping between them, radios
+ * visible at a time with tabs for jumping between them, radios
  * auto-advance, checkboxes (multiSelect) wait for an explicit submit, every
  * question offers a free-text answer, and both Skip/Esc and the close button
  * dismiss the whole set without an error — the model is told the user did not
@@ -86,10 +97,7 @@ export function AskUserPanel({
   const { t } = useI18n()
   const questions = request.questions
   const [qi, setQi] = useState(0)
-  /** Per question: picked option indices. */
-  const [answers, setAnswers] = useState<Record<number, number[]>>({})
-  /** Per question: free-form answer. */
-  const [custom, setCustom] = useState<Record<number, string>>({})
+  const [answers, setAnswers] = useState<Record<number, AnswerDraft>>({})
   /** Local settle feedback: null while the question is still open. */
   const [settled, setSettled] = useState<'sent' | 'cancelled' | null>(null)
   const [collapsed, setCollapsed] = useState(false)
@@ -97,12 +105,12 @@ export function AskUserPanel({
   const [engagedLocally, setEngagedLocally] = useState(false)
   const advanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const optionBaseId = useId()
-  /** Travel direction of the last question change (+1 forward), which the
-   * slide animation follows so Back visually reverses Forward. */
-  const [direction, setDirection] = useState(1)
-  const reduceMotion = useReducedMotion()
-  const slideTransition = reduceMotion ? { duration: 0 } : { duration: 0.25, ease: EASE_OUT }
-
+  const customInputId = `${optionBaseId}-${qi}-custom`
+  const cancelAdvance = useCallback(() => {
+    if (advanceTimer.current === null) return
+    clearTimeout(advanceTimer.current)
+    advanceTimer.current = null
+  }, [])
   // A different question set in the same mount position starts from scratch:
   // main can publish set B before the renderer has processed set A's settle,
   // and a stale `settled`/`qi` would render the new set as already answered.
@@ -111,22 +119,20 @@ export function AskUserPanel({
     setActiveId(request.requestId)
     setQi(0)
     setAnswers({})
-    setCustom({})
     setSettled(null)
     setCollapsed(false)
     setEngagedLocally(false)
-    setDirection(1)
   }
 
   const countdown = useCountdown(request, engagedLocally)
 
+  const question = questions[qi] ?? questions[0]!
+  const multiSelect = question.multiSelect === true
   const last = qi === questions.length - 1
-  const selected = answers[qi] ?? []
-  const hasAnswer = selected.length > 0 || Boolean(custom[qi]?.trim())
+  const draft = answers[qi] ?? EMPTY_ANSWER
+  const hasAnswer = hasDraftAnswer(draft)
 
-  useEffect(() => () => {
-    if (advanceTimer.current) clearTimeout(advanceTimer.current)
-  }, [])
+  useEffect(() => cancelAdvance, [cancelAdvance, request.requestId])
 
   // Esc = dismiss the questions, Enter = advance/submit. Capture-phase on
   // window so the panel owns the keys before the composer's Esc-to-stop; a
@@ -167,24 +173,25 @@ export function AskUserPanel({
 
   const goTo = (next: number) => {
     engage()
-    if (advanceTimer.current) clearTimeout(advanceTimer.current)
-    const clamped = Math.min(Math.max(next, 0), questions.length - 1)
-    if (clamped === qi) return
-    setDirection(clamped > qi ? 1 : -1)
-    setQi(clamped)
+    cancelAdvance()
+    setQi(Math.min(Math.max(next, 0), questions.length - 1))
   }
 
   const answerPayload = (): AskUserAnswer[] =>
-    questions.map((question, index) => ({
-      question: question.question,
-      selected: (answers[index] ?? [])
-        .map((optionIndex) => question.options[optionIndex]?.label)
-        .filter((label): label is string => Boolean(label)),
-      ...(custom[index]?.trim() ? { custom: custom[index]!.trim() } : {})
-    }))
+    questions.map((question, index) => {
+      const answer = answers[index] ?? EMPTY_ANSWER
+      const customText = answer.customSelected ? answer.customText.trim() : ''
+      return {
+        question: question.question,
+        selected: answer.selected
+          .map((optionIndex) => question.options[optionIndex]?.label)
+          .filter((label): label is string => Boolean(label)),
+        ...(customText ? { custom: customText } : {})
+      }
+    })
 
   const send = () => {
-    if (advanceTimer.current) clearTimeout(advanceTimer.current)
+    cancelAdvance()
     setSettled('sent')
     onRespond(request.requestId, { answers: answerPayload() })
   }
@@ -203,81 +210,54 @@ export function AskUserPanel({
 
   /** Skip / Esc / close: settle the model's call as a dismissal and say so. */
   const skip = () => {
-    if (advanceTimer.current) clearTimeout(advanceTimer.current)
+    cancelAdvance()
     setSettled('cancelled')
     onRespond(request.requestId, { cancelled: true })
   }
   skipRef.current = skip
 
-  const toggle = (index: number) => {
+  const toggleOption = (index: number) => {
     engage()
-    const multi = questions[qi]!.multiSelect === true
     setAnswers((current) => {
-      const picked = current[qi] ?? []
-      const next = !multi
+      const previous = current[qi] ?? EMPTY_ANSWER
+      const selected = !multiSelect
         ? [index]
-        : picked.includes(index)
-          ? picked.filter((item) => item !== index)
-          : [...picked, index]
-      return { ...current, [qi]: next }
+        : previous.selected.includes(index)
+          ? previous.selected.filter((item) => item !== index)
+          : [...previous.selected, index]
+      return { ...current, [qi]: { ...previous, selected, customSelected: multiSelect && previous.customSelected } }
     })
-    if (!multi) {
-      // Free text and a single pick are mutually exclusive answers; a
-      // multi-select keeps both (pi-web semantics).
-      setCustom((current) => ({ ...current, [qi]: '' }))
-      if (!last) {
-        if (advanceTimer.current) clearTimeout(advanceTimer.current)
-        advanceTimer.current = setTimeout(() => {
-          setDirection(1)
-          setQi((current) => Math.min(questions.length - 1, current + 1))
-        }, AUTO_ADVANCE_MS)
-      }
+    if (!multiSelect && !last) {
+      cancelAdvance()
+      advanceTimer.current = setTimeout(() => {
+        advanceTimer.current = null
+        setQi((current) => Math.min(questions.length - 1, current + 1))
+      }, AUTO_ADVANCE_MS)
     }
   }
 
-  const stateAttr = settled ?? (collapsed ? 'collapsed' : 'open')
-
-  // Collapsed: one quiet line that names the question and keeps every action
-  // reachable — reopen, or close it unanswered.
-  if (collapsed && settled === null) {
-    return (
-      <div className="chat-gutter pb-2" data-ask-user={request.requestId} data-ask-user-state={stateAttr}>
-        <div className="chat-column">
-          <div className="flex items-center gap-1.5 rounded-control border border-border bg-card py-1 pl-2.5 pr-1 shadow-overlay">
-            <CircleHelp aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
-              {questions[qi]!.question}
-            </span>
-            <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
-              {qi + 1} / {questions.length}
-            </span>
-            <Button
-              variant="ghost"
-              size="icon"
-              data-ask-user-action="expand"
-              aria-label={t('askUser.expand')}
-              title={t('askUser.expand')}
-              className="size-6"
-              onClick={() => { engage(); setCollapsed(false) }}
-            >
-              <ChevronsUpDown aria-hidden="true" className="size-3.5" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              data-ask-user-action="close"
-              aria-label={t('askUser.close')}
-              title={t('askUser.close')}
-              className="size-6 text-muted-foreground"
-              onClick={skip}
-            >
-              <X aria-hidden="true" className="size-3.5" />
-            </Button>
-          </div>
-        </div>
-      </div>
-    )
+  const updateCustom = (customSelected: boolean, customText?: string) => {
+    engage()
+    cancelAdvance()
+    setAnswers((current) => {
+      const previous = current[qi] ?? EMPTY_ANSWER
+      return {
+        ...current,
+        [qi]: {
+          selected: multiSelect ? previous.selected : [],
+          customSelected,
+          customText: customText ?? previous.customText
+        }
+      }
+    })
   }
+
+  const selectCustom = (checked: boolean) => {
+    updateCustom(checked)
+    if (checked) document.getElementById(customInputId)?.focus({ preventScroll: true })
+  }
+
+  const stateAttr = settled ?? (collapsed ? 'collapsed' : 'open')
 
   // Settled locally: a quiet chip in the panel's own place, kept until main's
   // republished pending list unmounts the panel.
@@ -287,6 +267,7 @@ export function AskUserPanel({
       <div className="chat-gutter pb-2" data-ask-user={request.requestId} data-ask-user-state={stateAttr}>
         <div className="chat-column">
           <span
+            role="status"
             data-ask-user-action="settled"
             className={
               sent
@@ -302,195 +283,328 @@ export function AskUserPanel({
     )
   }
 
-  const question = questions[qi]!
-  const sourceBadge = request.source?.kind === 'subagent' ? (
-    <span className="rounded-control border border-border bg-muted px-1.5 py-0.5 text-caption font-semibold text-muted-foreground">
-      {request.source.profile
-        ? t('askUser.sourceSubagentNamed', { profile: request.source.profile })
-        : t('askUser.sourceSubagent')}
-    </span>
-  ) : null
+  const multipleQuestions = questions.length > 1
+  const sourceLabel = request.source?.kind === 'subagent'
+    ? request.source.profile
+      ? t('askUser.sourceSubagentNamed', { profile: request.source.profile })
+      : t('askUser.sourceSubagent')
+    : t('askUser.kicker')
+  const headerLabel = collapsed ? question.question : sourceLabel
+  const toggleLabel = t(collapsed ? 'askUser.expand' : 'askUser.collapse')
+  const optionTransition = multiSelect ? 'transition-colors' : undefined
+  const options = question.options.map((option, index) => {
+    const controlId = `${optionBaseId}-${qi}-${index}`
+    const picked = draft.selected.includes(index)
+    return (
+      <OptionRow key={controlId} index={index} description={option.description} controlId={controlId} picked={picked} className={optionTransition}>
+        {multiSelect ? (
+          <Checkbox
+            id={controlId}
+            checked={picked}
+            onCheckedChange={() => toggleOption(index)}
+            label={option.label}
+            aria-label={option.label}
+            className={OPTION_CONTROL_CLASS}
+          />
+        ) : (
+          <RadioGroupItem id={controlId} value={String(index)} label={option.label} className={OPTION_CONTROL_CLASS} animateSelection={false} />
+        )}
+      </OptionRow>
+    )
+  })
+  const customLabel = t('askUser.customPlaceholder')
+  const choices = (
+    <>
+      {options}
+      <div
+        data-ask-user-custom=""
+        data-selected={draft.customSelected}
+        className={cn('flex min-w-0 items-center pr-2', OPTION_ROW_CLASS, optionTransition)}
+      >
+        {multiSelect ? (
+          <Checkbox
+            checked={draft.customSelected}
+            onCheckedChange={selectCustom}
+            aria-label={customLabel}
+            className={CUSTOM_CONTROL_CLASS}
+          />
+        ) : (
+          <RadioGroupItem
+            value={CUSTOM_OPTION_VALUE}
+            label={customLabel}
+            className={cn(CUSTOM_CONTROL_CLASS, '[&>span]:sr-only')}
+            animateSelection={false}
+          />
+        )}
+        <input
+          id={customInputId}
+          value={draft.customText}
+          // local patch (pi-app): taking the caret chooses this option. The row
+          // checks itself before the first character lands, so the list never
+          // shows a caret sitting in an answer that is not picked.
+          onFocus={() => {
+            cancelAdvance()
+            if (!draft.customSelected) updateCustom(true)
+          }}
+          onChange={(event) => updateCustom(true, event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229 && hasAnswer) {
+              event.preventDefault()
+              advance()
+            }
+          }}
+          placeholder={customLabel}
+          aria-label={customLabel}
+          // local patch (pi-app): the option row IS this field's frame. A framed
+          // input inside the highlighted row drew a second, nearly coincident
+          // rounded rectangle — its border lines met the row's own edges on
+          // hover and selection. The row supplies the single frame (fill on
+          // hover, primary tint when picked); the field only supplies text, on
+          // the option text column and on the option row's line box. The
+          // placeholder keeps the muted tone of a secondary label — it is an
+          // option at rest, and only the caret and the hover fill say it edits.
+          // py-1.5 rather than the options' py-1: the row is the only one you
+          // type into, so it carries a little more room than a one-line option.
+          className={cn(
+            'block min-w-0 flex-1 bg-transparent py-1.5 pr-1 text-sm leading-ui text-foreground caret-foreground outline-none placeholder:text-muted-foreground',
+            !draft.customSelected && 'text-muted-foreground'
+          )}
+        />
+      </div>
+    </>
+  )
 
   return (
     <div className="chat-gutter pb-2" data-ask-user={request.requestId} data-ask-user-state={stateAttr}>
       <div className="chat-column">
-      <div className="relative rounded-card border border-border bg-card p-4 shadow-overlay">
-        <div className="absolute right-2.5 top-2.5 flex items-center gap-0.5">
-          <Button
-            variant="ghost"
-            size="icon"
-            data-ask-user-action="collapse"
-            aria-label={t('askUser.collapse')}
-            title={t('askUser.collapse')}
-            className="size-7 text-muted-foreground"
-            onClick={() => setCollapsed(true)}
-          >
-            <ChevronsDownUp aria-hidden="true" className="size-4" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            data-ask-user-action="close"
-            aria-label={t('askUser.close')}
-            title={t('askUser.close')}
-            className="size-7 text-muted-foreground"
-            onClick={skip}
-          >
-            <X aria-hidden="true" className="size-4" />
-          </Button>
-        </div>
-
-        <div className="mb-2 flex items-center gap-1.5 pr-16 text-xs font-semibold text-muted-foreground">
-          <CircleHelp aria-hidden="true" className="size-3.5" />
-          <span>{t('askUser.kicker')}</span>
-          {sourceBadge}
-          {/* The auto-settle deadline is main's; the panel only reads it down,
-              and any real interaction takes it away for good. */}
-          {countdown !== null ? (
+        <div className={cn('rounded-card border border-border bg-card px-3.5', collapsed ? 'py-1' : 'pt-1.5 pb-2.5')}>
+          <div className="flex min-w-0 items-center gap-2">
+            <CircleHelp aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
             <span
-              data-ask-user-countdown={countdown}
-              className="ml-auto inline-flex shrink-0 items-center gap-1 text-caption font-medium tabular-nums text-muted-foreground/70"
+              data-ask-user-heading=""
+              className={cn('min-w-0 flex-1 truncate', collapsed ? 'text-sm font-medium text-foreground' : 'text-xs text-muted-foreground')}
+              title={headerLabel}
             >
-              <Clock aria-hidden="true" className="size-3" />
-              {t('askUser.countdown', { time: formatCountdown(countdown) })}
+              {headerLabel}
             </span>
-          ) : null}
-        </div>
-
-        {/* Each question's own `header` — the short label the model supplies —
-            is the tab label, falling back to its ordinal. It is
-            both the only place that label is ever shown and the fastest way
-            between questions of a long set. */}
-        {questions.length > 1 ? (
-          <div className="mb-2.5" data-ask-user-chips="">
-            <Tabs value={String(qi)} onValueChange={value => goTo(Number(value))} variant="underline">
-              <TabsList className="flex flex-wrap border-b-0">
-                {questions.map((item, index) => (
-                  <TabsTrigger
-                    key={`${index}:${item.question}`}
-                    value={String(index)}
-                    data-ask-user-chip={index}
-                    aria-current={index === qi ? 'true' : undefined}
-                    aria-label={item.header ?? `${index + 1}`}
-                    className="h-6 min-h-0 min-w-0 max-w-40 gap-1 px-2 text-caption font-semibold"
-                  >
-                    {answers[index]?.length || custom[index]?.trim() ? (
-                      <Check aria-hidden="true" className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                    ) : null}
-                    <span className="truncate">{item.header ?? `${index + 1}`}</span>
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
+            {collapsed && multipleQuestions ? (
+              <span className="shrink-0 text-caption tabular-nums text-muted-foreground">{qi + 1} / {questions.length}</span>
+            ) : null}
+            {!collapsed && countdown !== null ? (
+              <span
+                data-ask-user-countdown={countdown}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-caption tabular-nums text-muted-foreground"
+              >
+                <Clock aria-hidden="true" className="size-3 shrink-0" />
+                {t('askUser.countdown', { time: formatCountdown(countdown) })}
+              </span>
+            ) : null}
+            {/* The header actions use the titlebar's icon-button rhythm: 32px
+                ghost frames one 4px gap apart, with the same muted → foreground
+                hover. The extra leading margin keeps the countdown text a
+                button-inset away from the first frame. */}
+            <div className="ml-1 flex shrink-0 items-center gap-1">
+              <Button
+                variant="ghost"
+                size="icon"
+                data-ask-user-action={collapsed ? 'expand' : 'collapse'}
+                aria-label={toggleLabel}
+                aria-expanded={!collapsed}
+                title={toggleLabel}
+                onClick={() => {
+                  if (collapsed) engage()
+                  setCollapsed(!collapsed)
+                }}
+              >
+                {collapsed ? <ChevronsUpDown aria-hidden="true" className="size-4" /> : <ChevronsDownUp aria-hidden="true" className="size-4" />}
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                data-ask-user-action="close"
+                aria-label={t('askUser.close')}
+                title={t('askUser.close')}
+                onClick={skip}
+              >
+                <X aria-hidden="true" className="size-4" />
+              </Button>
+            </div>
           </div>
-        ) : null}
 
-        {/* The `layout` wrapper smooths the card's height as questions of
-            different lengths trade places (popLayout floats the exiting
-            question out of the flow, so the box would otherwise jump). */}
-        <motion.div layout transition={slideTransition}>
-          <AnimatePresence initial={false} custom={direction} mode="popLayout">
-            <motion.div
-              key={qi}
-              custom={direction}
-              variants={questionVariants}
-              initial="enter"
-              animate="center"
-              exit="exit"
-              transition={slideTransition}
-            >
-              <p className="mb-3 pr-7 text-sm font-semibold leading-ui-loose text-foreground">
-                {question.question}
-              </p>
-
-              <div className="flex flex-col gap-1.5">
-                {question.multiSelect === true ? (
-                  question.options.map((option, index) => (
-                    <OptionRow key={`${qi}:${index}`} index={index} description={option.description} controlId={`${optionBaseId}-${qi}-${index}`}>
-                      <Checkbox
-                        id={`${optionBaseId}-${qi}-${index}`}
-                        checked={selected.includes(index)}
-                        onCheckedChange={() => toggle(index)}
-                        label={option.label}
-                        aria-label={option.label}
-                      />
-                    </OptionRow>
-                  ))
+          {!collapsed ? (
+            <>
+              <AskUserQuestionBody key={request.requestId} questionIndex={qi}>
+                <p className="wrap-anywhere text-sm font-semibold leading-ui-loose text-foreground">{question.question}</p>
+                {multiSelect ? (
+                  <div role="group" aria-label={question.question} className="flex flex-col gap-0.5">{choices}</div>
                 ) : (
                   <RadioGroup
-                    value={selected[0] !== undefined ? String(selected[0]) : ''}
-                    onValueChange={(value) => toggle(Number(value))}
-                    className="gap-1.5"
+                    aria-label={question.question}
+                    value={draft.customSelected ? CUSTOM_OPTION_VALUE : draft.selected[0]?.toString() ?? ''}
+                    onValueChange={(value) => value === CUSTOM_OPTION_VALUE ? selectCustom(true) : toggleOption(Number(value))}
+                    className="gap-0.5"
                   >
-                    {question.options.map((option, index) => (
-                      <OptionRow key={`${qi}:${index}`} index={index} description={option.description} controlId={`${optionBaseId}-${qi}-${index}`}>
-                        <RadioGroupItem id={`${optionBaseId}-${qi}-${index}`} value={String(index)} label={option.label} />
-                      </OptionRow>
-                    ))}
+                    {choices}
                   </RadioGroup>
                 )}
-                <div className="pt-1 pl-1">
-                  <Input
-                    value={custom[qi] ?? ''}
-                    onChange={(value) => {
-                      engage()
-                      setCustom((current) => ({ ...current, [qi]: value }))
-                      if (question.multiSelect !== true) setAnswers((current) => ({ ...current, [qi]: [] }))
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' && hasAnswer) {
-                        event.preventDefault()
-                        advance()
-                      }
-                    }}
-                    placeholder={t('askUser.customPlaceholder')}
-                    aria-label={t('askUser.customPlaceholder')}
-                    leftIcon={<PencilLine aria-hidden="true" className="size-3.5" />}
-                  />
+              </AskUserQuestionBody>
+
+              <div className="mt-2 flex min-w-0 items-center gap-2">
+                {multipleQuestions ? (
+                  <Tabs value={String(qi)} onValueChange={(value) => goTo(Number(value))} variant="underline" className="min-w-0">
+                    <TabsList className="flex min-w-0 gap-0.5 border-b-0">
+                      {questions.map((item, index) => {
+                        const active = index === qi
+                        const label = t('askUser.questionTab', { number: index + 1, title: item.header ?? item.question })
+                        const answered = hasDraftAnswer(answers[index])
+                        return (
+                          <TabsTrigger
+                            key={index}
+                            value={String(index)}
+                            data-ask-user-tab={index}
+                            aria-label={answered ? `${label} · ${t('askUser.answered')}` : label}
+                            tabIndex={active ? 0 : -1}
+                            title={label}
+                            onKeyDown={(event) => {
+                              if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+                              if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+                              event.preventDefault()
+                              const offset = event.key === 'ArrowLeft' ? -1 : 1
+                              const next = (index + offset + questions.length) % questions.length
+                              const tabs = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+                              tabs?.[next]?.focus({ preventScroll: true })
+                              goTo(next)
+                            }}
+                            className={cn(
+                              'h-7 min-h-0 min-w-0 gap-1 whitespace-nowrap px-2 text-caption focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ring',
+                              !active && 'shrink-0'
+                            )}
+                          >
+                            <span className="shrink-0 tabular-nums">{index + 1}</span>
+                            {active && item.header ? <span className="min-w-0 truncate">{item.header}</span> : null}
+                            {answered ? <Check aria-hidden="true" className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400" /> : null}
+                          </TabsTrigger>
+                        )
+                      })}
+                    </TabsList>
+                  </Tabs>
+                ) : null}
+                <div className="ml-auto flex shrink-0 items-center gap-1">
+                  <Button variant="ghost" size="sm" className="h-7 px-2.5" data-ask-user-action="skip" onClick={skip}>
+                    {t('askUser.skip')}
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    className="h-7 bg-primary/10 hover:bg-primary/15 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
+                    data-ask-user-action="submit"
+                    disabled={!hasAnswer}
+                    onClick={advance}
+                  >
+                    {last ? t('askUser.send') : t('askUser.continue')}
+                  </Button>
                 </div>
               </div>
-            </motion.div>
-          </AnimatePresence>
-        </motion.div>
-
-        <div className="mt-3 flex items-center justify-between gap-3 border-t border-border pt-2.5">
-          <div className="flex items-center gap-1 text-muted-foreground">
-            <Button
-              variant="ghost"
-              size="icon"
-              data-ask-user-action="prev"
-              aria-label={t('askUser.prevQuestion')}
-              disabled={qi <= 0}
-              className="size-7"
-              onClick={() => goTo(qi - 1)}
-            >
-              <ChevronUp aria-hidden="true" className="size-4" />
-            </Button>
-            <span className="min-w-[3ch] text-center text-xs font-semibold tabular-nums">
-              {qi + 1} / {questions.length}
-            </span>
-            <Button
-              variant="ghost"
-              size="icon"
-              data-ask-user-action="next"
-              aria-label={t('askUser.nextQuestion')}
-              disabled={last}
-              className="size-7"
-              onClick={() => goTo(qi + 1)}
-            >
-              <ChevronDown aria-hidden="true" className="size-4" />
-            </Button>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <Button variant="ghost" size="sm" data-ask-user-action="skip" onClick={skip}>
-              {t('askUser.skip')}
-            </Button>
-            <Button variant="primary" size="sm" data-ask-user-action="submit" disabled={!hasAnswer} onClick={advance}>
-              {last ? t('askUser.send') : t('askUser.continue')}
-            </Button>
-          </div>
+            </>
+          ) : null}
         </div>
       </div>
+    </div>
+  )
+}
+
+function AskUserQuestionBody({ questionIndex, children }: { questionIndex: number; children: ReactNode }) {
+  const viewportRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const previousLayout = useRef<{ questionIndex: number; height: number }>(null)
+  const appReduced = useReduceMotion()
+  const systemReduced = useSystemReducedMotion()
+  const reduceMotion = appReduced || systemReduced
+
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current!
+    const content = contentRef.current!
+    const previous = previousLayout.current
+    let targetHeight = content.getBoundingClientRect().height
+    let resizeAnimation: Animation | undefined
+    let fadeAnimation: Animation | undefined
+
+    const rememberHeight = (height: number) => {
+      previousLayout.current = { questionIndex, height }
+    }
+
+    function reveal() {
+      viewport.style.overflow = ''
+      content.style.opacity = ''
+      content.inert = false
+      fadeAnimation = content.animate([{ opacity: 0 }, { opacity: 1 }], {
+        duration: QUESTION_FADE_MS,
+        easing: EASE_OUT_CSS,
+        fill: 'backwards'
+      })
+    }
+
+    function resize(fromHeight: number) {
+      resizeAnimation?.cancel()
+      resizeAnimation = undefined
+      if (Math.abs(fromHeight - targetHeight) < 0.5) {
+        reveal()
+        return
+      }
+
+      // Resize the flow box while the new text is invisible and laid out at its
+      // natural size. Revealing it never applies a layout transform to text.
+      content.style.opacity = '0'
+      content.inert = true
+      viewport.style.overflow = 'clip'
+      const animation = viewport.animate(
+        [{ height: `${fromHeight}px` }, { height: `${targetHeight}px` }],
+        { duration: QUESTION_RESIZE_MS, easing: EASE_OUT_CSS, fill: 'both' }
+      )
+      resizeAnimation = animation
+      animation.onfinish = () => {
+        if (resizeAnimation !== animation) return
+        measure()
+        if (resizeAnimation !== animation) return
+        animation.cancel()
+        resizeAnimation = undefined
+        reveal()
+      }
+    }
+
+    function measure() {
+      const height = content.getBoundingClientRect().height
+      if (height === targetHeight) return
+      targetHeight = height
+      rememberHeight(height)
+      // Width or font changes can give the incoming question a new height.
+      if (resizeAnimation) resize(viewport.getBoundingClientRect().height)
+    }
+
+    rememberHeight(targetHeight)
+    if (previous && previous.questionIndex !== questionIndex && !reduceMotion) resize(previous.height)
+    const observer = new ResizeObserver(measure)
+    observer.observe(content)
+
+    return () => {
+      observer.disconnect()
+      if (resizeAnimation) {
+        // A rapid tab switch starts from the height currently on screen.
+        rememberHeight(viewport.getBoundingClientRect().height)
+        resizeAnimation.cancel()
+        resizeAnimation = undefined
+      }
+      fadeAnimation?.cancel()
+      viewport.style.overflow = ''
+      content.style.opacity = ''
+      content.inert = false
+    }
+  }, [questionIndex, reduceMotion])
+
+  return (
+    <div ref={viewportRef} className="mt-1">
+      <div key={questionIndex} ref={contentRef} className="flex flex-col gap-1.5" data-ask-user-question="">
+        {children}
       </div>
     </div>
   )
@@ -598,18 +712,22 @@ function OptionRow({
   index,
   description,
   controlId,
+  picked,
+  className,
   children
 }: {
   index: number
   description?: string
   controlId: string
-  children: React.ReactNode
+  picked: boolean
+  className?: string
+  children: ReactNode
 }) {
   return (
-    <div className="flex flex-col" data-ask-user-option={index}>
+    <div className={cn('flex flex-col', OPTION_ROW_CLASS, className)} data-ask-user-option={index} data-selected={picked}>
       {children}
       {description ? (
-        <label htmlFor={controlId} className="pl-[26px] cursor-pointer select-none text-xs leading-snug text-muted-foreground">
+        <label htmlFor={controlId} className="cursor-pointer px-2 pb-1 pl-7.5 text-xs leading-snug wrap-anywhere text-muted-foreground select-none">
           {description}
         </label>
       ) : null}

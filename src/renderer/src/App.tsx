@@ -5,13 +5,12 @@ import { ImagePreviewProvider } from './components/app/ImagePreview'
 import { ToastProvider } from './components/app/ToastProvider'
 import { Welcome } from './components/app/Welcome'
 import { Workspace } from './components/app/Workspace'
-import { PictureInPicture } from './components/app/PictureInPicture'
 import { PiStore } from './state/pi-store'
 import { useNotificationSoundEvents, useScheduledTaskCompletionCue } from './lib/notification-sounds'
 import { I18nProvider, useI18n } from './i18n'
-import { applyAccent, useAccent, useCustomAccent } from './lib/accent'
-import { applyUiStyle, useUiStyle } from './lib/ui-style'
+import { applyAccent, useAccent } from './lib/accent'
 import type { SessionSnapshotDTO } from '../../shared/types'
+import { applyGeneralSettings } from './lib/general-settings'
 
 function AppInner() {
   const { t } = useI18n()
@@ -33,20 +32,8 @@ function AppInner() {
   const [hasCwd, setHasCwd] = useState(false)
   const [initError, setInitError] = useState<string | null>(null)
   const [accent, setAccent] = useAccent()
-  const [customAccent] = useCustomAccent()
-  // A layout effect (not an effect) so the preset/custom tokens are on <html>
-  // before the first paint: an effect would flash the default indigo on a
-  // custom-accent boot.
-  useLayoutEffect(() => {
-    applyAccent(accent, customAccent)
-  }, [accent, customAccent])
-
-  const [uiStyle, setUiStyle] = useUiStyle()
-  // A layout effect (not an effect) so the preset is on <html> before the
-  // first paint: an effect would flash the square style on a squircle boot.
-  useLayoutEffect(() => {
-    applyUiStyle(uiStyle)
-  }, [uiStyle])
+  // Apply the saved preset before the first paint.
+  useLayoutEffect(() => applyAccent(accent), [accent])
 
   useEffect(() => {
     const offEvent = window.pi.onEvent((event) => store.dispatch(event))
@@ -63,6 +50,7 @@ function AppInner() {
         if (cancelled) return
         const snapshot: SessionSnapshotDTO = await window.pi.init(info.cwd ?? undefined)
         if (cancelled) return
+        applyGeneralSettings(info)
         store.applySnapshot(snapshot)
         setHasCwd(true)
       } catch (error) {
@@ -119,8 +107,6 @@ function AppInner() {
         store={store}
         accent={accent}
         onAccentChange={setAccent}
-        uiStyle={uiStyle}
-        onUiStyleChange={setUiStyle}
       />
     </ImagePreviewProvider>
   )
@@ -130,11 +116,10 @@ function AppInner() {
  * splash — resolves through the same dictionary and any pane can raise
  * transient feedback through the one toast stack. */
 export default function App() {
-  const compact = new URLSearchParams(window.location.search).get('view') === 'pip'
   return (
     <I18nProvider>
       <ToastProvider>
-        {compact ? <PictureInPicture /> : <AppInner />}
+        <AppInner />
       </ToastProvider>
     </I18nProvider>
   )

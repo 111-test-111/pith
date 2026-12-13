@@ -3,9 +3,11 @@ import type { McpConfigScope, McpExposure } from './types'
 
 export const MCP_SERVER_NAME = /^[A-Za-z0-9_-]+$/
 export const MCP_EXPOSURES: McpExposure[] = ['codemode', 'deferred', 'direct', 'hidden']
+export const MCP_PROTOCOLS = ['auto', '2026-07-28'] as const
+export type McpProtocol = typeof MCP_PROTOCOLS[number]
 export const MCP_SERVER_FIELDS = new Set([
   'type', 'description', 'command', 'args', 'env', 'cwd', 'url', 'headers', 'oauth', 'auth',
-  'enabled', 'exposure', 'toolExposure', 'timeout'
+  'enabled', 'exposure', 'toolExposure', 'timeout', 'protocol'
 ])
 const OAUTH_FIELDS = new Set([
   'clientRegistration', 'clientId', 'clientSecret', 'callbackPort', 'callbackUrl', 'scope', 'clientName', 'authServerMetadataUrl'
@@ -14,6 +16,7 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 
 export interface McpServerEntry {
   type?: 'stdio' | 'http' | 'streamable-http'
+  protocol?: McpProtocol
   description?: string
   command?: string
   args?: string[]
@@ -40,9 +43,19 @@ export interface McpServerEntry {
 }
 
 export interface McpConfigDocument {
+  $schema?: string
   mcpServers: Record<string, McpServerEntry>
   autoEnableCodemode?: boolean
   [key: string]: unknown
+}
+
+/** Shared by the full JSON editor and main's write gate. The schema URL is
+ * editor metadata only. Loading a config never fetches it. */
+export function mcpDocumentFieldIssue(field: string, value: unknown): 'invalidField' | 'legacyField' | undefined {
+  if (field === 'mcpServers') return
+  if (field === '$schema') return typeof value === 'string' ? undefined : 'invalidField'
+  if (field === 'autoEnableCodemode') return typeof value === 'boolean' ? undefined : 'invalidField'
+  return 'legacyField'
 }
 
 /** SDK namespaces normalize hyphens, while editable config names stay verbatim. */
@@ -103,6 +116,7 @@ export function mcpServerIssues(name: string, value: unknown, scope: McpConfigSc
     if (!MCP_SERVER_FIELDS.has(field)) issues.push({ code: 'legacyField', field })
   }
   if (value.type !== undefined && !['stdio', 'http', 'streamable-http'].includes(String(value.type))) invalid('type')
+  if (value.protocol !== undefined && !MCP_PROTOCOLS.some(protocol => protocol === value.protocol)) invalid('protocol')
   if (value.description !== undefined && typeof value.description !== 'string') invalid('description')
   if (value.enabled !== undefined && typeof value.enabled !== 'boolean') invalid('enabled')
   if (value.exposure !== undefined && !normalizeMcpExposure(value.exposure)) invalid('exposure')

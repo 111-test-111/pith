@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <style>@media(prefers-color-scheme:dark){:root{--paint-0:#f8a1cc;--paint-1:#d571a6}}</style>
+  <path d="M1.9 7.3V9M8 2.6V13.4M14.1 7V8.5" fill="none" stroke="var(--paint-0,#bc5289)" stroke-width="2.27" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M4.95 5.35V11.55M11.05 4.45V10.6" fill="none" stroke="var(--paint-1,#e896bd)" stroke-width="2.29" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

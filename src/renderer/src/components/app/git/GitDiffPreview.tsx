@@ -38,7 +38,7 @@ export function GitDiffPreview({ state, store }: { state: GitState; store: GitSt
       </Tooltip>
       <Button variant="ghost" size="icon" className="size-6" aria-label={t('git.closeDiff')} onClick={() => store.clearSelection()}><X aria-hidden className="size-3.5" /></Button>
     </div>
-    <div ref={scroll} className="min-h-0 flex-1 overflow-y-auto px-1 pb-2" style={{ maskImage, WebkitMaskImage: maskImage }}>
+    <div ref={scroll} className="min-h-0 flex-1 overflow-y-auto px-1 pb-2 [&_[data-review-diff]]:mx-0" style={{ maskImage, WebkitMaskImage: maskImage }}>
       <div ref={content}>
         {state.diffLoading ? <p role="status" className="p-3 text-xs text-muted-foreground">{t('git.loading')}</p> : state.diffError ? (
           <div role="alert" className="space-y-2 p-3">

@@ -7,15 +7,15 @@ const parameters = Type.Object({
   goalId: Type.String({ minLength: 1, maxLength: 80 }),
   criteriaRevision: Type.Integer({ minimum: 1 }),
   status: Type.Union([Type.Literal('verify'), Type.Literal('complete'), Type.Literal('blocked')]),
-  evidence: Type.String({ minLength: 1, maxLength: 8000, description: 'Verification summary or the concrete external blocker. This text alone is not proof.' }),
+  evidence: Type.String({ minLength: 1, maxLength: 8000, description: 'Verification summary or external blocker.' }),
   claims: Type.Optional(Type.Array(Type.Object({
     criterionId: Type.String({ minLength: 1, maxLength: 80 }),
-    evidence: Type.String({ minLength: 1, maxLength: 1000, description: 'Explain how the referenced results satisfy this criterion.' }),
-    evidenceIds: Type.Array(Type.String({ minLength: 1, maxLength: 160 }), { minItems: 1, maxItems: 8, description: 'Successful current committed result IDs from get_goal. Pair command checks with a direct file inspection or change at the same observed version. Todo and model prose are not evidence.' })
+    evidence: Type.String({ minLength: 1, maxLength: 1000, description: 'How results prove this criterion.' }),
+    evidenceIds: Type.Array(Type.String({ minLength: 1, maxLength: 160 }), { minItems: 1, maxItems: 8, description: 'Current committed successes only. Pair commands with same-version file inspection or change. Exclude Todo and prose.' })
   }, { additionalProperties: false }), { maxItems: 32 }))
 }, { additionalProperties: false })
 export function createGoalTools(runtime: () => GoalRuntime | undefined, canStart: () => boolean): ToolDefinition[] {
-  return [{ name: GOAL_GET, label: 'Goal', description: 'Read this conversation\'s current goal, acceptance criteria, status, committed evidence IDs and remaining allowance. Use it to recover Goal state after compaction or when an earlier Goal instruction may be stale. Only the user can resume a paused goal.',
+  return [{ name: GOAL_GET, label: 'Goal', description: 'Refresh goal, criteria, status, evidence IDs and allowance after compaction or changes. Only users resume goals.',
     parameters: Type.Object({}, { additionalProperties: false }), async execute() {
       const goal = await runtime()?.inspect() ?? null
       return { content: [{ type: 'text', text: JSON.stringify(goal) }], details: { goal } }
@@ -23,7 +23,7 @@ export function createGoalTools(runtime: () => GoalRuntime | undefined, canStart
 }
 function createGoalUpdate(runtime: () => GoalRuntime | undefined, canStart: () => boolean): ToolDefinition<typeof parameters> {
   return { name: GOAL_UPDATE, label: 'Goal status', parameters, executionMode: 'sequential', exposure: 'model-only',
-    description: 'Bind committed evidence to individual acceptance criteria (verify), request completion after all criteria have current proof (complete), or record an external blocker (blocked). Read get_goal for IDs/revision. Failed, pending, superseded or stale results and Todo bookkeeping cannot prove criteria. Mark required bash checks with goalCheck and reuse the label for equivalent retries. The app checks file versions, Todo and pending work at turn settlement, plus Jev review only when enabled. Creation, criteria, pause, resume and quotas belong to the user.',
+    description: 'Use get_goal IDs/revision. Verify criteria with current evidence, request completion when all proven, or report external blockers. Reuse goalCheck labels for required checks. Settlement validates files, Todo, pending work and optional Jev review. Users own creation, criteria, pause, resume and quotas.',
     async execute(_id, input, signal) {
       const goal = runtime()?.snapshot
       if (signal?.aborted || !canStart() || !goalLive(goal) || goal?.id !== input.goalId || !input.evidence.trim()) throw new Error('Goal update is stale or unavailable')

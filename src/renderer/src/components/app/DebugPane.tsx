@@ -78,8 +78,8 @@ export function DebugPane({ store, debug }: { store: PiStore; debug: DebugStore 
   )
   return <div className="sidebar-pane-container flex h-full min-h-0 min-w-0 flex-col">
     <div className="shrink-0 border-b border-border/60 p-2" data-debug-selector>
-      <Select value={session.id} onValueChange={select}>
-        <SelectTrigger aria-label={t('debug.sessions')} className="h-8 min-w-0 text-xs"><SelectValue className="min-w-0 flex-1 truncate text-left" /></SelectTrigger>
+      <Select value={session.id} onValueChange={select} textClassName="text-xs">
+        <SelectTrigger aria-label={t('debug.sessions')} className="min-w-0"><SelectValue className="min-w-0 flex-1 truncate text-left" /></SelectTrigger>
         <SelectContent><FadeScroll className="max-h-[min(24rem,calc(100vh-8rem))] p-1">{sessions.map(target => <SelectItem key={target.id} value={target.id} className="text-xs [overflow-wrap:anywhere]">
           {`${children.size ? ownerLabel(target) + ' · ' : ''}${target.kind === 'core' ? t('debug.core') + ' · ' : target.parentId ? t('debug.child') + ' · ' : ''}${target.name ?? target.target} · ${t(`debug.status.${target.status}`)} · ${target.id.slice(0, 6)}`}
         </SelectItem>)}</FadeScroll></SelectContent>
@@ -353,7 +353,7 @@ function DebugDetails({ session, debug, cwd, split }: { session: DebugSessionDTO
       {stopped && !core && (session.capabilities?.supportsSteppingGranularity || granularity !== 'statement') ? <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 py-1.5">
         <span className="text-xs text-muted-foreground">{t('debug.steppingMode')}</span>
         <Select value={granularity} onValueChange={value => debug.setStepping(debugId, value as DebugSteppingGranularity)} textClassName="text-xs">
-          <SelectTrigger aria-label={t('debug.steppingMode')} className="h-7 w-36"><SelectValue /></SelectTrigger>
+          <SelectTrigger aria-label={t('debug.steppingMode')} className="w-36"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="statement">{t('debug.stepStatement')}</SelectItem>
             <SelectItem value="line" disabled={!session.capabilities?.supportsSteppingGranularity}>{t('debug.stepLine')}</SelectItem>

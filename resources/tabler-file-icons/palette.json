@@ -1,0 +1,13 @@
+{
+  "slate": { "light": "#596579", "dark": "#aebbd0" },
+  "blue": { "light": "#2465af", "dark": "#7db5ff" },
+  "cyan": { "light": "#146e88", "dark": "#62cbe8" },
+  "teal": { "light": "#137d73", "dark": "#65d6be" },
+  "green": { "light": "#227547", "dark": "#7edc95" },
+  "amber": { "light": "#8b6207", "dark": "#eed16c" },
+  "orange": { "light": "#a04c1e", "dark": "#ffa169" },
+  "red": { "light": "#b9363e", "dark": "#ff828c" },
+  "pink": { "light": "#a33968", "dark": "#f891ba" },
+  "violet": { "light": "#6d4bb0", "dark": "#c3a9ff" },
+  "indigo": { "light": "#4c52af", "dark": "#a4aaff" }
+}

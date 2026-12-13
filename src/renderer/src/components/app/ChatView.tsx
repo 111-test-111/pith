@@ -1,4 +1,5 @@
 import { PlanCard, PlanPresentationContext } from './PlanCard'
+import { VisualizationSession } from './VisualizationCard'
 import { submittedPlanRef, visibleSubmissionIds } from '@/lib/plan-submissions'
 import { BashTasksProvider } from '@/lib/bash-tasks'
 import { ImageReplaysProvider } from '@/lib/image-replays'
@@ -33,6 +34,7 @@ import { SummaryDisclosureContext, SummaryRow } from './SummaryRow'
 import { TurnStatus, TurnStatusLabelContext } from './TurnStatus'
 import { TRANSCRIPT_ROW_WIDTH } from '@/lib/transcript-rhythm'
 import { useShowTurnNavigation } from '@/lib/show-turn-navigation'
+import { stripVisualizationReferences } from '@/lib/remark-visualizations'
 import { groupContent, textBlockRenders } from '@/lib/tool-runs'
 import { continuationTarget } from '../../../../shared/continuation'
 
@@ -44,7 +46,7 @@ function finalReplyText(assistants: AssistantMsg[]): string {
       .map((part) => part.text)
       .join('\n\n')
       .trim()
-    if (text) return text
+    if (text) return stripVisualizationReferences(text)
   }
   return ''
 }
@@ -52,7 +54,7 @@ function finalReplyText(assistants: AssistantMsg[]): string {
 function completedReplyText(round: AssistantMsg): string {
   if (continuationTarget([round])) return ''
   const reply = groupContent(round.content).findLast(block => block.kind === 'text' && textBlockRenders(block))
-  return reply?.kind === 'text' ? reply.parts.map(part => part.text).join('\n\n') : ''
+  return reply?.kind === 'text' ? stripVisualizationReferences(reply.parts.map(part => part.text).join('\n\n')) : ''
 }
 
 /** Markdown syntax off a reply so the rail excerpt reads as prose. Code fence
@@ -323,6 +325,9 @@ export const ChatView = memo(function ChatView({
    * sentence a user is mid-read never flips when the row moves from the
    * transcript's pending slot into the live turn. */
   const spinnerSeed = state.sessionPath ?? 'live'
+  const visualizationSession = useMemo(() => state.sessionPath && state.sessionId && !state.subagentChild && !state.scheduledTaskSession
+    ? { sessionPath: state.sessionPath, sessionId: state.sessionId, viewport } : null,
+  [state.sessionPath, state.sessionId, state.subagentChild, state.scheduledTaskSession])
   const turns = useMemo(() => buildTurns(state.messages), [state.messages])
   const changeScopes = useMemo(() => collectChangeScopes(turns), [turns])
   const approvals = useMemo(() => new Map(
@@ -664,6 +669,7 @@ export const ChatView = memo(function ChatView({
       contentClassName="chat-column min-h-full overflow-x-clip"
     >
       <PlanPresentationContext.Provider value={state.plan && state.sessionPath ? { state: state.plan, sessionPath: state.sessionPath, onRefine: onRefinePlan, onReviewExecution: reviewExecution } : null}>
+      <VisualizationSession.Provider value={visualizationSession}>
       <SummaryDisclosureContext.Provider value={summaryDisclosures.current}>
       <TurnStatusLabelContext.Provider value={state.vision.progress ? t('vision.analyzing', { count: state.vision.progress.imageCount, model: state.vision.progress.modelId }) : null}>
       <AskUserRecordsContext.Provider value={askUserRecordsByCall}>
@@ -704,6 +710,7 @@ export const ChatView = memo(function ChatView({
       </AskUserRecordsContext.Provider>
       </TurnStatusLabelContext.Provider>
       </SummaryDisclosureContext.Provider>
+      </VisualizationSession.Provider>
       </PlanPresentationContext.Provider>
     </MessageScroller>
     </ContextMenuTrigger>

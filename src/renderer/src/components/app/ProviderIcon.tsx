@@ -40,6 +40,7 @@ const PROVIDER_ICONS: Record<string, string> = {
   'openai-codex': OpenAI,
   google: Gemini,
   'google-vertex': Gemini,
+  'google-ai-ultra': Gemini,
   zai: ZAI,
   'zai-coding-cn': ZAI,
   deepseek: DeepSeek,

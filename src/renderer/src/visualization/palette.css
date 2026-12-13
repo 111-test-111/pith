@@ -1,0 +1,18 @@
+:root {
+  --pith-viz-accent: var(--primary);
+  --pith-viz-red: #b93441;
+  --pith-viz-green: #1c783b;
+  --pith-viz-blue: #2065b3;
+  --pith-viz-amber: #986000;
+  --pith-viz-violet: #7847b1;
+  --pith-viz-cyan: #007780;
+}
+
+.dark {
+  --pith-viz-red: #f47d88;
+  --pith-viz-green: #72cc8d;
+  --pith-viz-blue: #80b5fa;
+  --pith-viz-amber: #ecc16b;
+  --pith-viz-violet: #c4a1fa;
+  --pith-viz-cyan: #61ced3;
+}

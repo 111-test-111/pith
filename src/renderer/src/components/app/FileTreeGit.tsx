@@ -1,7 +1,7 @@
 import type { FileDirectoryEntryDTO } from '../../../../shared/types'
 import type { GitChange, GitLineStats } from '../../../../shared/git'
 import { useI18n } from '@/i18n'
-import { AlertTriangle, FileX, SquareDot, SquarePlus } from '@/lib/icons'
+import { AlertTriangle, FileX, SquareDot, SquarePlus, type IconComponent } from '@/lib/icons'
 import { cn } from '@/lib/utils'
 import { MiddleEllipsis } from './MiddleEllipsis'
 import { GitLineCounts } from './git/GitLineCounts'
@@ -43,9 +43,10 @@ export function indexFileTreeGit(root: string, changes: readonly GitChange[]) {
   return { files, folders, missing }
 }
 
+type MarkStatus = 'added' | 'untracked' | 'modified' | 'typeChanged' | 'deleted' | 'conflicted'
 const added = { color: 'text-git-tree-added', icon: SquarePlus }
 const modified = { color: 'text-git-tree-modified', icon: SquareDot }
-const marks = {
+const marks: Record<MarkStatus, { color: string; icon: IconComponent }> = {
   added,
   untracked: added,
   modified,

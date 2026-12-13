@@ -36,6 +36,8 @@ case 'breakpoints.function':nativePoints={...nativePoints,function:r.items.map((
 }}switch(r.action){
 case 'restart': {publish(dto.id,{status:'terminated'});const next={...dto,id:dto.id+'-restart',replacesId:dto.id,revision:1,stopId:1,status:'stopped',startedAt:Date.now()};sessions.push(next);values[next.id]='restarted';return next;}
 case 'threads':return [{id:1,name:'main'},{id:2,name:'worker'}];case 'stack':return [{id:r.threadId===1?1:2,name:r.threadId===1?'main':'worker',file:'/tmp/demo.c',line:r.threadId===1?7:9}];case 'scopes':return [{name:'Locals',variablesReference:100}];case 'variables':return {variables:[{name:'value',value:values[r.debugId],variablesReference:200}],truncated:false};case 'breakpoints':return [{file:'/tmp/demo.c',line:12,verified:true}];case 'output':return{session:dto,output:consoleText.slice(-r.maxChars),cursor:consoleText.length,truncated:consoleText.length>r.maxChars};case 'evaluate':return {result:'frame:'+r.frameId,variablesReference:0};default:return{};}}};
+// FilesPane looks up its toolbar application before showing the source gutter.
+window.pi.fileDefaultApp=async()=>null;
 window.publish=(id,patch)=>{const i=sessions.findIndex(s=>s.id===id);sessions[i]={...sessions[i],...patch,revision:sessions[i].revision+1};for(const fn of listeners)fn(sessions[i])};
 window.shell={sessionPath:'/review',subagents:[],cwd:'/tmp',isStreaming:false};const shellListeners=new Set();const store={subscribe:fn=>{shellListeners.add(fn);return()=>shellListeners.delete(fn)},getShell:()=>shell};window.setShell=patch=>{window.shell={...shell,...patch};shellListeners.forEach(fn=>fn())};window.debug=new DebugStore();
 function LanguageControl(){window.setLocale=useI18n().setLocale;return null}
@@ -65,24 +67,22 @@ try {
   await page.evaluate(()=>{window.resizePane=document.querySelector('[data-debug-pane]');window.resizeCalls=calls.length})
   for(const locale of ['en','zh-CN']) {
     await page.evaluate(locale=>setLocale(locale),locale)
-    for(const corners of ['square','squircle']) {
-      for(const dark of [false,true]) {
-        await page.evaluate(({corners,dark})=>{document.documentElement.dataset.corners=corners;document.documentElement.classList.toggle('dark',dark)},{corners,dark})
-        for(const width of [260,400,767,768,1200]) {
-          await page.evaluate(width=>document.getElementById('root').style.width=width+'px',width)
-          await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
-          const layout=await page.evaluate(()=>{
-            const nav=document.querySelector('[data-debug-navigation]').getBoundingClientRect(),detail=document.querySelector('[data-debug-inspection]').getBoundingClientRect(),pane=document.querySelector('[data-debug-pane]')
-            return {nav:{x:nav.x,y:nav.y,right:nav.right,width:nav.width},detail:{x:detail.x,y:detail.y},overflow:pane.scrollWidth>pane.clientWidth+1,
-              same:pane===window.resizePane,calls:calls.length,draft:document.querySelector('[data-debug-inspection] input').value,expanded:document.querySelector('[aria-expanded=true]')!==null}
-          })
-          assert(!layout.overflow,`debug fits ${width}px: ${JSON.stringify(layout)}`)
-          assert(layout.same&&layout.expanded,'resize preserves the target DOM and expanded variables')
-          assert.equal(layout.draft,'draft.member','watch input survives resize')
-          assert.equal(layout.calls,await page.evaluate(()=>window.resizeCalls),'resize does not query the adapter')
-          if(width>=768) {assert(Math.abs(layout.nav.y-layout.detail.y)<1);assert(layout.detail.x>=layout.nav.right-1);assert(layout.nav.width<=384)}
-          else {assert(Math.abs(layout.nav.x-layout.detail.x)<1);assert(layout.detail.y>layout.nav.y)}
-        }
+    for(const dark of [false,true]) {
+      await page.evaluate((dark)=>{document.documentElement.classList.toggle('dark',dark)},dark)
+      for(const width of [260,400,767,768,1200]) {
+        await page.evaluate(width=>document.getElementById('root').style.width=width+'px',width)
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+        const layout=await page.evaluate(()=>{
+          const nav=document.querySelector('[data-debug-navigation]').getBoundingClientRect(),detail=document.querySelector('[data-debug-inspection]').getBoundingClientRect(),pane=document.querySelector('[data-debug-pane]')
+          return {nav:{x:nav.x,y:nav.y,right:nav.right,width:nav.width},detail:{x:detail.x,y:detail.y},overflow:pane.scrollWidth>pane.clientWidth+1,
+            same:pane===window.resizePane,calls:calls.length,draft:document.querySelector('[data-debug-inspection] input').value,expanded:document.querySelector('[aria-expanded=true]')!==null}
+        })
+        assert(!layout.overflow,`debug fits ${width}px: ${JSON.stringify(layout)}`)
+        assert(layout.same&&layout.expanded,'resize preserves the target DOM and expanded variables')
+        assert.equal(layout.draft,'draft.member','watch input survives resize')
+        assert.equal(layout.calls,await page.evaluate(()=>window.resizeCalls),'resize does not query the adapter')
+        if(width>=768) {assert(Math.abs(layout.nav.y-layout.detail.y)<1);assert(layout.detail.x>=layout.nav.right-1);assert(layout.nav.width<=384)}
+        else {assert(Math.abs(layout.nav.x-layout.detail.x)<1);assert(layout.detail.y>layout.nav.y)}
       }
     }
   }

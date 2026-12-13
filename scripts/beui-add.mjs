@@ -16,7 +16,7 @@
  * and are never imported by the app.
  *
  * Icons: registry lucide-react imports are routed through the app's semantic
- * adapter (Hugeicons Stroke Rounded). New vendored files carry a local-patch
+ * adapter. New vendored files carry a local-patch
  * comment, and existing files still remain untouched.
  */
 import { mkdir, readFile, writeFile, access } from 'node:fs/promises'
@@ -78,7 +78,7 @@ for (const slug of slugs) {
     const original = file.content ?? ''
     const usesRegistryIcons = /from\s*['"]lucide-react['"]/.test(original)
     const content = usesRegistryIcons
-      ? '// local patch (pi-app): use the shared Hugeicons icon adapter.\n' + original
+      ? '// local patch (pi-app): use the shared icon adapter.\n' + original
         .replace(/(from\s*)['"]lucide-react['"]/g, '$1"@/lib/icons"')
         .replace(/\bLucideIcon\b/g, 'IconComponent')
         .replace(/\bLucideProps\b/g, 'IconProps')

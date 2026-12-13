@@ -84,8 +84,8 @@ export function CompactionProcessView({ process, detail }: { process?: Compactio
             {after !== undefined ? <><ArrowRight aria-hidden="true" className="size-3" /><span>{t('chat.compactionTokens', { tokens: formatTokenCount(after) })}</span></> : null}
           </span>
         </div>
-        {remainingBar !== undefined ? <div data-compaction-context-bar aria-hidden="true" className="mt-1.5 h-1 rounded-capsule bg-muted-foreground/25">
-          <div data-compaction-context-fill className="h-full rounded-capsule bg-primary/70"
+        {remainingBar !== undefined ? <div data-compaction-context-bar aria-hidden="true" className="mt-1.5 h-1 rounded-detail bg-muted-foreground/25">
+          <div data-compaction-context-fill className="h-full rounded-inherit bg-primary/70"
             style={{ width: `${remainingBar * 100}%` }} />
         </div> : null}
       </div> : null}

@@ -1,14 +1,16 @@
+import { isToolPreset, type ToolPreset } from '../../shared/tool-preset'
 import { clampThinkingLevel, getSupportedThinkingLevels } from '@earendil-works/pi-ai/models'
 import type { Usage } from '@earendil-works/pi-ai'
 import { migratePiProfile, migrateTrustedProjectSettings } from './config-migration'
 import { canonicalPiModelSpec, canonicalPiProvider } from '../../shared/pi-provider'
 import { createPresentTool } from './present'
 import { PRESENT_TOOL_NAME } from '../../shared/present'
+import { VISUALIZE_TOOL, type VisualizationRequest } from '../../shared/visualization'
+import { createVisualizationTool, projectVisualization, projectVisualizationEvent, readVisualization } from './visualization'
 import { createImageTool } from './image'
-import { ensureOpenRouterNativeImages } from './image-protocol'
 import { IMAGE_TOOL_NAME, parseImageToolResult } from '../../shared/image'
 import { IMAGE_GENERATION_ENTRY, IMAGE_REPLAY_ENTRY, type ImageReplayRequest, type ImageReplaySnapshot, type ImageReplayRecord } from '../../shared/image-replay'
-import { capturePresentedImage, hydrateImagePresentations, imageReplayRecords, installImageReplayContextGuard, presentedGeneration } from './image-replay'
+import { capturePresentedImage, hydrateImagePresentations, imageReplayArguments, imageReplayRecords, installImageReplayContextGuard, presentedGeneration } from './image-replay'
 import { Check } from 'typebox/value'
 import { randomUUID } from 'node:crypto'
 import { TrajectoryClient } from './trajectory/client'
@@ -68,7 +70,7 @@ import { APP_BROWSER_TOOL_NAMES, createBrowserTools } from '../browser/tools'
 import { getBrowserService } from '../browser/service'
 import { agentOwner } from '../../shared/browser'
 import { createSandboxFileTools, APP_FILE_TOOL_NAMES } from './file-tools'
-import { createAppReadTool } from './read-tool'
+import { createAppReadTool, isAppReadTool } from './read-tool'
 import { createSearchResultExtension } from './search-results'
 import { isSandboxMode, sandboxModeFromBranch, SANDBOX_MODE_ENTRY_TYPE } from '../sandbox/mode'
 import { createScheduledTaskTool, SCHEDULED_TASK_TOOL_NAME } from './scheduled-tasks/tool'
@@ -191,6 +193,7 @@ import {
   discoverModels,
   refreshOpenRouterModels,
   hiddenModelKeys,
+  modelListMetadata,
   providerInventory,
   readModelsConfig,
   recommendCatalogPreset,
@@ -199,6 +202,10 @@ import {
   writeModelsConfig
 } from './models-config'
 import { loadSettings, saveSettings } from '../settings'
+import { RoomService } from './rooms/service'
+import { createRoomRunner } from './rooms/runner'
+import { selectAutomaticRoomModel } from './rooms/model-selection'
+import { ROOM_BOT_PRESET_IDS, type RoomBotPresetId, type RoomModel, type RoomSuggestedModels } from '../../shared/rooms'
 import { buildToolCatalog, extensionId, loadPackageResources, memoryCatalogTool, type PackageResources } from './catalog'
 import { setDisableModelInvocation } from './skill-frontmatter'
 import { desktopExtension } from './extension-startup'
@@ -446,7 +453,26 @@ function isUnsubmittedNewChat(manager: SessionManager): boolean {
     entry.type === 'compaction' || (entry.type === 'message' && entry.message.role !== 'system'))
 }
 
+const TOOL_PRESET_ENTRY = 'pith_tool_preset'
+
+function savedToolPreset(manager: SessionManager): ToolPreset {
+  // This is a session creation choice. Branch switches and compaction do not
+  // retarget it. Files from before presets always use the general selection.
+  const entry = manager.getEntries()[0]
+  if (entry?.type !== 'custom' || entry.customType !== TOOL_PRESET_ENTRY) return 'general'
+  const data = entry.data as { version?: unknown; preset?: unknown } | undefined
+  return data?.version === 1 && isToolPreset(data.preset) ? data.preset : 'general'
+}
+
+function presetIncludes(preset: ToolPreset, name: string): boolean {
+  if (preset === 'general') return true
+  if (APP_BROWSER_TOOL_NAMES.includes(name)) return preset === 'browser'
+  if (SSH_TOOL_NAMES.some(tool => tool === name)) return preset === 'remote'
+  return name !== SCHEDULED_TASK_TOOL_NAME && name !== IMAGE_TOOL_NAME
+}
+
 interface ManagedSession {
+  readonly toolPreset: ToolPreset
   naming?: SessionNaming
   newChatDraftCandidate?: boolean
   composerPredictionTurn?: ComposerPredictionTurn
@@ -497,6 +523,7 @@ interface ManagedSession {
   scheduledTask?: { taskId: string; runId: string }
   /** Prevent new user turns from reopening wake owners during scheduled cleanup. */
   scheduledStopping?: boolean
+  scheduledRunning?: boolean
   initializing: boolean
   lifecyclePromise: Promise<void> | null
   disposePromise: Promise<void> | null
@@ -1501,7 +1528,7 @@ export class PiManager {
   constructor(
     private emit: (channel: string, payload: unknown) => void,
     private notifyError: (message: string) => void,
-    private readonly imageSkillPath?: string
+    private readonly bundledSkills: { image?: string; visualization?: string } = {}
   ) {
     this.checkoutCoordinator.initialize(() => this.rewindClient.recoveryMarkers())
     ensureDefaultProfiles(join(app.getPath('userData'), 'subagents'))
@@ -1661,12 +1688,59 @@ export class PiManager {
   }
 
   private runtimeLoading?: Promise<ModelRuntime>
+  private roomServiceInstance?: RoomService
+  private roomResourceRevision = 0
+
+  get rooms(): RoomService {
+    if (this.closing) throw new Error('Application is shutting down')
+    if (!this.roomServiceInstance) {
+      const directory = join(app.getPath('userData'), 'rooms')
+      this.roomServiceInstance = new RoomService({
+        directory,
+        locale: app.getLocale(),
+        runner: createRoomRunner({
+          directory: join(directory, 'sessions'), workspace: ensureDefaultWorkspace, runtime: () => this.runtime(),
+          checkoutCoordinator: this.checkoutCoordinator, responseTimeoutMs: () => this.responseTimeoutMs, bashMaxWaitMs: () => this.bashMaxWaitMs,
+          profile: cwd => ({
+            agentDir: getAgentDir(), settings: this.piSettings(cwd), revision: this.roomResourceRevision,
+            includeContextFiles: this.includeContextFiles, filterExtensions: loader => this.filterExtensions(loader)
+          }),
+          hiddenModels: () => hiddenModelKeys(readModelsConfig())
+        }),
+        emit: event => this.emit('rooms:event', event),
+        defaultModel: presetId => this.roomModelSuggestion(presetId),
+        acquireProject: (path, signal) => this.checkoutCoordinator.enter(path, 'run', undefined, signal)
+      })
+    }
+    return this.roomServiceInstance
+  }
+
+  private roomModelSuggestion(presetId?: RoomBotPresetId, hidden?: ReadonlySet<string>): RoomModel | null {
+    const runtime = this.modelRuntime
+    if (!runtime) return null
+    const configured = this.defaultModel()
+    const fallback = configured ? { providerId: configured.providerId, id: configured.modelId } : null
+    const model = selectAutomaticRoomModel(runtime, presetId, fallback, hidden ?? hiddenModelKeys(readModelsConfig()))
+    return model ? { providerId: model.provider, id: model.id } : null
+  }
+
+  async roomsSuggestedModels(): Promise<RoomSuggestedModels> {
+    const runtime = await this.runtime()
+    await runtime.getAvailable().catch(() => [])
+    const hidden = hiddenModelKeys(readModelsConfig())
+    const suggestions: RoomSuggestedModels = {}
+    for (const id of ROOM_BOT_PRESET_IDS) {
+      const model = this.roomModelSuggestion(id, hidden)
+      if (model) suggestions[id] = model
+    }
+    return suggestions
+  }
+
   private async runtime(): Promise<ModelRuntime> {
     if (this.modelRuntime) return this.modelRuntime
     this.ensurePiProfile()
     this.runtimeLoading ??= ModelRuntime.create({ allowModelNetwork: true, modelRefreshTimeoutMs: 10_000 })
-      .then(async runtime => {
-        await ensureOpenRouterNativeImages(runtime)
+      .then(runtime => {
         this.modelRuntime = runtime
         return runtime
       }).finally(() => { this.runtimeLoading = undefined })
@@ -1709,7 +1783,7 @@ export class PiManager {
       settingsManager,
       modelRuntime: await this.runtime(),
       resourceLoaderOptions: {
-        additionalSkillPaths: this.imageSkillPath ? [this.imageSkillPath] : [],
+        additionalSkillPaths: Object.values(this.bundledSkills).filter(path => path !== undefined),
         // A child loads extensions only when its frozen ceiling names one.
         // The SDK's `tools` allowlist then restricts even late registrations.
         // Every other delegation stays extension-free — N children with
@@ -1785,7 +1859,7 @@ export class PiManager {
           const getExtensions = target.getExtensions.bind(target)
           return () => {
             const result = getExtensions()
-            return { ...result, extensions: result.extensions.filter((e) => !isDisabled(e)).map(desktopExtension) }
+            return { ...result, extensions: result.extensions.filter(e => !isDisabled(e) && !isLegacyMcpAdapter(e)).map(desktopExtension) }
           }
         }
         const value = target[prop as keyof ResourceLoader]
@@ -2224,7 +2298,11 @@ export class PiManager {
     const header = sessionManager.getHeader()
     if (!file || !header || existsSync(file)) return
     mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, `${JSON.stringify(header)}\n`, { flag: 'wx' })
+    // Keep the SDK-generated creation marker (including its ID) when a
+    // replacement chat remains unflushed until the first draft or prompt.
+    const first = sessionManager.getEntries()[0]
+    const initial = first?.type === 'custom' && first.customType === TOOL_PRESET_ENTRY ? [header, first] : [header]
+    writeFileSync(file, initial.map(entry => JSON.stringify(entry) + '\n').join(''), { flag: 'wx' })
     sessionManager.setSessionFile(file)
   }
 
@@ -2237,8 +2315,12 @@ export class PiManager {
   ): Promise<ManagedSession> {
     if (this.closing) throw new Error('Application is shutting down')
     const shouldActivate = () => !this.closing && navigationEpoch === this.navigationEpoch
-    if (materialize) this.materializeSession(sessionManager)
     const requestedPath = sessionManager.getSessionFile()
+    if (requestedPath && !sessionManager.getEntryCount() && !existsSync(requestedPath)) {
+      const preset = loadSettings().newChatToolPreset
+      if (preset !== 'general') sessionManager.appendCustomEntry(TOOL_PRESET_ENTRY, { version: 1, preset })
+    }
+    if (materialize) this.materializeSession(sessionManager)
     if (requestedPath) {
       const existing = this.sessions.get(requestedPath)
       if (existing && !existing.disposing) {
@@ -2309,13 +2391,9 @@ export class PiManager {
       sessionManager.getCwd(), todos, planRestricted, recoveryOnly,
       isChild ? { appendSystemPrompt: role!.resource.appendSystemPrompt, extensions: role!.resource.extensions } : undefined,
       createPlanContextExtension({ restricted: planRestricted, isChild: () => isChild,
-        toolNames: () => managed.gate?.tools().map(t => t.name) ?? [],
-        previousPlan: () => {
-          const latest = managed.plan.branch.latest
-          return latest && managed.plan.branch.mode === 'plan'
-            ? { revision: latest.ref.revision, markdown: latest.markdown } : null
-        } }),
+        toolNames: () => managed.gate?.tools().map(t => t.name) ?? [] }),
       createCompactionProcessExtension({
+        session: () => managed?.session,
         prepared: event => managed.compactionProcess?.prepared(event),
         applied: event => managed.compactionProcess?.applied(event)
       }),
@@ -2413,6 +2491,11 @@ export class PiManager {
       }),
       createPresentTool({ cwd: services.cwd, canStart: () => (notifications?.canStart ?? false) && this.planToolAdmitted(managed),
         generatedImage: (path, size) => capturePresentedImage(sessionManager, path, size) }),
+      ...(!isChild && !isScheduled && !recoveryOnly ? [createVisualizationTool({
+        skillPath: this.bundledSkills.visualization,
+        branch: () => sessionManager.getBranch(),
+        canStart: () => !managed.scheduledRunning && !managed.plan.restricted && !!notifications?.canStart && this.planToolAdmitted(managed)
+      })] : []),
       createPlanSubmissionTool(plan),
       createTodoTool(todos, () => (notifications?.canStart ?? false) && this.planToolAdmitted(managed)),
       ...(isChild || isScheduled ? [] : createGoalTools(() => managed.goals,
@@ -2529,7 +2612,7 @@ export class PiManager {
       createImageTool({
         cwd: services.cwd,
         runtime: services.modelRuntime,
-        skillPath: this.imageSkillPath,
+        skillPath: this.bundledSkills.image,
         getMode: liveSandboxMode,
         getTimeoutMs: () => this.responseTimeoutMs,
         recordGeneration: record => { sessionManager.appendCustomEntry(IMAGE_GENERATION_ENTRY, record) },
@@ -2544,7 +2627,7 @@ export class PiManager {
     // Mutate the captured definitions in place: Plan proves exact identity,
     // and Jev's description is a live getter that object spreading would lose.
     const modelOnlyAppTools = new Set<string>([
-      PRESENT_TOOL_NAME, IMAGE_TOOL_NAME, VISION_TOOL_NAME, 'submit_plan', TODO_TOOL_NAME, SCHEDULED_TASK_TOOL_NAME,
+      PRESENT_TOOL_NAME, VISUALIZE_TOOL, IMAGE_TOOL_NAME, VISION_TOOL_NAME, 'submit_plan', TODO_TOOL_NAME, SCHEDULED_TASK_TOOL_NAME,
       GOAL_UPDATE,
       JEV_TOOL_NAME, ASK_USER_TOOL_NAME, SUBAGENT_TOOL_NAME,
       AGENT_STEER_TOOL_NAME, MESSAGE_PARENT_TOOL_NAME
@@ -2596,6 +2679,7 @@ export class PiManager {
     askUserNotifications = new AskUserNotifications(session)
     const path = session.sessionFile ?? `memory:${session.sessionId}`
     managed = {
+      toolPreset: isChild || isScheduled ? 'general' : savedToolPreset(sessionManager),
       recoveryOnly,
       todos,
       askRecords,
@@ -2788,7 +2872,7 @@ export class PiManager {
       const userEntryId = event.type === 'message_end' && event.message.role === 'user' ? entryId : undefined
       managed.changeScopes.observe(event, userEntryId)
       const message = 'message' in event
-        ? managed.changeScopes.stamp(stampPlanSubmission(session.sessionManager, event.message as ChatMessage), entryId)
+        ? projectVisualization(managed.changeScopes.stamp(stampPlanSubmission(session.sessionManager, event.message as ChatMessage), entryId), entryId)
         : undefined
       const routed = { ...event,
         ...(event.type === 'agent_start' || previousTodos !== managed.todos.snapshot ? { todos: managed.todos.snapshot } : {}),
@@ -2798,7 +2882,7 @@ export class PiManager {
           ? { changeScopeId: managed.changeScopes.active } : {}),
         ...(event.type === 'agent_settled' ? { continuing, composerPredictionTurn: managed.composerPredictionTurn?.replyId ?? null } : {})
       }
-      this.routeEvent(managed, routed as AgentSessionEvent)
+      this.routeEvent(managed, projectVisualizationEvent(routed as AgentSessionEvent))
       waits.observe(event)
       notifications!.observe(event)
       subagentState?.notifications?.observe(event)
@@ -2888,7 +2972,8 @@ export class PiManager {
       }
     })
     managed.disposeVision = managed.vision.install()
-    managed.disposePlanStream = installPlanStreamOverlay(session, () => plan.restricted)
+    managed.disposePlanStream = installPlanStreamOverlay(session, () => plan.restricted,
+      () => !isChild && plan.branch.mode === 'plan' ? plan.branch.latest : null)
     if (!isChild && !isScheduled) managed.jevWorkflow = new JevWorkflow({ session, service: this.jevService, owner: path,
       // Jev's action route asks the model to implement changes. Planning owns
       // its own submission/approval discipline, so Jev must not route or verify
@@ -2916,7 +3001,8 @@ export class PiManager {
       controller: plan,
       appDefinitions: customTools,
       roleCeiling: () => managed.subagentChild?.toolCeiling,
-      toolAvailable: name => name === MEMORY_SEARCH_TOOL ? managed.memory?.available === true : name !== VISION_TOOL_NAME || this.visionToolAvailable(managed)
+      toolAvailable: name => presetIncludes(managed.toolPreset, name) &&
+        (name === MEMORY_SEARCH_TOOL ? managed.memory?.available === true : name !== VISION_TOOL_NAME || this.visionToolAvailable(managed))
     })
     managed.disposeToolCallBoundary = bindToolCallBoundary(session, managed.gate, managed.rewind)
     managed.planApproval = new PlanApprovalController({ session, controller: plan, storage: planStorage,
@@ -3270,10 +3356,12 @@ export class PiManager {
     const extensionTools = managed.session.getAllTools().filter(tool => {
       if (tool.sourceInfo?.source === 'builtin' || tool.sourceInfo?.source === 'sdk') return false
       if (tool.name === MEMORY_SEARCH_TOOL && managed.memory) return false
+      if (tool.name === VISUALIZE_TOOL) return false
       return selected.has(tool.name) && declarable(tool.name)
     }).map(tool => tool.name)
     this.setActiveTools(managed, [...new Set([
       ...BUILTIN_TOOL_NAMES, ...APP_BASH_TOOL_NAMES, WAIT_TOOL, ...APP_FILE_TOOL_NAMES, TODO_TOOL_NAME, PRESENT_TOOL_NAME, IMAGE_TOOL_NAME,
+      ...(!managed.scheduledTask && !managed.scheduledRunning && !managed.recoveryOnly ? [VISUALIZE_TOOL] : []),
       ...(managed.scheduledTask ? [] : SSH_TOOL_NAMES),
       ...(this.visionToolAvailable(managed) ? [VISION_TOOL_NAME] : []),
       ...(managed.memory?.available ? [MEMORY_SEARCH_TOOL] : []),
@@ -3301,8 +3389,9 @@ export class PiManager {
    * restores.
    */
   private setActiveTools(managed: ManagedSession, names: readonly string[]): void {
-    if (managed.gate) managed.gate.setAppActiveTools(names)
-    else managed.session.setActiveToolsByName([...names])
+    const selected = names.filter(name => presetIncludes(managed.toolPreset, name))
+    if (managed.gate) managed.gate.setAppActiveTools(selected)
+    else managed.session.setActiveToolsByName(selected)
   }
 
   private visionToolAvailable(managed: ManagedSession): boolean {
@@ -3596,6 +3685,8 @@ export class PiManager {
       }
       if (session.isIdle) managed.continuationRequest?.abort()
       releasePlanWork = managed.plan.beginWork('user')
+      managed.scheduledRunning = true
+      this.applyActiveTools(managed, managed.resourceLoader)
       managed.notifications.holdWake()
       managed.askUser.holdWake()
       managed.subagents?.notifications?.holdWake()
@@ -3652,7 +3743,11 @@ export class PiManager {
         }
       } finally {
         signal.removeEventListener('abort', onAbort)
-        if (releasePlanWork) managed.scheduledStopping = false
+        if (releasePlanWork) {
+          managed.scheduledStopping = false
+          managed.scheduledRunning = false
+          if (!managed.disposing) this.applyActiveTools(managed, managed.resourceLoader)
+        }
         releasePlanWork?.()
         releaseWakes?.()
       }
@@ -3926,6 +4021,28 @@ export class PiManager {
       return { ok: false, code: 'stale-submission', blockers: ['stale-submission'] }
     }
     return { ok: true, value: document }
+  }
+
+  openVisualization(request: VisualizationRequest) {
+    const managed = this.activeSession
+    if (!managed || this.closing || managed.disposing || managed.subagentChild || managed.scheduledTask ||
+        managed.path !== request.sessionPath || managed.session.sessionId !== request.sessionId) return
+    const manager = managed.session.sessionManager
+    // The branch supplies the committed receipt even while a later assistant
+    // round is streaming. Tool calls and uncommitted results cannot open it.
+    const document = readVisualization(manager.getBranch(), request)
+    if (!document) return
+    let leaf = manager.getLeafId()
+    let visible = true
+    return { document, isCurrent: () => {
+      if (this.closing || this.activeSession !== managed || managed.disposing) return false
+      const current = manager.getLeafId()
+      if (current !== leaf) {
+        leaf = current
+        visible = Boolean(readVisualization(manager.getBranch(), request))
+      }
+      return visible
+    } }
   }
 
   private transcriptOf(managed: ManagedSession): ChatMessage[] {
@@ -4563,7 +4680,7 @@ export class PiManager {
         // A superseded Goal may still be inside an asynchronous SDK input
         // hook. Drain that preparation before admitting this new user turn.
         await preparingGoal?.idle()
-        const fileBlocks = await this.readFileBlocks(payload.files, managed.cwd)
+        const fileBlocks = await this.readFileBlocks(payload.files, managed.cwd, managed)
         await managed.lifecyclePromise
         if (this.closing || managed.disposing || managed.scheduledStopping || !managed.notifications.canStart) {
           reportSkipped()
@@ -4615,14 +4732,22 @@ export class PiManager {
     return { accepted: true }
   }
 
-  private async readFileBlocks(paths: string[], cwd: string): Promise<string> {
+  private async readFileBlocks(paths: string[], cwd: string, managed?: ManagedSession): Promise<string> {
     if (!paths.length) return ''
+    // Only a live first-party read can honor versioned references. Side chats,
+    // saved Goal inputs and restricted tool profiles need self-contained text.
+    const read = managed?.gate?.tools().find(tool => tool.name === 'read')
+    const reference = managed && !managed.subagentChild && !isDefaultWorkspace(cwd) && read &&
+      (read.provenance === 'safe-read' || isAppReadTool(read.definition)) && loadSettings().referenceLargeFiles
     const fileIndex = new FileIndex(cwd)
     const blocks: string[] = []
     for (const path of paths.slice(0, 12)) {
       try {
-        const preview: FilePreviewDTO = await readAttachment(fileIndex, path)
-        if (preview.kind === 'image') {
+        const preview = await readAttachment(fileIndex, path, reference ? 'reference' : undefined)
+        if (preview.version) {
+          const args = JSON.stringify({ path: preview.relPath, version: preview.version })
+          blocks.push(`<file path="${preview.relPath}">\nText attachment (${preview.size} bytes, contents omitted). Use read with ${args} and targeted offset/limit. If FILE_CHANGED, ask for the intended version.\n</file>`)
+        } else if (preview.kind === 'image') {
           blocks.push(`<file path="${preview.relPath}">(image attachment, ${Math.round(preview.size / 1024)} KB)</file>`)
         } else if (preview.kind === 'text' && preview.text !== undefined) {
           const note = preview.truncated ? '\n(truncated)' : ''
@@ -4835,13 +4960,11 @@ export class PiManager {
         if (!admitted()) throw new Error('image-retry-admission-closed')
         const runtime = await this.runtime()
         if (!admitted()) throw new Error('image-retry-admission-closed')
-        const tool = createImageTool({ cwd: managed.cwd, runtime, skillPath: this.imageSkillPath,
+        const tool = createImageTool({ cwd: managed.cwd, runtime, skillPath: this.bundledSkills.image,
           getMode: () => this.effectiveSandboxMode(managed), getTimeoutMs: () => this.responseTimeoutMs,
           isPlanRestricted: () => managed.plan.restricted, canStart: admitted, replayFile: request.path,
           recordGeneration: record => { state = { ...state, fileHashes: record.fileHashes } } })
-        const args: Record<string, unknown> = { ...structuredClone(source.arguments), n: 1 }
-        // Freeze an omitted default to the model that actually produced the original.
-        if (args.model === undefined) args.model = source.result.model
+        const args = imageReplayArguments(source)
         if (!Check(tool.parameters, args)) throw new Error('image-retry-invalid-parameters')
         state = { ...state, status: 'generating' }; persist()
         const output = await tool.execute(job.id, args as never, job.controller.signal, undefined, undefined as never)
@@ -5143,7 +5266,7 @@ export class PiManager {
         const entry = this.findMessageEntry(managed, 'user', payload.timestamp)
         if (entry) {
           // The plain retry path re-sends exactly what is stored (text, images and
-          // the already-inlined file blocks); the edit path sends the user's new
+          // the original file blocks); the edit path sends the user's new
           // text/images/files instead, so it must not be overwritten here.
           if (!payload.edited) {
             const content = Array.isArray(entry.message.content) ? entry.message.content : []
@@ -5181,10 +5304,10 @@ export class PiManager {
           managed.goals?.restore('rewound')
           managed.planApproval?.recover()
         }
-        // Edited file references are re-inlined from disk (fresh content) — the
+        // Edited attachments use fresh file blocks from disk — the
         // retry path carries its blocks inside the stored text already.
         if (payload.edited && payload.files?.length) {
-          const fileBlocks = await this.readFileBlocks(payload.files, managed.cwd)
+          const fileBlocks = await this.readFileBlocks(payload.files, managed.cwd, managed)
           if (fileBlocks) text = text ? `${text}\n\n${fileBlocks}` : fileBlocks
         }
         if (!text && !images.length) throw new Error('Nothing to resend')
@@ -5237,7 +5360,9 @@ export class PiManager {
       // The SDK switches the receiver's file/id/branch when forking. Keep the
       // live source manager untouched, or it will append to the fork even after
       // that fork is deleted (recreating a message-only file without a header).
-      const forkManager = SessionManager.open(file)
+      // Pi otherwise places forks in the cwd's default directory, even for a
+      // session reopened from a custom store.
+      const forkManager = SessionManager.open(file, dirname(file))
       const forkedPath = forkManager.createBranchedSession(entry.id)
       if (!forkedPath) throw new Error('Failed to create the forked session')
       for (const path of [forkedPath, dirname(forkedPath)]) {
@@ -5416,7 +5541,6 @@ export class PiManager {
     const written = writeModelsConfig(config)
     const runtime = await this.runtime()
     await runtime.refresh()
-    await ensureOpenRouterNativeImages(runtime)
     return written
   }
 
@@ -6099,6 +6223,7 @@ export class PiManager {
   }
 
   private async reloadLiveSessions(): Promise<void> {
+    this.roomResourceRevision++
     for (const managed of [...this.sessions.values()]) {
       if (managed.session.isStreaming || managed.imageReplay) {
         managed.reloadPending = true
@@ -6116,6 +6241,7 @@ export class PiManager {
     const available = new Map((await runtime.getAvailable().catch(() => [])).map(model => [`${model.provider}/${model.id}`, model]))
     const models: ModelDTO[] = []
     for (const provider of runtime.getProviders()) {
+      const extensionTransport = runtime.getRegisteredProviderConfig(provider.id) || runtime.getRegisteredNativeProvider(provider.id)
       const scoped = provider.id === 'openrouter' && runtime.hasConfiguredAuth(provider.id)
       const catalog = scoped ? [...available.values()].filter(model => model.provider === provider.id) : runtime.getModels(provider.id)
       for (const entry of catalog) {
@@ -6124,6 +6250,8 @@ export class PiManager {
         const model = available.get(key) ?? entry
         models.push({
           providerId: model.provider, providerName: provider.name, id: model.id, name: model.name ?? model.id,
+          ...(model.api === 'pi-virtual' || extensionTransport ? { availableInRooms: false as const } : {}),
+          ...modelListMetadata(model),
           reasoning: model.reasoning, thinkingLevels: getSupportedThinkingLevels(model),
           input: model.input, contextWindow: model.contextWindow, maxTokens: model.maxTokens,
           available: available.has(key), costInputPerM: model.cost.input, costOutputPerM: model.cost.output
@@ -6220,7 +6348,6 @@ export class PiManager {
       if (providerId === 'openrouter') {
         // The credential is already committed. Discovery has its own retry and error surface.
         await refreshOpenRouterModels(runtime).catch(() => {})
-        await ensureOpenRouterNativeImages(runtime)
       }
     } finally {
       if (this.loginAborts.get(providerId) === controller) this.loginAborts.delete(providerId)
@@ -6261,7 +6388,6 @@ export class PiManager {
     const runtime = await this.runtime()
     await runtime.logout(providerId)
     if (providerId === 'openrouter') {
-      await ensureOpenRouterNativeImages(runtime)
       if (runtime.hasConfiguredAuth(providerId)) await refreshOpenRouterModels(runtime).catch(() => {})
     }
   }
@@ -6585,7 +6711,7 @@ export class PiManager {
     for (const controller of this.sideChats.values()) controller.abort()
     for (const controller of this.loginAborts.values()) controller.abort()
     this.mcpSignInAttempt?.controller.abort()
-    this.disposePromise = Promise.allSettled([this.disposeAllSessions(), this.commandTasksInstance?.dispose(), this.debugManagerInstance?.dispose(), this.sshManagerInstance?.dispose(),
+    this.disposePromise = Promise.allSettled([this.roomServiceInstance?.dispose(), this.disposeAllSessions(), this.commandTasksInstance?.dispose(), this.debugManagerInstance?.dispose(), this.sshManagerInstance?.dispose(),
       this.memoryOrganizer.dispose().finally(() => this.memory.close())]).then(async () => { await this.rewindClient.dispose(); await this.trajectory.dispose() })
     return this.disposePromise
   }

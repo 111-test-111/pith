@@ -264,6 +264,8 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
     return value && tab ? { key: `${tab.cwd}\0${tab.path}\0${tab.encoding ?? 'auto'}`, value } : null
   })
   const [refresh, setRefresh] = useState(0)
+  // Focus (including a guest returning focus to the shell) and turn settlement
+  // revalidate files without replacing the live HTML or Office document.
   const [manualRefresh, setManualRefresh] = useState(0)
   const treeSearchQuery = treeSearch ? (treeSearch.options.regex ? treeSearch.query : treeSearch.query.trim()) : ''
   const treeSearchResult = useFileTreeSearch(root, treeSearchQuery, treeSearch?.options, refresh, active)
@@ -504,7 +506,7 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
             : kind === 'office' ? <FileOffice key={tab.path} tab={tab} manualRefresh={manualRefresh} onOpenFile={openLinkedFile} />
             : kind === 'font' ? <FileFont key={`${tab.path}:${refresh}`} tab={tab} />
             : kind === 'unplayable' ? <Notice>{t('files.media.unsupported')}</Notice>
-            : kind === 'html' && view === 'preview' ? <FileHtml key={tab.path} tab={tab} refresh={refresh} onFind={showFind} />
+            : kind === 'html' && view === 'preview' ? <FileHtml key={tab.path} tab={tab} manualRefresh={manualRefresh} onFind={showFind} />
             : texPreview ? <FileTex key={tab.path} tab={tab} preview={tex.preview} onOpenFile={openLinkedFile} />
             : table && view === 'preview' ? <FileTable key={tab.path} tab={tab} format={table} store={files} generation={refresh} />
             : ready ? <FileContent key={tab.path} tab={tab} kind={kind} document={ready} store={files} search={active && find && view === 'source' ? { result: sourceSearch.result, current: selectedMatch } : undefined} markdownFind={active && find && markdownPreview ? { query, options: findOptions, current: matchIndex, onResult: setMarkdownSearch } : undefined} view={view} wrap={wrap} debugBreakpoints={debugBreakpoints} onToggleBreakpoint={onToggleBreakpoint} />

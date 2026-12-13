@@ -18,10 +18,10 @@ export function CodeThemesGroup() {
       {(['light', 'dark'] as const).map(mode => {
         const label = t(mode === 'light' ? 'settings.codeThemeLight' : 'settings.codeThemeDark')
         return (
-          <SettingsRow key={mode} label={label} className="flex-wrap">
+          <SettingsRow key={mode} label={label}>
             <div data-code-theme-mode={mode} className="w-72 max-w-full">
               <Select value={themes[mode]} onValueChange={value => setThemes({ [mode]: value })}>
-                <SelectTrigger aria-label={label} className="h-9 rounded-control px-3 text-sm">
+                <SelectTrigger aria-label={label}>
                   <span className="min-w-0 truncate">{CODE_THEME_OPTIONS.find(theme => theme.id === themes[mode])?.displayName}</span>
                 </SelectTrigger>
                 <SelectContent portal portalAlign="end">
@@ -40,7 +40,7 @@ export function CodeThemesGroup() {
           </SettingsRow>
         )
       })}
-      <div className="px-4 py-3">
+      <div className="py-3.5">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <p className="text-sm font-medium text-foreground">{t('settings.codeThemePreview')}</p>
           <Button variant="ghost" size="sm" disabled={isDefault} onClick={() => setThemes(DEFAULT_CODE_THEMES)} data-code-theme-reset className="h-7 text-xs">

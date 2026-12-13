@@ -110,7 +110,7 @@ export function SandboxModePicker({
     >
       <SelectTrigger
         aria-label={t('sandbox.modeLabel')}
-        className="h-8 w-auto gap-1.5 rounded-control border-0 bg-transparent px-2.5 hover:bg-muted"
+        className="w-auto gap-1.5 px-2.5"
       >
         <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
           {mode && CurrentIcon ? <CurrentIcon

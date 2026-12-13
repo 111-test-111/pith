@@ -18,6 +18,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve))
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } }
 const materialize = async manager => {
+  await mkdir(manager.getSessionDir(), { recursive: true })
   await writeFile(manager.getSessionFile(), `${JSON.stringify(manager.getHeader())}\n`)
   manager.setSessionFile(manager.getSessionFile())
 }
@@ -359,6 +360,7 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
   scheduled.appendCustomEntry('pith_scheduled_task', { version: 1, taskId: 'task', runId: 'scheduled', taskName: 'scheduled' })
   const forkPath = SessionManager.open(parentPath).createBranchedSession(parent.getLeafId())
   const app = Object.create(PiManager.prototype)
+  app.bundledSkills = {}
   app.jevPreferences = { mode: 'workflow', choice: true, score: true, noul: true }
   app.trajectory = { write: async () => {}, settle: async () => {}, dispose: async () => {} }
   app.jevService = { enabledQuestionTypes: () => [], cancel() {}, dispose() {} }

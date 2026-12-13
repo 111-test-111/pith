@@ -13,7 +13,7 @@ export interface UsageWorkerJob {
 
 const READ_CONCURRENCY = 8
 const MAX_USAGE_RECORDS = 1000
-const CACHE_VERSION = 1
+const CACHE_VERSION = 2
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -21,6 +21,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function hasNumbers(value: Record<string, unknown>, ...keys: string[]): boolean {
   return keys.every(key => Number.isFinite(value[key]))
+}
+
+function hasValidOutput(value: Record<string, unknown>): boolean {
+  return ['reasoning', 'imageOutput'].every(key => value[key] === undefined ||
+    (typeof value[key] === 'number' && Number.isSafeInteger(value[key]) && value[key] >= 0))
 }
 
 function hasTotals(value: Record<string, unknown>): boolean {
@@ -35,9 +40,9 @@ function isUsageStats(value: unknown): value is UsageStatsDTO {
     Array.isArray(value.models) && value.models.every(model =>
       isRecord(model) && typeof model.key === 'string' && typeof model.provider === 'string' &&
       typeof model.model === 'string' && hasTotals(model) && isRecord(model.days) &&
-      Object.values(model.days).every(day => isRecord(day) && hasNumbers(day, 'tokens', 'cost', 'requests'))
+      Object.values(model.days).every(day => isRecord(day) && hasValidOutput(day) && hasNumbers(day, 'tokens', 'cost', 'requests'))
     ) && Array.isArray(value.records) && value.records.every(record =>
-      isRecord(record) && hasNumbers(record, 'startTs', 'endTs', 'tokens', 'cost', 'requests') &&
+      isRecord(record) && hasValidOutput(record) && hasNumbers(record, 'startTs', 'endTs', 'tokens', 'cost', 'requests') &&
       Array.isArray(record.models) && record.models.every(model =>
         isRecord(model) && typeof model.provider === 'string' && typeof model.model === 'string' && hasNumbers(model, 'tokens')
       )

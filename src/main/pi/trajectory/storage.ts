@@ -1,3 +1,4 @@
+import { addReportedOutput } from '../../../shared/output-usage'
 import { createHash } from 'node:crypto'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { chmod, mkdir, open, stat } from 'node:fs/promises'
@@ -261,7 +262,7 @@ export class TrajectoryStorage {
             status: entry.trajectoryOmitted ? 'unavailable' : m.stopReason === 'aborted' ? 'cancelled' : m.isError || m.stopReason === 'error' ? 'failed' : 'completed', captured: false, ...(entry.trajectoryOmitted ? { captureError: true } : {}),
             ...(Number.isFinite(m.durationMs) ? { durationMs: m.durationMs } : {}),
             ...(m.provider ? { provider: m.provider, model: m.model } : {}),
-            ...(m.usage ? { usage: { input: m.usage.input ?? 0, output: m.usage.output ?? 0,
+            ...(m.usage ? { usage: { ...addReportedOutput({}, m.usage), input: m.usage.input ?? 0, output: m.usage.output ?? 0,
               cacheRead: m.usage.cacheRead ?? 0, cacheWrite: m.usage.cacheWrite ?? 0, cost: m.usage.cost?.total ?? 0,
               ...(m.usage.cost?.totalFromProvider ? { totalFromProvider: true } : {}) } } : {}) }
           const documentRoots = { event: this.node(m) }

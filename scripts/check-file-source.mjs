@@ -21,6 +21,7 @@ try {
   }).join('\n')
   const samples = {
     'AGENTS.md': await readFile(join(repo, 'AGENTS.md'), 'utf8'),
+    'wrapped.md': ('## Long section\n' + 'Measured wrapped text. '.repeat(12) + '\n').repeat(80),
     'unicode.md': '# Unicode\r\n\r\n' + '**中文 😀 café**\tSDK '.repeat(80) + '\r\nlast line',
     'long.json': '{\n"body": "' + 'token '.repeat(60000) + 'NEEDLE ' + 'end '.repeat(1000) + '"\n}\n"last line"',
     'window.ts': longSource,
@@ -120,7 +121,7 @@ show();</script></body></html>`
   assert.ok(await evaluate(`document.querySelector('[data-file-source]').textContent.includes('last line')`), 'last line remains reachable')
   await evaluate('show({wrap:false})'); await pause(150)
   assert.ok(await evaluate(`document.querySelector('[data-file-source]').textContent.includes('last line')`), 'unwrapping at the end keeps readable content')
-  await evaluate(`show({name:'AGENTS.md',wrap:true,line:100,visit:3,mount:1})`); await pause(250)
+  await evaluate(`show({name:'wrapped.md',wrap:true,line:100,visit:3,mount:1})`); await pause(250)
   assert.ok(await evaluate(`(()=>{const row=document.querySelector('[data-source-line="100"]'),s=document.querySelector('[data-file-source]').getBoundingClientRect();if(!row)return false;const r=row.getBoundingClientRect();return r.top>=s.top&&r.top<s.bottom})()`), 'a cold wrapped mount reveals the requested line after measuring columns')
   const top = await paintLine({ name: 'window.ts', wrap: false, line: null, visit: 4, mount: 2 }, 1)
   assert.ok(top && new Set(top.colors).size > 1, 'the first line paints syntax colors in a long source preview')

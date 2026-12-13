@@ -45,8 +45,8 @@ export function useSidebarTimeFormat() {
   }
 }
 
-export function SessionSidebarGroupLabel({ id, kind, displayName, path, count, children }: {
-  id: string; kind: string; displayName: string; path?: string; count: number; children: ReactElement
+export function SessionSidebarGroupLabel({ id, kind, count, children }: {
+  id: string; kind: string; count: number; children: ReactElement
 }) {
   const project = kind === 'project'
   // The top-level section headings — Pinned, Tasks, Projects — put their
@@ -62,8 +62,7 @@ export function SessionSidebarGroupLabel({ id, kind, displayName, path, count, c
       </> : chevron}
     </span> : null}
     <span data-session-group={kind} className={cn('flex min-w-0 flex-1 items-center', trailingChevron ? 'gap-1.5' : 'gap-2')}>
-      {project ? <LabelTooltip content={<span data-session-group-tooltip className="line-clamp-6">{path ?? displayName}</span>}
-        wrap side="right" align="start" delay={100} wrapperClassName="min-w-0 flex-1" className={TOOLTIP_CLASS}>{children}</LabelTooltip> : children}
+      {project ? <span className="min-w-0 flex-1">{children}</span> : children}
       {trailingChevron ? chevron : null}
       {project ? <span className="session-project-count shrink-0 text-caption font-normal tabular-nums text-muted-foreground">{count}</span> : null}
     </span>
@@ -92,17 +91,22 @@ export function SessionSidebarSessionLabel({ title, time, formatter, running, un
   </span>
 }
 
-export function SessionSidebarSessionTooltip({ session, title, time, disabled, children }: {
-  session: SessionSummaryDTO; title: string; time?: string; disabled: boolean; children: ReactElement
-}) {
+export function SessionSidebarRowTooltip({ session, projectCount, title, time, disabled, children }: {
+  title: string; disabled: boolean; children: ReactElement
+} & ({ session: SessionSummaryDTO; time?: string; projectCount?: never } | { session?: never; time?: never; projectCount: number })) {
   const { t } = useI18n()
-  return <LabelTooltip content={<span className="block">
+  const content = session ? <span className="block">
     <span data-session-title-tooltip className="line-clamp-6">{title}</span>
     <span data-session-details-tooltip className="mt-1 block text-caption text-muted-foreground">
       <span className="block">{t('sessionSidebar.messages', { count: session.messageCount })}{time ? ` · ${time}` : ''}</span>
       {!session.projectless ? <span className="line-clamp-2">{session.cwd}</span> : null}
     </span>
-  </span>} wrap side="right" align="start" delay={100} disabled={disabled} wrapperClassName="block w-full min-w-0" className={TOOLTIP_CLASS}>{children}</LabelTooltip>
+  </span> : <span className="block">
+    <span data-session-group-tooltip className="block truncate">{title}</span>
+    <span data-session-group-count className="mt-1 block text-caption text-muted-foreground">{t('sessionSidebar.projectCount', { count: projectCount })}</span>
+  </span>
+  return <LabelTooltip content={content} wrap side="right" align="start" delay={100} disabled={disabled}
+    wrapperClassName={cn('block w-full min-w-0', !session && 'session-project-anchor')} className={TOOLTIP_CLASS}>{children}</LabelTooltip>
 }
 
 const STATUS_MARKS: Record<SubagentRunStatus, { Icon: IconComponent; tone: string }> = {

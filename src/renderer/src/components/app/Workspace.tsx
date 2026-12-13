@@ -21,7 +21,6 @@ import {
   PanelRightClose,
   PanelRightOpen,
   PinLocation,
-  PictureInPicture2,
   Minimize2,
   RefreshCw
 } from '@/lib/icons'
@@ -39,6 +38,7 @@ import { SandboxEscalationPanel } from './SandboxEscalationPanel'
 import { AskUserPanel } from './AskUserPanel'
 import { WindowTitlebar } from './WindowTitlebar'
 import { WorkspaceNavigation, type WorkspaceDestination } from './WorkspaceNavigation'
+import { useSessionSidebarPreview } from './use-session-sidebar-preview'
 import { TitlebarOverflow } from './TitlebarOverflow'
 import { useOverflowFade } from '@/lib/hooks/use-overflow-fade'
 import { Button } from '@/components/motion/button'
@@ -72,10 +72,10 @@ import type { NewSessionContext } from './NewSession'
 import { EditMessageDialog, type EditMessagePayload } from './EditMessageDialog'
 import { SettingsPage } from './settings/SettingsPage'
 import { ScheduledTasksView } from './scheduled-tasks/ScheduledTasksView'
+import { RoomsView } from './rooms/RoomsView'
 import { SidebarPanel } from './SidebarPanel'
 import { agentTabId, type SidebarTabKind, type SidebarTabId } from '@/lib/sidebar-tabs'
 import { SessionSearch } from './SessionSearch'
-import { AppCommandPalette } from './CommandPalette'
 import {
   dispatchGuestIdentity,
   guestRelayIdentities
@@ -87,21 +87,11 @@ import {
   type ShortcutHandlers
 } from '@/lib/shortcuts/use-shortcuts'
 import {
-  forgetSidebarSessions, loadSidebarPreferences, saveSidebarPreferences, setSessionUnread, type SessionSidebarPreferences
+  forgetSidebarSessions, loadSidebarPreferences, saveSidebarPreferences, setSessionArchived, setSessionUnread, type SessionSidebarPreferences
 } from '@/lib/session-sidebar'
 import { PanelResizeHandle } from './PanelResizeHandle'
-import {
-  CHAT_MIN,
-  LEFT_PANEL_MAX,
-  LEFT_PANEL_MIN,
-  RIGHT_PANEL_MAX,
-  RIGHT_PANEL_MIN,
-  clampPanelWidth,
-  fitPanelLayout,
-  loadPanelLayout,
-  savePanelLayout,
-  type PanelLayout
-} from '@/lib/panel-layout'
+import { CHAT_MIN } from '@/lib/panel-layout'
+import { useWorkspacePanels } from './use-workspace-panels'
 import { watchSshTerminals } from '@/state/terminal-store'
 import { DebugStore } from '@/state/debug-store'
 import { WorkspacePanes, paneSessionKey } from '@/state/workspace-panes'
@@ -114,14 +104,11 @@ import { isInlineAuthClaimed } from '@/lib/inline-auth'
 import { AlertTriangle, Rewind } from '@/lib/icons'
 import { RewindDialog } from './RewindDialog'
 import type { AuthNotifyDTO, AuthPromptDTO } from '../../../../shared/types'
-import type { UiStyle } from '@/lib/ui-style'
 
 interface WorkspaceProps {
   store: PiStore
   accent: string
   onAccentChange: (accent: string) => void
-  uiStyle: UiStyle
-  onUiStyleChange: (style: UiStyle) => void
 }
 
 interface DeleteTarget {
@@ -148,7 +135,7 @@ function snapshotHasResentUser(snapshot: SessionSnapshotDTO, targetTimestamp: nu
   return false
 }
 
-export function Workspace({ store, accent, onAccentChange, uiStyle, onUiStyleChange }: WorkspaceProps) {
+export function Workspace({ store, accent, onAccentChange }: WorkspaceProps) {
   const { t } = useI18n()
   const toast = useToast()
   const [continuingPaths, setContinuingPaths] = useState<ReadonlySet<string>>(new Set())
@@ -156,7 +143,7 @@ export function Workspace({ store, accent, onAccentChange, uiStyle, onUiStyleCha
   const titleFade = useOverflowFade()
   // One keyboard dispatcher owns every app shortcut (lib/shortcuts); the
   // workspace registers the shell-level commands further down, the composer
-  // registers stopAgent, and the vendored ⌘B/⌘K listeners are disabled.
+  // registers stopAgent, and the vendored ⌘B listener is disabled.
   useShortcutDispatcher()
   const shortcutBindings = useShortcutBindings()
   // A focused webview guest emits no DOM keydown: push the current binding
@@ -202,15 +189,18 @@ export function Workspace({ store, accent, onAccentChange, uiStyle, onUiStyleCha
       !state.streaming && !state.error && !state.notice
   })
   const [models, setModels] = useState<ModelDTO[]>([])
+  const roomModels = useMemo(() => models.filter(model => model.availableInRooms !== false), [models])
   const [sessions, setSessions] = useState<SidebarSession[]>([])
   const [sessionsLoaded, setSessionsLoaded] = useState(false)
   const sessionListRequest = useRef(0)
-  const dockUnreadCount = useMemo(() => {
-    if (!sessionsLoaded || window.pi.platform !== 'darwin') return null
-    if (sidebarPreferences.unread.length === 0) return 0
+  // Unread conversation marks feed both the macOS dock badge and the rail's
+  // Home dot, so the two never disagree about what still needs a look.
+  const unreadSessionCount = useMemo(() => {
+    if (!sessionsLoaded || sidebarPreferences.unread.length === 0) return 0
     const unread = new Set(sidebarPreferences.unread)
     return sessions.reduce((count, session) => count + Number(unread.has(session.path)), 0)
   }, [sessionsLoaded, sessions, sidebarPreferences.unread])
+  const dockUnreadCount = window.pi.platform === 'darwin' ? unreadSessionCount : null
   useEffect(() => {
     if (dockUnreadCount !== null) window.pi.setDockUnreadCount?.({ count: dockUnreadCount })
   }, [dockUnreadCount])
@@ -220,18 +210,24 @@ export function Workspace({ store, accent, onAccentChange, uiStyle, onUiStyleCha
   const [allowMidRunChanges, setAllowMidRunChanges] = useState(false)
   const [composerPredictions, setComposerPredictions] = useState(false)
   const [destination, setDestination] = useState<WorkspaceDestination>('home')
+  const [settingsFromRooms, setSettingsFromRooms] = useState(false)
   const homeOpen = destination === 'home'
   const settingsOpen = destination === 'settings'
   const scheduledOpen = destination === 'scheduled'
-  const showHome = useCallback(() => setDestination('home'), [])
+  const navigate = useCallback((next: WorkspaceDestination) => {
+    setSettingsFromRooms(false)
+    setDestination(next)
+  }, [])
+  const showHome = useCallback(() => navigate('home'), [navigate])
+  const openRoomBotSettings = useCallback(() => {
+    setSettingsFromRooms(true)
+    setDestination('settings')
+  }, [])
   const [memoryLocation, setMemoryLocation] = useState<MemorySourceLocation | null>(null)
   const [reviewPrompt, setReviewPrompt] = useState<ReviewPromptLocation | null>(null)
   const clearReviewPrompt = useCallback(() => setReviewPrompt(null), [])
 const [alwaysOnTop, setAlwaysOnTop] = useState(false)
-  /** ⌘K palette and ⌘⇧F session search: controlled here so the shortcut
-   * dispatcher owns their toggle keys (each surface re-admits its own key
-   * through data-shortcut-passthrough to toggle closed). */
-  const [paletteOpen, setPaletteOpen] = useState(false)
+  // Session search admits its own shortcut through the modal to toggle closed.
   const [sessionSearchOpen, setSessionSearchOpen] = useState(false)
   const [panes] = useState(() => new WorkspacePanes())
   const scope = panes.forSession(paneSessionKey(shell))
@@ -282,35 +278,18 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
       document.removeEventListener('visibilitychange', markFocusedSessionRead)
     }
   }, [markFocusedSessionRead, observeWindowFocus])
-  /** Left session sidebar open state — controlled so the shell knows how much
-   * room the panels actually take, and so the resize strip can toggle it. */
-  const [sidebarOpen, setSidebarOpen] = useState(true)
-  /**
-   * Panel widths the user has SET (dragged), persisted. Kept apart from what is
-   * on screen: a narrow window fits the panels down, and widening it again must
-   * bring back the widths the user chose rather than ratchet them narrower for
-   * good.
-   */
-  const [panelPreference, setPanelPreference] = useState(loadPanelLayout)
-  /** Width available to the panes after reserving the navigation column. */
-  const workspaceContentRef = useRef<HTMLDivElement>(null)
-  const [workspaceWidth, setWorkspaceWidth] = useState(() => window.innerWidth)
-  /** Which panel edge is being dragged right now (widths are direct then). */
-  const [resizing, setResizing] = useState<'left' | 'right' | null>(null)
+  const panels = useWorkspacePanels(scope, sidePanelMode, homeOpen)
+  const { sidebarOpen, toggleSidebar } = panels
   /** Resize strips that are hovered or dragging, so the panel border they sit
    * on can light up. */
   const [activeEdge, setActiveEdge] = useState<{ left: boolean; right: boolean }>({
     left: false,
     right: false
   })
-  /** Width captured when a drag starts, so each move is start + total travel. */
-  const dragStartWidth = useRef(0)
-  /** The pair a drag is currently showing — committed to state on release. */
-  const dragPair = useRef<PanelLayout | null>(null)
-  /** The two panel elements that carry their own width; written directly while
-   * a drag runs (see `applyPanelWidth`), and from the layout effect otherwise. */
-  const leftPanelRef = useRef<HTMLElement | null>(null)
-  const rightPanelRef = useRef<HTMLElement | null>(null)
+  const canPreviewSidebar = !sidebarOpen && !panels.mobile
+  const [sidebarInteracting, setSidebarInteracting] = useState(false)
+  const sidebarPreview = useSessionSidebarPreview(canPreviewSidebar, sidebarInteracting || sessionSearchOpen, panels.leftRef)
+  const sidebarFloating = sidebarPreview.previewOpen !== undefined
   const [debugStore] = useState(() => new DebugStore())
   useEffect(() => () => debugStore.dispose(), [debugStore])
   const paneMount = useRef(0)
@@ -782,7 +761,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     }
   }, [store])
 
-  /** Both title row and palette request main-owned compaction. Live requests
+  /** The title row requests main-owned compaction. Live requests
    * wait for the completed response/tool boundary without stopping the run. */
   const handleCompact = useCallback(async () => {
     const targetPath = store.getShell().sessionPath
@@ -891,118 +870,6 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     closeSidePanelTabs(scope.getSnapshot().tabs)
   }, [closeSidePanelTabs, scope])
 
-  useLayoutEffect(() => {
-    const content = workspaceContentRef.current
-    if (!content) return
-    setWorkspaceWidth(content.clientWidth)
-    const observer = new ResizeObserver(([entry]) => setWorkspaceWidth(Math.floor(entry.contentRect.width)))
-    observer.observe(content)
-    return () => observer.disconnect()
-  }, [])
-
-  /**
-   * What is actually on screen: the three columns share one budget, so when the
-   * window shrinks (or a panel opens) the shortfall comes out of the panels —
-   * never out of the transcript, which keeps `CHAT_MIN` at every size.
-   */
-  const panelLayout = useMemo(
-    () =>
-      fitPanelLayout(panelPreference, workspaceWidth, {
-        left: sidebarOpen,
-        right: sidePanelOpen
-      }),
-    [panelPreference, workspaceWidth, sidebarOpen, sidePanelOpen]
-  )
-
-  // Only a drag changes the preference, so this is a per-gesture write, never a
-  // per-pointermove one.
-  useEffect(() => {
-    savePanelLayout(panelPreference)
-  }, [panelPreference])
-
-  /** A panel's own element, re-queried whenever the cached one was unmounted
-   * (the rail folds, a session switch rebuilds the sidebar). */
-  const panelElement = useCallback((side: 'left' | 'right') => {
-    const cached = side === 'left' ? leftPanelRef.current : rightPanelRef.current
-    if (cached?.isConnected) return cached
-    const found = document.querySelector<HTMLElement>(
-      side === 'left' ? 'aside[data-slot="sidebar"]' : '[data-panel="right"]'
-    )
-    if (side === 'left') leftPanelRef.current = found
-    else rightPanelRef.current = found
-    return found
-  }, [])
-
-  /**
-   * Publish one panel's width as a CSS variable ON THAT PANEL.
-   *
-   * Deliberately not on a shared ancestor: a custom property is inherited, so
-   * writing it higher up invalidates the computed style of every element below —
-   * ~25k of them in a long session, once per pointermove, which measured as 0.8s
-   * of style recalc for a single drag. On the panel itself the invalidation stops
-   * at that panel's own subtree, and the drag costs no React render at all: the
-   * two panels, and only they, reflow.
-   */
-  const applyPanelWidth = useCallback(
-    (side: 'left' | 'right', px: number) => {
-      const element = panelElement(side)
-      element?.style.setProperty(side === 'left' ? '--sidebar-width' : '--panel-right', `${px}px`)
-    },
-    [panelElement]
-  )
-
-  // Commit path: what is on screen is what the panels carry.
-  useLayoutEffect(() => {
-    applyPanelWidth('left', panelLayout.left)
-    applyPanelWidth('right', panelLayout.right)
-  }, [panelLayout, applyPanelWidth])
-
-
-  /**
-   * One panel's drag: the width it started at plus the pointer's total travel,
-   * clamped by its own bounds — and, when the pair would no longer fit beside
-   * the transcript, taken out of the OTHER panel (down to its minimum) rather
-   * than out of the chat.
-   *
-   * Nothing here goes through React: the pair is written straight to the CSS
-   * variables, so the two panels and the transcript reflow while the rest of the
-   * shell is untouched. `dragPair` carries the result to the release, which
-   * commits it as the user's new preference.
-   */
-  const resizePanels = useCallback(
-    (side: 'left' | 'right', delta: number) => {
-      const base = panelLayout
-      const min = side === 'left' ? LEFT_PANEL_MIN : RIGHT_PANEL_MIN
-      const max = side === 'left' ? LEFT_PANEL_MAX : RIGHT_PANEL_MAX
-      // The other panel gives way only while both are on screen, and it can
-      // always give way down to its own floor — so the dragged panel's ceiling
-      // is what is left once that floor and the transcript's `CHAT_MIN` are
-      // reserved. Without it a drag past the sibling's floor crushes the
-      // transcript, which is the one column that must never be the one to give.
-      const siblingVisible = side === 'left' ? sidePanelOpen : sidebarOpen
-      const siblingMin = side === 'left' ? RIGHT_PANEL_MIN : LEFT_PANEL_MIN
-      const value = clampPanelWidth(
-        dragStartWidth.current + delta,
-        min,
-        max,
-        siblingVisible ? siblingMin : 0,
-        workspaceWidth
-      )
-      const next: PanelLayout = { ...base, [side]: value }
-
-      if (siblingVisible) {
-        const room = Math.max(0, workspaceWidth - CHAT_MIN) - value
-        const sibling = side === 'left' ? 'right' : 'left'
-        next[sibling] = Math.round(Math.max(siblingMin, Math.min(base[sibling], room)))
-      }
-
-      dragPair.current = next
-      applyPanelWidth('left', next.left)
-      applyPanelWidth('right', next.right)
-    },
-    [panelLayout, sidebarOpen, sidePanelOpen, workspaceWidth, applyPanelWidth]
-  )
-
   /** Light up the border line a resize strip sits on (nothing else is drawn). */
   const setEdgeActive = useCallback((edge: 'left' | 'right', active: boolean) => {
     setActiveEdge((current) => (current[edge] === active ? current : { ...current, [edge]: active }))
@@ -1015,15 +882,6 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     (active: boolean) => setEdgeActive('right', active),
     [setEdgeActive]
   )
-
-  /** Release: make what the drag showed the user's preference, so the rendered
-   * layout is exactly what is on screen (and nothing jumps). */
-  const commitPanelDrag = useCallback(() => {
-    setResizing(null)
-    const pair = dragPair.current
-    dragPair.current = null
-    if (pair) setPanelPreference(pair)
-  }, [])
 
   /**
    * Open the review tab on one turn: the transcript's changed-files card hands
@@ -1090,6 +948,11 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     [store, refreshFolders, markFocusedSessionRead, beginNavigation, finishNavigation]
   )
 
+  const openSidebarSession = useCallback((path: string, cwd?: string) => {
+    showHome()
+    return openSession(path, cwd)
+  }, [openSession, showHome])
+
   const openMemorySource = useCallback(async (source: MemorySourceLocation) => {
     const opening = openSession(source.sessionPath)
     const request = navigationRequest.current
@@ -1143,12 +1006,13 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
       persistSidebarPreferences((current) => forgetSidebarSessions(current, removed))
     } catch (error) {
       console.error('delete failed', error)
+      if (target.kind === 'session') toast.error({ title: t('workspace.deleteSessionFailed') })
     } finally {
       finishNavigation(request)
       void refreshSessions()
       void refreshFolders()
     }
-  }, [store, refreshSessions, refreshFolders, sessions, persistSidebarPreferences, panes, forgetBrowser, beginNavigation, finishNavigation])
+  }, [store, refreshSessions, refreshFolders, sessions, persistSidebarPreferences, panes, forgetBrowser, beginNavigation, finishNavigation, t, toast])
 
   const [directoryPickingFor, setDirectoryPickingFor] = useState<number | null>(null)
   const directoryPickerRequest = useRef(0)
@@ -1170,6 +1034,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     try {
       const cwd = await pickNavigationDirectory()
       if (!cwd) return
+      showHome()
       const request = beginNavigation()
       try {
         const snapshot = await window.pi.init(cwd)
@@ -1184,7 +1049,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     } catch (error) {
       console.error('open folder failed', error)
     }
-  }, [store, refreshModels, refreshSessions, refreshFolders, pickNavigationDirectory, beginNavigation, finishNavigation])
+  }, [store, refreshModels, refreshSessions, refreshFolders, pickNavigationDirectory, showHome, beginNavigation, finishNavigation])
 
   /**
    * Sidebar tree: one folder node per known folder (opened in the app or with
@@ -1306,10 +1171,9 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
       newSession: () => {
         void newSession()
       },
-      commandPalette: () => setPaletteOpen((open) => !open),
       sessionSearch: () => setSessionSearchOpen((open) => !open),
-      openSettings: () => setDestination(current => current === 'settings' ? 'home' : 'settings'),
-      toggleSidebar: () => setSidebarOpen((open) => !open),
+      openSettings: () => navigate(settingsOpen ? (settingsFromRooms ? 'rooms' : 'home') : 'settings'),
+      toggleSidebar,
       toggleRail: () => setSidePanelOpen((open) => !open),
       openReview: () => toggleRailPane('review'),
       openGit: () => toggleRailPane('git'),
@@ -1328,7 +1192,11 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     }),
     [
       newSession,
+      navigate,
+      settingsOpen,
+      settingsFromRooms,
       setSidePanelOpen,
+      toggleSidebar,
       toggleRailPane,
       cycleRailTab,
       sidePanelTab,
@@ -1340,16 +1208,22 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
   return (
     <FileNavigationProvider cwd={shell.cwd ?? ''} openFile={openFile}>
     <SubagentAvatarProvider sessions={sessions}>
-    <SessionSearch sessions={sessions} activePath={shell.sessionPath ?? null} runningPaths={runningPaths} onOpen={openSession} open={sessionSearchOpen} onOpenChange={setSessionSearchOpen}>
+    <SessionSearch sessions={sessions} activePath={shell.sessionPath ?? null} runningPaths={runningPaths} onOpen={openSidebarSession} open={sessionSearchOpen} onOpenChange={setSessionSearchOpen}>
     <div className="workspace-shell flex h-full">
-    <WorkspaceNavigation destination={destination} onNavigate={setDestination} />
+    <WorkspaceNavigation destination={destination} onNavigate={navigate} homePreviewOpen={sidebarPreview.open}
+      unreadChats={unreadSessionCount > 0} homeHover={canPreviewSidebar ? {
+      ref: sidebarPreview.triggerRef,
+      onPointerEnter: sidebarPreview.enterHome,
+      onPointerLeave: sidebarPreview.leave
+    } : undefined} />
     <ChatApp
       // Let title-row/sidebar glass reach the native material through the
       // shell; other platforms keep the body's opaque fallback background.
       className="workspace-window relative h-full flex-1 flex-col rounded-none border-0 bg-transparent"
-      sidebarWidth={`${panelLayout.left}px`}
       open={sidebarOpen}
-      onOpenChange={setSidebarOpen}
+      onOpenChange={panels.setSidebarOpen}
+      openMobile={panels.mobileOpen}
+      onOpenMobileChange={panels.setMobileOpen}
       // The dispatcher owns the sidebar's ⌘B; the vendored listener stays off.
       keyboardShortcut={null}
     >
@@ -1357,7 +1231,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
       <WindowTitlebar className="border-b border-border/50" inert={!homeOpen}>
         <Tooltip content={t('workspace.toggleSessions')}>
           <AnimatedSidebarTrigger aria-label={t('workspace.toggleSessions')} className="size-8 text-muted-foreground hover:bg-muted hover:text-foreground">
-            {sidebarOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
+            {sidebarOpen || panels.mobileOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
           </AnimatedSidebarTrigger>
         </Tooltip>
         <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
@@ -1402,35 +1276,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
                 disabled: !shell.sessionPath || shell.scheduledTaskSession,
                 onSelect: () => void handleReload()
               },
-              {
-                id: 'picture-in-picture',
-                label: t('pip.open'),
-                icon: <PictureInPicture2 className="size-4" />,
-                disabled: !shell.sessionPath,
-                onSelect: () => {
-                  if (!shell.sessionPath) return
-                  const target = sidePanelFullscreen
-                    ? document.querySelector<HTMLElement>('[data-panel="right"][data-panel-fullscreen]')
-                    : document.querySelector<HTMLElement>('[data-pip-source="conversation"]')
-                  if (!target) { toast.error({ title: t('pip.openError') }); return }
-                  const bounds = target.getBoundingClientRect()
-                  void window.pi.openPictureInPicture({
-                    sessionPath: shell.sessionPath,
-                    source: {
-                      kind: sidePanelFullscreen ? 'sidebar' : 'conversation',
-                      rect: {
-                        x: Math.floor(bounds.left), y: Math.floor(bounds.top),
-                        width: Math.ceil(bounds.right) - Math.floor(bounds.left),
-                        height: Math.ceil(bounds.bottom) - Math.floor(bounds.top)
-                      }
-                    }
-                  })
-                    .then((opened) => { if (!opened) toast.error({ title: t('pip.openError') }) })
-                    .catch(() => toast.error({ title: t('pip.openError') }))
-                }
-              },
-              // A scheduled run owns its own conversation: it has no checkpoint
-              // entry, exactly as it has no rewind affordances anywhere else.
+              // Scheduled runs have no rewind checkpoints.
               ...(shell.scheduledTaskSession ? [] : [{
                 id: 'rewind',
                 label: t(rewindWarning ? 'rewind.captureWarning' : 'rewind.title'),
@@ -1487,22 +1333,30 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
           </Tooltip>
         </div>
       </WindowTitlebar>
-      <div ref={workspaceContentRef} className="flex min-h-0 flex-1" inert={!homeOpen}>
+      <div ref={panels.contentRef} className="flex min-h-0 flex-1" inert={!homeOpen && !sidebarPreview.open}>
       <AnimatedSidebar
+        ref={panels.leftRef}
         ariaLabel={t('workspace.sessions')}
         collapsible="offcanvas"
-        inert={!sidebarOpen}
+        inert={!sidebarOpen && !sidebarPreview.open}
+        previewOpen={sidebarPreview.previewOpen}
+        onPointerEnter={sidebarPreview.open ? sidebarPreview.enterPanel : undefined}
+        onPointerLeave={sidebarPreview.open ? sidebarPreview.leave : undefined}
+        onPointerCancel={sidebarPreview.open ? sidebarPreview.leave : undefined}
+        onBlur={sidebarPreview.open ? sidebarPreview.scheduleClose : undefined}
         // ANY panel drag writes both width variables straight to the DOM, so
         // both panels read them — not just the one whose own strip is pulled.
-        resizing={resizing !== null}
-        className="min-h-0 data-[mobile=true]:left-(--workspace-navigation-width) data-[mobile=true]:pt-(--app-titlebar-height)"
-        // Glass on: the panel surface goes translucent and the theme-gradient
-        // wash behind it tints whatever the window itself shows through
-        // (SidebarGlass.tsx builds both layers; on macOS the window is a real
-        // vibrancy surface — see window-chrome.ts). Glass off is the plain
-        // opaque column, with no wash mounted at all.
-        backdrop={sidebarGlass ? <SidebarGlassWash /> : undefined}
-        panelClassName={cn(sidebarGlassPanelClassName(sidebarGlass), activeEdge.left && 'border-primary')}
+        resizing={panels.resizing}
+        className={cn('min-h-0 data-[mobile=true]:left-(--workspace-navigation-width) data-[mobile=true]:pt-(--app-titlebar-height)', sidebarFloating && 'z-50')}
+        // The docked wash tints the native material. The floating wash and veil
+        // move with the panel over the conversation or the current page.
+        backdrop={sidebarGlass && !sidebarFloating ? <SidebarGlassWash /> : undefined}
+        panelClassName={cn(
+          sidebarGlassPanelClassName(sidebarGlass),
+          activeEdge.left && 'border-primary',
+          sidebarFloating && 'absolute inset-y-1.5 left-1.5 h-auto rounded-window border shadow-overlay',
+          sidebarFloating && sidebarGlass && 'window-glass-wash bg-background/85'
+        )}
       >
         {/* pb-0 overrides the vendored content's own py-2: the session list's
             last row must reach the panel's bottom line, not stop 8px above it
@@ -1515,9 +1369,10 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
             runningPaths={runningPaths}
             preferences={sidebarPreferences}
             onPreferencesChange={persistSidebarPreferences}
+            onInteractionChange={setSidebarInteracting}
             saveError={sidebarSaveError}
-            onOpenSession={openSession}
-            onNewSession={(cwd) => { void newSession(cwd) }}
+            onOpenSession={openSidebarSession}
+            onNewSession={(cwd) => { showHome(); void newSession(cwd) }}
             onOpenFolder={() => { void changeFolder() }}
             onRenameSession={async (path, label) => {
               await window.pi.renameSession(path, label)
@@ -1525,7 +1380,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
             }}
             onCopySessionId={copySessionId}
             onRewindSession={(path, cwd) => {
-              const opening = openSession(path, cwd)
+              const opening = openSidebarSession(path, cwd)
               const request = navigationRequest.current
               void opening.then(() => {
                 if (request === navigationRequest.current && store.getShell().sessionPath === path) setRewindTarget({ path })
@@ -1544,22 +1399,17 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
         <PanelResizeHandle
           grow="right"
           label={t('workspace.resizeSessions')}
-          onResizeStart={() => {
-            dragStartWidth.current = panelLayout.left
-            setResizing('left')
-          }}
-          onResize={(delta) => resizePanels('left', delta)}
-          onResizeEnd={commitPanelDrag}
-          onToggle={() => setSidebarOpen((open) => !open)}
+          {...panels.handle('left')}
+          onToggle={toggleSidebar}
           onActiveChange={onLeftEdgeActive}
         />
       ) : null}
 
       {/* Offset the mounted resize strip's half-width to keep the pane on the
           sidebar's right border. When the sidebar folds, the pane meets the navigation. */}
-      <AnimatedSidebarInset className={cn('isolate min-h-0 overflow-hidden bg-background', sidebarOpen && 'md:-ml-[3px]')}>
+      <AnimatedSidebarInset inert={!homeOpen} className={cn('isolate min-h-0 overflow-hidden bg-background', sidebarOpen && 'md:-ml-[3px]')}>
         <div className="flex min-h-0 flex-1">
-          <div data-pip-source="conversation" className="chat-layout flex min-h-0 min-w-0 flex-1 flex-col" inert={sidePanelFullscreen} aria-hidden={sidePanelFullscreen || undefined}>
+          <div data-main-chat className="chat-layout flex min-h-0 flex-1 flex-col" style={{ minWidth: CHAT_MIN }} inert={sidePanelFullscreen} aria-hidden={sidePanelFullscreen || undefined}>
             {!isNewSession || shell.goalUI.submitted ? (
               <ChatView
                 reviewPrompt={reviewPrompt}
@@ -1654,7 +1504,6 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
               }}
               onSandboxSnapshot={(snapshot) => store.applySnapshot(snapshot)}
               contextUsage={shell.contextUsage}
-              onOpenContext={() => openSidePanelTab('context')}
               queued={shell.queue}
               compactionQueued={shell.compactionQueue.queued}
               onSend={handleSend}
@@ -1670,12 +1519,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
             <PanelResizeHandle
               grow="left"
               label={t('workspace.resizePanel')}
-              onResizeStart={() => {
-                dragStartWidth.current = panelLayout.right
-                setResizing('right')
-              }}
-              onResize={(delta) => resizePanels('right', delta)}
-              onResizeEnd={commitPanelDrag}
+              {...panels.handle('right')}
               onActiveChange={onRightEdgeActive}
             />
           ) : null}
@@ -1683,12 +1527,13 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
           <SidebarPanel
             open={sidePanelOpen}
             fullscreen={sidePanelFullscreen}
-            width={panelLayout.right}
+            panelRef={panels.rightRef}
+            width={panels.rightWidth}
             // Any drag, not just this panel's own: a left-panel drag shrinks
             // this one live (the pair gives way immediately), and a panel that
             // kept reading its committed React width would only follow on
             // release — after the transcript had already been squeezed.
-            resizing={resizing !== null}
+            resizing={panels.resizing}
             edgeActive={activeEdge.right}
             tabs={sidePanelTabs}
             activeTab={sidePanelTab}
@@ -1733,11 +1578,30 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
 
       <SettingsPage
         open={settingsOpen}
-        onBack={showHome}
+        onBack={() => navigate(settingsFromRooms ? 'rooms' : 'home')}
+        requestedSection={settingsFromRooms ? 'bots' : null}
         accent={accent}
         onAccentChange={onAccentChange}
-        uiStyle={uiStyle}
-        onUiStyleChange={onUiStyleChange}
+        archive={{
+          paths: sidebarPreferences.archived,
+          sessionsByPath,
+          onOpen: async (path, cwd) => {
+            try {
+              const opening = openSession(path, cwd)
+              const request = navigationRequest.current
+              await opening
+              if (request === navigationRequest.current) setDestination(current => current === 'settings' ? 'home' : current)
+            } catch {
+              toast.error({ title: t('sessionSidebar.openFailed') })
+            }
+          },
+          onDelete: (path) => void deleteTarget({ kind: 'session', id: path }),
+          onRestore: (path) => {
+            if (!persistSidebarPreferences(current => setSessionArchived(current, path, false))) {
+              toast.error({ title: t('workspace.sidebarSaveError') })
+            }
+          }
+        }}
         onOpenMemorySource={openMemorySource}
       />
 
@@ -1752,6 +1616,8 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
         models={models}
         onOpenRunSession={openScheduledConversation}
       />
+
+      <RoomsView open={destination === 'rooms'} models={roomModels} onBack={showHome} onOpenBots={openRoomBotSettings} />
 
       <RewindDialog sessionPath={rewindTarget?.path ?? null} messageTimestamp={rewindTarget?.messageTimestamp} messageEntryId={rewindTarget?.messageEntryId} initialMode={rewindTarget?.mode} onClose={closeRewind} onCommitted={value => {
         const { operation, snapshot } = value
@@ -1793,23 +1659,6 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     </div>
     </SessionSearch>
     </SubagentAvatarProvider>
-    {/* ⌘K. The surface portals, so its place in this tree costs no layout. */}
-    <AppCommandPalette
-      open={paletteOpen}
-      onOpenChange={setPaletteOpen}
-      sessions={sessions}
-      activePath={shell.sessionPath ?? null}
-      folders={folders}
-      sidebarOpen={sidebarOpen}
-      sidePanelOpen={sidePanelOpen}
-      onOpenSession={(path, cwd) => void openSession(path, cwd)}
-      onNewSession={(cwd) => void newSession(cwd)}
-      onOpenSettings={() => setDestination('settings')}
-      onNewTerminal={newTerminal}
-      onCompact={() => void handleCompact()}
-      onToggleSidebar={() => setSidebarOpen((open) => !open)}
-      onToggleRail={() => setSidePanelOpen((open) => !open)}
-    />
     </FileNavigationProvider>
   )
 }

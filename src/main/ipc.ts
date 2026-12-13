@@ -1,3 +1,4 @@
+import { isToolPreset } from '../shared/tool-preset'
 import { registerTrajectoryIpc } from './pi/trajectory/ipc'
 import { registerGitIpc } from './git/ipc'
 import { app, ipcMain, dialog, session, shell, webContents, BrowserWindow } from 'electron'
@@ -17,14 +18,16 @@ import { registerPlanIpc } from './pi/plan-ipc'
 import { PiManager } from './pi/manager'
 import { registerResourceIpc } from './resources/service'
 import { installImageSkill } from './pi/image-skill'
+import { installVisualizationSkill } from './pi/visualization-skill'
 import { ScheduledTaskError } from './pi/scheduled-tasks/service'
-import type { JevSettingsUpdate, PictureInPicturePreferencesDTO, ScheduledTaskResult } from '../shared/types'
+import type { JevSettingsUpdate, ScheduledTaskResult } from '../shared/types'
 import { TerminalManager } from './terminal/manager'
 import { registerSshIpc } from './ssh/ipc'
 import { buildDebugCommandLine } from './debug/terminal'
 import { registerQuitHandler } from './shutdown'
+import type { RoomBotInput, RoomClearInput, RoomInput, RoomInstallPresetInput, RoomMemberInput, RoomResult, RoomSendInput } from '../shared/rooms'
 import { isDefaultWorkspace } from './pi/default-workspace'
-import { loadSettings, saveSettings, updatePictureInPicturePreferences } from './settings'
+import { loadSettings, saveSettings } from './settings'
 import { getBrowserService, initBrowserService } from './browser/service'
 import { setAppShortcutIdentities } from './browser/wiring.ts'
 import { registerBrowserFindIpc } from './browser/page-find'
@@ -108,15 +111,50 @@ export function broadcast(channel: string, payload: unknown): void {
 export function createPiManager(): PiManager {
   const notifyError = (message: string) => broadcast('pi:event', { type: 'pi_error', message })
   const skills = app.isPackaged ? join(process.resourcesPath, 'skills') : join(app.getAppPath(), 'resources', 'skills')
-  const imageSkillPath = installImageSkill(join(skills, 'openrouter-image'), join(getAgentDir(), 'skills', 'openrouter-image'))
-  return new PiManager(broadcast, notifyError, imageSkillPath)
+  const globalSkills = join(getAgentDir(), 'skills')
+  const image = installImageSkill(join(skills, 'openrouter-image'), join(globalSkills, 'openrouter-image'))
+  const visualizationSource = join(skills, 'pith-visualize')
+  let visualization = join(visualizationSource, 'SKILL.md')
+  try {
+    visualization = installVisualizationSkill(visualizationSource, join(globalSkills, 'pith-visualize'))
+  } catch (error) { console.warn('Could not install the bundled visualization skill into the Pi profile', error) }
+  return new PiManager(broadcast, notifyError, { image, visualization })
 }
 
-export function registerIpc(
-  pi: PiManager,
-  mainWindow: () => BrowserWindow | null,
-  onPictureInPicturePreferencesChanged: (preferences: PictureInPicturePreferencesDTO) => void
-): () => boolean {
+function mainWindow(): BrowserWindow | null {
+  return BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows().find(win => !win.isDestroyed()) ?? null
+}
+
+export function registerIpc(pi: PiManager): () => boolean {
+  const roomCall = <T>(action: () => RoomResult<T>): RoomResult<T> => {
+    try { return action() } catch { return { ok: false, code: 'storage' } }
+  }
+  ipcMain.handle('rooms:catalog', () => pi.rooms.catalog())
+  ipcMain.handle('rooms:suggestedModels', () => pi.roomsSuggestedModels())
+  ipcMain.handle('rooms:saveBot', (_event, input: RoomBotInput) => roomCall(() => pi.rooms.saveBot(input)))
+  ipcMain.handle('rooms:installPreset', (_event, input: RoomInstallPresetInput) => roomCall(() => pi.rooms.installPreset(input)))
+  ipcMain.handle('rooms:archiveBot', (_event, input: { id: string; expectedRevision: number }) => roomCall(() => pi.rooms.archiveBot(input)))
+  ipcMain.handle('rooms:setTemplate', (_event, input: { text: string; expectedRevision: number }) => roomCall(() => pi.rooms.setTemplate(input)))
+  ipcMain.handle('rooms:saveRoom', (_event, input: RoomInput) => roomCall(() => pi.rooms.saveRoom(input)))
+  ipcMain.handle('rooms:saveMember', (_event, input: RoomMemberInput) => roomCall(() => pi.rooms.saveMember(input)))
+  ipcMain.handle('rooms:archiveRoom', (_event, input: { id: string; expectedRevision: number }) => roomCall(() => pi.rooms.archiveRoom(input)))
+  ipcMain.handle('rooms:listArchivedRooms', () => roomCall(() => pi.rooms.listArchivedRooms()))
+  ipcMain.handle('rooms:restoreRoom', (_event, input: { id: string; expectedRevision: number }) => roomCall(() => pi.rooms.restoreRoom(input)))
+  ipcMain.handle('rooms:deleteArchivedRoom', async (_event, input: { id: string; expectedRevision: number }): Promise<RoomResult<null>> => {
+    try { return await pi.rooms.deleteArchivedRoom(input) } catch { return { ok: false, code: 'storage' } }
+  })
+  ipcMain.handle('rooms:clear', (_event, input: RoomClearInput) => roomCall(() => pi.rooms.clear(input)))
+  ipcMain.handle('rooms:snapshot', (_event, roomId: string, beforeSeq?: number) => roomCall(() => pi.rooms.snapshot(roomId, beforeSeq)))
+  ipcMain.handle('rooms:send', (_event, input: RoomSendInput) => roomCall(() => pi.rooms.send(input)))
+  ipcMain.handle('rooms:setPaused', (_event, input: { roomId: string; paused: boolean }) => roomCall(() => pi.rooms.setPaused(input)))
+  ipcMain.handle('rooms:stopMember', (_event, input: { roomId: string; memberId: string }) => roomCall(() => pi.rooms.stopMember(input)))
+  ipcMain.handle('rooms:retry', (_event, input: { roomId: string; runId: string }) => roomCall(() => pi.rooms.retry(input)))
+  ipcMain.handle('rooms:pickDirectory', async () => {
+    const win = mainWindow()
+    if (!win) return { cancelled: true }
+    const result = await dialog.showOpenDialog(win, { properties: ['openDirectory'] })
+    return !result.canceled && result.filePaths[0] ? { path: result.filePaths[0] } : { cancelled: true }
+  })
   registerOfficePreviewPreferences(broadcast)
   ipcMain.handle('files:saveCopy', (event, path: string) => {
     const win = BrowserWindow.fromWebContents(event.sender)
@@ -134,12 +172,6 @@ export function registerIpc(
     if (!win || win.isDestroyed()) return false
     win.setAlwaysOnTop(flag === true)
     return win.isAlwaysOnTop()
-  })
-  ipcMain.handle('window:pipPreferences', () => loadSettings().pictureInPicture)
-  ipcMain.handle('window:pipSetPreferences', (_event, update: Partial<PictureInPicturePreferencesDTO>) => {
-    const next = updatePictureInPicturePreferences(update)
-    onPictureInPicturePreferencesChanged(next)
-    return next
   })
   const git = registerGitIpc(pi)
   const resources = registerResourceIpc()
@@ -381,6 +413,9 @@ export function registerIpc(
       cwd: settings.cwd && !isDefaultWorkspace(settings.cwd) ? settings.cwd : null,
       folders: settings.folders.filter((f) => typeof f === 'string' && !isDefaultWorkspace(f)),
       contextFiles: settings.contextFiles !== false,
+      referenceLargeFiles: settings.referenceLargeFiles,
+      officePreviewEnabled: settings.officePreviewEnabled,
+      newChatToolPreset: settings.newChatToolPreset,
       bashMaxWaitMs: settings.bashMaxWaitMs,
       sandboxMode: settings.sandboxMode,
       sandbox: sandboxStatus(settings.sandboxMode),
@@ -535,6 +570,15 @@ export function registerIpc(
     (_event, filePath: string, tools: 'all' | string[]) => pi.setSubagentProfileTools(filePath, tools)
   )
 
+  ipcMain.handle('app:setNewChatToolPreset', (_event, preset: unknown) => {
+    if (!isToolPreset(preset)) throw new Error('Unknown tool preset')
+    saveSettings({ ...loadSettings(), newChatToolPreset: preset })
+    return preset
+  })
+  ipcMain.handle('app:setReferenceLargeFiles', (_event, enabled: boolean) => {
+    saveSettings({ ...loadSettings(), referenceLargeFiles: enabled === true })
+    return enabled === true
+  })
   ipcMain.handle('app:setContextFiles', (_event, enabled: boolean): Promise<boolean> =>
     pi.setContextFilesEnabled(enabled)
   )

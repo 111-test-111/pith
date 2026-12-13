@@ -3,7 +3,7 @@
 // beui.dev/components/motion/multi-select
 
 // local patch (pi-app): glyphs come from the app's icon adapter
-// (lib/icons.tsx), which uses Hugeicons Stroke Rounded in both interface styles.
+// (lib/icons.tsx), which selects the artwork for the configured icon family.
 import { Check } from "@/lib/icons";
 import { motion } from "motion/react";
 import {

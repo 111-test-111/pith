@@ -394,7 +394,8 @@ export function Tooltip({
                     transformOrigin: originFor(placement),
                   }}
                   className={cn(
-                    "pointer-events-none fixed z-[9999] block whitespace-nowrap rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground shadow-lg",
+                    // local patch (pi-app): trigger and chart tooltips use the card radius.
+                    "pointer-events-none fixed z-[9999] block whitespace-nowrap rounded-card border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground shadow-overlay",
                     className,
                   )}
                 >

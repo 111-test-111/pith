@@ -1,59 +1,82 @@
 # File-type icons
 
-`FileTypeIcon.tsx` subscribes to the shared interface-style preference. Square
-uses the application's angular Pierre adaptations; rounded and squircle share the native
-complete file-icon set from `@pierre/trees` 1.0.0-beta.4, matching the Codex
-desktop file tree and review headers, with local Python and Sass overrides. All styles include
-application additions for document and media formats. Switching style updates existing image elements immediately, including
-file trees, rail tabs, Git lists, attachment cards, sent-message file chips
-and delivered files. Folders and toolbar actions use the ordinary UI glyph
-adapter.
+`FileTypeIcon.tsx` shares artwork across file trees, rail tabs, Git lists,
+attachments, sent-message file chips, delivered files, Markdown file links,
+tool titles and summaries. Trees and tabs use 16px from `icon-metrics.ts`,
+cards use 18px, and inline link icons follow the surrounding text. Tool titles
+cap their icon at the compact size and align it within the trimmed label.
+Folders and toolbar actions use the shared UI adapter, which defaults to Pith Contour.
 
-`lib/file-icons.ts` resolves the same Pierre filename/extension associations in
-all three styles, with compound extensions checked before shorter suffixes and a
-generic fallback for unknown types. All styles use the shared sizes from `icon-metrics.ts`.
-The Pierre snapshot preserves upstream paths, native viewports and opacity;
-its generated SVGs contain the upstream light/dark palette. Embedded SVG media
-queries inherit the image element's color scheme, so the app's light/dark/system
-theme controls their colors.
+## Pith Soft Geometry
 
-Original Pierre artwork, palette and license notices are checked in under
-`resources/pierre-icons/`. Bearded artwork and its associations are retained for
-rollback under `resources/bearded-icons/` and `lib/file-icons.map.json`. The
-renderer imports only the association maps. Install, development and production
-builds run `scripts/prepare-file-icons.mjs` offline to generate the reachable
-SVGs and their notices under the ignored `src/renderer/public/file-icons/`.
-Pierre assets occupy its `pierre/` and `pierre-square/` subdirectories. Relative
-image URLs also work in the packaged `file://` renderer.
+The app defaults to Pith's 16-unit drawings in
+`resources/pith-file-icons/`. Each SVG contains the light colors and dark
+overrides. The embedding element's color scheme selects the palette, keeping
+the same URL and image node when the app theme changes. Edit the source SVGs
+directly. The offline preparation step copies the reachable drawings into
+`src/renderer/public/file-icons/pith/`.
 
-## Square adaptations
+`lib/pith-file-icons.map.json` defines exact names, extensions and the generic
+file. Matching ignores case and checks the basename before suffixes, longest
+first. For example, `package.json` uses the package drawing, `index.d.ts` uses
+the declaration drawing and `archive.tar.gz` uses the tar drawing. A `.key`
+file uses Keynote except for explicit key names such as `private.key`.
 
-`resources/pierre-icons-square/` contains a complete separate set of 59 source
-SVGs, covering the 53 upstream drawings and six application additions. The
-artwork uses square document/tile corners, sharp folds, flat-ended lettering,
-angular symbols, square nodes and media marks. Database uses a faceted top cap
-and three stacked layers. Astro, Biome, Browserslist, Claude, Docker, JSON,
-React, Svelte, SVGO and Swift retain their complete native SVGs in the square set.
-Python uses angular `PY` lettering on the same square tile as TypeScript. Sass
-uses a separate upright S monogram with flat ends aligned to the stems' outer
-edges and right-angle bends. JavaScript, TypeScript and CSS use the same
-alignment for their S lettering. PostCSS has an inset square frame.
-Intrinsic diagonal shapes remain recognizable.
-Six upstream drawings that already contain only
-straight segments retain their native geometry. All styles use the same
-light/dark palette, associations and tree/tab/card sizes.
+Pith inherits additional developer filenames and suffixes from the pinned
+Material map. The `categories` table translates its labels to Pith drawings.
+Matching labels share the same name. Other inherited names use the configuration
+drawing and other inherited suffixes use the code drawing. Explicit Pith
+entries override inherited entries with the same key. File preview routing
+is independent of these associations.
 
-`scripts/generate-pierre-square-icons.mjs` owns the reviewed constructions and
-regenerates the committed SVGs offline. It checks complete source coverage and
-rejects curved path commands outside the native exceptions. Ordinary builds only prepare the committed SVGs;
-they do not redesign artwork. Upstream refreshes leave this directory intact.
-Review any changed upstream artwork before updating the square constructions.
+## Material and Untitled UI fallback
 
-The square directory carries the Apache-2.0 license, its modification notice,
-the upstream notice and the application addition/override notice. Preparation ships
-all four alongside the square SVGs. The original snapshot remains native.
+Build with `VITE_PITH_FILE_ICON_FAMILY=untitled-ui npm run build` (or `npm run dev`).
+This lookup gives source files, developer settings and project documentation
+the artwork from `material-file-icons` 2.4.0. Its map includes Markdown, MDX,
+reStructuredText and AsciiDoc, plus dedicated drawings for names such as README,
+CHANGELOG, CONTRIBUTING and LICENSE. It matches case-insensitive exact names,
+narrow filename patterns and then extensions from longest to shortest. To refresh
+the Material map from the pinned dependency, run `node scripts/generate-material-file-icons.mjs`.
+[Material File Icons](https://github.com/simonnilsson/material-file-icons)
 
-## Application additions and overrides
+Other files use the matching format or category from `@untitledui/file-icons`
+0.0.9. Its generic empty document covers unknown types. The offline preparation
+step renders its light and dark artwork into a single themed SVG per icon.
+An even inset brings its visible size closer to Material's within the shared
+cells. Stronger outlines and internal strokes keep the shapes legible at 16px,
+and slightly taller, heavier lettering makes the format badges easier to read.
+Both licenses ship with the prepared icons. File previews
+continue to use the shared preview routing table. [Untitled UI file icons](https://www.untitledui.com/resources/file-icons)
+
+## Tabler fallback
+
+Build with `VITE_PITH_FILE_ICON_FAMILY=tabler npm run build` (or `npm run dev`)
+to restore Tabler Outline. Its 24-unit drawings with
+2-unit round strokes use Pith's own light/dark palette. The original artwork,
+license, and color values are under `resources/tabler-file-icons/`, and the
+settings used to remap Unfancy categories and add Pith format and filename
+associations are in `lib/tabler-file-icons.map.json`.
+
+## Unfancy fallback
+
+Build with `VITE_PITH_FILE_ICON_FAMILY=unfancy npm run build` to restore Unfancy
+Lucide. `npm run dev` accepts the same flag. Its associations,
+original Lucide SVGs, palette and licenses are still used to prepare the assets
+under `unfancy-lucide/`. [Unfancy file icons upstream](https://github.com/alexesprit/vscode-unfancy-file-icons/tree/906c780ee0e0a3671535bddf1576cdcac2f91b3d)
+
+## Pierre fallback
+
+Build with `VITE_PITH_FILE_ICON_FAMILY=pierre npm run build` to restore the
+native Pierre artwork. The same flag works with `npm run dev`. Prepared assets load
+from `pierre/` with the original Pith associations, light/dark palette and custom artwork.
+
+The native snapshot is from `@pierre/trees` 1.0.0-beta.4 and preserves its
+paths, viewports and opacity in `resources/pierre-icons/`. Bearded artwork
+and associations are available in `resources/bearded-icons/` and
+`lib/file-icons.map.json`.
+
+### Application additions and overrides
 
 `resources/pierre-icons-extensions/` keeps six application SVGs separately from
 the upstream snapshot: PDF, documents, spreadsheets, presentations, audio and
@@ -61,21 +84,22 @@ video. They adapt Pierre's 16px document silhouette and use its palette with
 40% opacity backgrounds and solid format marks. Document/Office variants use
 red, blue, green and orange; audio and video use purple and indigo.
 
-The `python.svg` override for rounded and squircle pairs `PY` lettering with the
-curved TypeScript tile. Both Python variants use the upstream Python blue palette.
+The `python.svg` override pairs `PY` lettering with the
+curved TypeScript tile. It uses the upstream Python blue palette.
 
-The same directory holds `sass.svg`, a separately drawn upright curved S for the
-rounded and squircle interfaces. Both Sass variants have equal upper/lower halves with
-central symmetry about the 16px canvas centre. Its pink palette matches upstream Sass, while the original
-Sass source remains untouched in the Pierre snapshot. It shares the existing
-Sass/SCSS associations with the angular version.
+The same directory holds `sass.svg`, a separately drawn upright curved S with
+central symmetry about the 16px canvas centre. It keeps the upstream Sass
+palette and the Sass/SCSS associations.
+
+The `zip.svg` override uses an orange folder with a horizontal zipper spanning
+its width.
 
 `lib/pierre-file-icons.extensions.json` owns their extension associations and
 palette token selections; an icon listed in `colors` also selects its local
-source SVG for rounded and squircle. These associations override the Pierre snapshot's
+source SVG. These associations override the Pierre snapshot's
 generic entries, including replacing the table drawing for Office/OpenDocument
 spreadsheets; CSV/TSV retain the table icon. Exact filenames still take
-precedence in all styles. Ambiguous source/key suffixes such as `ts`, `mts`,
+precedence. Ambiguous source/key suffixes such as `ts`, `mts`,
 `dot` and `key` are not claimed as media
 or Office formats. Icon associations do not change file preview support.
 
@@ -86,17 +110,20 @@ it leaves these application sources, associations and colors intact.
 
 ## Refreshing snapshots
 
-The maintenance commands access upstream resources; ordinary builds require no
-network access or tree-library dependency:
+These commands refresh snapshots and prepare the local assets.
 
 ```sh
 npm run icons:file-types
+node scripts/generate-material-file-icons.mjs
+node scripts/generate-tabler-file-icons.mjs
+node scripts/generate-unfancy-file-icons.mjs
 node scripts/generate-pierre-file-icons.mjs
-node scripts/generate-pierre-square-icons.mjs
 node scripts/prepare-file-icons.mjs
 ```
 
-The Pierre importer pins and verifies the published npm archive's SHA-512
+The Tabler importer verifies its pinned npm archive's SHA-512 integrity and
+copies the Outline SVGs named by the app's map. The Unfancy importer pins the source revision and verifies the Lucide SVG
+archive's SHA-512 integrity. The Pierre importer verifies its published archive's SHA-512
 integrity before extracting its file artwork, complete-set associations and
 palette. It also accepts an unpacked package directory as its first argument
 for an offline refresh. A version change requires reviewing the archive pin,
@@ -104,9 +131,12 @@ source format and resulting snapshot. Commit the source snapshots and lookup
 maps, including upstream licenses and notices; leave generated public assets
 out of version control.
 
-The `icons` suite checks live family switching without losing mounted controls,
-filename associations, decoded artwork, theme colors for document/media icons and language overrides, native exception fidelity, card sizes and
-all packaged SVGs/licenses through local `file://` URLs. Set
-`PI_ICONS_SCREENSHOT_DIR` to retain all three styles' light/dark galleries for visual
+The `icons` suite checks cold starts with obsolete appearance settings,
+filename associations, file link prefixes, painted heights, theme colors, card
+sizes and all packaged assets through local `file://` URLs. It checks the Pith and Untitled UI packs' respective
+light and dark pixels in System mode and when app and system themes disagree.
+Set `VITE_PITH_FILE_ICON_FAMILY` to `untitled-ui`, `tabler`, `unfancy` or `pierre` to exercise
+one of those packs. Set
+`PI_ICONS_SCREENSHOT_DIR` to retain light/dark galleries for visual
 review, including focused document/media galleries. Run the affected file-pane
 suites as described in [testing](testing.md).

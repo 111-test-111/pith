@@ -5,6 +5,7 @@
  * real sessions, model calls, or test framework. Requires a graphical session.
  */
 import assert from 'node:assert/strict'
+import { interfaceIconFamily, pithIconCut } from './lib/icon-families.mjs'
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -30,7 +31,6 @@ import {ReviewPane} from '/src/components/app/ReviewPane.tsx';
 import {I18nProvider} from '/src/i18n/index.tsx';
 import {synthesizeWritePatch} from '/src/lib/diff.ts';
 import {setDiffStyle} from '/src/lib/diff-style.ts';
-import {setUiStyle} from '/src/lib/ui-style.ts';
 import {Markdown} from '/src/lib/markdown.tsx';
 import {setCodeThemes} from '/src/lib/code-theme-settings.ts';
 import {PiStore} from '/src/state/pi-store.ts';
@@ -65,7 +65,6 @@ window.refreshFixture=()=>render(files.map(file=>({...file})));
 window.resetCheckRoot=()=>{window.checkRoot=createRoot(document.getElementById('root'))};
 // Exercise the actual transcript and review consumers, including their wrappers.
 window.setDiffStyle=setDiffStyle;
-window.setUiStyle=setUiStyle;
 window.renderFencedDiff=()=>{
  const fence=String.fromCharCode(96).repeat(3);
  window.fencedPatch=files[4].patch+'\\n--- /dev/null\\n+++ b/second.ts\\n@@ -0,0 +1 @@\\n+const added = true;';
@@ -107,7 +106,10 @@ window.renderDiffSurfaces = () => {
   React.createElement('div',{id:'large-tool-diffs',style:{width:540}},...largeCalls.map((call,index)=>
    React.createElement('div',{key:call.id,'data-large-tool':call.name},
     React.createElement(ToolCallView,{call,result:largeResults[index],cwd:'/fixture'})))),
-  React.createElement('div',{id:'review-diffs',style:{width:540,height:850}},
+  // Tall enough that every open file body stays inside the review's own
+  // scrollport (bodies mount within 240px of it), so the wrap test measures
+  // all four files instead of racing the viewport proximity window.
+  React.createElement('div',{id:'review-diffs',style:{width:540,height:1240}},
    React.createElement(FileNavigationProvider,{cwd:'/fixture',openFile:(target,view)=>window.railOpens.push({path:target.path,view})},
     React.createElement(ReviewFixture))))));
 };
@@ -155,7 +157,7 @@ if (checkPreference) {
   const h = React.createElement;
   window.checkRoot.render(h(I18nProvider,null,
     h('div',{style:{display:'grid',gridTemplateColumns:'2fr 2fr 1fr',height:'100vh'}},
-      h('div',{style:{overflow:'auto'}},h(AppearanceSection,{accent:'blue',uiStyle:'square',onAccentChange:()=>{},onUiStyleChange:()=>{}})),
+      h('div',{style:{overflow:'auto'}},h(AppearanceSection,{accent:'blue',onAccentChange:()=>{}})),
       h('div',{id:'preference-chat',className:'chat-layout',style:{display:'flex',flexDirection:'column',minHeight:0}},h(ChatView,{store})),
       h(ReviewPane,{store,focusTurnId:2,wrapLines:true,onWrapLinesChange:()=>{}}))));
 }
@@ -254,6 +256,10 @@ app.on('window-all-closed',()=>app.quit());`)
   assert.equal((await rows()).length,3,'settled changes show the first three files immediately')
   assert.deepEqual(await countsFollowPaths('ul[data-plain-list] [data-written-file] button > span:last-child'),[true,true,true,true,true],'each written-file count follows its path')
   assert.match(await evaluate(`document.querySelector('[data-written-files-header]').textContent`), /\+20630/, 'historical change totals are final on the first render')
+  assert(await evaluate(`(() => {
+    const header = document.querySelector('[data-written-files-header]')
+    return header.querySelector('svg').getBoundingClientRect().width > parseFloat(getComputedStyle(header).fontSize)
+  })()`), 'the leading diff icon is larger than the header text')
   await evaluate(`document.querySelector('[data-written-files-header]').click()`)
   assert.equal((await rows()).length,3,'the header itself does not expand the list')
   await evaluate(`document.querySelector('[data-written-files-action="review"]').click();document.querySelector('[data-written-files-action="undo"]').click()`)
@@ -451,17 +457,46 @@ app.on('window-all-closed',()=>app.quit());`)
   await evaluate(`document.querySelector(${JSON.stringify(fileToggles)}).click()`);await pause(80)
   assert.ok(await evaluate(`!!document.querySelector(${JSON.stringify(fileToggles)}).closest('section').querySelector('[data-diff-layout="side-by-side"]')`),'the reopened file inherits the Review layout')
   assert.ok(await evaluate(`Boolean(document.querySelector('#review-diffs [data-diff-side="before"] [data-diff-blank]'))`),'an insertion has a blank original cell')
-  for (const style of ['square','rounded','squircle']) {
-    await evaluate(`window.setUiStyle('${style}')`);await pause(50)
-    const icon = `(()=>{const svg=comparisonButtons[0].querySelector('svg'),[first,second]=[...svg.querySelectorAll('rect')].slice(-2);return {split:first.getAttribute('y')===second.getAttribute('y'),rounded:svg.querySelector('rect[stroke]')!==null,colors:[getComputedStyle(first).fill,getComputedStyle(second).fill]}})()`
-    const splitIcon = await evaluate(icon)
-    assert.equal(splitIcon.split,true)
-    assert.equal(splitIcon.rounded,style!=='square')
-    assert.notEqual(splitIcon.colors[0],splitIcon.colors[1], 'the original and revised areas have different colors')
-    await evaluate('comparisonButtons[0].click()');await pause(50)
-    assert.equal((await evaluate(icon)).split,false,'the same button changes to the stacked glyph')
-    await evaluate('comparisonButtons[0].click()');await pause(50)
+  // Read the two painted panes in display order, including transformed paths.
+  const icon = `(()=>{
+    const svg=comparisonButtons[0].querySelector('svg')
+    const panes=[...svg.querySelectorAll('path,rect')].slice(-2)
+    const [a,b]=panes.map(pane=>pane.getBoundingClientRect())
+    const swatch=document.createElement('span')
+    svg.parentElement.append(swatch)
+    const expected=['rose','emerald'].map(color=>{
+      swatch.style.color='var(--color-'+color+'-400)'
+      return getComputedStyle(swatch).color
+    })
+    swatch.remove()
+    return {
+      name:svg.dataset.appIcon, drawing:svg.innerHTML,
+      split:a && b && Math.abs(a.x-b.x)>Math.abs(a.y-b.y),
+      rounded:svg.querySelector('rect[stroke]')!==null,
+      expected, colors:panes.sort((p,q)=>{
+        const u=p.getBoundingClientRect(),v=q.getBoundingClientRect()
+        return u.x+u.y-v.x-v.y
+      }).map(pane=>getComputedStyle(pane).fill)
+    }
+  })()`
+  const splitIcon = await evaluate(icon)
+  const family = interfaceIconFamily()
+  const legacy = family === 'remix' || family === 'hugeicons'
+  assert.equal(splitIcon.name,'DiffSideBySide')
+  if (legacy || family === 'pith') assert.equal(splitIcon.split,true)
+  if (legacy) assert.equal(splitIcon.rounded,family === 'hugeicons')
+  await evaluate('comparisonButtons[0].click()');await pause(50)
+  const stackedIcon = await evaluate(icon)
+  assert.equal(stackedIcon.name,'DiffStacked')
+  assert.notEqual(stackedIcon.drawing,splitIcon.drawing,'the same button changes to the stacked glyph')
+  if (legacy || family === 'pith') assert.equal(stackedIcon.split,false)
+  if (legacy || (family === 'pith' && pithIconCut() === 'contour')) {
+    for (const layout of [splitIcon, stackedIcon]) {
+      assert.notEqual(layout.colors[0],layout.colors[1], 'the original and revised areas have different colors')
+      assert.deepEqual(layout.colors,layout.expected,layout.name+': original rose before revised emerald')
+    }
   }
+  await evaluate('comparisonButtons[0].click()');await pause(50)
   assert.equal(await evaluate(`comparisonButtons.every(button=>button.isConnected&&button.getAttribute('aria-pressed')==='true')`),true, 'switching layouts retains one button per diff')
   const editTool = '#transcript-diffs [data-line-count="6"]'
   const toggleEditTool = async () => {
@@ -528,7 +563,22 @@ app.on('window-all-closed',()=>app.quit());`)
     assert.fail(`No ${selector} containing ${text}`)
   }
   const diffAction = label => evaluate(`document.querySelector(${JSON.stringify(navigation + ' [aria-label="' + label + '"]')}).click()`)
+  const foldCount = `document.querySelectorAll('${navigation} [data-diff-fold]').length`
+  const showsRetained = `document.querySelector('${navigation} [data-review-diff]').textContent.includes('retained1_4')`
+  // --- every Review file entry opens folded onto its changes
   await waitForDiff('[data-diff-change]', 'first new')
+  await waitForDiff('[data-diff-fold]', 'Show 146 unchanged lines')
+  assert.equal(await evaluate(foldCount), 2, 'the Review opens with each unchanged range folded')
+  assert.equal(await evaluate(showsRetained), false, 'and shows no unchanged context')
+  assert.equal(
+    await evaluate(`document.querySelector(${JSON.stringify(navigation + ' [aria-label="Fold unchanged lines"]')}).getAttribute('aria-pressed')`),
+    'true',
+    'the fold control reports the folded state'
+  )
+  // Navigation, layout and hover are exercised with the context in view, so the
+  // steps below do not depend on where a folded row happens to sit.
+  await diffAction('Fold unchanged lines')
+  assert.equal(await evaluate(foldCount), 0, 'the fold control restores the unchanged lines')
   await diffAction('Next change')
   await waitForDiff('[data-diff-current]', 'second old')
   await diffAction('Next change')
@@ -538,8 +588,7 @@ app.on('window-all-closed',()=>app.quit());`)
   await diffAction('Side-by-side diff')
   await diffAction('Fold unchanged lines')
   await waitForDiff('[data-diff-fold]', 'Show 146 unchanged lines')
-  assert.equal(await evaluate(`document.querySelectorAll('${navigation} [data-diff-fold]').length`), 2, 'one disclosure per folded range, even in split view')
-  assert.equal(await evaluate(`document.querySelector('${navigation} [data-review-diff]').textContent.includes('retained1_4')`), false)
+  assert.equal(await evaluate(foldCount), 2, 'one disclosure per folded range, even in split view')
   const foldBox = await evaluate(`(()=>{const fold=document.querySelector('${navigation} [data-diff-fold]');fold.scrollIntoView({block:'center'});const r=fold.getBoundingClientRect(),s=getComputedStyle(fold);return {x:r.left+12,y:r.top+r.height/2,background:s.backgroundColor,color:s.color}})()`)
   await move(foldBox.x, foldBox.y)
   await pause(220)
@@ -558,10 +607,12 @@ app.on('window-all-closed',()=>app.quit());`)
   await diffAction('Next change')
   await waitForDiff('[data-diff-current]', 'second new')
   await waitForDiff('[data-diff-fold]', 'Show 146 unchanged lines')
-  assert.equal(await evaluate(`document.querySelectorAll('${navigation} [data-diff-fold]').length`), 1, 'expanding one range leaves the other folded')
+  assert.equal(await evaluate(foldCount), 1, 'expanding one range leaves the other folded')
   await diffAction('Fold unchanged lines')
-  assert.equal(await evaluate(`document.querySelectorAll('${navigation} [data-diff-fold]').length`), 0, 'toggling folding off restores all context')
-  console.log('PASS: Diff navigation reaches offscreen change blocks and context can be folded and expanded in split view')
+  assert.equal(await evaluate(foldCount), 0, 'toggling folding off restores all context')
+  await diffAction('Fold unchanged lines')
+  assert.equal(await evaluate(foldCount), 2, 'folding again hides every unchanged range')
+  console.log('PASS: Review entries open folded onto their changes, and navigation, folding and expansion work in split view')
   await evaluate('window.checkRoot.unmount()')
 
   await send('Page.navigate', { url: url + '?preference' })

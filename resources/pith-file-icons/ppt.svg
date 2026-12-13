@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <style>@media(prefers-color-scheme:dark){:root{--c0:#c2583b;--c1:#e77451;--c2:#ffa473;--c3:#ffd09e;--c5:#fffaf5;--c8:#df633c}}</style>
+  <circle cx="8.72" cy="8.18" r="6.63" fill="var(--c2,#ff9960)"/>
+  <path fill="var(--c3,#ffc180)" d="M8.72 8.18H15.35A6.63 6.63 0 0 0 8.72 1.55Z"/>
+  <path fill="var(--c1,#e76840)" d="M8.72 8.18L13.41 12.87A6.63 6.63 0 0 0 15.35 8.18Z"/>
+  <defs><linearGradient id="tile" x2="0.55" y2="1"><stop stop-color="var(--c0,#bc482e)"/><stop offset="1" stop-color="var(--c8,#d95129)"/></linearGradient></defs>
+  <rect x="0.76" y="3.35" width="9.82" height="9.82" rx="2.48" fill="url(#tile)"/>
+  <g transform="translate(5.67 8.24) scale(0.835)"><path d="M-2.22 3.42V-3.36H.45C3.76 -3.36 3.76 1.01 .45 1.01H-2.22" fill="none" stroke="var(--c5,#ffffff)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+</svg>

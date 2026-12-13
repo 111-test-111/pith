@@ -4,10 +4,11 @@ import { ToolResult } from '@/components/agents/tool-result'
 import { Markdown } from '@/lib/markdown'
 import { formatTokenCount } from '@/lib/format'
 import { splitSummaryFiles } from '@/lib/summary-files'
-import { useFileNavigation } from '@/lib/file-navigation'
+import { localFileTarget, useFileNavigation } from '@/lib/file-navigation'
 import { useI18n } from '@/i18n'
 import type { CompactionProcessDTO } from '../../../../shared/compaction'
 import { CompactionProcessView } from './CompactionProcessView'
+import { FileTypeIcon } from './FileTypeIcon'
 
 export type SummaryKind = 'compaction' | 'branch'
 export type SummaryStatus = 'running' | 'success' | 'error' | 'cancelled'
@@ -100,7 +101,7 @@ export function SummaryRow({ kind, status, summary, tokensBefore, detail, proces
  * The summary's trailing file sections, as lists of the app's own file links.
  *
  * They are appended by the SDK for the model (`splitSummaryFiles`), so this is
- * the one place they become something a reader can scan and click: a bullet per
+ * the one place they become something a reader can scan and click: a row per
  * path, routed through `useFileNavigation` exactly like a markdown link, which
  * is what opens the file pane.
  */
@@ -121,16 +122,17 @@ function SummaryFileGroup({ label, paths }: { label: string; paths: string[] }) 
   return (
     <div data-summary-file-group>
       <p className="mb-1 text-xs font-medium text-muted-foreground">{label}</p>
-      <ul className="list-disc pl-5 text-sm leading-ui-loose">
+      <ul role="list" className="list-none text-sm leading-ui-loose">
         {paths.map((path) => (
           <li key={path} className="[overflow-wrap:anywhere]">
             <button
               type="button"
               data-file-link
               onClick={() => navigation.open(path)}
-              className="cursor-pointer rounded-control px-1 text-left font-medium text-primary transition-colors hover:bg-primary/10"
+              className="inline-flex max-w-full cursor-pointer items-start gap-1.5 rounded-control px-1 text-left font-medium text-primary transition-colors hover:bg-primary/10"
             >
-              {path}
+              <FileTypeIcon path={localFileTarget(path, navigation.cwd)?.path ?? path} className="mt-0.5 shrink-0" />
+              <span className="min-w-0">{path}</span>
             </button>
           </li>
         ))}

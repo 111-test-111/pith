@@ -80,7 +80,7 @@ export const TurnWrittenFiles = memo(function TurnWrittenFiles({
   return (
     <div data-written-files className="w-full overflow-hidden rounded-2xl border border-border/70">
       <div data-written-files-header className="flex items-center gap-2 border-b border-border/60 px-3 py-1 text-content">
-        <Diff aria-hidden="true" className="size-[1em] shrink-0 text-muted-foreground" />
+        <Diff aria-hidden="true" className="size-[1.2em] shrink-0 text-muted-foreground" />
         <span className="flex min-w-0 flex-1 items-baseline gap-2">
           <span className="truncate font-medium text-foreground">
             {t(files.length === 1 ? 'tool.filesChangedOne' : 'tool.filesChangedMany', { count: files.length })}

@@ -6,8 +6,8 @@ import { PRESENT_TOOL_NAME, type PresentResult } from '../../shared/present'
 import type { PresentedImageGeneration } from '../../shared/image-replay'
 
 const parameters = Type.Object({ files: Type.Array(Type.Object({
-  path: Type.String({ minLength: 1, maxLength: 4096, description: 'Existing regular file. Relative paths use the session working directory.' }),
-  description: Type.Optional(Type.String({ maxLength: 1000, description: 'Brief description of the final deliverable.' }))
+  path: Type.String({ minLength: 1, maxLength: 4096, description: 'Existing regular file, absolute or workspace-relative.' }),
+  description: Type.Optional(Type.String({ maxLength: 1000, description: 'Brief file summary.' }))
 }), { minItems: 1, maxItems: 8 }) })
 
 /** Declaration reads metadata only; it grants no filesystem mutation or wider
@@ -16,7 +16,7 @@ export function createPresentTool(options: { cwd: string; canStart(): boolean; g
   return defineTool<typeof parameters, PresentResult>({
     name: PRESENT_TOOL_NAME,
     label: 'Present files',
-    description: 'Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.',
+    description: 'Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.',
     parameters,
     async execute(_id, args, signal) {
       if (!options.canStart()) throw new Error('present-admission-closed')

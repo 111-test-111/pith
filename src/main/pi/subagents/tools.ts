@@ -9,16 +9,16 @@ import { AGENT_STEER_TOOL_NAME, MESSAGE_PARENT_TOOL_NAME, SUBAGENT_TOOL_NAME } f
 import type { StartSubagentRequest, SubagentParentState, SubagentRuntime } from './runtime.ts'
 
 const parameters = Type.Object({
-  subagent_type: Type.String({ description: 'Enabled profile name from the roster. Use the original profile for continuations.' }),
-  prompt: Type.String({ description: 'Self-contained task or continuation with goals, constraints, file paths and expected report.' }),
-  description: Type.String({ maxLength: 200, description: 'User-visible task label, 5–10 words.' }),
-  run_in_background: Type.Optional(Type.Boolean({ description: 'true returns the run and session IDs immediately. false returns the final report here. Defaults to the profile setting or false.' })),
-  model: Type.Optional(Type.String({ description: 'provider/modelId override for a new child. Defaults to the profile or parent model.' })),
-  thinking: Type.Optional(Type.Enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], { type: 'string', description: 'New-child thinking override, clamped to supported levels. Defaults to the profile setting.' })),
+  subagent_type: Type.String({ description: 'Roster profile. Keep on continuation.' }),
+  prompt: Type.String({ description: 'Self-contained goals, constraints, files and expected report.' }),
+  description: Type.String({ maxLength: 200, description: 'User-facing label, 5–10 words.' }),
+  run_in_background: Type.Optional(Type.Boolean({ description: 'Return IDs immediately or await report. Defaults to profile or false.' })),
+  model: Type.Optional(Type.String({ description: 'New child provider/modelId. Defaults to profile or parent.' })),
+  thinking: Type.Optional(Type.Enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], { type: 'string', description: 'New child override, clamped to supported levels.' })),
   max_turns: Type.Optional(Type.Integer({ minimum: 1, maximum: SUBAGENT_MAX_TURNS_LIMIT, description: 'Override the Settings limit for this run or continuation. The child is told to wrap up at the limit.' })),
-  inherit_context: Type.Optional(Type.Boolean({ description: 'Give a new child the parent conversation as background. Defaults to the profile setting.' })),
-  input_files: Type.Optional(Type.Array(Type.String(), { maxItems: 8, description: 'Workspace-relative paths whose contents are appended to a new task (8 files and 512 KiB total max).' })),
-  continue_session_id: Type.Optional(Type.String({ description: 'Finished child session ID. Reuse preserves its context, model and permitted tools. Requires reuse in Settings.' }))
+  inherit_context: Type.Optional(Type.Boolean({ description: 'Pass parent context to a new child.' })),
+  input_files: Type.Optional(Type.Array(Type.String(), { maxItems: 8, description: 'Workspace files to append, 512 KiB total.' })),
+  continue_session_id: Type.Optional(Type.String({ description: 'Resume finished child with prior context, model and tool ceiling if enabled.' }))
 })
 // Only an optional argument differs; execute keeps the full argument type so
 // stale calls can be accepted safely after the user revokes the grant.
@@ -76,7 +76,7 @@ export function subagentToolDescription(profiles: readonly SubagentProfile[], fl
   const turnLimitLine = flags.turnLimitOverride
     ? '\nmax_turns may override the Settings limit for this run.'
     : '\nThe user controls the turn limit in Settings.'
-  return `Delegate one task to an independent session that shares this workspace. Give it a self-contained prompt even when inheriting context. Choose a profile:\n${roster}${capabilityLine}${turnLimitLine}`
+  return `Delegate a self-contained task in this workspace. Profiles\n${roster}${capabilityLine}${turnLimitLine}`
 }
 
 export interface SubagentToolDeps {

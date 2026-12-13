@@ -4,6 +4,7 @@
 
 // local patch (pi-app): use the shared UI icon adapter.
 import { ChevronRight } from "@/lib/icons";
+import { LEFT_PANEL_MIN, WINDOW_MIN_WIDTH } from "../../../../shared/workspace-layout";
 import {
   AnimatePresence,
   type HTMLMotionProps,
@@ -34,6 +35,7 @@ import {
   SPRING_LAYOUT,
   SPRING_PRESS,
 } from "@/lib/ease";
+import { useOverlayMotion } from "@/lib/overlay-motion";
 import { cn } from "@/lib/utils";
 
 type SidebarState = "expanded" | "collapsed";
@@ -41,7 +43,9 @@ type SidebarSide = "left" | "right";
 type SidebarVariant = "sidebar" | "floating" | "inset";
 type SidebarCollapsible = "offcanvas" | "icon" | "none";
 
-const MOBILE_QUERY = "(max-width: 767px)";
+// local patch (pi-app): switch to the sheet when the navigation, minimum
+// session list and minimum conversation no longer fit together.
+const MOBILE_QUERY = `(width < ${WINDOW_MIN_WIDTH + LEFT_PANEL_MIN}px)`;
 const SIDEBAR_KEYBOARD_SHORTCUT = "b";
 
 const PANEL_TRANSITION = {
@@ -141,7 +145,8 @@ function getServerMobileSnapshot() {
   return false;
 }
 
-function useIsMobile() {
+// local patch (pi-app): the Home hover trigger follows the same breakpoint.
+export function useIsSidebarMobile() {
   return useSyncExternalStore(
     subscribeToMobileQuery,
     getMobileSnapshot,
@@ -230,7 +235,7 @@ export function AnimatedSidebarProvider({
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
   const [internalOpenMobile, setInternalOpenMobile] =
     useState(defaultOpenMobile);
-  const isMobile = useIsMobile();
+  const isMobile = useIsSidebarMobile();
   const reduce = useReducedMotion() ?? false;
   const generatedId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -389,7 +394,8 @@ function MobileSidebar({
   return createPortal(
     <div
       className={cn(
-        "pointer-events-none fixed left-0 top-0 z-50 size-0 md:hidden",
+        // local patch (pi-app): the provider already owns the sheet breakpoint.
+        "pointer-events-none fixed left-0 top-0 z-50 size-0",
         hidden && !context.openMobile ? "invisible" : "visible",
       )}
     >
@@ -514,6 +520,9 @@ export interface AnimatedSidebarProps
   // release. Set for EITHER panel's drag — the pair gives way to each other,
   // and both widths are written straight to the DOM for as long as one runs.
   resizing?: boolean;
+  // local patch (pi-app): keep the offcanvas width at zero while showing the
+  // same panel as a floating surface. False retains the panel for its exit.
+  previewOpen?: boolean;
 }
 
 export const AnimatedSidebar = forwardRef<HTMLElement, AnimatedSidebarProps>(
@@ -531,6 +540,7 @@ export const AnimatedSidebar = forwardRef<HTMLElement, AnimatedSidebarProps>(
       style,
       // local patch (pi-app): see AnimatedSidebarProps.resizing.
       resizing = false,
+      previewOpen,
       ...props
     },
     forwardedRef,
@@ -538,6 +548,9 @@ export const AnimatedSidebar = forwardRef<HTMLElement, AnimatedSidebarProps>(
     const context = useAnimatedSidebar();
     const collapsed = collapsible !== "none" && !context.open;
     const offcanvas = collapsed && collapsible === "offcanvas";
+    const preview = offcanvas && previewOpen !== undefined;
+    const previewMotion = useOverlayMotion("right", false, "fade");
+    const previewTarget = previewMotion.variants[previewOpen ? "open" : "closed"];
     const width = offcanvas
       ? "0px"
       : collapsed
@@ -587,10 +600,16 @@ export const AnimatedSidebar = forwardRef<HTMLElement, AnimatedSidebarProps>(
         {backdrop}
         <motion.div
           initial={false}
-          animate={{
+          animate={preview ? {
+            ...previewTarget,
+            // On the first hover the docked panel is still parked offscreen.
+            transition: { ...previewTarget.transition, x: { duration: 0 } },
+          } : {
             opacity: offcanvas ? 0 : 1,
             x: offcanvas ? (side === "left" ? "-100%" : "100%") : "0%",
+            scale: 1,
           }}
+          style={preview ? previewMotion.style : undefined}
           transition={
             context.reduce ? REDUCED_TRANSITION : PANEL_TRANSITION
           }
@@ -606,7 +625,7 @@ export const AnimatedSidebar = forwardRef<HTMLElement, AnimatedSidebarProps>(
           )}
         >
           <AnimatedSidebarPanelContext.Provider
-            value={{ collapsed, collapsible, side }}
+            value={{ collapsed: collapsed && !preview, collapsible, side }}
           >
             {children}
           </AnimatedSidebarPanelContext.Provider>

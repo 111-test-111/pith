@@ -39,6 +39,21 @@ export function installImageReplayContextGuard(session: AgentSession): () => voi
   return () => { if (session.agent.streamFunction === overlay) session.agent.streamFunction = previous }
 }
 
+export function imageReplayArguments(source: ImageGenerationRecord): Record<string, unknown> {
+  const args: Record<string, unknown> = { ...structuredClone(source.arguments), n: 1 }
+  // Replay the successful model and endpoint even if the SDK catalog changed.
+  if (args.model === undefined) args.model = source.result.model
+  if (args.protocol === undefined || args.protocol === 'auto') args.protocol = source.result.protocol
+  // Older chat receipts list controls the old adapter did not send.
+  // Do not turn those into new instructions on a paid replay.
+  if (source.result.protocol === 'chat') {
+    for (const key of ['resolution', 'aspect_ratio', 'size']) {
+      if (source.result.ignoredParameters?.includes(key)) delete args[key]
+    }
+  }
+  return args
+}
+
 /** Freeze replay parameters outside model history when an image is delivered.
  * getBranch includes compacted ancestry and excludes abandoned branches. */
 export async function capturePresentedImage(manager: SessionManager, path: string, size: number): Promise<PresentedImageGeneration | undefined> {
@@ -55,7 +70,7 @@ export async function capturePresentedImage(manager: SessionManager, path: strin
       const replay = parseImageReplayRecord(entry.data)
       const source = replay && generations.get(replay.generationId)
       if (source && replay?.endedAt && replay.result?.files.length) {
-        generations.set(replay.id, { version: 1, id: replay.id, arguments: { ...source.arguments, n: 1 }, result: replay.result,
+        generations.set(replay.id, { version: 1, id: replay.id, arguments: imageReplayArguments(source), result: replay.result,
           ...(replay.fileHashes ? { fileHashes: replay.fileHashes } : {}) })
       }
     }

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { AlertCircle, Chart, ChevronRight, RefreshCw } from '@/lib/icons'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { AlertCircle, ChevronRight } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
 import { AgentDisclosure } from '@/components/agents/agent-disclosure'
 import { cn } from '@/lib/utils'
@@ -24,9 +24,9 @@ const BUCKETS: Array<{ key: keyof Omit<ContextBreakdownDTO, 'total'>; labelKey: 
 function Stat({ label, value, emphasis = false, className }: { label: string; value: ReactNode; emphasis?: boolean; className?: string }) {
   return (
     <div data-context-stat={label} className={cn('flex min-w-0 flex-col', className)}>
-      <p className="flex-1 text-xs text-muted-foreground">{label}</p>
+      <p className={cn('text-xs', emphasis ? 'text-foreground/65' : 'text-muted-foreground')}>{label}</p>
       <p data-context-stat-value title={typeof value === 'string' ? value : undefined}
-        className={cn('mt-0.5 truncate tabular-nums text-foreground', emphasis ? 'text-xl font-medium leading-7' : 'text-sm')}>
+        className={cn('mt-0.5 wrap-anywhere text-sm tabular-nums text-foreground', emphasis && 'font-medium')}>
         {value}
       </p>
     </div>
@@ -60,7 +60,7 @@ function CategoryRow({ category, total }: { category: ContextCategoryDTO; total:
     <div data-context-category={category.kind} role="listitem" className="min-w-0 border-b border-border/50">
       {expandable ? (
         // Square hover fill by design: a category row is a table line, not a
-        // control, so the rounded/squircle styles keep their radius off it.
+        // control, so its hover fill spans the full row.
         <Button variant="ghost" size="sm" className={cn(rowClass, 'rounded-none')} aria-expanded={open} aria-controls={panelId}
           onClick={() => setOpen(value => !value)}>{cells}</Button>
       ) : <div className={rowClass}>{cells}</div>}
@@ -90,7 +90,7 @@ function CompositionCategories({ detail }: { detail: ContextDetailDTO }) {
         if (!categories.length) return null
         return (
           <section key={group.key} data-context-category-group={group.key} className="min-w-0">
-            <div className="context-category-row grid items-end gap-2 border-b border-border px-1 pb-2 text-caption text-muted-foreground">
+            <div className="context-category-row grid items-end gap-2 border-b border-border px-1 pb-2 text-xs text-muted-foreground">
               <h3 className="font-medium text-foreground">{t(group.labelKey)}</h3>
               <span className="text-right">{t('contextDetail.categoryTokens')}</span>
               <span className="text-right">{t('contextDetail.categoryShare')}</span>
@@ -117,7 +117,7 @@ function EstimateNotes({ request }: { request: boolean }) {
         {t('contextDetail.estimateDetails')}
       </Button>
       <AgentDisclosure id={panelId} open={open} data-context-estimate-notes>
-        <div className="max-w-3xl space-y-1 pt-2 text-xs leading-ui text-muted-foreground">
+        <div className="space-y-1 pt-2 text-xs leading-ui text-muted-foreground">
           <p>{t(request ? 'contextDetail.requestNote' : 'contextDetail.projectionNote')}</p>
           <p>{t('contextDetail.breakdownNote')}</p>
         </div>
@@ -152,7 +152,7 @@ function formatRate(rate: number): string {
  * (`$0.00` for money that was really spent would be worse than noise). `Intl`
  * also gets the currency's own placement right per locale (`US$` in zh-CN). */
 function formatCost(cost: number, locale: string): string {
-  const small = cost > 0 && cost < 0.01
+  const small = cost !== 0 && Math.abs(cost) < 0.01
   return cost.toLocaleString(locale, {
     style: 'currency',
     currency: 'USD',
@@ -165,132 +165,158 @@ function percentOf(value: number, total: number): number {
   return total > 0 ? (value / total) * 100 : 0
 }
 
-/**
- * Context tab of the right rail: what the composer's ring shows, in full.
- * Opened by clicking the ring (or from the rail's picker).
- *
- * It moves with the ring: main pushes `context_usage` on a 2s poll and on every
- * turn boundary, and each one re-reads this pane — so the numbers here are
- * never a stale snapshot of a session that has moved on. The readout itself is
- * a handful of in-memory numbers (the SDK's own stats plus one estimate pass
- * over the context), which is what makes following a 2s ping affordable.
- */
+/** Scope pending reads, errors and disclosure state to the selected chat. */
 export function ContextDetailPane({ store }: { store: PiStore }) {
-  const { t } = useI18n()
   const sessionPath = useSyncExternalStore(store.subscribe, () => store.getShell().sessionPath)
   const sessionId = useSyncExternalStore(store.subscribe, () => store.getShell().sessionId)
-  // Identity changes exactly when main emits a new readout, which is the signal
-  // this pane refetches on (a turn in progress, or a turn boundary).
+  const sessionKey = sessionPath ?? sessionId
+  return sessionKey ? <SessionContext key={sessionKey} store={store} sessionPath={sessionPath} /> : null
+}
+
+function SessionContext({ store, sessionPath }: { store: PiStore; sessionPath: string | null }) {
+  const { t } = useI18n()
   const ringUsage = useSyncExternalStore(store.subscribe, () => store.getShell().contextUsage)
   const isStreaming = useSyncExternalStore(store.subscribe, () => store.getShell().isStreaming)
   const [detail, setDetail] = useState<ContextDetailDTO | null>(null)
   const [failed, setFailed] = useState(false)
-  const [manualBusy, setManualBusy] = useState(false)
-  const [manualRefresh, setManualRefresh] = useState(0)
   // Load generations: an overlapping refresh must not be overwritten by the
   // answer to an older request.
   const generation = useRef(0)
 
   const load = useCallback(async () => {
-    const { sessionPath: path, sessionId } = store.getShell()
     const id = ++generation.current
-    if (!path && !sessionId) return
     try {
-      const next = await window.pi.contextDetail(path ?? undefined)
+      const next = await window.pi.contextDetail(sessionPath ?? undefined)
       if (id !== generation.current) return
       setDetail(next)
       setFailed(false)
     } catch {
       if (id === generation.current) setFailed(true)
     }
-  }, [store])
+  }, [sessionPath])
 
   // Mount, session switch, and every ring update. The turn boundary is included
   // on top because the counts and totals move there even when the ring's own
   // payload happens to be unchanged.
   useEffect(() => {
     void load()
-  }, [load, sessionPath, sessionId, ringUsage, isStreaming])
+  }, [load, ringUsage, isStreaming])
 
-  const refresh = useCallback(async () => {
-    setManualBusy(true)
-    setManualRefresh(value => value + 1)
-    try {
-      await load()
-    } finally {
-      setManualBusy(false)
-    }
-  }, [load])
-
-  const sessionKey = sessionPath ?? sessionId
-  if (!sessionKey) return null
+  // A warm decision may stop without a usage receipt. Refresh at that
+  // deadline only while this chat is visible, then follow an in-flight call.
+  useEffect(() => {
+    const live = detail?.warming?.live
+    if (!live || live.state === 'inactive' || detail?.sessionPath !== sessionPath || failed) return
+    const wait = live.nextWarmAt ? Math.max(1000, live.nextWarmAt - Date.now() + 250) : 2000
+    const timer = window.setTimeout(() => void load(), Math.min(wait, 2_147_483_647))
+    return () => window.clearTimeout(timer)
+  }, [detail, sessionPath, failed, load])
 
   return (
     <div data-context-pane data-context-session={sessionPath ?? undefined} className="sidebar-pane-container h-full min-h-0 min-w-0">
-    <FadeScroll className="h-full p-4">
-    <div className="pane-data mx-auto">
-      <div className="flex items-center justify-between gap-2">
-        <span className="flex min-w-0 items-center gap-2">
-          <Chart aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-          <span className="truncate text-sm font-medium text-foreground">{t('contextDetail.title')}</span>
-        </span>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={t('contextDetail.refresh')}
-          onClick={() => void refresh()}
-        >
-          <RefreshCw aria-hidden="true" className={cn('size-3.5', manualBusy && 'animate-spin')} />
-        </Button>
+      <FadeScroll className="h-full px-4 pt-2 pb-4" contentClassName="pr-0 text-xs wrap-anywhere">
+        <SystemPromptSection sessionPath={sessionPath ?? undefined} revision={ringUsage?.revision} />
+        <ContextMemorySection sessionPath={sessionPath ?? undefined}
+          revision={ringUsage?.revision} branchRevision={ringUsage?.branchRevision} />
+
+        {failed && (
+          <div role="alert" data-context-error className="mt-2 flex items-center justify-between gap-2 rounded-item border border-destructive/40 bg-destructive/5 px-2.5 py-1.5">
+            <span className="flex items-center gap-1.5 text-xs text-destructive">
+              <AlertCircle aria-hidden="true" className="size-3.5 shrink-0" />
+              {t('contextDetail.error')}
+            </span>
+            <Button variant="ghost" size="sm" onClick={() => void load()}>
+              {t('contextDetail.retry')}
+            </Button>
+          </div>
+        )}
+
+        {detail && <ContextStatistics detail={detail} />}
+      </FadeScroll>
+    </div>
+  )
+}
+
+function CacheWarming({ warming }: { warming: ContextDetailDTO['warming'] }) {
+  const { t, locale } = useI18n()
+  const { live, calls, cost, totalFromProvider } = warming
+  const bill = cost === null ? NONE : calls === 0 ? formatCost(cost, locale)
+    : `${formatCost(cost, locale)} · ${t(totalFromProvider ? 'billing.reported' : 'billing.estimated')}`
+  return (
+    <section className="context-section" data-context-section="warming">
+      <h2 className="text-sm font-medium text-foreground">{t('contextDetail.warming')}</h2>
+      <div className="pane-stat-grid context-request-grid mt-3">
+        <Stat label={t('contextDetail.warmMode')} value={live ? t(`contextDetail.warmMode.${live.mode}`) : NONE} />
+        <Stat label={t('contextDetail.warmStatus')} value={live ? t(`contextDetail.warmState.${live.state}`) : NONE} />
+        <Stat label={t('contextDetail.warmCalls')} value={formatCount(calls, locale)} />
+        <Stat label={t('contextDetail.warmBill')} value={bill} />
+        {live?.nextWarmAt !== undefined && <Stat label={t('contextDetail.warmNext')} value={formatStamp(live.nextWarmAt, locale)} />}
+        {live?.estimatedCost !== undefined && <Stat label={t('contextDetail.warmEstimate')} value={formatCost(live.estimatedCost, locale)} />}
+        {live?.expectedSavings !== undefined && <Stat label={t('contextDetail.warmSavings')} value={formatCost(live.expectedSavings, locale)} />}
       </div>
+      {live?.reason && <p className="mt-2 text-xs leading-ui text-muted-foreground">{t(`contextDetail.warmReason.${live.reason}`)}</p>}
+      {(calls > 0 || (live && live.state !== 'inactive')) && (
+        <p className="mt-2 text-xs leading-ui text-muted-foreground">{t('contextDetail.warmNote')}</p>
+      )}
+    </section>
+  )
+}
 
-      <SystemPromptSection key={`prompt:${sessionKey}`} sessionPath={sessionPath ?? undefined} revision={ringUsage?.revision} />
-      <ContextMemorySection key={`memory:${sessionKey}`} sessionPath={sessionPath ?? undefined}
-        revision={ringUsage?.revision} branchRevision={ringUsage?.branchRevision} refresh={manualRefresh} />
+/** Keep both rows on the same tracks. Only the four live measurements
+ * determine when to fold, so long model IDs can wrap within their column. */
+function CurrentContext({ detail }: { detail: ContextDetailDTO }) {
+  const { t, locale } = useI18n()
+  const { usage, compaction } = detail
+  const grid = useRef<HTMLDivElement>(null)
 
-      {/* A refresh that failed keeps the readout the user is looking at and says
-          so above it, instead of blanking the pane or failing silently. */}
-      {failed ? (
-        <div role="alert" data-context-error className="mt-2 flex items-center justify-between gap-2 rounded-item border border-destructive/40 bg-destructive/5 px-2.5 py-1.5">
-          <span className="flex items-center gap-1.5 text-xs text-destructive">
-            <AlertCircle aria-hidden="true" className="size-3.5 shrink-0" />
-            {t('contextDetail.error')}
-          </span>
-          <Button variant="ghost" size="sm" onClick={() => void refresh()}>
-            {t('contextDetail.retry')}
-          </Button>
+  useLayoutEffect(() => {
+    const root = grid.current!
+    const cells = [...root.querySelectorAll<HTMLElement>('[data-context-current] [data-context-stat]')]
+    const fit = () => {
+      const gap = parseFloat(getComputedStyle(root).columnGap)
+      const required = cells.reduce((width, cell) => width + cell.getBoundingClientRect().width, gap * (cells.length - 1))
+      root.toggleAttribute('data-compact', required > root.getBoundingClientRect().width)
+    }
+    const observer = new ResizeObserver(fit)
+    observer.observe(root)
+    for (const cell of cells) observer.observe(cell)
+    fit()
+    return () => observer.disconnect()
+  }, [])
+
+  return (
+    <section className="context-section" data-context-section="current">
+      <h2 className="text-sm font-medium text-foreground">{t('contextDetail.current')}</h2>
+      <div ref={grid} className="context-current-grid mt-3">
+        <div data-context-current>
+          <Stat emphasis label={t('contextDetail.usage')} value={usage.percent !== null ? formatEstimatePercent(usage.percent) : NONE} />
+          <Stat emphasis label={t('contextDetail.contextTokens')} value={usage.tokens !== null ? `~${formatCount(usage.tokens, locale)}` : NONE} />
+          <Stat emphasis label={t('contextDetail.contextLimit')} value={usage.contextWindow > 0 ? formatCount(usage.contextWindow, locale) : NONE} />
+          <Stat emphasis label={t('contextDetail.cacheHitLabel')} value={usage.cacheHitRate !== null ? formatRate(usage.cacheHitRate) : NONE} />
         </div>
-      ) : null}
-
-      {detail ? <ContextStatistics key={`stats:${sessionKey}`} detail={detail} /> : null}
-    </div>
-    </FadeScroll>
-    </div>
+        <div data-context-config>
+          <Stat label={t('contextDetail.provider')} value={detail.provider ?? NONE} />
+          <Stat label={t('contextDetail.model')} value={detail.model ?? NONE} />
+          <Stat label={t('contextDetail.thinking')} value={detail.thinkingLevel ?? NONE} />
+          <Stat label={t('contextDetail.compactThreshold')} value={!compaction ? NONE
+            : compaction.enabled ? formatCount(compaction.threshold, locale) : t('contextDetail.compactDisabled')} />
+        </div>
+      </div>
+      {compaction?.enabled && <p data-context-compaction className="mt-3 text-xs leading-ui text-muted-foreground">
+        {t('contextDetail.compactPolicy', { recent: formatCount(compaction.keepRecentTokens, locale) })}
+      </p>}
+    </section>
   )
 }
 
 function ContextStatistics({ detail }: { detail: ContextDetailDTO }) {
   const { t, locale } = useI18n()
   const { usage, breakdown } = detail
-  const used = usage.tokens
   const reasoning = detail.tokens.reasoning
 
   return (
     <>
-      <section className="context-section" data-context-section="current">
-        <h2 className="text-sm font-medium text-foreground">{t('contextDetail.current')}</h2>
-        <div data-context-current className="pane-stat-grid context-primary-grid mt-3 rounded-item bg-muted/30 p-3">
-          <Stat emphasis label={t('contextDetail.usage')} value={usage.percent !== null ? formatEstimatePercent(usage.percent) : NONE} />
-          <Stat emphasis label={t('contextDetail.contextTokens')} value={used !== null ? `~${formatCount(used, locale)}` : NONE} />
-          <Stat emphasis label={t('contextDetail.contextLimit')} value={usage.contextWindow > 0 ? formatCount(usage.contextWindow, locale) : NONE} />
-          <Stat emphasis label={t('contextDetail.cacheHitLabel')} value={usage.cacheHitRate !== null ? formatRate(usage.cacheHitRate) : NONE} />
-        </div>
-        <div className="pane-stat-grid context-config-grid mt-4" data-context-config>
-          <Stat label={t('contextDetail.provider')} value={detail.provider ?? NONE} />
-          <Stat label={t('contextDetail.model')} value={detail.model ?? NONE} />
-          <Stat label={t('contextDetail.thinking')} value={detail.thinkingLevel ?? NONE} />
-        </div>
-      </section>
+      <CurrentContext detail={detail} />
 
       <section className="context-section" data-context-section="composition">
         <h2 className="text-sm font-medium text-foreground">{t('contextDetail.breakdown')}</h2>
@@ -298,7 +324,7 @@ function ContextStatistics({ detail }: { detail: ContextDetailDTO }) {
           <Stat label={t('contextDetail.source')} value={t(detail.request ? 'contextDetail.sourceRequest' : 'contextDetail.sourceProjection')} />
           <Stat emphasis label={t('contextDetail.estimatedTotal')} value={`~${formatCount(breakdown.total, locale)}`} />
         </div>
-        <div data-context-breakdown className="mt-4 flex h-2 w-full overflow-hidden rounded-detail bg-muted">
+        <div data-context-breakdown className="mt-4 flex h-2 w-full overflow-hidden rounded-full bg-muted">
           {BUCKETS.map((bucket) => (
             <span
               key={bucket.key}
@@ -313,12 +339,12 @@ function ContextStatistics({ detail }: { detail: ContextDetailDTO }) {
             style={{ width: `${percentOf(breakdown.other, breakdown.total)}%` }}
           />
         </div>
-        <ul className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+        <ul data-context-legend className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1.5">
           {[...BUCKETS, { key: 'other' as const, labelKey: 'contextDetail.breakdownOther' as MessageKey, dot: 'bg-muted-foreground/40', bar: '' }].map((bucket) => (
-            <li key={bucket.key} className="flex items-center gap-1.5">
+            <li key={bucket.key} className="flex flex-auto items-center gap-1.5 whitespace-nowrap">
               <span aria-hidden="true" className={cn('size-2 rounded-full', bucket.dot)} />
               <span className="text-xs text-muted-foreground">{t(bucket.labelKey)}</span>
-              <span className="text-xs tabular-nums text-foreground">
+              <span className="shrink-0 text-xs tabular-nums text-foreground">
                 {formatEstimatePercent(percentOf(breakdown[bucket.key], breakdown.total))}
               </span>
             </li>
@@ -339,13 +365,32 @@ function ContextStatistics({ detail }: { detail: ContextDetailDTO }) {
             <Stat label={t('contextDetail.estimateDifference')} value={detail.request.inputTokens === null ? NONE
               : `${breakdown.total > detail.request.inputTokens ? '+' : ''}${formatCount(breakdown.total - detail.request.inputTokens, locale)}`} />
             <Stat label={t('contextDetail.payloadObserved')} value={t(detail.request.payloadCaptured ? 'contextDetail.observed' : 'contextDetail.unavailable')} />
+            {detail.request.prefix && (
+              <>
+                <Stat label={t('contextDetail.prefixLabel')} value={t(`contextDetail.prefix.${detail.request.prefix.status}`)} />
+                <Stat label={t('contextDetail.prefixMatched')} value={detail.request.prefix.previous
+                  ? `${formatCount(detail.request.prefix.matched, locale)} / ${formatCount(detail.request.prefix.previous, locale)}` : NONE} />
+                <Stat label={t('contextDetail.requestRate')} value={detail.request.cache && detail.request.inputTokens
+                  ? formatRate(detail.request.cache.read / detail.request.inputTokens) : NONE} />
+              </>
+            )}
+            {detail.request.cache && (
+              <>
+                <Stat label={t('contextDetail.freshInput')} value={formatCount(detail.request.cache.input, locale)} />
+                <Stat label={t('contextDetail.cacheRead')} value={formatCount(detail.request.cache.read, locale)} />
+                <Stat label={t('contextDetail.cacheWrite')} value={formatCount(detail.request.cache.write, locale)} />
+              </>
+            )}
           </div>
+          {detail.request.prefix && <p className="mt-2 text-xs leading-ui text-muted-foreground">{t('contextDetail.prefixNote')}</p>}
         </section>
       ) : null}
 
+      {detail.warming && <CacheWarming warming={detail.warming} />}
+
       <section className="context-section" data-context-section="session">
         <h2 className="text-sm font-medium text-foreground">{t('contextDetail.session')}</h2>
-        <p data-context-note className="mt-1 max-w-3xl text-xs leading-ui text-muted-foreground">{t('contextDetail.cumulativeNote')}</p>
+        <p data-context-note className="mt-1 text-xs leading-ui text-muted-foreground">{t('contextDetail.cumulativeNote')}</p>
         <div className="context-session-groups mt-4">
           <section className="min-w-0" data-context-section="billing">
             <h3 className="text-xs font-medium text-foreground">{t('contextDetail.billing')}</h3>
@@ -355,8 +400,9 @@ function ContextStatistics({ detail }: { detail: ContextDetailDTO }) {
               <Stat label={t('contextDetail.inputTokens')} value={formatCount(detail.tokens.input, locale)} />
               <Stat label={t('contextDetail.outputTokens')} value={formatCount(detail.tokens.output, locale)} />
               <Stat label={t('contextDetail.reasoningTokens')} value={reasoning !== null ? formatCount(reasoning, locale) : NONE} />
+              <Stat label={t('contextDetail.imageOutput')} value={detail.tokens.imageOutput != null ? formatCount(detail.tokens.imageOutput, locale) : NONE} />
               <Stat label={t('contextDetail.cacheHitLabel')} value={usage.cacheHitRate !== null ? formatRate(usage.cacheHitRate) : NONE} />
-              <Stat className="col-span-full" label={t('contextDetail.cachedTokens')} value={`${formatCount(detail.tokens.cacheRead, locale)} / ${formatCount(detail.tokens.cacheWrite, locale)}`} />
+              <Stat label={t('contextDetail.cachedTokens')} value={`${formatCount(detail.tokens.cacheRead, locale)} / ${formatCount(detail.tokens.cacheWrite, locale)}`} />
             </div>
           </section>
           <section className="min-w-0" data-context-section="activity">

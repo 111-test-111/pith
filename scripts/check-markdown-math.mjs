@@ -73,13 +73,14 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import {Markdown} from '@/lib/markdown';
+import {MessageBubble, MessageBubbleContent} from '@/components/agents/message-bubble';
+import {StreamingResponse} from '@/components/agents/streaming-response';
 import {FileMarkdown} from '@/components/app/FileMarkdown';
 import {REMARK_PLUGINS} from '@/lib/markdown-plugins';
 import {FileNotebook} from '@/components/app/FileNotebook';
 import {ImagePreviewProvider} from '@/components/app/ImagePreview';
 import {splitMarkdownBlocks} from '@/lib/markdown-blocks';
 import {normalizeQuotedMath} from '@/lib/markdown-quoted-math';
-import {setUiStyle} from '@/lib/ui-style';
 import {I18nProvider,useI18n} from '@/i18n';
 import './fixture.css';
 window.caughtErrors = [];
@@ -99,12 +100,15 @@ window.pi = {
 };
 window.splitMarkdownBlocks = splitMarkdownBlocks;
 window.normalizeQuotedMath = normalizeQuotedMath;
-window.setFixtureUiStyle = setUiStyle;
 function LocaleBridge({children}) { window.setFixtureLocale = useI18n().setLocale; return children; }
 const localized = child => React.createElement(I18nProvider,null,React.createElement(LocaleBridge,null,child));
-window.renderFixture = (text, streaming = false, width = 640) => flushSync(() => root.render(
-  localized(React.createElement('main',{id:'fixture',style:{width,padding:24}},
-    React.createElement(Markdown,{streaming},text)))));
+window.renderFixture = (text, streaming = false, width = 640, inReply = false) => {
+  const markdown = React.createElement(Markdown,{streaming},text);
+  const content = inReply ? React.createElement(MessageBubble,{variant:'ghost',animateIn:false},
+    React.createElement(MessageBubbleContent,null,
+      React.createElement(StreamingResponse,{status:streaming?'streaming':'complete',showActions:false,announce:false},markdown))) : markdown;
+  flushSync(() => root.render(localized(React.createElement('main',{id:'fixture',style:{width,padding:24}},content))));
+};
 window.renderFileFixture = (text, copies = 1) => flushSync(() => root.render(localized(
   React.createElement('main',{id:'fixture',style:{display:'flex',gap:24}},
     Array.from({length:copies},(_,index)=>React.createElement('div',{key:index,'data-file-markdown':true,style:{width:400,height:520,padding:24,overflow:'auto'}},React.createElement(FileMarkdown,{text})))))));
@@ -140,8 +144,8 @@ app.on('window-all-closed',()=>app.quit());`)
   assert.equal(await page.locator('math').count(), 0)
   assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').some(r => /math-renderer|\.woff2/.test(r.name))), false,
     'plain Markdown does not fetch the formula engine or fonts')
-  const render = async (text, streaming = false, width = 640) => {
-    await page.evaluate(({text, streaming, width}) => window.renderFixture(text, streaming, width), {text, streaming, width})
+  const render = async (text, streaming = false, width = 640, inReply = false) => {
+    await page.evaluate(args => window.renderFixture(...args), [text, streaming, width, inReply])
   }
   const count = async n => {
     try { await page.waitForFunction(n => document.querySelectorAll('math').length === n, n) }
@@ -436,28 +440,23 @@ $$x^2$$
     const checkbox = node.querySelector('input')
     return [getComputedStyle(node).listStyleType, checkbox.checked, checkbox.disabled]
   })), [['none', true, true], ['none', false, true], ['none', true, true]], 'task items have only read-only checkbox markers')
-  for (const preset of ['square', 'rounded', 'squircle']) {
-    await page.evaluate(style => window.setFixtureUiStyle(style), preset)
-    const markers = await page.getByRole('checkbox').evaluateAll(checkboxes => checkboxes.map(checkbox => {
-      const probe = document.createElement('span')
-      probe.style.cssText = 'display:inline-block;inline-size:0;block-size:1cap'
-      checkbox.closest('p, li').prepend(probe)
-      const cap = probe.getBoundingClientRect()
-      const { top, width, height } = checkbox.getBoundingClientRect()
-      const { appearance, borderTopLeftRadius, cornerShape } = getComputedStyle(checkbox)
-      probe.remove()
-      return { appearance, width, height, radius: parseFloat(borderTopLeftRadius), cornerShape, offset: top + height / 2 - (cap.top + cap.height / 2) }
-    }))
-    assert.equal(markers.length, 3)
-    for (const { appearance, width, height, radius, cornerShape, offset } of markers) {
-      assert.equal(appearance, 'none', `${preset}: the checkbox paints its themed shape`)
-      assert.equal(width, height, `${preset}: the marker has equal sides`)
-      if (preset === 'square') assert.equal(radius, 0, 'square: the marker has right angles')
-      else assert.ok(radius >= width / 2 && cornerShape === 'superellipse(1)', `${preset}: the marker is a true circle`)
-      assert.ok(Math.abs(offset) <= 0.75, `${preset}: the marker aligns with the first line of text (offset ${offset}px)`)
-    }
+  const markers = await page.getByRole('checkbox').evaluateAll(checkboxes => checkboxes.map(checkbox => {
+    const probe = document.createElement('span')
+    probe.style.cssText = 'display:inline-block;inline-size:0;block-size:1cap'
+    checkbox.closest('p, li').prepend(probe)
+    const cap = probe.getBoundingClientRect()
+    const { top, width, height } = checkbox.getBoundingClientRect()
+    const { appearance, borderTopLeftRadius, cornerShape } = getComputedStyle(checkbox)
+    probe.remove()
+    return { appearance, width, height, radius: parseFloat(borderTopLeftRadius), cornerShape, offset: top + height / 2 - (cap.top + cap.height / 2) }
+  }))
+  assert.equal(markers.length, 3)
+  for (const { appearance, width, height, radius, cornerShape, offset } of markers) {
+    assert.equal(appearance, 'none', `the checkbox paints its themed shape`)
+    assert.equal(width, height, `the marker has equal sides`)
+    assert.ok(radius >= width / 2 && cornerShape === 'superellipse(1)', `the marker is a true circle`)
+    assert.ok(Math.abs(offset) <= 0.75, `the marker aligns with the first line of text (offset ${offset}px)`)
   }
-  await page.evaluate(() => window.setFixtureUiStyle('square'))
   assert.equal(await page.locator('#fixture a').getAttribute('title'), 'Link title', 'link titles survive the component adapter')
   assert.equal(await page.locator('#fixture code').last().textContent(), '<br>', 'code stays literal')
   assert.ok((await page.locator('#fixture').textContent()).includes('<br>'), 'escaped HTML stays literal')
@@ -501,8 +500,6 @@ $$x^2$$
         return top
       })
       const rule = getComputedStyle(first.closest('[data-markdown]').querySelector('hr'))
-      const headerLine = getComputedStyle(prose.cells[0])
-      const bodyLine = getComputedStyle(code.cells[0])
       return {
         widths: tables.map(table => [table.parentElement.scrollWidth, table.parentElement.clientWidth]),
         fontSteps: tables.map(table => parseFloat(getComputedStyle(table.closest('[data-markdown]')).fontSize) - parseFloat(getComputedStyle(table).fontSize)),
@@ -511,10 +508,11 @@ $$x^2$$
         shortLines: [prose.cells[1], code.cells[1], mathCells[0], mathCells[2]].map(cell => lineCount(cell.firstElementChild)),
         alignments: [getComputedStyle(prose.cells[1]).textAlign, getComputedStyle(mathCells[2]).textAlign],
         baselineVariation: Math.max(...baselines) - Math.min(...baselines),
-        rules: [rule, headerLine, bodyLine].map(style => [style.borderBlockStartWidth, style.borderBlockStartColor]),
-        frameWidths: [first, first.parentElement, first.rows[0].cells[0], code.cells[0]].map(node => {
+        ruleWidth: rule.borderBlockStartWidth,
+        shading: [first.tHead, prose, code].map(node => getComputedStyle(node).backgroundColor),
+        frameWidths: [first, first.parentElement, ...first.querySelectorAll('th, td')].map(node => {
           const style = getComputedStyle(node)
-          return [style.borderInlineStartWidth, style.borderInlineEndWidth, style.borderBlockEndWidth]
+          return [style.borderInlineStartWidth, style.borderInlineEndWidth, style.borderBlockStartWidth, style.borderBlockEndWidth]
         })
       }
     })
@@ -524,10 +522,9 @@ $$x^2$$
     assert.deepEqual(geometry.shortLines, [1, 1, 1, 1], `${surface}: short columns keep one line`)
     assert.deepEqual(geometry.alignments, ['right', 'center'], `${surface}: GFM alignments survive`)
     assert.ok(geometry.baselineVariation < 0.5, `${surface}: tall math and text share the first baseline`)
-    assert.ok(geometry.rules.every(([width]) => width === '1px'), `${surface}: every separator is one pixel`)
-    assert.equal(geometry.rules[1][1], geometry.rules[0][1], `${surface}: header rule matches Markdown rule`)
-    assert.notEqual(geometry.rules[2][1], geometry.rules[1][1], `${surface}: body rule uses a subtler shade`)
-    assert.ok(geometry.frameWidths.flat().every(width => width === '0px'), `${surface}: no outer frame or vertical rules`)
+    assert.equal(geometry.ruleWidth, '1px', `${surface}: standalone Markdown rule stays visible`)
+    assert.equal(new Set(geometry.shading).size, 3, `${surface}: header and alternating rows have distinct backgrounds`)
+    assert.ok(geometry.frameWidths.flat().every(width => width === '0px'), `${surface}: no table frame or cell borders`)
   }
   await render(tableSource, true, 320)
   await count(1)
@@ -579,6 +576,9 @@ $$x^2$$
   assert.deepEqual(movement, [16, 8, 16], 'Shift and diagonal wheel input scroll the table and reader independently')
   await wideViewport.evaluate(viewport => { viewport.scrollLeft = viewport.scrollWidth })
   await page.waitForFunction(mask => getComputedStyle(document.querySelector('[data-markdown-table]')).maskImage !== mask, startMask)
+  // The hidden Electron window needs focus for Chromium's native arrow-key scrolling.
+  const keyboard = await page.context().newCDPSession(page)
+  await keyboard.send('Emulation.setFocusEmulationEnabled', { enabled: true })
   await page.keyboard.press('Tab')
   assert.ok(await wideViewport.evaluate(viewport => viewport === document.activeElement), 'overflowing tables participate in keyboard navigation')
   await page.keyboard.press('ArrowLeft')
@@ -586,11 +586,12 @@ $$x^2$$
     const viewport = document.activeElement
     return viewport.matches('[data-markdown-table]') && viewport.scrollLeft < viewport.scrollWidth - viewport.clientWidth - 1
   })
+  await keyboard.detach()
   await page.locator('#fixture').evaluate(node => {
     node.style.removeProperty('height')
     node.style.removeProperty('overflow-y')
   })
-  console.log('PASS: responsive Markdown tables, short columns, typography, baselines, shared separators and overflow navigation')
+  console.log('PASS: responsive Markdown tables, short columns, typography, baselines, borderless row shading and overflow navigation')
 
   await render('X<sup>2</sup> H<sub>2</sub>O <mark>**key** <sup>3</sup></mark> <kbd>Ctrl</kbd> <ins>new</ins> <del>old</del> <u>under</u> <s>gone</s>')
   assert.equal(await page.locator('#fixture sup').first().textContent(), '2')
@@ -957,9 +958,62 @@ $$
   await page.waitForFunction(() => document.querySelectorAll('[data-math-rendered]').length === 3)
   assert.equal(await page.locator('#fixture a, #fixture img, #fixture script').count(), 0)
   assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').some(r => r.name.startsWith('https://example.com/'))), false)
+  console.log('PASS: malformed/oversized/macro-loop fallback, untrusted TeX, no network resources')
+
+  const replySource = [
+    '# 同步功能验收', '',
+    '搜索和后台同步均已通过首轮验证。[查看检查结果](#检查结果)。', '',
+    '## 检查结果', '',
+    '以连接中断后的恢复时间为准，沿用正式环境的重试配置。', '',
+    '| 场景 | 延迟 | 结果 |', '| --- | ---: | --- |',
+    '| 正常连接 | 180 ms | **通过** |', '| 网络恢复 | 420 ms | **通过** |', '| 离线编辑 | — | 待复测 |', '',
+    '> 测试记录：网络恢复后，客户端按原顺序提交待同步的更改。', '>',
+    '> 同一条更改只在服务端出现一次。', '',
+    '> [!TIP]', '> 用 `--dry-run` 先查看待同步项目。', '',
+    '> [!WARNING]', '> 离线复测前请保留缓存，避免清掉待同步的更改。', '',
+    '### 发布前清单', '',
+    '- [x] 验证连接恢复后，系统按原顺序重试，并在日志中记录每一次同步的开始时间和最终结果。',
+    '- [ ] 复测离线编辑', '  - 检查重启后的本地缓存', '',
+    '---', '', '验证记录随构建产物一起归档。'
+  ].join('\n')
+  const replyLayout = () => page.locator('[data-markdown]').evaluate(root => {
+    const heading = root.querySelector('h2')
+    const gap = (first, second) => second.getBoundingClientRect().top - first.getBoundingClientRect().bottom
+    const check = root.querySelector('input[type="checkbox"]')
+    const marker = check.parentElement
+    const range = document.createRange()
+    range.setStartAfter(marker)
+    range.setEnd(marker.parentElement, marker.parentElement.childNodes.length)
+    const lines = [...range.getClientRects()].filter(rect => rect.width > 0)
+    return {
+      sectionGap: gap(heading.previousElementSibling, heading),
+      headingGap: gap(heading, heading.nextElementSibling),
+      wrapOffsets: lines.map(rect => rect.left - lines[0].left),
+      markerClearance: lines[0].left - check.getBoundingClientRect().right
+    }
+  })
+  await render(replySource, false, 340)
+  const previewLayout = await replyLayout()
+  assert.ok(previewLayout.sectionGap > previewLayout.headingGap, 'a section heading stays with the paragraph below it')
+  assert.ok(previewLayout.wrapOffsets.length > 1 && previewLayout.wrapOffsets.every(offset => Math.abs(offset) < 1),
+    'wrapped checklist text aligns in a narrow reader')
+  assert.ok(previewLayout.markerClearance > 0, 'the read-only checkbox fits in the list gutter')
+  for (const streaming of [false, true]) {
+    await render(replySource, streaming, 340, true)
+    assert.deepEqual(await replyLayout(), previewLayout, 'reply wrappers and streaming preserve Markdown spacing and indentation')
+  }
+  if (process.env.PI_MATH_SCREENSHOT_DIR) {
+    await render(replySource + '[^report]\n\n[^report]: 延迟采用最近三轮测试的中位数。', false, 600, true)
+    await page.evaluate(() => window.setFixtureLocale('zh-CN'))
+    await page.getByText('技巧', { exact: true }).waitFor()
+    for (const dark of [false, true]) {
+      await page.evaluate(dark => document.documentElement.classList.toggle('dark', dark), dark)
+      await page.locator('#fixture').screenshot({path: join(process.env.PI_MATH_SCREENSHOT_DIR, `markdown-${dark ? 'dark' : 'light'}.png`)})
+    }
+  }
+  console.log('PASS: Markdown section rhythm and hanging checklists match in the reader, chat and streaming replies')
   assert.deepEqual(errors, [], 'no renderer exceptions')
   assert.deepEqual(await page.evaluate(() => window.caughtErrors), [], 'no hidden Markdown failures')
-  console.log('PASS: malformed/oversized/macro-loop fallback, untrusted TeX, no network resources')
 
   const assets = join(temporary, 'dist/assets')
   const files = await readdir(assets)

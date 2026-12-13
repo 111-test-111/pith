@@ -47,7 +47,6 @@ function apply(sizes: FontSizeSettings): void {
   const properties = {
     '--app-text-content': sizes.content,
     '--app-text-content-small': compactContentSize(sizes.content),
-    '--app-text-content-heading': Math.round(sizes.content * 16 / 14),
     '--app-text-code': sizes.code,
     '--app-text-terminal': sizes.code,
     '--app-line-ui': Math.round(sizes.ui * 20 / 14),

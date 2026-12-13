@@ -38,7 +38,7 @@ The rail and main-chat child views use the ordinary composer for text, pasted im
 
 While the child is settled, the user can choose a configured model for the next send. That selection is saved with the new run and becomes its continuation default. The user's choice changes the model only. The parent's permission boundary and the child's frozen tool ceiling still apply.
 
-`peekSession` reads committed child history without activation. `agent:<path>` rail tabs reuse `ChatView`; a child outside the main chat has roster progress and committed transcript rows. Its transcript sequence carries across managed lifetimes so the same rail can receive repeated replies. Both composers show the context ring's used tokens and window on hover or click. A cold rail uses an estimate from the selected branch and the configured model's window. The main child composer also offers a return-to-parent action. Completed child debug targets are cleaned even when viewed.
+`peekSession` reads committed child history without activation. `agent:<path>` rail tabs reuse `ChatView`; a child outside the main chat has roster progress and committed transcript rows. Its transcript sequence carries across managed lifetimes so the same rail can receive repeated replies. Clicking either composer’s context ring shows the child’s usage and estimated composition in a popover. A cold rail uses an estimate from the selected branch and the configured model's window. The main child composer also offers a return-to-parent action. Completed child debug targets are cleaned even when viewed.
 
 Review opens the selected child turn's diffs. In a child rail tab, the back action returns to the same transcript position. File restore uses the parent turn's checkpoint and coverage.
 

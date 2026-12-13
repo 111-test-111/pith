@@ -18,6 +18,7 @@ import { isDefaultWorkspace } from './default-workspace'
 import { imagePresentationDetails } from './image-replay'
 import { serialize } from './ipc-serialization'
 import { reconstructPlan } from './plan-protocol'
+import { projectVisualization } from './visualization'
 import { scheduledTaskRoleFromEntries } from './scheduled-tasks/marker'
 import { currentDiskRun, diskRunToDTO, readDiskSubagentRuns } from './subagents/protocol'
 
@@ -35,18 +36,18 @@ export function transcriptMessages(
     if (entry.replacement === null) omitted.add(entry.targetId)
     else omitted.delete(entry.targetId)
   }
-  return branch.flatMap(entry => sessionEntryToContextMessages(entry).map(message => {
+  return branch.flatMap(entry => sessionEntryToContextMessages(entry).filter(message => message.role !== 'system').map(message => {
     if (message.role === 'compactionSummary') return { ...message, sessionEntryId: entry.id, process: processes.get(entry.id) }
     if (message.role === 'user' || message.role === 'assistant') {
-      const stamped = changeScopes.stamp(message, entry.id)
+      const stamped = projectVisualization(changeScopes.stamp(message, entry.id))
       return message.role === 'assistant' && message.stopReason === 'error' && omitted.has(entry.id)
         ? { ...stamped, omittedFromContext: true }
         : stamped
     }
     const details = presentations.get(entry.id)
-    return details && message.role === 'toolResult' && message.toolName === 'present' ? { ...message, details } : message
+    if (details && message.role === 'toolResult' && message.toolName === 'present') return { ...message, details }
+    return projectVisualization(message as ChatMessage, entry.id)
   }))
-    .filter(message => message.role !== 'system') as ChatMessage[]
 }
 
 function isPlanSubmission(message: ChatMessage): boolean {

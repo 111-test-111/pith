@@ -2,10 +2,11 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import { Button } from '@/components/motion/button'
 import { Input } from '@/components/motion/input'
 import { Tooltip } from '@/components/motion/tooltip'
-import { ChevronLeft, ChevronRight, FileText, LoaderCircle, Maximize2, Minimize2, Search, ZoomIn, ZoomOut, type IconComponent } from '@/lib/icons'
+import { ChevronLeft, ChevronRight, FileText, LoaderCircle, Maximize2, Minimize2, PanelLeftOpen, Search, ZoomIn, ZoomOut, type IconComponent } from '@/lib/icons'
 import { useI18n } from '@/i18n'
 import { useOpenWebLink } from '@/lib/browser/open-link'
 import { FileFindBar } from './FileFindBar'
+import { PdfThumbnails, usePdfThumbnailPanel } from './PdfThumbnails'
 import { useFilePreviewActive } from '@/lib/file-preview-activity'
 import { MAX_FILE_MATCHES, type FileSearchOptions } from '@/lib/file-search'
 import { cn } from '@/lib/utils'
@@ -14,7 +15,7 @@ import { escapeFileWildcards, textWildcardMatcher, unescapeFileWildcards } from 
 import { opensInFilePane } from '../../../../shared/preview'
 import type { FileTab } from '@/state/file-browser-store'
 import type { PdfStatDTO } from '../../../../shared/types'
-import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
+import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
 import type { PDFViewer as PdfViewer } from 'pdfjs-dist/web/pdf_viewer.mjs'
 
 /**
@@ -61,7 +62,10 @@ export function FilePdf({ tab, source, onOpenFile }: { tab: FileTab; source?: Ge
   const runtimeRef = useRef<PdfViewer | null>(null)
   const passwordRef = useRef<((password: string) => void) | null>(null)
   const [status, setStatus] = useState<PdfStatus>('loading')
-  const [pages, setPages] = useState(0)
+  const [pdf, setPdf] = useState<{ document: PDFDocumentProxy; aspect: number }>()
+  const [painted, setPainted] = useState(false)
+  const pages = pdf?.document.numPages ?? 0
+  const thumbnails = usePdfThumbnailPanel(!!pdf && status === 'ready', active)
   const [page, setPage] = useState(1)
   const [scale, setScale] = useState(1)
   const [password, setPassword] = useState('')
@@ -118,7 +122,8 @@ export function FilePdf({ tab, source, onOpenFile }: { tab: FileTab; source?: Ge
     setFileError(undefined)
     setPassword('')
     setWrongPassword(false)
-    setPages(0)
+    setPdf(undefined)
+    setPainted(false)
     setPage(1)
     setScale(1)
     setFindReady(false)
@@ -210,7 +215,13 @@ export function FilePdf({ tab, source, onOpenFile }: { tab: FileTab; source?: Ge
         // The scale can only be applied once the viewer has built its first page:
         // setting it right after setDocument is silently dropped, which leaves
         // every page at zero height and nothing ever renders.
-        eventBus.on('pagesinit', () => { viewer.currentScaleValue = 'page-width' }, { signal })
+        eventBus.on('pagesinit', () => {
+          viewer.currentScaleValue = 'page-width'
+          const firstPage: PDFPageProxy = viewer.getPageView(0).pdfPage
+          const { width, height } = firstPage.getViewport({ scale: 1 })
+          setPdf({ document: doc, aspect: width / height })
+        }, { signal })
+        eventBus.on('pagerendered', () => setPainted(true), { once: true, signal })
         eventBus.on('pagechanging', (event: { pageNumber: number }) => setPage(event.pageNumber), { signal })
         eventBus.on('scalechanging', (event: { scale: number }) => setScale(event.scale), { signal })
         // PDFViewer attaches the document to PDFFindController before it emits
@@ -227,7 +238,6 @@ export function FilePdf({ tab, source, onOpenFile }: { tab: FileTab; source?: Ge
         }, { signal })
         linkService.setDocument(doc, null)
         viewer.setDocument(doc)
-        setPages(doc.numPages)
         setStatus('ready')
       } catch (error) {
         if (!signal.aborted) {
@@ -330,6 +340,28 @@ export function FilePdf({ tab, source, onOpenFile }: { tab: FileTab; source?: Ge
     if (viewer) viewer.currentScaleValue = value
   }, [])
 
+  const refit = useCallback(() => {
+    const viewer = runtimeRef.current
+    if (!viewer) return
+    const preset = viewer.currentScaleValue
+    if (preset === 'page-width' || preset === 'page-fit') viewer.currentScaleValue = preset
+    else viewer.update()
+  }, [])
+
+  useLayoutEffect(refit, [refit, thumbnails.pinned])
+  useEffect(() => {
+    const scroller = scrollerRef.current
+    if (!active || !thumbnails.pinned || !scroller) return
+    // Refit beside pinned thumbnails after a rail resize settles. Pinning itself refits before paint.
+    let timer = 0
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(refit, 80)
+    })
+    observer.observe(scroller)
+    return () => { observer.disconnect(); window.clearTimeout(timer) }
+  }, [active, thumbnails.pinned, refit])
+
   const turn = useCallback((delta: number) => {
     const viewer = runtimeRef.current
     if (!viewer) return
@@ -382,9 +414,13 @@ export function FilePdf({ tab, source, onOpenFile }: { tab: FileTab; source?: Ge
     update?.(password)
   }
 
-  return <div data-file-pdf data-pdf-error={failure || undefined} className="flex min-h-0 flex-1 flex-col" onKeyDown={onFindKeyDown}>
+  return <div data-file-pdf data-pdf-error={failure || undefined} className="flex min-h-0 min-w-0 flex-1 flex-col" onKeyDown={onFindKeyDown}>
     <div data-file-pdf-toolbar className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border/40 px-2 py-1">
       <div className="flex items-center gap-0.5">
+        <Tooltip content={t('files.pdf.thumbnails')}>
+          <Button {...thumbnails.trigger} data-pdf-thumbnail-toggle variant="ghost" size="icon" disabled={!pdf || status !== 'ready'} aria-label={t('files.pdf.thumbnails')}
+            className={cn('size-7 shrink-0', thumbnails.open && 'bg-muted text-primary')}><PanelLeftOpen aria-hidden className="size-3.5" /></Button>
+        </Tooltip>
         <ToolButton label={t('files.pdf.previousPage')} icon={ChevronLeft} disabled={status !== 'ready' || page <= 1} onClick={() => turn(-1)} />
         <span aria-label={t('files.pdf.page')} className="select-none px-0.5 text-caption leading-ui-loose tabular-nums"><span data-pdf-page>{page}</span><span className="text-muted-foreground"> / {pages || '—'}</span></span>
         <ToolButton label={t('files.pdf.nextPage')} icon={ChevronRight} disabled={status !== 'ready' || (pages > 0 && page >= pages)} onClick={() => turn(1)} />
@@ -402,21 +438,24 @@ export function FilePdf({ tab, source, onOpenFile }: { tab: FileTab; source?: Ge
     {active && findOpen && <FileFindBar inputRef={findInputRef} query={query} options={findOptions}
       matchCount={count.total} current={count.current - 1} searching={searching} supportedModes={FIND_MODES}
       onQuery={value => updateFind(value, findOptions)} onOptions={value => updateFind(query, value)} onMove={moveMatch} onClose={closeFind} />}
-    <div className="relative min-h-0 flex-1 bg-muted/30">
-      {/* pdf.js owns this scroller: its container must be absolutely positioned
-          and the page host must carry the `pdfViewer` class. */}
-      <div ref={scrollerRef} data-pdf-scroller tabIndex={0} aria-label={t('files.pdf.viewerAria')} onKeyDown={onKeyDown} onClickCapture={onLinkClick} className={cn('absolute inset-0 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset')}>
-        <div ref={viewerRef} className="pdfViewer" />
+    <div data-pdf-body className="relative flex min-h-0 flex-1 bg-muted/30">
+      {pdf && <PdfThumbnails key={pdf.document.loadingTask.docId} pdf={pdf.document} aspect={pdf.aspect} page={page} active={active} prewarm={painted} panel={thumbnails} onSelect={goTo} />}
+      <div data-pdf-page-area className="relative isolate min-w-0 flex-1">
+        {/* pdf.js owns this scroller: its container must be absolutely positioned
+            and the page host must carry the `pdfViewer` class. */}
+        <div ref={scrollerRef} data-pdf-scroller tabIndex={0} aria-label={t('files.pdf.viewerAria')} onKeyDown={onKeyDown} onClickCapture={onLinkClick} className="absolute inset-0 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset">
+          <div ref={viewerRef} className="pdfViewer" />
+        </div>
+        {status === 'loading' ? <PdfNotice loading>{t(source ? 'files.office.preparing' : 'files.loading')}</PdfNotice> : null}
+        {status === 'error' ? <PdfNotice>{t(fileError === 'missing' ? 'files.error.missing' : fileError === 'unreadable' ? 'files.error.unreadable' : 'files.pdf.failed')}</PdfNotice> : null}
+        {status === 'password' ? <div className="absolute inset-0 flex items-center justify-center bg-background/90 p-6">
+          <form onSubmit={submitPassword} className="flex w-full max-w-xs flex-col gap-3 rounded-card border border-border bg-background p-4 shadow-overlay">
+            <p className="text-xs leading-ui text-muted-foreground">{t('files.pdf.passwordPrompt')}</p>
+            <Input type="password" value={password} onChange={setPassword} aria-label={t('files.pdf.password')} autoComplete="off" error={wrongPassword}  />
+            <Button size="sm" type="submit" disabled={!password}>{t('files.pdf.passwordSubmit')}</Button>
+          </form>
+        </div> : null}
       </div>
-      {status === 'loading' ? <PdfNotice loading>{t(source ? 'files.office.preparing' : 'files.loading')}</PdfNotice> : null}
-      {status === 'error' ? <PdfNotice>{t(fileError === 'missing' ? 'files.error.missing' : fileError === 'unreadable' ? 'files.error.unreadable' : 'files.pdf.failed')}</PdfNotice> : null}
-      {status === 'password' ? <div className="absolute inset-0 flex items-center justify-center bg-background/90 p-6">
-        <form onSubmit={submitPassword} className="flex w-full max-w-xs flex-col gap-3 rounded-card border border-border bg-background p-4 shadow-overlay">
-          <p className="text-xs leading-ui text-muted-foreground">{t('files.pdf.passwordPrompt')}</p>
-          <Input type="password" value={password} onChange={setPassword} aria-label={t('files.pdf.password')} autoComplete="off" error={wrongPassword}  />
-          <Button size="sm" type="submit" disabled={!password}>{t('files.pdf.passwordSubmit')}</Button>
-        </form>
-      </div> : null}
     </div>
   </div>
 }

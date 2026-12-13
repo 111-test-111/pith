@@ -1,14 +1,17 @@
-import { useEffect, useState } from 'react'
-import { BASH_DEFAULT_MAX_WAIT_MS, BASH_MIN_WAIT_MS, BASH_MAX_WAIT_MS, DEFAULT_SANDBOX_MODE, type AppInfoDTO, type SandboxMode, type SandboxStatusDTO, type StartupSessionMode } from '../../../../../shared/types'
+import { useState } from 'react'
+import { BASH_DEFAULT_MAX_WAIT_MS, BASH_MIN_WAIT_MS, BASH_MAX_WAIT_MS, DEFAULT_SANDBOX_MODE, type SandboxMode, type StartupSessionMode } from '../../../../../shared/types'
+import { TOOL_PRESETS, isToolPreset } from '../../../../../shared/tool-preset'
 import { ASK_USER_DEFAULT_TIMEOUT_S, ASK_USER_MAX_TIMEOUT_S, ASK_USER_MIN_TIMEOUT_S, clampAskUserTimeoutSeconds } from '../../../../../shared/ask-user'
 import { RESPONSE_TIMEOUT_DEFAULT_S, RESPONSE_TIMEOUT_MAX_S, RESPONSE_TIMEOUT_MIN_S, clampResponseTimeoutSeconds } from '../../../../../shared/response-timeout'
 import { Button } from '@/components/motion/button'
 import { Input } from '@/components/motion/input'
 import { Checkbox } from '@/components/motion/checkbox'
 import { RadioGroup, RadioGroupItem } from '@/components/motion/radio'
+import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/motion/select'
 import { useI18n } from '@/i18n'
 import { useOpenWebLink } from '@/lib/browser/open-link'
 import { FileText, FolderOpen } from '@/lib/icons'
+import { applyGeneralSettings, useGeneralSettings } from '@/lib/general-settings'
 import { setOfficePreviewEnabled, useOfficePreviewEnabled } from '@/lib/office-preview-setting'
 import { useStreamingBehavior, type StreamingBehavior } from '@/lib/streaming-behavior'
 import { useToast } from '../ToastProvider'
@@ -29,7 +32,16 @@ export function GeneralSection() {
   const { t } = useI18n()
   const openWebLink = useOpenWebLink()
   const toast = useToast()
-  const [agentStoragePaths, setAgentStoragePaths] = useState<AppInfoDTO['agentStoragePaths']>()
+  const { settings, loading: loadingChatSettings } = useGeneralSettings()
+  const {
+    agentStoragePaths, version, sandbox,
+    startup = 'resume', autoNameSessions = true, composerPredictions = false,
+    newChatToolPreset: preset = 'general', referenceLargeFiles = true, allowMidRunChanges = false,
+    bashMaxWaitMs: savedWait = BASH_DEFAULT_MAX_WAIT_MS,
+    askUserTimeoutSeconds: savedAskTimeout = ASK_USER_DEFAULT_TIMEOUT_S,
+    responseTimeoutSeconds: savedResponseTimeout = RESPONSE_TIMEOUT_DEFAULT_S,
+    sandboxMode = DEFAULT_SANDBOX_MODE, debugEnabled = false, checkpointsEnabled: checkpoints = true
+  } = settings
   const openStoragePath = async (path: string | undefined) => {
     if (!path) return
     try {
@@ -37,8 +49,8 @@ export function GeneralSection() {
     } catch { /* IPC errors use the same feedback as a failed system open. */ }
     toast.error({ title: t('files.actionError') })
   }
-  const [waitSeconds, setWaitSeconds] = useState(formatSeconds(BASH_DEFAULT_MAX_WAIT_MS))
-  const [savedWait, setSavedWait] = useState(BASH_DEFAULT_MAX_WAIT_MS)
+  const [waitSecondsDraft, setWaitSeconds] = useState<string | null>(null)
+  const waitSeconds = waitSecondsDraft ?? formatSeconds(savedWait)
   const [savingWait, setSavingWait] = useState(false)
   const [waitError, setWaitError] = useState(false)
   const waitMs = Math.round(Number(waitSeconds) * 1000)
@@ -59,16 +71,16 @@ export function GeneralSection() {
     setSavingWait(true)
     try {
       const value = await window.pi.setBashMaxWaitMs(waitMs)
-      setSavedWait(value)
-      setWaitSeconds(formatSeconds(value))
+      applyGeneralSettings({ bashMaxWaitMs: value })
+      setWaitSeconds(null)
       setWaitError(false)
     } catch { setWaitError(true) }
     finally { setSavingWait(false) }
   }
   // ask_user_question auto-settle deadline: whole seconds (the field caps its
   // own digits, the setter enforces the documented range).
-  const [askTimeout, setAskTimeout] = useState(String(ASK_USER_DEFAULT_TIMEOUT_S))
-  const [savedAskTimeout, setSavedAskTimeout] = useState(ASK_USER_DEFAULT_TIMEOUT_S)
+  const [askTimeoutDraft, setAskTimeout] = useState<string | null>(null)
+  const askTimeout = askTimeoutDraft ?? String(savedAskTimeout)
   const [savingAskTimeout, setSavingAskTimeout] = useState(false)
   const [askTimeoutError, setAskTimeoutError] = useState(false)
   const askTimeoutValue = Number(askTimeout)
@@ -87,16 +99,16 @@ export function GeneralSection() {
     setSavingAskTimeout(true)
     try {
       const value = await window.pi.setAskUserTimeoutSeconds(askTimeoutValue)
-      setSavedAskTimeout(value)
-      setAskTimeout(String(value))
+      applyGeneralSettings({ askUserTimeoutSeconds: value })
+      setAskTimeout(null)
       setAskTimeoutError(false)
     } catch { setAskTimeoutError(true) }
     finally { setSavingAskTimeout(false) }
   }
   // Provider request timeout: how long a model request may go unanswered
   // before the SDK fails it as a timeout and retries.
-  const [responseTimeout, setResponseTimeout] = useState(String(RESPONSE_TIMEOUT_DEFAULT_S))
-  const [savedResponseTimeout, setSavedResponseTimeout] = useState(RESPONSE_TIMEOUT_DEFAULT_S)
+  const [responseTimeoutDraft, setResponseTimeout] = useState<string | null>(null)
+  const responseTimeout = responseTimeoutDraft ?? String(savedResponseTimeout)
   const [savingResponseTimeout, setSavingResponseTimeout] = useState(false)
   const [responseTimeoutError, setResponseTimeoutError] = useState(false)
   const responseTimeoutValue = Number(responseTimeout)
@@ -113,37 +125,52 @@ export function GeneralSection() {
     setSavingResponseTimeout(true)
     try {
       const value = await window.pi.setResponseTimeoutSeconds(responseTimeoutValue)
-      setSavedResponseTimeout(value)
-      setResponseTimeout(String(value))
+      applyGeneralSettings({ responseTimeoutSeconds: value })
+      setResponseTimeout(null)
       setResponseTimeoutError(false)
     } catch { setResponseTimeoutError(true) }
     finally { setSavingResponseTimeout(false) }
   }
-  const [checkpoints, setCheckpoints] = useState(true)
   const [checkpointError, setCheckpointError] = useState(false)
   const [savingCheckpoints, setSavingCheckpoints] = useState(false)
   // DAP debugger: one switch joins/leaves the active tool set in every session.
-  const [debugEnabled, setDebugEnabled] = useState(false)
   const [savingDebug, setSavingDebug] = useState(false)
   const [debugError, setDebugError] = useState(false)
-  /** What the next launch opens (Settings → General → Startup). */
-  const [startup, setStartup] = useState<StartupSessionMode>('resume')
   const [savingStartup, setSavingStartup] = useState(false)
   const [startupError, setStartupError] = useState(false)
-  const [autoNameSessions, setAutoNameSessions] = useState(true)
   const [savingAutoName, setSavingAutoName] = useState(false)
   const [autoNameError, setAutoNameError] = useState(false)
-  const [composerPredictions, setComposerPredictions] = useState(false)
   const [savingComposerPredictions, setSavingComposerPredictions] = useState(false)
   const [composerPredictionsError, setComposerPredictionsError] = useState(false)
-  const officePreviewEnabled = useOfficePreviewEnabled()
+  const [presetState, setPresetState] = useState<'idle' | 'saving' | 'failed'>('idle')
+  const [referenceState, setReferenceState] = useState<'idle' | 'saving' | 'failed'>('idle')
+  const savePreset = async (next: string) => {
+    if (!isToolPreset(next)) return
+    setPresetState('saving')
+    try {
+      applyGeneralSettings({ newChatToolPreset: await window.pi.setNewChatToolPreset(next) })
+      setPresetState('idle')
+    } catch {
+      setPresetState('failed')
+    }
+  }
+
+  const toggleFileReferences = async (next: boolean) => {
+    setReferenceState('saving')
+    try {
+      applyGeneralSettings({ referenceLargeFiles: await window.pi.setReferenceLargeFiles(next) })
+      setReferenceState('idle')
+    } catch {
+      setReferenceState('failed')
+    }
+  }
+
+  // The preview subscription can be cold when no Office document is open.
+  const officePreviewEnabled = useOfficePreviewEnabled() ?? settings.officePreviewEnabled
   const [savingOfficePreview, setSavingOfficePreview] = useState(false)
   const [officePreviewError, setOfficePreviewError] = useState(false)
-  const [version, setVersion] = useState<string | null>(null)
   // DSH file sandbox: the mode is read from appInfo and applied through the
   // setter; the status below it says what this host can actually enforce.
-  const [sandboxMode, setSandboxMode] = useState<SandboxMode>(DEFAULT_SANDBOX_MODE)
-  const [sandbox, setSandbox] = useState<SandboxStatusDTO | null>(null)
   const [savingSandbox, setSavingSandbox] = useState(false)
   const [sandboxError, setSandboxError] = useState(false)
   const applySandboxMode = (mode: SandboxMode) => {
@@ -152,15 +179,16 @@ export function GeneralSection() {
     void window.pi
       .setSandboxMode(mode)
       .then(async (saved) => {
-        setSandboxMode(saved)
-        // The capability readout depends on the mode, so re-read it with it.
-        setSandbox((await window.pi.appInfo()).sandbox)
-      }, () => setSandboxError(true))
+        applyGeneralSettings({ sandboxMode: saved, sandbox: undefined })
+        // Re-read only the status; other preferences may have changed meanwhile.
+        const { sandbox } = await window.pi.appInfo()
+        applyGeneralSettings({ sandbox })
+      })
+      .catch(() => setSandboxError(true))
       .finally(() => setSavingSandbox(false))
   }
   // Mid-run switches: the composer's model and permission pickers stay usable
   // while a run streams. Persisted app-wide and read live by main's guards.
-  const [allowMidRunChanges, setAllowMidRunChanges] = useState(false)
   const [savingMidRunChanges, setSavingMidRunChanges] = useState(false)
   const [midRunChangesError, setMidRunChangesError] = useState(false)
   // Subagent delegation settings (switch + concurrency) live in the
@@ -168,19 +196,8 @@ export function GeneralSection() {
   // Same module store the Composer reads — a change here applies immediately.
   const [behavior, setBehavior] = useStreamingBehavior()
 
-  useEffect(() => {
-    void window.pi
-      .appInfo()
-      .then((info) => {
-        setAgentStoragePaths(info.agentStoragePaths)
-        setComposerPredictions(info.composerPredictions === true)
-        setVersion(info.version); setCheckpoints(info.checkpointsEnabled); setDebugEnabled(info.debugEnabled); setStartup(info.startup); setAutoNameSessions(info.autoNameSessions !== false); setWaitSeconds(formatSeconds(info.bashMaxWaitMs)); setSavedWait(info.bashMaxWaitMs); setSandboxMode(info.sandboxMode); setSandbox(info.sandbox); setAskTimeout(String(info.askUserTimeoutSeconds ?? ASK_USER_DEFAULT_TIMEOUT_S)); setSavedAskTimeout(info.askUserTimeoutSeconds ?? ASK_USER_DEFAULT_TIMEOUT_S); setResponseTimeout(String(info.responseTimeoutSeconds ?? RESPONSE_TIMEOUT_DEFAULT_S)); setSavedResponseTimeout(info.responseTimeoutSeconds ?? RESPONSE_TIMEOUT_DEFAULT_S); setAllowMidRunChanges(info.allowMidRunChanges === true)
-      })
-      .catch(() => {})
-  }, [])
-
   return (
-    <div className="space-y-6">
+    <div className="space-y-10">
       <SettingsGroup title={t('settings.sessionGroup')}>
         <SettingsRow
           label={t('settings.startupSession')}
@@ -195,7 +212,7 @@ export function GeneralSection() {
               setStartupError(false)
               void window.pi
                 .setStartup(mode)
-                .then(setStartup, () => setStartupError(true))
+                .then(startup => applyGeneralSettings({ startup }), () => setStartupError(true))
                 .finally(() => setSavingStartup(false))
             }}
             className="gap-4"
@@ -205,7 +222,7 @@ export function GeneralSection() {
           </RadioGroup>
         </SettingsRow>
         {startupError ? (
-          <p role="alert" className="px-4 text-xs text-destructive">
+          <p role="alert" className="pb-3 text-xs text-destructive">
             {t('settings.startupFailed')}
           </p>
         ) : null}
@@ -219,12 +236,12 @@ export function GeneralSection() {
               setSavingAutoName(true)
               setAutoNameError(false)
               void window.pi.setAutoNameSessions(value === true)
-                .then(setAutoNameSessions, () => setAutoNameError(true))
+                .then(autoNameSessions => applyGeneralSettings({ autoNameSessions }), () => setAutoNameError(true))
                 .finally(() => setSavingAutoName(false))
             }}
           />
         </SettingsRow>
-        {autoNameError ? <p role="alert" className="px-4 text-xs text-destructive">{t('settings.autoNameSessionsFailed')}</p> : null}
+        {autoNameError ? <p role="alert" className="pb-3 text-xs text-destructive">{t('settings.autoNameSessionsFailed')}</p> : null}
         <SettingsRow label={t('settings.composerPredictions')} description={t('settings.composerPredictionsDesc')}>
           <Checkbox
             mark="square"
@@ -235,12 +252,38 @@ export function GeneralSection() {
               setSavingComposerPredictions(true)
               setComposerPredictionsError(false)
               void window.pi.setComposerPredictions(value === true)
-                .then(setComposerPredictions, () => setComposerPredictionsError(true))
+                .then(composerPredictions => applyGeneralSettings({ composerPredictions }), () => setComposerPredictionsError(true))
                 .finally(() => setSavingComposerPredictions(false))
             }}
           />
         </SettingsRow>
-        {composerPredictionsError ? <p role="alert" className="px-4 text-xs text-destructive">{t('settings.composerPredictionsFailed')}</p> : null}
+        {composerPredictionsError ? <p role="alert" className="pb-3 text-xs text-destructive">{t('settings.composerPredictionsFailed')}</p> : null}
+        <SettingsRow
+          label={t('settings.toolPreset')}
+          description={<>{t(`settings.toolPreset.${preset}Desc`)} {t('settings.toolPresetDesc')}</>}
+        >
+          <Select value={preset} onValueChange={savePreset} disabled={loadingChatSettings || presetState === 'saving'}>
+            <SelectTrigger aria-label={t('settings.toolPreset')} className="w-40">
+              {t(`settings.toolPreset.${preset}`)}
+            </SelectTrigger>
+            <SelectContent portal className="w-40">
+              {TOOL_PRESETS.map(name => (
+                <SelectItem key={name} value={name}>{t(`settings.toolPreset.${name}`)}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </SettingsRow>
+        {presetState === 'failed' && <p role="alert" className="pb-3 text-xs text-destructive">{t('settings.toolPresetFailed')}</p>}
+        <SettingsRow label={t('settings.referenceLargeFiles')} description={t('settings.referenceLargeFilesDesc')}>
+          <Checkbox
+            mark="square"
+            checked={referenceLargeFiles}
+            onCheckedChange={(next) => void toggleFileReferences(next)}
+            disabled={loadingChatSettings || referenceState === 'saving'}
+            aria-label={t('settings.referenceLargeFiles')}
+          />
+        </SettingsRow>
+        {referenceState === 'failed' && <p role="alert" className="pb-3 text-xs text-destructive">{t('settings.referenceLargeFilesFailed')}</p>}
         <SettingsRow label={t('settings.behavior')} description={t('settings.behaviorDesc')}>
           <RadioGroup
             orientation="horizontal"
@@ -265,14 +308,15 @@ export function GeneralSection() {
               setSavingMidRunChanges(true)
               setMidRunChangesError(false)
               void window.pi.setAllowMidRunChanges(value === true)
-                .then((saved) => setAllowMidRunChanges(saved))
+                .then(allowMidRunChanges => applyGeneralSettings({ allowMidRunChanges }))
                 .catch(() => setMidRunChangesError(true))
                 .finally(() => setSavingMidRunChanges(false))
             }}
           />
         </SettingsRow>
-        {midRunChangesError ? <p role="alert" className="px-4 text-xs text-destructive">{t('settings.allowMidRunChangesFailed')}</p> : null}
+        {midRunChangesError ? <p role="alert" className="pb-3 text-xs text-destructive">{t('settings.allowMidRunChangesFailed')}</p> : null}
       </SettingsGroup>
+
 
       {/* Three knobs of the same kind — how long something may go unanswered
           before the app moves on — share one group instead of one card each. */}
@@ -292,7 +336,7 @@ export function GeneralSection() {
           <span className="text-xs text-muted-foreground">{t('bashTask.secondsUnit')}</span>
           <Button variant="ghost" size="sm" disabled={!validWait || waitMs === savedWait || savingWait} onClick={() => void saveWait()}>{t('bashTask.save')}</Button>
         </SettingsRow>
-        {waitError ? <p className="px-4 text-xs text-destructive" role="status">{t('bashTask.saveFailed')}</p> : null}
+        {waitError ? <p className="pb-3 text-xs text-destructive" role="status">{t('bashTask.saveFailed')}</p> : null}
         <SettingsRow label={t('askUser.timeoutLabel')} description={t('askUser.timeoutDesc')}>
           <Input
             value={askTimeout}
@@ -308,7 +352,7 @@ export function GeneralSection() {
           <span className="text-xs text-muted-foreground">{t('askUser.secondsUnit')}</span>
           <Button variant="ghost" size="sm" disabled={!validAskTimeout || askTimeoutValue === savedAskTimeout || savingAskTimeout} onClick={() => void saveAskTimeout()}>{t('askUser.save')}</Button>
         </SettingsRow>
-        {askTimeoutError ? <p className="px-4 text-xs text-destructive" role="status">{t('askUser.saveFailed')}</p> : null}
+        {askTimeoutError ? <p className="pb-3 text-xs text-destructive" role="status">{t('askUser.saveFailed')}</p> : null}
         <SettingsRow
           label={t('settings.responseTimeoutLabel')}
           description={t('settings.responseTimeoutDesc')}
@@ -327,7 +371,7 @@ export function GeneralSection() {
           <span className="text-xs text-muted-foreground">{t('settings.timeoutSecondsUnit')}</span>
           <Button variant="ghost" size="sm" disabled={!validResponseTimeout || responseTimeoutValue === savedResponseTimeout || savingResponseTimeout} onClick={() => void saveResponseTimeout()}>{t('settings.timeoutSave')}</Button>
         </SettingsRow>
-        {responseTimeoutError ? <p className="px-4 text-xs text-destructive" role="status">{t('settings.timeoutSaveFailed')}</p> : null}
+        {responseTimeoutError ? <p className="pb-3 text-xs text-destructive" role="status">{t('settings.timeoutSaveFailed')}</p> : null}
       </SettingsGroup>
 
       <SettingsGroup title={t('settings.securityGroup')}>
@@ -347,11 +391,11 @@ export function GeneralSection() {
             above already shows which mode is on. Only an unfreeable or missing
             runner says something the user has to act on. */}
         {sandbox && sandbox.support !== 'host' ? (
-          <div data-sandbox-status className={sandbox.support === 'dependencies-missing' ? 'px-4 pb-1 text-xs text-destructive' : 'px-4 pb-1 text-xs text-muted-foreground'} role="status">
+          <div data-sandbox-status className={sandbox.support === 'dependencies-missing' ? 'pb-3 text-xs text-destructive' : 'pb-3 text-xs text-muted-foreground'} role="status">
             {t(`sandbox.status.${sandbox.support}`, { backend: sandbox.backend ?? '' })}
           </div>
         ) : null}
-        {sandboxError ? <p className="px-4 text-xs text-destructive" role="alert">{t('sandbox.saveFailed')}</p> : null}
+        {sandboxError ? <p className="pb-3 text-xs text-destructive" role="alert">{t('sandbox.saveFailed')}</p> : null}
         <SettingsRow label={t('debug.settingsEnable')} description={t('debug.settingsEnableDesc')}>
           <Checkbox
             mark="square"
@@ -362,13 +406,13 @@ export function GeneralSection() {
               setSavingDebug(true)
               setDebugError(false)
               void window.pi.setDebugEnabled(value === true)
-                .then(() => setDebugEnabled(value === true))
+                .then(() => applyGeneralSettings({ debugEnabled: value === true }))
                 .catch(() => setDebugError(true))
                 .finally(() => setSavingDebug(false))
             }}
           />
         </SettingsRow>
-        {debugError ? <p role="alert" className="px-4 text-xs text-destructive">{t('debug.settingsSaveFailed')}</p> : null}
+        {debugError ? <p role="alert" className="pb-3 text-xs text-destructive">{t('debug.settingsSaveFailed')}</p> : null}
       </SettingsGroup>
 
       <SettingsGroup title={t('settings.storage')}>
@@ -382,19 +426,22 @@ export function GeneralSection() {
               setSavingOfficePreview(true)
               setOfficePreviewError(false)
               void setOfficePreviewEnabled(value === true)
+                .then(() => applyGeneralSettings({ officePreviewEnabled: value === true }))
                 .catch(() => setOfficePreviewError(true))
                 .finally(() => setSavingOfficePreview(false))
             }}
           />
         </SettingsRow>
-        {officePreviewError ? <p role="alert" className="px-4 text-xs text-destructive">{t('settings.officePreviewFailed')}</p> : null}
+        {officePreviewError ? <p role="alert" className="pb-3 text-xs text-destructive">{t('settings.officePreviewFailed')}</p> : null}
         <SettingsRow label={t('rewind.setting')} description={t('rewind.settingDescription')}>
           <Checkbox mark="square" checked={checkpoints} disabled={savingCheckpoints} aria-label={t('rewind.setting')} onCheckedChange={value => {
             setSavingCheckpoints(true); setCheckpointError(false)
-            void window.pi.setCheckpointsEnabled(value === true).then(setCheckpoints, () => setCheckpointError(true)).finally(() => setSavingCheckpoints(false))
+            void window.pi.setCheckpointsEnabled(value === true)
+              .then(checkpointsEnabled => applyGeneralSettings({ checkpointsEnabled }), () => setCheckpointError(true))
+              .finally(() => setSavingCheckpoints(false))
           }} />
         </SettingsRow>
-        {checkpointError ? <p role="alert" className="px-4 text-xs text-destructive">{t('rewind.settingFailed')}</p> : null}
+        {checkpointError ? <p role="alert" className="pb-3 text-xs text-destructive">{t('rewind.settingFailed')}</p> : null}
         <SettingsRow label={t('settings.credentials')} description={<>
           {t('settings.credentialsDesc')}
           {agentStoragePaths && <span data-storage-path className="block [overflow-wrap:anywhere]">{agentStoragePaths.credentialsFile}</span>}

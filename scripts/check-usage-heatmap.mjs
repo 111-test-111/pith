@@ -32,7 +32,7 @@ import '/src/styles.css';
 localStorage.setItem('pi-app:locale','en');
 const day=(tokens)=>({tokens,cost:0,requests:1});
 window.stats={generatedAt:Date.now(),firstDay:'2026-09-01',lastDay:'2026-09-15',
- models:[{key:'a/b',provider:'a',model:'b',days:{'2026-09-01':day(100),'2026-09-10':day(500),'2026-09-15':day(250)},totalTokens:850,totalCost:0,totalRequests:3}],
+ models:[{key:'a/b',provider:'a',model:'b',days:{'2026-09-01':day(100),'2026-09-10':{...day(500),reasoning:13,imageOutput:70},'2026-09-15':{...day(250),reasoning:2}},totalTokens:850,totalCost:0,totalRequests:3}],
  totalTokens:850,totalCost:0,totalRequests:3,records:[
   {startTs:Date.UTC(2026,8,10,1,0),endTs:Date.UTC(2026,8,10,1,5),models:[{provider:'a',model:'b',tokens:600}],requests:2,tokens:600,cost:0.01},
   {startTs:Date.UTC(2026,8,14,2,0),endTs:Date.UTC(2026,8,14,2,9),models:[{provider:'a',model:'b',tokens:150},{provider:'a',model:'c',tokens:100}],requests:3,tokens:250,cost:0.02}
@@ -164,6 +164,7 @@ try {
   await evaluate(`window.scrollTo(0, document.body.scrollHeight)`)
   await waitFor(`document.querySelectorAll('[data-usage-stat]').length === 2`)
   await pause(900)
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-usage-output] strong')].map(n=>n.textContent)`), ['15','70'], 'range totals show reported output subsets once')
   const statCards = await evaluate(`(()=>{const cards=[...document.querySelectorAll('[data-usage-stat]')];return cards.map((card)=>({label:card.dataset.usageStat,text:card.textContent}))})()`)
   assert.ok(statCards.every((card) => /Requests|Est\. cost/.test(card.label)), 'two range summary cards, no duplicated total: ' + JSON.stringify(statCards))
   assert.ok(statCards.some((card) => card.label === 'Requests' && /3/.test(card.text)), 'and the request count rolls in: ' + JSON.stringify(statCards))

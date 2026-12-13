@@ -184,13 +184,13 @@ try {
   const user = manager.appendMessage({ role: 'user', content: 'First turn', timestamp: Date.now() })
   manager.appendMessage({ role: 'assistant', content: [{ type: 'text', text: 'Answer' }],
     provider: 'chat-provider', model: 'chat-model', api: 'openai-completions', stopReason: 'stop',
-    timestamp: Date.now(), usage: usage(1) })
+    timestamp: Date.now(), usage: { ...usage(1), reasoning: 0 } })
   manager.appendUsage('cache_warm', 'warm-provider', 'warm-model', usage(2))
   manager.appendCompaction('Summary', user, 100, undefined, false, usage(3))
   manager.branchWithSummary(user, 'Branch summary', undefined, false, usage(4))
   manager.appendMessage({ role: 'user', content: 'Second turn', timestamp: Date.now() })
   manager.appendMessage({ role: 'toolResult', toolName: 'classifier', toolCallId: 'nested-usage',
-    content: [{ type: 'text', text: 'Judged' }], isError: false, timestamp: Date.now(), usage: usage(5) })
+    content: [{ type: 'text', text: 'Judged' }], isError: false, timestamp: Date.now(), usage: { ...usage(5), reasoning: 1, imageOutput: 4 } })
   manager.appendMessage({ role: 'toolResult', toolName: 'vision_analyze', toolCallId: 'legacy',
     content: [{ type: 'text', text: 'Image read' }], isError: false, timestamp: Date.now(), usage: usage(6),
     details: { kind: 'pi-web-vision', provider: 'vision-provider', modelId: 'vision-model' } })
@@ -207,6 +207,11 @@ try {
   assert.equal(result.totalRequests, 7)
   assert.deepEqual(result.records.map(r => r.tokens).sort((a, b) => a - b), [40, 72])
   const bucket = key => result.models.find(m => m.key === key)
+  const firstTurn = result.records.find(r=>r.tokens===40)
+  assert.equal(firstTurn.reasoning,0)
+  assert.equal(firstTurn.imageOutput,undefined)
+  assert.equal(result.records.find(r=>r.tokens===72).imageOutput,4)
+  assert.equal(Object.values(bucket('unknown/unknown').days)[0].imageOutput,4)
   assert.equal(bucket('warm-provider/warm-model').totalTokens, 8)
   assert.equal(bucket('chat-provider/chat-model').totalTokens, 32)
   assert.equal(bucket('vision-provider/vision-model').totalTokens, 24)

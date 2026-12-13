@@ -38,8 +38,13 @@ export async function checkPlanSubmission() {
     assert(state.blockers.approve.includes('stale-submission'))
     assert.equal((await f.app.approvePlan(req)).ok, false, 'the old plan cannot start after feedback')
     assert(!f.session.getActiveToolNames().includes('write'), 'revision feedback retains the read-only tool ceiling')
-    assert.match(systemPrompt(f.requests.at(-1)), /previous submitted plan \(version 1\)/)
-    assert.match(systemPrompt(f.requests.at(-1)), /Read, then change\.|# Plan/)
+    const revisionRequest = f.requests.at(-1)
+    assert.doesNotMatch(systemPrompt(revisionRequest), /# Plan/, 'the system prompt must not repeat the prior document')
+    const previous = revisionRequest.messages.filter(m => m.role === 'toolResult' && m.toolName === 'submit_plan')
+    assert.equal(previous.length, 1)
+    assert.equal(previous[0].details.revision, 1)
+    assert.equal(previous[0].details.hash, doc.value.ref.hash)
+    assert.equal(previous[0].content[0].text, doc.value.markdown, 'revision receives the canonical document even for CRLF input')
     assert(!JSON.stringify(f.requests.at(-1)).includes('Application-controlled Jev workflow'), 'Plan turns must not receive Jev implementation routing')
     f.app.jevPreferences = { ...f.app.jevPreferences, mode: 'off' }
     const before = f.requests.length

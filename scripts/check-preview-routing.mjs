@@ -5,6 +5,7 @@
  * Run after building: node scripts/check-preview-routing.mjs
  * `PI_PREVIEW_SCREENSHOT_DIR` retains screenshots. */
 import assert from 'node:assert/strict'
+import { interfaceIconFamily } from './lib/icon-families.mjs'
 import { spawn } from 'node:child_process'
 import { mkdtemp, mkdir, writeFile, copyFile, readFile, symlink } from 'node:fs/promises'
 import { gzipSync } from 'node:zlib'
@@ -222,7 +223,6 @@ import React from 'react';import {createRoot} from 'react-dom/client';
 import {FilesPane} from '/src/components/app/FilesPane.tsx';
 import {parseCues} from '/src/components/app/FileSubtitle.tsx';
 import {initFonts,useFontSettings} from '/src/lib/fonts.ts';
-import {setUiStyle} from '/src/lib/ui-style.ts';
 import {ImagePreviewProvider} from '/src/components/app/ImagePreview.tsx';
 import {I18nProvider} from '/src/i18n/index.tsx';
 import {PiStore} from '/src/state/pi-store.ts';import {FileBrowserStore} from '/src/state/file-browser-store.ts';
@@ -240,7 +240,6 @@ const App=()=>{const [,setFonts]=useFontSettings();window.setFonts=setFonts;cons
 createRoot(document.getElementById('root')).render(React.createElement(React.StrictMode,null,React.createElement(I18nProvider,null,React.createElement(ImagePreviewProvider,null,React.createElement(App)))));
 window.cwd=cwd;window.files=files;window.en=en;window.zh=zh;
 window.parseCues=parseCues;
-window.setUiStyle=setUiStyle;
 window.openFile=name=>files.open(cwd,{path:cwd+'/'+name});
 window.setLocale=value=>{localStorage.setItem('pi-app:locale',value);location.reload()};
 window.__ready=true;</script></body></html>`
@@ -481,40 +480,32 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
       viewport.scrollTop += document.querySelector('${codeCell}').getBoundingClientRect().top - viewport.getBoundingClientRect().top - 12;
     })()`)
   }
-  let lastRadius = -1
-  for (const style of ['square', 'rounded', 'squircle']) {
-    let light
-    const iconFamily = style === 'square' ? 'remix' : 'hugeicons'
-    for (const dark of [false, true]) {
-      const variant = `${style}-${dark ? 'dark' : 'light'}`
-      await evaluate(`window.setUiStyle('${style}'); document.documentElement.classList.toggle('dark', ${dark})`)
-      await waitFor(`document.querySelector('${codeCell} svg')?.dataset.iconFamily === '${iconFamily}'`, variant + ' header icon')
-      const { cell, fence, outputImage, markdownImage, textOutput, cellWidth } = await notebookAppearance()
-      assert.deepEqual(cell, fence, variant + ': cell header, frame, font and syntax colors match fenced Markdown')
-      assert.deepEqual(outputImage, markdownImage, variant + ': thumbnail shape and size match Markdown')
-      assert.deepEqual(textOutput, cell.frame, variant + ': text output uses the code surface')
-      assert.ok(outputImage.width < cellWidth, variant + ': the thumbnail hugs the plot')
-      const radius = parseFloat(cell.frame.borderRadius)
-      assert.equal(radius === 0, style === 'square', variant + ': square corners have zero radius')
-      assert.equal(parseFloat(outputImage.frame.borderRadius) === 0, style === 'square', variant + ': square images have zero radius')
-      if (!dark) {
-        assert.ok(radius > lastRadius, variant + ': each style has distinct geometry')
-        lastRadius = radius
-        light = cell
-      } else {
-        assert.equal(cell.frame.borderRadius, light.frame.borderRadius, variant + ': darkness preserves geometry')
-        assert.notEqual(cell.frame.backgroundColor, light.frame.backgroundColor, variant + ': surface follows dark mode')
-        assert.notEqual(cell.color, light.color, variant + ': tokens follow dark mode')
-      }
-      if (style !== 'square') {
-        const shape = style === 'rounded' ? 'superellipse(1)' : 'superellipse(2)'
-        assert.equal(cell.frame.cornerShape, shape, variant + ': code paints the selected corner shape')
-        assert.equal(outputImage.frame.cornerShape, shape, variant + ': images paint the selected corner shape')
-      }
-      await capture('notebook-' + variant)
+  let light
+  const iconFamily = interfaceIconFamily()
+  for (const dark of [false, true]) {
+    const variant = dark ? 'dark' : 'light'
+    await evaluate(`document.documentElement.classList.toggle('dark', ${dark})`)
+    await waitFor(`document.querySelector('${codeCell} svg')?.dataset.iconFamily === '${iconFamily}'`, variant + ' header icon')
+    const { cell, fence, outputImage, markdownImage, textOutput, cellWidth } = await notebookAppearance()
+    assert.deepEqual(cell, fence, variant + ': cell header, frame, font and syntax colors match fenced Markdown')
+    assert.deepEqual(outputImage, markdownImage, variant + ': thumbnail shape and size match Markdown')
+    assert.deepEqual(textOutput, cell.frame, variant + ': text output uses the code surface')
+    assert.ok(outputImage.width < cellWidth, variant + ': the thumbnail hugs the plot')
+    const radius = parseFloat(cell.frame.borderRadius)
+    assert.ok(radius > 0 && parseFloat(outputImage.frame.borderRadius) > 0, variant + ': code and images have visible corners')
+    if (!dark) {
+      light = cell
+    } else {
+      assert.equal(cell.frame.borderRadius, light.frame.borderRadius, variant + ': darkness preserves geometry')
+      assert.notEqual(cell.frame.backgroundColor, light.frame.backgroundColor, variant + ': surface follows dark mode')
+      assert.notEqual(cell.color, light.color, variant + ': tokens follow dark mode')
     }
+    const shape = 'superellipse(2)'
+    assert.equal(cell.frame.cornerShape, shape, variant + ': code paints continuous corners')
+    assert.equal(outputImage.frame.cornerShape, shape, variant + ': images paint continuous corners')
+    await capture('notebook-' + variant)
   }
-  await evaluate(`window.setUiStyle('square'); document.documentElement.classList.remove('dark')`)
+  await evaluate(`document.documentElement.classList.remove('dark')`)
   await send('Emulation.setDeviceMetricsOverride', { width: 340, height: 720, deviceScaleFactor: 1, mobile: false })
   const codeOverflow = `(() => {
     const viewport = document.querySelector('${codeCell} [data-code-block-pre]').parentElement;

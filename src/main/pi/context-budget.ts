@@ -9,8 +9,8 @@ type RequestModel = Parameters<StreamFunction>[0]
 type RequestOptions = Parameters<StreamFunction>[2]
 
 /** Mirrors the provider's framing safety margin, not a tokenizer guarantee. */
-const SAFETY_TOKENS = 4096
-const MESSAGE_FRAMING_TOKENS = 12
+export const SAFETY_TOKENS = 4096
+export const MESSAGE_FRAMING_TOKENS = 12
 const RETAINED_RESULT_TOKENS = 512
 const REPORT_RESULT_LIMIT = 256
 const STATE_TOOLS = new Set(['todo_write', 'submit_plan', 'present', 'scheduled_task', WAIT_TOOL])
@@ -106,6 +106,14 @@ function shortenResult(message: Extract<RequestMessage, { role: 'toolResult' }>)
   return { message: { ...message, content }, omittedUtf16Units: total - kept }
 }
 
+export function requestLimits(model: RequestModel, options: RequestOptions, settings: ContextBudgetSettings) {
+  const contextWindow = model.contextWindow > 0 && Number.isFinite(model.contextWindow) ? Math.floor(model.contextWindow) : null
+  const modelReplyLimit = nonnegative(model.maxTokens, 16384) || 16384
+  const replyReserveTokens = nonnegative(options?.maxTokens, Math.min(modelReplyLimit, nonnegative(settings.reserveTokens, 16384)))
+  const inputBudgetTokens = contextWindow === null ? null : Math.max(0, contextWindow - replyReserveTokens - SAFETY_TOKENS)
+  return { contextWindow, replyReserveTokens, inputBudgetTokens }
+}
+
 /**
  * Request-only soft budget. No messages, calls, images or user instructions are
  * removed; only older large tool-result text can change. Protected input can
@@ -116,9 +124,7 @@ export function budgetRequestContext(
   model: RequestModel, context: RequestContext, options: RequestOptions,
   settings: ContextBudgetSettings
 ): BudgetedContext {
-  const contextWindow = model.contextWindow > 0 && Number.isFinite(model.contextWindow) ? Math.floor(model.contextWindow) : null
-  const modelReplyLimit = nonnegative(model.maxTokens, 16384) || 16384
-  const replyReserveTokens = nonnegative(options?.maxTokens, Math.min(modelReplyLimit, nonnegative(settings.reserveTokens, 16384)))
+  const { contextWindow, replyReserveTokens, inputBudgetTokens } = requestLimits(model, options, settings)
   const recentBudgetTokens = nonnegative(settings.keepRecentTokens, 20000)
   const systemTokensEstimate = Math.ceil(currentSystemPrompt(context).length / 4)
   const toolDefinitionTokensEstimate = Math.ceil(JSON.stringify(currentTools(context).map(tool => ({
@@ -128,7 +134,6 @@ export function budgetRequestContext(
   const toolResultTokensBeforeEstimate = context.messages.reduce((sum, message, index) => sum + (message.role === 'toolResult' ? estimates[index] : 0), 0)
   const messageTotal = estimates.reduce((sum, tokens) => sum + tokens, 0)
   const originalInputTokensEstimate = systemTokensEstimate + toolDefinitionTokensEstimate + messageTotal
-  const inputBudgetTokens = contextWindow === null ? null : Math.max(0, contextWindow - replyReserveTokens - SAFETY_TOKENS)
 
   // Protect a recent suffix, and the latest tool-call batch even if that batch
   // alone exceeds keepRecentTokens. A parallel batch must remain fully visible.

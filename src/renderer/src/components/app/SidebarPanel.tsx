@@ -1,5 +1,5 @@
 import { TrajectoryPane } from './TrajectoryPane'
-import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type Ref, type ReactNode } from 'react'
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react'
 import {
   CalendarCheck,
@@ -317,6 +317,7 @@ function SidebarTabStrip({
 }
 
 interface SidebarPanelProps {
+  panelRef?: Ref<HTMLElement>
   open: boolean
   /** Cover the chat within the inset, leaving the session sidebar accessible. */
   fullscreen?: boolean
@@ -424,6 +425,7 @@ const FilePreviewLayer = memo(function FilePreviewLayer({ active, files, path, s
  * session-sidebar resizing directly in CSS without remounting the active pane.
  */
 export function SidebarPanel({
+  panelRef,
   open,
   fullscreen = false,
   width,
@@ -459,6 +461,7 @@ export function SidebarPanel({
     <AnimatePresence initial={false}>
       {open || browserHosts.length > 0 || retainedFiles.length > 0 ? (
         <motion.aside
+          ref={panelRef}
           key="sidebar-panel"
           aria-label={t('sidebar.title')}
           aria-hidden={!open || undefined}

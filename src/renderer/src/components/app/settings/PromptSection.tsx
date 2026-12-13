@@ -69,7 +69,7 @@ export function PromptSection() {
   }
 
   return (
-    <div className="space-y-7">
+    <div className="space-y-10">
       <SettingsGroup title={t('settings.promptContextGroup')}>
         <SettingsRow
           label={t('settings.promptContextLabel')}
@@ -85,73 +85,61 @@ export function PromptSection() {
         </SettingsRow>
       </SettingsGroup>
 
-      <section className="space-y-3">
-        <div className="px-1">
-          <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            {t('settings.promptBuiltIn')}
-          </h3>
-          <p className="mt-1 text-xs text-muted-foreground">{t('settings.promptBuiltInDesc')}</p>
+      <SettingsGroup title={t('settings.promptBuiltIn')} description={t('settings.promptBuiltInDesc')}>
+        <div className="py-4">
+          {builtInPrompt === 'error' ? (
+            <p role="alert" className="text-xs text-destructive">{t('systemPrompt.loadFailed')}</p>
+          ) : (
+            <Input
+              multiline
+              readOnly
+              rows={8}
+              maxRows={18}
+              value={builtInPrompt?.text ?? ''}
+              aria-label={t('settings.promptBuiltIn')}
+              aria-busy={builtInPrompt === null}
+              placeholder={t('systemPrompt.loading')}
+              classNames={{ input: 'font-mono text-code' }}
+            />
+          )}
         </div>
-        {builtInPrompt === 'error' ? (
-          <p role="alert" className="px-1 text-xs text-destructive">{t('systemPrompt.loadFailed')}</p>
-        ) : (
+      </SettingsGroup>
+
+      <SettingsGroup title={t('settings.promptGroup')} description={path ? t('settings.promptFile', { path }) : undefined}>
+        <div className="space-y-3 py-4">
           <Input
             multiline
-            readOnly
-            rows={8}
-            maxRows={18}
-            value={builtInPrompt?.text ?? ''}
-            aria-label={t('settings.promptBuiltIn')}
-            aria-busy={builtInPrompt === null}
-            placeholder={t('systemPrompt.loading')}
-            classNames={{ input: 'font-mono text-code' }}
+            rows={16}
+            value={value}
+            onChange={setValue}
+            disabled={loading}
+            aria-label={t('settings.prompt')}
+            placeholder={t('settings.promptPlaceholder')}
           />
-        )}
-      </section>
-
-      <div className="space-y-3">
-        <div className="px-1">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            {t('settings.promptGroup')}
-          </p>
-          {path ? (
-            <p className="mt-1 text-xs text-muted-foreground/70">
-              {t('settings.promptFile', { path })}
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xs text-muted-foreground">
+              {failed
+                ? t('settings.promptSaveFailed')
+                : dirty
+                  ? t('settings.promptUnsaved')
+                  : t('settings.promptSaved')}
             </p>
-          ) : null}
-        </div>
-        <Input
-          multiline
-          rows={16}
-          value={value}
-          onChange={setValue}
-          disabled={loading}
-          aria-label={t('settings.prompt')}
-          placeholder={t('settings.promptPlaceholder')}
-        />
-        <div className="flex items-center justify-between gap-3 px-1">
-          <p className="text-xs text-muted-foreground">
-            {failed
-              ? t('settings.promptSaveFailed')
-              : dirty
-                ? t('settings.promptUnsaved')
-                : t('settings.promptSaved')}
-          </p>
-          <div className="flex items-center gap-1.5">
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={!dirty || busy}
-              onClick={() => setValue(savedValue)}
-            >
-              {t('settings.promptReset')}
-            </Button>
-            <Button size="sm" disabled={!dirty || busy} onClick={() => void save()}>
-              {t('settings.promptSave')}
-            </Button>
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={!dirty || busy}
+                onClick={() => setValue(savedValue)}
+              >
+                {t('settings.promptReset')}
+              </Button>
+              <Button size="sm" disabled={!dirty || busy} onClick={() => void save()}>
+                {t('settings.promptSave')}
+              </Button>
+            </div>
           </div>
         </div>
-      </div>
+      </SettingsGroup>
     </div>
   )
 }

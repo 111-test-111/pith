@@ -163,6 +163,40 @@ app.whenReady().then(()=>{
   assert(await evaluate(`Boolean(${SANDBOX})`), 'the sandbox trigger is in the composer')
   assert.equal(await evaluate(`document.querySelectorAll('form button[aria-controls="model-picker-panel"], form button[aria-haspopup=listbox]').length`), 2, 'the model and thinking pickers merged into one trigger beside the sandbox picker')
 
+  // The project link follows its heading. Only the two composer controls
+  // share the same text role and height.
+  const project = `document.querySelector('[role=heading] button[aria-haspopup=listbox]')`
+  const wasDark = await evaluate(`document.documentElement.classList.contains('dark')`)
+  const setUI = ui => evaluate(`(() => {
+    const key = 'pi-app:font-sizes'
+    localStorage.setItem(key, JSON.stringify({ui:${ui}}))
+    dispatchEvent(new StorageEvent('storage', { storageArea: localStorage, key }))
+  })()`)
+  const readTriggers = () => evaluate(`[${project},${MODEL},${SANDBOX}].map(button => {
+    const s = getComputedStyle(button), box = button.getBoundingClientRect()
+    return { font: parseFloat(s.fontSize), height: box.height, fill: s.backgroundColor,
+      border: s.borderWidth, fits: button.scrollHeight <= button.clientHeight }
+  })`)
+  for (const dark of [false, true]) {
+    await evaluate(`document.documentElement.classList.toggle('dark', ${dark})`)
+    await pause(250)
+    const idle = await readTriggers()
+    await screenshot(dark ? 'pickers-dark' : 'pickers-light')
+    await setUI(20)
+    const enlarged = await readTriggers()
+    for (const faces of [idle, enlarged]) {
+      assert.ok(faces.every(f => f.fill === 'rgba(0, 0, 0, 0)' && f.border === '0px' && f.fits),
+        `the heading link and composer controls sit directly on their surfaces: ${JSON.stringify(faces)}`)
+      const [, model, permission] = faces
+      assert.equal(model.font, permission.font)
+      assert.equal(model.height, permission.height)
+    }
+    assert.ok(enlarged.every((f, i) => f.font > idle[i].font && f.height > idle[i].height), 'the controls grow with interface text')
+    if (dark) await screenshot('pickers-enlarged')
+    await setUI(14)
+  }
+  await evaluate(`document.documentElement.classList.toggle('dark', ${wasDark})`)
+
   // The layout the merge implies: one model trigger leads the composer's
   // row; the sandbox picker sits in the bottom-right send cluster (right of
   // the textarea's middle, left of the send button).
@@ -207,10 +241,12 @@ app.whenReady().then(()=>{
   // sits at the composer's right edge, so its panel aligns to the trigger's
   // RIGHT edge instead.
   for (const [name, trigger, width, align] of [['model', MODEL, 416, 'left'], ['sandbox', SANDBOX, 288, 'right']]) {
+    const closedHeight = await evaluate(`(${trigger}).getBoundingClientRect().height`)
     await click(trigger)
     await waitFor(`document.getElementById(${trigger}.getAttribute('aria-controls')).getAttribute('aria-hidden') === 'false'`)
     await pause(500)
     const measured = await facts(trigger)
+    assert.equal(await evaluate(`(${trigger}).getBoundingClientRect().height`), closedHeight, `${name}: opening the menu preserves the frame height`)
     if (align === 'left') assert.ok(Math.abs(measured.dx) <= 1, `${name}: the panel starts on the trigger's left edge (${show(measured)})`)
     else assert.ok(Math.abs(measured.dr) <= 1, `${name}: the panel's right edge lands on the trigger's right edge (${show(measured)})`)
     assert.ok(measured.gap >= 0 && measured.gap <= 14, `${name}: and sits against its trigger's edge (${show(measured)})`)

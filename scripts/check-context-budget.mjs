@@ -116,7 +116,7 @@ try {
   const fullOutput = 'BEGIN LARGE OUTPUT\n' + 'a'.repeat(48000) + '\nEND LARGE OUTPUT'
   fixture = await createPlanFixture({
     providerCallbacks: true,
-    respond: n => n <= 4 ? [{ type: 'toolCall', id: `large-${n}`, name: 'read', arguments: { path: 'large.txt' } }] : [{ type: 'text', text: 'done' }]
+    respond: n => n <= 4 ? [{ type: 'toolCall', id: `large-${n}`, name: 'read', arguments: { path: 'large.txt', limit: 2000 } }] : [{ type: 'text', text: 'done' }]
   })
   await fixture.managed.lifecyclePromise
   await writeFile(join(fixture.project, 'large.txt'), fullOutput)
@@ -147,6 +147,9 @@ try {
   assert.equal(statistics.request.id, request.id)
   assert.equal(statistics.request.inputTokens, 1, 'request input excludes output')
   assert.equal(statistics.request.payloadCaptured, true)
+  assert.equal(statistics.request.prefix.status, 'messages', 'emergency shortening visibly breaks an earlier request prefix')
+  assert.deepEqual(statistics.request.cache, { input: 1, read: 0, write: 0 })
+  assert(!JSON.stringify(statistics).includes('fixture-secret'))
   assert.equal(statistics.breakdown.toolResults, requestResults.reduce((n, message) => n + estimateTokens(message), 0), 'composition measures budgeted request copies, not full persisted outputs')
   assert(statistics.projectionEstimate > statistics.breakdown.total, 'the unbudgeted projection remains independently visible')
   assert.equal(statistics.categories.reduce((n, c) => n + c.tokens, 0), statistics.breakdown.total)

@@ -22,6 +22,9 @@ import React from 'react';import {createRoot} from 'react-dom/client';import {fl
 import {I18nProvider} from '/src/i18n/index.tsx';
 import {FontSizesGroup} from '/src/components/app/settings/FontSizesGroup.tsx';
 import {Button} from '/src/components/motion/button';
+import {Input} from '/src/components/motion/input';
+import {Select,SelectTrigger} from '/src/components/motion/select';
+import {ScheduledSearchSelect} from '/src/components/app/scheduled-tasks/ScheduledSearchSelect';
 import {PromptInput} from '/src/components/agents/prompt-input';
 import {FileSource} from '/src/components/app/FileSource';
 import {FileTable} from '/src/components/app/FileTable';
@@ -46,6 +49,12 @@ function Shell(){const [wrap,setWrap]=React.useState(false);window.wrapSource=se
  h('div',{id:'settings',style:{maxWidth:520}},h(FontSizesGroup)),
  mirror?null:h(React.Fragment,null,
  h('div',{id:'ui'},h(Button,null,'UI action'),h('span',{id:'caption',className:'text-caption leading-ui'},'Status'),h('span',{id:'path',className:'font-mono text-xs'},'/fixture/example.txt')),
+ h('div',{id:'fields'},...['text-caption','text-xs','text-sm'].map(role=>
+   h('div',{key:role,style:{display:'flex',gap:8,alignItems:'center'}},
+     h(Input,{value:'Sample 中文',onChange:()=>{},classNames:{input:role}}),
+     h(Input,{inputMode:'numeric',value:'123',onChange:()=>{},classNames:{input:role+' font-mono'}}),
+     h(Select,{textClassName:role},h(SelectTrigger,null,'Value')),
+     role==='text-xs'?h(ScheduledSearchSelect,{label:'Search',options:[],value:'',onChange:()=>{}}):null))),
  h('div',{id:'markdown'},h(Markdown,null,${JSON.stringify(markdown)})),
  h('div',{id:'composer',style:{width:500}},h(PromptInput,{defaultValue:'draft 中文',minRows:2,maxRows:8})),
  h('div',{id:'source-host',style:{width:500,height:200,display:'flex'}},h(FileSource,{text:source,tab:{cwd:'/fixture',path:'/fixture/example.txt',view:'source',visit:0,treeOpen:false},store,wrap})),
@@ -130,10 +139,35 @@ try {
   assert.deepEqual(initial.sizes,{ui:14,content:14,code:12})
   for(const key of ['ui','content','editor'])assert.equal(initial[key],14,key+' preserves default density')
   for(const key of ['inline','fenced','source','diff','terminal','table','path'])assert.equal(initial[key],12,key+' preserves default density')
+  assert.ok(initial.heading > initial.content,'the Markdown title is larger than its prose')
   assert.equal(initial.rem,16,'rem geometry stays fixed')
   assert.equal(initial.caption,11)
   assert.equal(initial.sourceHeight,20)
   assert.equal(initial.diffHeight,20)
+
+  const fieldSamples=await evaluate(`(() => {
+    const samples=[]
+    for(let ui=12;ui<=20;ui++){
+      setSizes({ui})
+      for(const row of document.querySelectorAll('#fields > div')){
+        const values=[...row.querySelectorAll('input,button[aria-haspopup="listbox"]')].map(el=>{
+          const frame=el.closest('[data-state]') ?? el
+          const style=getComputedStyle(frame)
+          return {font:getComputedStyle(el).fontSize,height:frame.getBoundingClientRect().height,border:style.borderWidth,fill:style.backgroundColor}
+        })
+        samples.push({ui,values})
+      }
+    }
+    setSizes({ui:14})
+    return samples
+  })()`)
+  for(const {ui,values} of fieldSamples){
+    assert.ok(values.length>=3 && values[0].height>0 && values.every(v=>v.font===values[0].font && v.height===values[0].height),
+      'same-size text, numeric and picker controls align at '+ui+': '+JSON.stringify(values))
+    assert.ok(values.slice(0,2).every(v=>parseFloat(v.border)>0),'text and numeric inputs retain their borders')
+    assert.ok(values.slice(2).every(v=>v.border==='0px' && v.fill!=='rgba(0, 0, 0, 0)'),
+      'plain and searchable pickers have only a fill at '+ui+': '+JSON.stringify(values))
+  }
 
   if(process.env.PI_FONT_SIZES_SCREENSHOT_DIR){
     await mkdir(process.env.PI_FONT_SIZES_SCREENSHOT_DIR,{recursive:true})
@@ -167,7 +201,8 @@ try {
 
   await evaluate(`window.editor=document.querySelector('#composer [contenteditable]');editor.focus();const range=document.createRange();range.setStart(editor.firstChild,2);range.collapse(true);const selection=getSelection();selection.removeAllRanges();selection.addRange(range);window.savedSelection=selection.anchorOffset;setSizes({content:20})`)
   await waitFor(`read().content===20 && read().table===17`)
-  state=await evaluate('read()');assert.equal(state.heading,23);assert.equal(state.ui,18);assert.equal(state.source,12);assert.equal(state.inline,12);assert.equal(state.editor,20)
+  state=await evaluate('read()');assert.equal(state.ui,18);assert.equal(state.source,12);assert.equal(state.inline,12);assert.equal(state.editor,20)
+  assert.ok(Math.abs(state.heading/state.content - initial.heading/initial.content) < 0.01,'Markdown titles follow the content scale')
   assert.ok(await evaluate(`editor===document.querySelector('#composer [contenteditable]') && editor.textContent==='draft 中文' && getSelection().anchorOffset===savedSelection`),'content update preserves native editor and selection')
   await assertInlineAlignment('larger content')
 
@@ -220,9 +255,11 @@ try {
   await evaluate(`setSizes({ui:20,content:24,code:24});document.getElementById('settings').style.width='320px'`);await pause(150)
   assert.ok(await evaluate(`(()=>{const box=document.getElementById('settings');return box.scrollWidth<=box.clientWidth+1&&[...box.querySelectorAll('input')].every(el=>el.type==='text'&&el.getBoundingClientRect().right<=box.getBoundingClientRect().right+1)})()`),'numeric rows fit a narrow panel at maximum sizes without native spinners')
   if(process.env.PI_FONT_SIZES_SCREENSHOT_DIR){await mkdir(process.env.PI_FONT_SIZES_SCREENSHOT_DIR,{recursive:true});const shot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true});await writeFile(join(process.env.PI_FONT_SIZES_SCREENSHOT_DIR,'large-fonts.png'),Buffer.from(shot.data,'base64'))}
-  await evaluate(`document.querySelector('[data-font-size-reset]').click()`);await waitFor('read().ui===14 && read().content===14 && read().source===12 && read().terminal===12')
+  assert.equal(await evaluate(`document.querySelector('[data-font-size-reset]')===null`),true)
+  const descriptions=await evaluate(`Array.from(document.querySelectorAll('#settings p.text-muted-foreground'),el=>el.textContent)`)
+  assert.deepEqual(descriptions.map(text=>text.match(/(\d+) px[^0-9]*$/)?.[1]),['14','14','12'],'descriptions retain defaults even with custom sizes')
+  await evaluate('setSizes({ui:14,content:14,code:12})');await waitFor('read().ui===14 && read().content===14 && read().source===12 && read().terminal===12')
   await mirror.waitFor(`document.querySelector('[data-font-size-field="ui"]').value==='14' && document.querySelector('[data-font-size-field="content"]').value==='14'`)
-  assert.ok(await evaluate(`document.querySelector('[data-font-size-reset]').disabled`),'reset returns to defaults')
   assert.deepEqual(primary.exceptions,[]);assert.deepEqual(mirror.exceptions,[])
   console.log('PASS: independent sizes, heading/inline-code scale and type centres, native wrapping, draft validation, startup/storage sync, editor identity, bounded source/diff reading anchors, table density and persistent terminal')
 } finally {

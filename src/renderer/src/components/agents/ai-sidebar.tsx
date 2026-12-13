@@ -93,6 +93,8 @@ export interface AISidebarProps {
   onMove?: (move: SidebarResourceMove) => void | Promise<void>;
   onMoveError?: (error: unknown, move: SidebarResourceMove) => void;
   onRename?: (item: SidebarResource, label: string) => void | Promise<void>;
+  // local patch (pi-app): a hover host stays open while the tree owns input.
+  onInteractionChange?: (active: boolean) => void;
   activeId?: string | null;
   defaultActiveId?: string | null;
   onActiveChange?: (id: string) => void;
@@ -339,6 +341,7 @@ const ROW_CLICK_DELAY = 250;
 
 interface ResourceRowProps {
   row: FlatResource;
+  layoutDependency: FlatResource[];
   // local patch (pi-app): project and synthetic rows cannot start a drag.
   draggable: boolean;
   // local patch (pi-app): synthetic sections are never renamed or given empty menus.
@@ -377,6 +380,7 @@ interface ResourceRowProps {
 
 function ResourceRow({
   row,
+  layoutDependency,
   draggable,
   renameable,
   hasMenu,
@@ -487,6 +491,9 @@ function ResourceRow({
     <motion.div
       ref={setRef}
       layout="position"
+      // local patch (pi-app): animate tree changes without projecting the
+      // sidebar's move from the dock to the hover surface onto each row.
+      layoutDependency={layoutDependency}
       initial={reduce ? false : { opacity: 0, y: -4 }}
       animate={{ opacity: 1, y: 0 }}
       transition={
@@ -660,7 +667,7 @@ function ResourceRow({
         <MorphPopover
           open={menuOpen}
           onOpenChange={onMenuOpenChange}
-          className="absolute right-3 top-1/2 z-10 -translate-y-1/2"
+          className="absolute inset-y-0 right-3 z-10"
         >
           <MorphPopoverTrigger>
             <button
@@ -673,7 +680,7 @@ function ResourceRow({
                 // local patch (pi-app): the floated action paints no frame —
                 // the row's own hover fill shows through and only the glyph
                 // darkens, so it reads as a control, not a second surface.
-                "grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground outline-none transition-[opacity,color] hover:text-foreground focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-ring group-hover/resource:opacity-100 group-data-[menu-open=true]/resource:opacity-100",
+                "grid h-full w-7 shrink-0 place-items-center rounded-lg text-muted-foreground outline-none transition-[opacity,color] hover:text-foreground focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-ring group-hover/resource:opacity-100 group-data-[menu-open=true]/resource:opacity-100",
                 // A finger never hovers, and this menu is the only path to
                 // rename and move without a drag — keep it on screen there.
                 canTouch ? "opacity-100" : "opacity-0",
@@ -687,7 +694,9 @@ function ResourceRow({
           <MorphPopoverContent
             side="right"
             align="start"
-            sideOffset={8}
+            // The trigger sits 12px inside the row (right-3). Keep the panel
+            // 8px beyond the row edge, aligned with the sidebar tooltips.
+            sideOffset={20}
             // local patch (pi-app): resource menus consume the shared surface radius.
             radius="var(--app-radius-card)"
             className={cn("w-40 p-1.5", menuClassName)}
@@ -708,6 +717,7 @@ export function AISidebar({
   onMove,
   onMoveError,
   onRename,
+  onInteractionChange,
   activeId,
   defaultActiveId = null,
   onActiveChange,
@@ -753,7 +763,6 @@ export function AISidebar({
   const movePendingRef = useRef(false);
   const renderedItems = internalItems;
   const selectedId = activeId ?? internalActiveId;
-
   useEffect(() => {
     if (items) setInternalItems(items);
   }, [items]);
@@ -762,6 +771,12 @@ export function AISidebar({
     () => flattenResources(renderedItems, expandedIds),
     [expandedIds, renderedItems],
   );
+  const interacting = Boolean((draggingId || menuOpenId || renamingId) && flat.some(({ item }) =>
+    item.id === draggingId || item.id === menuOpenId || item.id === renamingId
+  ));
+  useLayoutEffect(() => {
+    onInteractionChange?.(interacting);
+  }, [interacting, onInteractionChange]);
 
   // Which row carries the roving tabindex is resolved during render, never in
   // a passive effect: an effect lands after the browser paints, so the first
@@ -1089,6 +1104,7 @@ export function AISidebar({
           <ResourceRow
             key={row.item.id}
             row={row}
+            layoutDependency={flat}
             draggable={canDrag?.(row.item) ?? true}
             renameable={canRename?.(row.item) ?? true}
             hasMenu={hasMenu?.(row.item) ?? true}

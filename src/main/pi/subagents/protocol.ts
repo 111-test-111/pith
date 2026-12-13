@@ -1,6 +1,7 @@
 import type { SessionEntry } from '@earendil-works/pi-coding-agent'
 import type { SubagentMessageDetails, SubagentRunDTO, SubagentRunStatus, SubagentWrittenFileDTO } from '../../../shared/types'
 import { validGoalBillingOwner, type GoalBillingOwner } from '../../../shared/goal.ts'
+import { VISUALIZE_TOOL } from '../../../shared/visualization.ts'
 
 /** Persistence + wire protocol for subagent runs. Shared by runtime, manager
  * and the disk reader below; deliberately free of Electron imports so the
@@ -30,7 +31,7 @@ export const AGENT_STEER_TOOL_NAME = 'agent_steer'
 export const MESSAGE_PARENT_TOOL_NAME = 'message_parent'
 /** Tools a subagent session must never see, regardless of its profile:
  * delegation recursion and the parent-only steering tool. */
-export const SUBAGENT_EXCLUDED_TOOLS = [SUBAGENT_TOOL_NAME, AGENT_STEER_TOOL_NAME, 'submit_plan'] as const
+export const SUBAGENT_EXCLUDED_TOOLS = [SUBAGENT_TOOL_NAME, AGENT_STEER_TOOL_NAME, 'submit_plan', VISUALIZE_TOOL] as const
 
 /** Data persisted with a `pith_subagent_run` entry. */
 export interface SubagentRunStartData {

@@ -45,11 +45,9 @@ import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import {SettingsPage} from '/src/components/app/settings/SettingsPage.tsx';
 import {I18nProvider, useI18n} from '/src/i18n/index.tsx';
-import {setUiStyle} from '/src/lib/ui-style.ts';
 import '/src/styles.css';
 
 window.calls = [];
-window.setUiStyle = setUiStyle;
 localStorage.setItem('pi-app:locale', 'en');
 const count = (name, value) => { window.calls.push([name, value]); return Promise.resolve(value) };
 
@@ -208,7 +206,7 @@ const LocaleBridge = () => { const { setLocale } = useI18n(); window.setLocale =
 function FixtureSettings() {
   const [open, setOpen] = React.useState(true);
   window.setSettingsOpen = value => flushSync(() => setOpen(value));
-  return h(SettingsPage, { open, onBack: () => setOpen(false), accent: 'violet', onAccentChange: () => {}, uiStyle: 'square', onUiStyleChange: () => {} });
+  return h(SettingsPage, { open, onBack: () => setOpen(false), accent: 'violet', onAccentChange: () => {} });
 }
 createRoot(document.getElementById('root')).render(h(I18nProvider, null, h(LocaleBridge), h(FixtureSettings)));
 window.fixtureReady = true;
@@ -553,6 +551,26 @@ app.on('window-all-closed',()=>app.quit());`
   await pause(250)
   assert.ok(await evaluate(`!!document.querySelector('[role=dialog]')`), 'editor dialog opens')
   assert.equal(await evaluate(`window.fieldByLabel('Name')?.value`), 'beui', 'name field is populated')
+  const selectedTransport = () => evaluate(`document.querySelector('[role=dialog] [role=tablist][aria-label="Transport"] [role=tab][aria-selected=true]')?.textContent.trim()`)
+  const switchTransport = async (label) => {
+    await evaluate(`[...document.querySelectorAll('[role=dialog] [role=tab]')].find(tab => tab.textContent.trim() === ${JSON.stringify(label)}).click()`)
+    await pause(120)
+  }
+  assert.equal(await selectedTransport(), 'HTTP', 'edit selects the saved transport')
+  const checkEditorTextSizes = async () => {
+    const sizes = await evaluate(`(() => {
+      const dialog = document.querySelector('[role=dialog]')
+      const sizes = new Set()
+      for (const el of dialog.querySelectorAll('*')) {
+        if (el.closest('h2, [aria-hidden=true], svg') || !el.getClientRects().length) continue
+        if (el.matches('input, textarea') || [...el.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.textContent.trim())) {
+          sizes.add(getComputedStyle(el).fontSize)
+        }
+      }
+      return [...sizes].sort()
+    })()`)
+    assert.deepEqual(sizes, ['12px', '14px'], 'only two default text sizes appear below the MCP editor title')
+  }
   // One form row for the whole visual editor: every field title — beUI Input
   // labels and the hand-rolled headings over radio groups and key/value lists —
   // reads at the form's 14px, sits flush with its control (no label inset of its
@@ -577,6 +595,27 @@ app.on('window-all-closed',()=>app.quit());`
     `every MCP editor item shows at once, nothing clipped: ${JSON.stringify(editorColumns)}`
   )
   await screenshot('editor')
+  const checkOpenPickerSize = async () => {
+    const sizes = await evaluate(`(() => {
+      const trigger = document.querySelector('[role=dialog] [aria-haspopup=listbox][aria-expanded=true]')
+      const menu = document.getElementById(trigger.getAttribute('aria-controls'))
+      const size = node => getComputedStyle(node).fontSize
+      return {
+        exposure: size(document.querySelector('[role=dialog] [aria-label="Tool exposure"] span')),
+        value: size(trigger.querySelector('span')),
+        options: Array.from(menu.querySelectorAll('[role=option]'), size)
+      }
+    })()`)
+    assert.equal(sizes.value, sizes.exposure, 'selected text matches the tool exposure picker')
+    assert.deepEqual([...new Set(sizes.options)], [sizes.exposure], 'all open menu rows match the picker')
+  }
+  const protocolSelector = '[role=dialog] [aria-label="MCP protocol"]'
+  assert.match(await evaluate(`document.querySelector('${protocolSelector}').textContent`),/Automatic/)
+  await click(protocolSelector)
+  await checkOpenPickerSize()
+  await evaluate(`[...document.querySelectorAll('[role=option]')].find(item=>item.textContent.trim()==='2026-07-28').click()`)
+  await pause(180)
+  assert.match(await evaluate(`document.querySelector('${protocolSelector}').textContent`), /2026-07-28/)
   await evaluate(`(()=>{
     const el = window.fieldByLabel('Name');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 'beui2');
@@ -592,7 +631,7 @@ app.on('window-all-closed',()=>app.quit());`
   assert.equal(upsertCall[1].name, 'beui2', 'upsert carries the new name')
   // Step 3 disabled beui; the editor round-trips the native flag rather than
   // silently re-enabling the server on save.
-  assert.deepEqual(upsertCall[1].entry, { url: 'https://mcp.beui.dev/mcp', enabled: false }, 'upsert carries the native form entry')
+  assert.deepEqual(upsertCall[1].entry, { url: 'https://mcp.beui.dev/mcp', enabled: false, protocol: '2026-07-28' }, 'upsert carries the native form entry')
   assert.equal(await evaluate(`!!document.querySelector('[role=dialog]')`), false, 'the dialog closes on save')
 
   // 6. Add: validation first (no IPC), then a valid stdio server saves by scope.
@@ -601,9 +640,18 @@ app.on('window-all-closed',()=>app.quit());`
   await evaluate(`[...document.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.trim() === 'Save').click()`)
   await pause(200)
   assert.ok(await evaluate(`document.querySelector('[role=dialog]').textContent.includes('A server name is required')`), 'empty name is blocked')
+  await checkEditorTextSizes()
   assert.equal(await evaluate(`window.calls.filter((c) => c[0] === 'mcpUpsertServer').length`), 1, 'no IPC write for an invalid form')
   await typeField('Name', 'newone')
   await typeField('Command', 'npx')
+  assert.equal(await selectedTransport(), 'stdio', 'a new server starts on the stdio tab')
+  await switchTransport('HTTP')
+  assert.equal(await selectedTransport(), 'HTTP')
+  assert.equal(await evaluate(`window.fieldByLabel('Command')`), null)
+  await typeField('URL', 'https://example.test/mcp')
+  await switchTransport('stdio')
+  assert.equal(await evaluate(`window.fieldByLabel('Command')?.value`), 'npx', 'switching back preserves the command draft')
+  assert.equal(await evaluate(`window.fieldByLabel('URL')`), null)
   await typeInto('[role=dialog] input[placeholder="Argument"]', 'test-server')
   await typeInto('[role=dialog] input[placeholder="NAME"]', 'TEST_MODE')
   await typeInto('[role=dialog] input[placeholder="value"]', 'fixture')
@@ -637,6 +685,7 @@ app.on('window-all-closed',()=>app.quit());`
   assert.equal(await evaluate(`window.fieldByLabel('Description')?.value`), 'Context documentation')
   assert.equal(await evaluate(`window.fieldByLabel('Provider authentication')?.value`), 'anthropic')
   assert.equal(await evaluate(`window.fieldByLabel('OAuth client name')?.value`), 'Pith')
+  await checkEditorTextSizes()
   assert.equal(await evaluate(`window.fieldByLabel('Authorization server metadata URL')?.value`), 'https://auth.example/metadata')
   await screenshot('native-editor')
   await typeField('Authorization server metadata URL', 'http://remote.example/metadata')
@@ -647,6 +696,7 @@ app.on('window-all-closed',()=>app.quit());`
   await typeField('Authorization server metadata URL', 'https://auth.example/new-metadata')
   await typeField('OAuth client name', 'Pith')
   await click('[role=dialog] [aria-label="OAuth client registration"]')
+  await checkOpenPickerSize()
   await evaluate(`[...document.querySelectorAll('[role=option]')].find(option => option.textContent.includes('Dynamic registration')).click()`)
   await pause(100)
   await evaluate(`[...document.querySelectorAll('[role=dialog] button')].find(b => b.textContent.trim() === 'Save').click()`)
@@ -667,6 +717,7 @@ app.on('window-all-closed',()=>app.quit());`
   await evaluate(`[...document.querySelectorAll('[role=dialog] [role=radio]')].find((r) => r.closest('label')?.textContent.trim() === 'JSON').click()`)
   await pause(150)
   assert.ok(await evaluate(`!!document.querySelector('[role=dialog] textarea')`), 'JSON mode renders the snippet editor')
+  await checkEditorTextSizes()
   await typeInto('[role=dialog] textarea', '{ nope')
   await evaluate(`[...document.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.trim() === 'Save').click()`)
   await pause(150)
@@ -941,6 +992,40 @@ app.on('window-all-closed',()=>app.quit());`
   await typeInto('input[aria-label="搜索 MCP 服务器"]', '')
   await screenshot('zh-CN')
 
+  // Expanding OAuth in a short window must leave only the fields scrollable.
+  await send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false })
+  await evaluate(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === '添加服务器').click()`)
+  await pause(250)
+  await switchTransport('HTTP')
+  await click('[role=dialog] [aria-controls="mcp-oauth-options"]')
+  await pause(200)
+  await screenshot('zh-CN-transport')
+  assert.ok(await evaluate(`(() => {
+    const hint = window.fieldByLabel('提供商认证').labels[0].parentElement.nextElementSibling
+    return hint.offsetHeight <= parseFloat(getComputedStyle(hint).lineHeight) + 1 && hint.scrollWidth <= hint.clientWidth
+  })()`), 'the provider hint fits on one line without clipping')
+  const editorPosition = () => evaluate(`(() => {
+    const dialog = document.querySelector('[role=dialog]')
+    const { top, bottom } = dialog.getBoundingClientRect()
+    const title = dialog.querySelector('h2').getBoundingClientRect()
+    const fields = dialog.querySelector('[data-form-items]')
+    return { top, bottom, center: innerHeight / 2, titleY: title.top + title.height / 2, scroll: fields.scrollTop }
+  })()`)
+  const expanded = await editorPosition()
+  const wheel = async y => {
+    await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 500, y, deltaX: 0, deltaY: 240 })
+    await pause(200)
+  }
+  await wheel(expanded.titleY)
+  assert.deepEqual(await editorPosition(), expanded, 'scrolling over the title cannot move the expanded dialog')
+  await wheel(expanded.center)
+  const scrolled = await editorPosition()
+  assert.ok(scrolled.scroll > expanded.scroll, 'the expanded OAuth fields scroll inside the dialog')
+  assert.ok(Math.abs(scrolled.top + scrolled.bottom - 2 * scrolled.center) <= 1, 'the editor stays centered')
+  await screenshot('zh-CN-oauth')
+  await evaluate(`[...document.querySelectorAll('[role=dialog] button')].find(b => b.textContent.trim() === '取消').click()`)
+  await send('Emulation.clearDeviceMetricsOverride')
+
   // 9b. zh-TW renders the section in Traditional Chinese.
   await evaluate(`window.setLocale('zh-TW')`)
   await pause(300)
@@ -948,7 +1033,7 @@ app.on('window-all-closed',()=>app.quit());`
   assert.ok(twRow.includes('全域'), 'zh-TW scope badge renders')
   assert.ok(await evaluate(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === '新增伺服器')`), 'zh-TW add button renders')
   await screenshot('zh-TW')
-  await evaluate(`document.documentElement.classList.add('dark'); window.setUiStyle('squircle'); document.getElementById('mcp-catalog-title').scrollIntoView({ block: 'start' });`)
+  await evaluate(`document.documentElement.classList.add('dark'); document.getElementById('mcp-catalog-title').scrollIntoView({ block: 'start' });`)
   await pause(250)
   await screenshot('catalog-dark-squircle')
 

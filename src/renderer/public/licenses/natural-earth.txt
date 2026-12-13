@@ -1,0 +1,10 @@
+Natural Earth 1:110m Land
+
+Map data released into the public domain by Natural Earth.
+https://www.naturalearthdata.com/about/terms-of-use/
+
+Source: https://github.com/nvkelso/natural-earth-vector/blob/v5.1.2/geojson/ne_110m_land.geojson
+
+world-land.json uses an equirectangular projection in a 360 by 180 view
+(longitude + 180, 90 - latitude), rounded to hundredths of a degree.
+The shipped map shows land outlines and omits political boundaries.

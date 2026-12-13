@@ -2,13 +2,22 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
-import type { ReactNode } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { EASE_OUT, SPRING_PRESS } from "@/lib/ease";
 import { cn } from "@/lib/utils";
 import { useHeatCalendar } from "./context";
 import { DAYS, fmtDay, GAP, MONTH_ROW, PITCH } from "./utils";
 
-export function HeatCalendarGrid({ children, className }: { children?: ReactNode; className?: string }) {
+// local patch (pi-app): transcript calendars provide localized cell names and
+// use a single tab stop so a large grid doesn't trap sequential navigation.
+export function HeatCalendarGrid({ children, className, cellLabel, rovingFocus = false, animateEntrance = true }: {
+  children?: ReactNode;
+  className?: string;
+  cellLabel?: (count: number, date: Date | null) => string;
+  rovingFocus?: boolean;
+  animateEntrance?: boolean;
+}) {
+  const [focused, setFocused] = useState(0);
   const {
     weeks,
     reduce,
@@ -33,6 +42,18 @@ export function HeatCalendarGrid({ children, className }: { children?: ReactNode
     unit,
     locale,
   } = useHeatCalendar();
+  const enter = animateEntrance && !reduce;
+  const columnOf = (index: number) => Math.floor(index / 7);
+  const dayOf = (index: number) => index % 7;
+  const focusable = focused < weeks * 7 && !future(columnOf(focused), dayOf(focused)) ? focused : 0;
+  function moveFocus(event: KeyboardEvent<HTMLButtonElement>, i: number) {
+    const offsets: Record<string, number> = { ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1 };
+    if (!rovingFocus || !Object.hasOwn(offsets, event.key)) return;
+    event.preventDefault();
+    const next = i + offsets[event.key];
+    if (next < 0 || next >= weeks * 7 || (Math.abs(offsets[event.key]) === 1 && columnOf(next) !== columnOf(i))) return;
+    gridRef.current?.querySelector<HTMLButtonElement>(`[data-heat-cell="${columnOf(next)}-${dayOf(next)}"]`)?.focus({ preventScroll: true });
+  }
   return (
     <div
       ref={gridRef}
@@ -89,19 +110,27 @@ export function HeatCalendarGrid({ children, className }: { children?: ReactNode
                     cannot steal a click either */}
               <motion.button
                 type="button"
-                aria-label={`${count(v)} ${unit}${date ? ` on ${fmtDay(locale).format(date)}` : ""}`}
+                aria-label={cellLabel?.(count(v), date) ?? `${count(v)} ${unit}${date ? ` on ${fmtDay(locale).format(date)}` : ""}`}
                 data-heat-cell={`${w}-${d}`}
+                tabIndex={rovingFocus ? i === focusable ? 0 : -1 : undefined}
                 aria-pressed={isEnd}
                 aria-describedby={on ? tooltipId : undefined}
                 onPointerEnter={() => setHover({ w, d })}
-                onFocus={() => setHover({ w, d })}
+                onFocus={() => {
+                  if (rovingFocus) setFocused(i);
+                  setHover({ w, d });
+                }}
                 onBlur={() => setHover(null)}
                 onClick={() => select({ w, d })}
                 onKeyDown={(e) => {
-                  if (e.key === "Escape") clear();
+                  if (e.key === "Escape") {
+                    clear();
+                    if (rovingFocus) setHover(null);
+                  } else {
+                    moveFocus(e, i);
+                  }
                 }}
-                // local patch (pi-app): capsule-by-design cells, so the shape
-                // token follows the UI style (see --app-radius-capsule).
+                // local patch (pi-app): capsule-by-design cells.
                 className="absolute -inset-0.5 block rounded-capsule outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 // local patch (pi-app): no press scale — a chart cell must not
                 // dip inward while pressed (see `button/base`).
@@ -118,9 +147,9 @@ export function HeatCalendarGrid({ children, className }: { children?: ReactNode
                     transition: "background 150ms, box-shadow 150ms",
                   }}
                   // the diagonal wave: each cell arrives (w + d) steps after the corner
-                  initial={reduce ? false : { opacity: 0, scale: 0.4 }}
+                  initial={enter ? { opacity: 0, scale: 0.4 } : false}
                   animate={{ opacity: 1, scale: 1 }}
-                  transition={reduce ? { duration: 0 } : { ...SPRING_PRESS, delay: (w + d) * 0.018 }}
+                  transition={enter ? { ...SPRING_PRESS, delay: (w + d) * 0.018 } : { duration: 0 }}
                 >
                   {/* the ring lives INSIDE the cell: inset-0 fills its box and
                         `rounded-inherit` copies the cell's radius AND its

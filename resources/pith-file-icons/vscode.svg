@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <style>@media(prefers-color-scheme:dark){:root{--paint-0:#8cc3ff;--paint-1:#5d9adc}}</style>
+  <path d="M.98 5.17L2.39 3.84L6.28 6.48L11.01 1.27Q11.48 .79 12.03 1.04L14.62 2.27V13.73L12.03 14.96Q11.48 15.21 11.01 14.73L6.28 9.52L2.39 12.16L.98 10.83L4.31 8ZM8.02 8L10.97 10.21V5.79Z" fill="var(--paint-0,#3479bd)" fill-rule="evenodd"/>
+  <path d="M11.01 1.27Q11.48 .79 12.03 1.04L14.62 2.27V13.73L12.03 14.96Q11.48 15.21 11.01 14.73Z" fill="var(--paint-1,#52ace0)" fill-rule="evenodd"/>
+</svg>

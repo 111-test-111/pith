@@ -1,16 +1,15 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { AnimatePresence, PresenceContext } from 'motion/react'
-import { Appearance, ArrowLeft, Brain, ChartAnalysis, Gavel, Globe, Keyboard, Mcp, Monitor, Notifications, Palette, PictureInPicture2, Providers, Puzzle, Settings2, SkillsMark, Subagent, TextAlignCenter, Tools } from '@/lib/icons'
+import { Appearance, Archive, ArrowLeft, Bot, Brain, ChartAnalysis, Gavel, Globe, Keyboard, Mcp, Monitor, Notifications, Palette, Providers, Puzzle, Settings2, SkillsMark, Subagent, TextAlignCenter, Tools } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/motion/tabs'
 import type { MessageKey } from '@/i18n/locales/en'
-import type { UiStyle } from '@/lib/ui-style'
 import { useI18n } from '@/i18n'
+import { ArchivedSessionsSection, type ArchivedSessionsProps } from './ArchivedSessionsSection'
 import { GeneralSection } from './GeneralSection'
 import { NotificationsSection } from './NotificationsSection'
 import { PromptSection } from './PromptSection'
 import { AppearanceSection } from './AppearanceSection'
-import { PictureInPictureSection } from './PictureInPictureSection'
 import { ShortcutsSection } from './ShortcutsSection'
 import { ProvidersSection } from './ProvidersSection'
 import { ToolsSection } from './ToolsSection'
@@ -27,6 +26,7 @@ import { WorkspacePage } from '../WorkspacePage'
 import { ResourcesSection } from './ResourcesSection'
 import { SettingsHeader } from './SettingsHeader'
 import { MemorySection } from './MemorySection'
+import { BotsSection } from './BotsSection'
 import type { MemorySourceLocation } from '../../../../../shared/memory'
 
 interface SectionProps {
@@ -34,8 +34,7 @@ interface SectionProps {
   selectSection: (id: string) => void
   accent: string
   onAccentChange: (accent: string) => void
-  uiStyle: UiStyle
-  onUiStyleChange: (style: UiStyle) => void
+  archive: ArchivedSessionsProps
   onOpenMemorySource?: (source: MemorySourceLocation) => Promise<void>
 }
 
@@ -51,6 +50,11 @@ function McpPanel({ active, selectSection }: Pick<SectionProps, 'active' | 'sele
 function MemoryPanel({ active, onOpenMemorySource }: Pick<SectionProps, 'active' | 'onOpenMemorySource'>) {
   const open = useContext(SettingsOpenContext)
   return <MemorySection active={open && active} onOpenSource={onOpenMemorySource} />
+}
+
+function BotsPanel({ active }: Pick<SectionProps, 'active'>) {
+  const open = useContext(SettingsOpenContext)
+  return <BotsSection active={open && active} />
 }
 
 /**
@@ -88,8 +92,6 @@ const SECTIONS: {
       <AppearanceSection
         accent={props.accent}
         onAccentChange={props.onAccentChange}
-        uiStyle={props.uiStyle}
-        onUiStyleChange={props.onUiStyleChange}
       />
     )
   },
@@ -99,6 +101,13 @@ const SECTIONS: {
     descriptionKey: 'settings.notificationsDesc',
     icon: <Notifications className="size-[18px]" />,
     render: () => <NotificationsSection />
+  },
+  {
+    id: 'archived-sessions',
+    labelKey: 'settings.archivedSessions',
+    descriptionKey: 'settings.archivedSessionsDesc',
+    icon: <Archive className="size-[18px]" />,
+    render: ({ archive }) => <ArchivedSessionsSection {...archive} />
   },
   {
     id: 'prompt',
@@ -129,13 +138,6 @@ const SECTIONS: {
     render: () => <BrowserSection />
   },
   {
-    id: 'picture-in-picture',
-    labelKey: 'settings.pictureInPicture',
-    descriptionKey: 'settings.pictureInPictureDesc',
-    icon: <PictureInPicture2 className="size-[18px]" />,
-    render: () => <PictureInPictureSection />
-  },
-  {
     id: 'providers',
     ownsHeading: true,
     labelKey: 'settings.providers',
@@ -156,6 +158,13 @@ const SECTIONS: {
     descriptionKey: 'subagent.settingsDesc',
     icon: <Subagent className="size-[18px]" />,
     render: () => <SubagentsSection />
+  },
+  {
+    id: 'bots',
+    labelKey: 'bots.settingsTitle',
+    descriptionKey: 'bots.settingsDescription',
+    icon: <Bot className="size-[18px]" />,
+    render: ({ active }) => <BotsPanel active={active} />
   },
   {
     id: 'extensions',
@@ -255,24 +264,25 @@ export function SettingsPage({ open, onBack, requestedSection, ...sectionProps }
             value={section}
             onValueChange={selectSection}
             variant="pill"
-            className="flex min-h-0 flex-1"
+            className="@container/settings flex min-h-0 flex-1"
           >
-            <div className="my-4 ml-4 mr-2 flex w-60 shrink-0 flex-col rounded-card bg-card">
+            <div className="my-4 ml-2 mr-1 flex w-14 shrink-0 flex-col rounded-card bg-card @min-[56rem]/settings:ml-4 @min-[56rem]/settings:mr-2 @min-[56rem]/settings:w-60">
               <FadeScroll className="min-h-0 overscroll-contain" contentClassName="p-1.5">
                 <TabsList className="flex flex-col items-stretch bg-transparent p-0">
                   {SECTIONS.map((entry) => (
                     <TabsTrigger
                       key={entry.id}
                       value={entry.id}
-                      className="group w-full justify-start gap-2.5 rounded-control px-3.5 py-2.5 focus-visible:ring-1 focus-visible:ring-ring"
+                      title={t(entry.labelKey)}
+                      className="group w-full justify-center gap-2.5 rounded-control px-1 py-2.5 focus-visible:ring-1 focus-visible:ring-ring @min-[56rem]/settings:justify-start @min-[56rem]/settings:px-3.5"
                     >
                       {entry.icon}
-                      {t(entry.labelKey)}
+                      <span className="@max-[56rem]/settings:sr-only">{t(entry.labelKey)}</span>
                       {entry.badgeKey ? (
                         // Keep the tag readable on the selected tab's theme tint.
                         <span
                           data-tab-badge
-                          className="ml-auto shrink-0 rounded-control bg-muted px-1.5 py-px text-micro font-medium leading-3.5 text-muted-foreground group-aria-selected:bg-muted-foreground/10 group-aria-selected:text-foreground"
+                          className="ml-auto shrink-0 rounded-control bg-muted px-1.5 py-px text-micro font-medium leading-3.5 text-muted-foreground group-aria-selected:bg-muted-foreground/10 group-aria-selected:text-foreground @max-[56rem]/settings:hidden"
                         >
                           {t(entry.badgeKey)}
                         </span>
@@ -290,10 +300,10 @@ export function SettingsPage({ open, onBack, requestedSection, ...sectionProps }
               // cards and the heat calendar off at the right edge. Zeroing the
               // minimum lets every section follow the window down to its floor.
               <TabsContent key={entry.id} value={entry.id} className="mt-0 min-h-0 min-w-0 flex-1">
-                <div data-settings-scrollport className="h-full overflow-y-auto overscroll-contain px-6 py-7 md:px-10">
+                <div data-settings-scrollport className="h-full overflow-y-auto overscroll-contain px-4 py-7 @min-[44rem]/settings:px-6 @min-[56rem]/settings:px-10">
                   <div className="mx-auto w-full max-w-5xl">
                     {!entry.ownsHeading ? <SettingsHeader title={t(entry.labelKey)} description={t(entry.descriptionKey)} /> : null}
-                    <div className={entry.ownsHeading ? undefined : 'mt-6'}>
+                    <div className={entry.ownsHeading ? undefined : 'mt-8'}>
                       {mounted.has(entry.id) ? entry.render({ ...sectionProps, active: open && section === entry.id, selectSection }) : null}
                     </div>
                   </div>

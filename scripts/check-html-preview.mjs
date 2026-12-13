@@ -16,6 +16,9 @@ const temporary = await mkdtemp(join(tmpdir(), 'pith-html-'))
 const project = join(temporary, 'project')
 const profile = join(temporary, 'profile')
 const home = join(temporary, 'home')
+const agentDir = join(temporary, 'agent')
+const sessionDir = join(agentDir, 'sessions', 'html-preview-fixtures')
+const sessionTitles = ['HTML preview A', 'HTML preview B']
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 let service, child, ws
 let stderr = ''
@@ -44,7 +47,16 @@ function request(url, path, headers = {}, method = 'GET') {
 
 try {
   await mkdir(join(project, 'assets'), { recursive: true })
-  await mkdir(profile); await mkdir(home)
+  await mkdir(profile); await mkdir(home); await mkdir(sessionDir, { recursive: true })
+  const timestamp = new Date().toISOString()
+  for (const [i, title] of sessionTitles.entries()) {
+    await writeFile(join(sessionDir, `preview-${i}.jsonl`), [
+      { type: 'session', version: 3, id: `html-preview-${i}`, timestamp, cwd: project },
+      { type: 'session_info', id: 'abcd0001', parentId: null, timestamp, name: title },
+      { type: 'message', id: 'abcd0002', parentId: 'abcd0001', timestamp,
+        message: { role: 'user', content: `${title} transcript`, timestamp: Date.parse(timestamp) } }
+    ].map(row => JSON.stringify(row)).join('\n') + '\n')
+  }
   await writeFile(join(project, 'index.html'), html('HTML fixture'))
   await writeFile(join(project, 'second.htm'), '<!doctype html><h1>Second page</h1>')
   await writeFile(join(project, 'assets/style.css'), 'h1{color:rgb(12,34,56)} body{font-family:sans-serif;background:#fff;color:#123;padding:20px} #tail{margin-top:1200px}')
@@ -113,7 +125,7 @@ try {
   const port = portProbe.address().port
   await new Promise(resolve => portProbe.close(resolve))
   const endpoint = `http://127.0.0.1:${port}`
-  const env = { ...process.env, HOME: home, PITH_CDP_PORT: String(port) }
+  const env = { ...process.env, HOME: home, PI_CODING_AGENT_DIR: agentDir, PITH_CDP_PORT: String(port) }
   delete env.ELECTRON_RENDERER_URL
   child = spawn(electron, [entry], { cwd: repo, env, stdio: ['ignore', 'ignore', 'pipe'] })
   child.stderr.on('data', data => { stderr += data })
@@ -148,6 +160,16 @@ try {
   }
   const wait = (expression, label) => until(() => evaluate(`Boolean(${expression})`), label)
   const click = selector => evaluate(`shown(${JSON.stringify(selector)}).click()`)
+  const pointerClick = async selector => {
+    const at = await evaluate(`(()=>{
+      const node = shown(${JSON.stringify(selector)});
+      node.scrollIntoView({block:'nearest',inline:'nearest'});
+      const {x,y,width,height} = node.getBoundingClientRect();
+      return {x:x+width/2,y:y+height/2};
+    })()`)
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...at })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1, ...at })
+  }
   let expectedGuestPath
   const guest = async expression => {
     let value
@@ -174,9 +196,22 @@ try {
   await send('Page.reload') // shell only, before any guest
   await wait(`document.documentElement?.lang === 'en' && document.querySelector('[aria-label="Toggle sidebar"]')`, 'English shell')
   await evaluate(`window.shownAll = selector => Array.from(document.querySelectorAll(selector)).filter(node => !node.closest('[data-sidebar-file-preview=retained]')); window.shown = selector => shownAll(selector)[0] ?? null`)
-  if (!await evaluate('!!document.querySelector("[data-panel=right]")')) await click('[aria-label="Toggle sidebar"]')
-  await evaluate(`Array.from(document.querySelectorAll('[data-panel=right] button')).find(b=>Array.from(b.querySelectorAll('span')).some(s=>s.textContent.trim()==='Files')).click()`)
-  await wait('shown("[data-file-tree]")?.textContent.includes("index.html")', 'file tree')
+  const openChat = async title => {
+    const row = `Array.from(document.querySelectorAll('[data-session-row]')).find(row=>row.textContent.includes(${JSON.stringify(title)}))`
+    await wait(row, `${title} session row`)
+    await evaluate(`${row}.click()`)
+    await wait(`document.querySelector('[data-slot="message-scroller"] [role=log]')?.textContent.includes(${JSON.stringify(`${title} transcript`)})`, `${title} opened`)
+  }
+  const openFiles = async () => {
+    if (!await evaluate(`!!document.querySelector('[data-panel=right]:not([aria-hidden=true])')`)) await click('[aria-label="Toggle sidebar"]')
+    const choice = `shownAll('[data-panel=right] button').find(b=>Array.from(b.querySelectorAll('span')).some(s=>s.textContent.trim()==='Files'))`
+    await wait(choice, 'Files in the pane picker')
+    await evaluate(`${choice}.click()`)
+    await wait('shown("[data-file-tree]")?.textContent.includes("index.html")', 'file tree')
+  }
+  if (!await evaluate('!!document.querySelector("[data-session-row]")')) await click('[aria-label="Toggle sessions sidebar"]')
+  await openChat(sessionTitles[0])
+  await openFiles()
   const view = name => evaluate(`shownAll('[data-file-view-tabs] [role=tab]').find(e=>e.textContent===${JSON.stringify(name)}).click()`)
   const openTreeFile = async name => {
     await evaluate(`shownAll('[data-file-tree] [role=treeitem]').find(b=>b.getAttribute('aria-label')===${JSON.stringify(name)} || b.textContent.trim()===${JSON.stringify(name)}).click()`)
@@ -229,8 +264,42 @@ try {
   }
   console.log('PASS: source/preview/diff, remembered selection, source cap and refresh of HTML plus assets')
 
-  await guest('window.previewRevisitMarker = "retained"')
+  await guest(`(() => {
+    window.previewRevisitMarker = 'retained';
+    document.querySelector('#counter').click();
+    scrollTo({ top: 120, behavior: 'instant' });
+  })()`)
+  const previewScroll = await guest('scrollY')
+  assert.ok(previewScroll > 0, 'the fixture is scrolled before switching')
   const previewGuestId = await evaluate(`shown('[data-file-html] webview').getWebContentsId()`)
+  const assertRetained = async reason => {
+    await wait('shown("[data-file-html] webview") && !shown("[data-file-html] [role=status]")', reason)
+    assert.deepEqual(await guest('[window.previewRevisitMarker, document.querySelector("#counter").textContent, scrollY]'), ['retained', '1', previewScroll], reason)
+    assert.equal(await evaluate(`shown('[data-file-html] webview').getWebContentsId()`), previewGuestId, reason)
+  }
+  // On returning focus from a webview, the host window may receive focus even
+  // though the native app never lost it. File revalidation must not reload HTML.
+  await evaluate('window.dispatchEvent(new Event("focus"))')
+  await assertRetained('a host focus event preserves the HTML document')
+  const fileTab = name => `[data-sidebar-tab=${JSON.stringify(`file:${project.replaceAll('\\', '/')}/${name}`)}] [role=tab]`
+  await pointerClick('[data-file-html] webview')
+  await pointerClick(fileTab('second.htm'))
+  await wait('shown("[data-file-diff]")', 'switched from the focused guest to another file tab')
+  await pointerClick(fileTab('index.html'))
+  await assertRetained('a real click out of the guest and back keeps its in-page state')
+  await click('[aria-label="Toggle sidebar"]')
+  await wait(`document.querySelector('[data-panel=right][aria-hidden=true] [data-sidebar-file-preview=retained] webview')`, 'right rail folded with the HTML guest retained')
+  await click('[aria-label="Toggle sidebar"]')
+  await assertRetained('folding and unfolding the right rail keeps the guest')
+
+  await openChat(sessionTitles[1])
+  await openFiles()
+  await openTreeFile('index.html')
+  await view('Preview')
+  assert.equal(await guest('window.previewRevisitMarker'), undefined, 'the same path in another conversation uses an independent guest')
+  await openChat(sessionTitles[0])
+  await assertRetained('switching back to the original conversation keeps the guest and its in-page state')
+  console.log('PASS: HTML guest survives host focus, file-tab switches, rail folding and conversation switches')
   await click('[aria-label="Open in embedded browser"]')
   await wait('document.querySelector("[data-browser-consent]")', 'browser consent preserves pending URL')
   // Consent remains the browser's existing one-time user action.
@@ -247,12 +316,11 @@ try {
   console.log('PASS: one-click handoff survives first-use consent in the real embedded browser')
 
   const returnToFile = async () => {
-    await click(`[data-sidebar-tab="file:${project}/index.html"] [role=tab]`)
+    await click(fileTab('index.html'))
     await wait('shown("[data-file-html] webview") && !shown("[data-file-html] [role=status]")', 'return from browser')
   }
   await returnToFile()
-  assert.equal(await evaluate(`shown('[data-file-html] webview').getWebContentsId()`), previewGuestId, 'tab switching preserves the same HTML guest')
-  assert.equal(await guest('window.previewRevisitMarker'), 'retained', 'the guest keeps its in-page state')
+  await assertRetained('tab switching preserves the HTML guest and its in-page state')
   for (const linkId of ['next', 'new']) {
     await returnToFile()
     const before = (await evaluate('window.pi.browserStatus()')).pages.length

@@ -12,11 +12,7 @@ import { isLocale } from './i18n'
 import './styles.css'
 
 document.documentElement.dataset.platform = window.pi.platform
-if (new URLSearchParams(window.location.search).get('view') === 'pip') {
-  document.documentElement.dataset.pip = 'true'
-} else {
-  initUsageStats()
-}
+initUsageStats()
 
 // Apply the persisted accent before first paint to avoid a flash.
 const accent = window.localStorage.getItem('pi-app:accent')

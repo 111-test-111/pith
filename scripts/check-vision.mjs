@@ -1,6 +1,7 @@
 /** Offline, real-SDK regression for the visual bridge's request/persistence boundary. */
 import assert from 'node:assert/strict'
 import { readFile, rm } from 'node:fs/promises'
+import { mock } from 'node:test'
 import { Type } from 'typebox'
 import { SessionManager } from '@earendil-works/pi-coding-agent'
 import { createPlanFixture } from './lib/plan-fixture.mjs'
@@ -107,6 +108,8 @@ try {
   assert(blocks(f.requests.at(-1)).some(block => block.text?.includes('red pixel')))
   assert.equal(blocks(f.requests.at(-1)).filter(block => block.text?.includes('red pixel')).length, 1, 'one batch result is not duplicated for every image')
   assert(toolNames(f.requests.at(-1)).includes('vision_analyze'))
+  const originalEvidence = blocks(f.requests.at(-1)).find(block => block.text?.includes('red pixel')).text
+  assert(!f.requests.at(-1).messages.some(message => message.sections?.['pith.vision']))
   const saved = analyses(f.manager).at(-1).data
   const ref = saved.imageRefs[0]
   assert(saved.imageRefs.every(value => /^image:[\w-]+:\d+$/.test(value)))
@@ -129,6 +132,10 @@ try {
   assert.equal(toolResult.details.usage, undefined, 'standalone usage is the only canonical receipt')
   assert.equal(receipts(f.manager).length, 2)
   assert.deepEqual(toolResult.details.imageRefs, [ref])
+  assert.equal(blocks(f.requests.at(-1)).find(block => block.text?.includes('red pixel')).text, originalEvidence,
+    'a follow-up detail stays in its tool result without rewriting earlier evidence')
+  assert(!f.requests.at(-1).messages.some(message => message.sections?.['pith.vision'] ||
+    (typeof message.content === 'string' && message.content.startsWith('Earlier images'))))
   await assert.rejects(f.managed.vision.ask('Read', ['image:missing:0']), error => error.dto?.code === 'unknown-image')
 
   assert.equal((await f.app.setSessionMode({ sessionPath: f.managed.path, mode: 'plan' })).ok, true)
@@ -142,7 +149,10 @@ try {
   // A compacted request still advertises bounded references from full ancestry.
   const compactContext = { messages: [{ role: 'user', content: 'Compare earlier screenshots', timestamp: Date.now() }] }
   const compactCopy = await f.managed.vision.transform(main, compactContext)
-  assert(compactCopy.messages.some(message => message.role === 'system' && message.sections?.['pith.vision'].includes(ref)))
+  assert.equal(compactCopy.messages[0].role, 'user')
+  assert(compactCopy.messages[0].content.startsWith('Earlier images'))
+  assert(compactCopy.messages[0].content.includes(ref))
+  assert.equal(compactCopy.messages[1], compactContext.messages[0])
   assert.equal(compactContext.messages.length, 1)
   const leaf = f.manager.getLeafId()
   f.manager.branch(persistedUser.parentId)
@@ -155,6 +165,9 @@ try {
   f.setRespond(index => index === screenshotRequest ? [{ type: 'toolCall', id: 'screenshot', name: 'fixture_screenshot', arguments: {} }] : [{ type: 'text', text: 'Screenshot described' }])
   await f.session.prompt('Read a browser screenshot')
   assert.equal(calls.length, 3)
+  const beforeScreenshot = f.requests[screenshotRequest - 1].messages
+  assert.deepEqual(f.requests.at(-1).messages.slice(0, beforeScreenshot.length), beforeScreenshot,
+    'additional image evidence appends without changing any earlier message or system section')
   const screenshot = f.session.messages.find(message => message.role === 'toolResult' && message.toolCallId === 'screenshot')
   assert.equal(screenshot.content.find(block => block.type === 'image').data, PNG)
   assert(!blocks(f.requests.at(-1)).some(block => block.type === 'image'))
@@ -176,13 +189,26 @@ try {
   assert.equal(f.store.getState().error, null, 'a dismissed error stays dismissed across equal-revision snapshots')
 
   let reached, aborted = false
-  respond = options => new Promise(resolve => { reached = options; options.signal.addEventListener('abort', () => { aborted = true; resolve(reply('', 'aborted')) }, { once: true }) })
+  const pending = options => new Promise(resolve => { reached = options; options.signal.addEventListener('abort', () => { aborted = true; resolve(reply('', 'aborted')) }, { once: true }) })
+  // The timeout also covers image resizing. Advance time only after the
+  // provider receives the request so we exercise cancellation in flight.
   f.managed.vision.options.timeoutMs = () => 25
-  await f.session.prompt('Timeout', { images: [image] })
+  mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    respond = options => {
+      const request = pending(options)
+      mock.timers.tick(25)
+      return request
+    }
+    await f.session.prompt('Timeout', { images: [image] })
+  } finally {
+    mock.timers.reset()
+  }
   assert(aborted && reached.signal.aborted)
   assert.equal(f.store.getState().error.code, 'timeout')
   assert.equal(f.requests.length, mainRequests)
   aborted = false; reached = null
+  respond = pending
   f.managed.vision.options.timeoutMs = () => 120_000
   const stopped = f.session.prompt('Stop image analysis', { images: [image] })
   await waitFor(() => !!reached)

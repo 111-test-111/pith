@@ -96,7 +96,7 @@ export function McpCatalog({ query, configured, disabled, onSelect }: {
   const available = MCP_PRESETS.filter((preset) => !configured.has(preset.id) && matches(preset, query))
   return (
     <section aria-labelledby="mcp-catalog-title">
-      <h3 id="mcp-catalog-title" className="mb-4 text-sm font-semibold text-foreground">{t('mcp.catalog.title')}</h3>
+      <h3 id="mcp-catalog-title" className="mb-4 text-base font-semibold text-foreground">{t('mcp.catalog.title')}</h3>
       {available.length === 0 ? (
         <p className="rounded-card border border-border/70 px-4 py-6 text-sm text-muted-foreground">
           {t(query ? 'mcp.catalog.noMatches' : 'mcp.catalog.allConfigured')}

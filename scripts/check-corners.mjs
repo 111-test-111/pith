@@ -56,6 +56,7 @@ import {Button} from '/src/components/motion/button';
 import {Input} from '/src/components/motion/input.tsx';
 import {Checkbox} from '/src/components/motion/checkbox.tsx';
 import {RadioGroup,RadioGroupItem} from '/src/components/motion/radio.tsx';
+import {RangeSlider} from '/src/components/motion/range-slider.tsx';
 import {Tabs,TabsList,TabsTrigger} from '/src/components/motion/tabs.tsx';
 import {Select,SelectTrigger,SelectContent,SelectItem} from '/src/components/motion/select.tsx';
 import {CenterMorphModal,CenterMorphModalTrigger,CenterMorphModalContent} from '/src/components/motion/center-morph-modal.tsx';
@@ -67,17 +68,12 @@ import {MessageBubble,MessageBubbleContent} from '/src/components/agents/message
 import {StreamingResponse} from '/src/components/agents/streaming-response.tsx';
 import {Markdown} from '/src/lib/markdown.tsx';
 import {TurnWrittenFiles} from '/src/components/app/TurnWrittenFiles.tsx';
+import {CompactionProcessView} from '/src/components/app/CompactionProcessView.tsx';
 import {HeatCalendar} from '/src/components/charts/heat-calendar.tsx';
 import {I18nProvider} from '/src/i18n/index.tsx';
-import {setUiStyle} from '/src/lib/ui-style.ts';
 import {synthesizeWritePatch} from '/src/lib/diff.ts';
 import '/src/styles.css';
 const h=React.createElement;
-// The checkbox's mark is chosen from the STORE (useUiStyle), not from
-// data-corners, so the preset sweep must drive the store — writing the attribute
-// directly would turn the frame into a circle while React kept drawing the
-// square style's point.
-window.setUiStyle=setUiStyle;
 const file={filePath:'/fixture/theme.ts',displayPath:'src/theme.ts',added:2,patch:synthesizeWritePatch('theme.ts','export const appearance = "continuous";\\nexport const nativeCorners = true;')};
 function Fixture(){
  const [modal,setModal]=React.useState(false),[popover,setPopover]=React.useState(false),[instant,setInstant]=React.useState(false);
@@ -92,9 +88,10 @@ function Fixture(){
    h('section',null,h('div',{className:'lab-label'},'Controls'),
     h('div',{className:'lab-row'},h(Button,{id:'primary',ripple:true},'Continue'),h(Button,{variant:'secondary'},'Cancel'),h(Button,{variant:'ghost',size:'icon','aria-label':'Icon control'},'+')),
     h(Input,{label:'Project name',defaultValue:'Pith',classNames:{field:'lab-field'}}),
+    h('div',{id:'range-case',className:'lab-section'},h('p',{className:'lab-label'},'Range slider'),
+      h(RangeSlider,{defaultValue:50,showTicks:false,'aria-label':'Range slider'})),
     h('div',{className:'lab-row'},h(Checkbox,{id:'toggle-checkbox',mark:'square',checked,onCheckedChange:setChecked,'aria-label':'Enable feature'}),
      h(Checkbox,{id:'check-mark-box',checked,onCheckedChange:setChecked,'aria-label':'Select item'}),
-     h(Checkbox,{id:'point-checkbox',mark:'point',checked,onCheckedChange:setChecked,'aria-label':'Select tool'}),
      h(RadioGroup,{defaultValue:'on',orientation:'horizontal'},
       h(RadioGroupItem,{value:'on',label:'Enabled'}),h(RadioGroupItem,{value:'off',label:'Disabled'})),
      h('span',{id:'status-dot',className:'size-1.5 rounded-full bg-primary'}),
@@ -143,7 +140,10 @@ function Fixture(){
      h(TabsTrigger,{value:'four'},'Tools'),
      h(TabsTrigger,{value:'five'},'Sounds'))))),
   h('section',{className:'lab-section'},h('div',{className:'lab-label'},'Composer'),h(PromptInput,{placeholder:'Ask anything…',defaultValue:'Refine the corners, preserve the circles.'})),
+  h(Input,{multiline:true,rows:2,label:'Instructions',defaultValue:'Check multiline fields.',classNames:{field:'lab-multiline'}}),
   h('div',{id:'inherit-probe',className:'rounded-item',style:{width:80,height:40}},h('div',{id:'inherit-child',className:'rounded-inherit',style:{width:'100%',height:'100%',background:'var(--primary)'}})),
+  h(CompactionProcessView,{process:{id:'compaction',reason:'manual',status:'success',phase:'applying',
+    startedAt:0,endedAt:1000,tokensBefore:1000,tokensAfter:450,requests:[],requestCount:0}}),
   h('section',{id:'heat-case',className:'lab-section'},h(HeatCalendar,{weeks:4,endDate:new Date('2026-09-20T00:00:00Z'),values:Array.from({length:4},()=>Array(7).fill(.5))}))));
 }
 createRoot(document.getElementById('root')).render(h(Fixture));
@@ -230,10 +230,15 @@ app.on('window-all-closed',()=>app.quit());`)
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode, modifiers })
   }
   const style = (selector, property) => evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).getPropertyValue(${JSON.stringify(property)})`)
-  const screenshot = async name => {
+  const screenshot = async (name, selector) => {
     if (!process.env.PI_CORNERS_SCREENSHOT_DIR) return
     await mkdir(process.env.PI_CORNERS_SCREENSHOT_DIR, { recursive: true })
-    const capture = await send('Page.captureScreenshot')
+    const clip = selector && await evaluate(`(() => {
+      const {left, top, width, height} = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      const pad = 8;
+      return {x: left + window.scrollX - pad, y: top + window.scrollY - pad, width: width + pad * 2, height: height + pad * 2, scale: 2};
+    })()`)
+    const capture = await send('Page.captureScreenshot', clip ? { clip } : undefined)
     await writeFile(join(process.env.PI_CORNERS_SCREENSHOT_DIR, name + '.png'), Buffer.from(capture.data, 'base64'))
   }
   // Hit testing distinguishes the real painted squircle from a circular inset
@@ -254,12 +259,12 @@ app.on('window-all-closed',()=>app.quit());`)
       requestAnimationFrame(sample)}requestAnimationFrame(sample);
   })()`)
   const endFrames = async () => evaluate('window.cornerSampling=false;window.cornerFrames')
-  const shapeOf = preset => preset === 'rounded' ? 'superellipse(1)' : 'superellipse(2)'
+  const shape = 'superellipse(2)'
   const assertCorners = async (selector, radius, shape, label, pseudo = '') => {
     const corners = await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)throw new Error('Missing corner probe: '+${JSON.stringify(selector)});const s=getComputedStyle(e,${JSON.stringify(pseudo)});return ['top-left','top-right','bottom-left','bottom-right'].map(c=>[s.getPropertyValue('border-'+c+'-radius'),s.getPropertyValue('corner-'+c+'-shape')])})()`)
     assert.deepEqual(corners, Array.from({ length: 4 }, () => [radius, shape]), label + ': all four radii and shapes')
   }
-  const nativeFrames = (frames, preset) => frames.every(f => f.shape === shapeOf(preset) && f.clip === 'none' && f.inside.every(inside => inside === (preset !== 'rounded' || f.radius < 1)))
+  const nativeFrames = frames => frames.every(f => f.shape === shape && f.clip === 'none' && f.inside.every(Boolean))
 
   for (const reduced of [false, true]) {
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }] })
@@ -268,25 +273,12 @@ app.on('window-all-closed',()=>app.quit());`)
     assert.equal(await evaluate('CSS.supports("corner-shape","squircle")'), true)
     for (const dark of [false, true]) {
       const theme = dark ? 'dark' : 'light'
-      await evaluate(`window.setUiStyle('square');document.documentElement.classList.toggle('dark',${dark})`)
+      await evaluate(`document.documentElement.classList.toggle('dark',${dark})`)
       for (const selector of ['#primary', '#segment [aria-selected="true"]', '[data-slot="message-bubble"] .rounded-inherit']) {
         assert.equal(await style(selector, 'corner-shape'), 'superellipse(2)', selector + ': continuous corners')
       }
       assert.equal(await style('#status-dot', 'corner-shape'), 'superellipse(1)', '#status-dot: true circles stay circular')
       assert.equal(await evaluate('getComputedStyle(document.getElementById("pseudo"),"::before").cornerShape'), 'superellipse(1)', 'pseudo-element full-round utility')
-      // The composer's send control is an ordinary icon control: it takes the
-      // shared icon radius, so the square style collapses it to a hard edge and
-      // the squircle style rounds it by the same step as every other icon button.
-      assert.equal(await evaluate(`(()=>{const e=document.querySelector('[aria-label="Send prompt"]'),s=getComputedStyle(e),r=e.getBoundingClientRect();return s.cornerShape==='superellipse(2)'&&parseFloat(s.borderTopLeftRadius)===0&&r.height>0})()`), true, 'composer send control collapses to a hard edge')
-      assert.equal(await evaluate('getComputedStyle(document.documentElement).getPropertyValue("--app-radius-capsule").trim()'), '0px', '--app-radius-capsule collapses in the square style')
-      // Inline code carries its corner on the markdown element itself, so an
-      // ancestor's descendant utility wins on specificity: the vendored bubble
-      // and streaming chrome kept Tailwind's bare `rounded` (a literal 0.25rem,
-      // not a theme token) as `[&_code]:rounded`, which quietly re-rounded every
-      // inline code box in the transcript while plain markdown stayed square.
-      // The highlight box takes the scale's INNER step — one step rounder than
-      // the smallest token, so a code chip reads as a rounded box in the
-      // superellipse style instead of a near-rectangle.
       const innerRadius = await evaluate('getComputedStyle(document.documentElement).getPropertyValue("--app-radius-inner").trim()')
       for (const selector of ['#md-case [data-slot="message-bubble"] code', '#md-plain code']) {
         assert.equal(await style(selector, 'border-top-left-radius'), innerRadius, selector + ': inline code takes the theme inner radius')
@@ -295,180 +287,139 @@ app.on('window-all-closed',()=>app.quit());`)
         assert.notEqual(await style(selector, 'background-color'), 'rgba(0, 0, 0, 0)', selector + ': inline code paints its own box')
         assert.equal(await evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return r.width>0&&r.height>0})()`), true, selector + ': inline code has a box')
       }
-      // The progressive fallback changes paint, never the controls' layout.
-      const bounds = await evaluate(`JSON.stringify([...document.querySelectorAll('#primary,.lab-field,#segment')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]}))`)
-      await evaluate('document.documentElement.style.setProperty("--app-corner-shape","round")')
-      assert.equal(await style('#primary', 'corner-shape'), 'superellipse(1)')
-      assert.equal(await evaluate(`JSON.stringify([...document.querySelectorAll('#primary,.lab-field,#segment')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]}))`), bounds, 'fallback preserves layout')
-      await evaluate('document.documentElement.style.removeProperty("--app-corner-shape")')
-      await screenshot(`${theme}-${reduced ? 'reduced' : 'motion'}-gallery`)
-
-      // Each preset drives real consumers; rounded must change both radius AND
-      // geometry, while returning to square/squircle must clear the old shape.
-      // The style preset must be a pure token swap: all presets pinned, and the
-      // capsule site must actually change shape between them. The preset block
-      // has the same specificity as :root and wins on source order alone, so
-      // this is also what catches a reorder above :root.
-      const CORNER_PRESETS = {
-        square: { detail: '0px', inner: '0px', item: '0px', card: '0px', window: '0px', capsule: '0px' },
-        rounded: { detail: '2px', inner: '4px', item: '8px', card: '12px', window: '28px', capsule: '9999px' },
-        squircle: { detail: '4px', inner: '10px', item: '14px', card: '20px', window: '28px', capsule: '9999px' }
+      const expected = { detail: '4px', inner: '10px', item: '14px', card: '20px', window: '28px', capsule: '9999px' }
+      for (const [selector, radius] of [
+        ['#primary', expected.item], ['.lab-field', expected.item],
+        ['.lab-multiline', expected.card], ['form:has([aria-label="Send prompt"])', expected.card],
+        ['#inherit-probe', expected.item], ['#inherit-child', expected.item],
+        ['#md-case [data-slot="message-bubble"] code', expected.inner], ['#md-plain code', expected.inner],
+        ['#segment .absolute', expected.inner], ['#underline [role="tab"][aria-selected="false"]', expected.inner],
+        ['#range-case [aria-hidden="true"]', expected.detail], ['#range-case [aria-hidden="true"] > div', expected.detail],
+        ['[data-compaction-context-bar]', expected.detail], ['[data-compaction-context-fill]', expected.detail]
+      ]) await assertCorners(selector, radius, shape, selector)
+      const field = await evaluate(`(() => {
+        const node = document.querySelector('.lab-field')
+        return { radius: parseFloat(getComputedStyle(node).borderTopLeftRadius), height: node.offsetHeight }
+      })()`)
+      assert.ok(field.radius < field.height / 2, 'single-line fields retain straight sides')
+      await assertCorners('#range-case [role="slider"] > div', '9999px', 'superellipse(1)', 'circular slider thumb')
+      if (!reduced) await screenshot(`${theme}-slider`, '#range-case')
+      // Change the parent's shape without remounting: inherit must follow
+      // runtime changes, not capture the original superellipse.
+      await evaluate('document.querySelector("#inherit-probe").classList.add("corner-round")')
+      await assertCorners('#inherit-child', expected.item, 'superellipse(1)', 'dynamic inherited round override')
+      await evaluate('document.querySelector("#inherit-probe").classList.remove("corner-round")')
+      await assertCorners('#inherit-child', expected.item, shape, 'inherited shape restored')
+      await beginFrames('#primary'); await pause(80)
+      const controlFrames = await endFrames()
+      assert.ok(controlFrames.length > 0 && nativeFrames(controlFrames), 'ordinary control paints the expected four-corner curve: ' + JSON.stringify(controlFrames))
+      assert.equal(await style('#status-dot', 'corner-shape'), 'superellipse(1)', 'status dots stay circular')
+      assert.equal(await evaluate('(()=>{const e=document.querySelector("#status-dot"),s=getComputedStyle(e),r=e.getBoundingClientRect();return r.width===r.height&&r.width>0&&parseFloat(s.borderTopLeftRadius)>=r.width/2})()'), true, 'the full-round status stays a circle at its actual size')
+      assert.equal(await evaluate('getComputedStyle(document.getElementById("pseudo"),"::before").cornerShape'), 'superellipse(1)', 'pseudo-element full-round stays circular')
+      await assertCorners('#pseudo', expected.item, shape, 'ordinary pseudo-element follows the live shape', '::after')
+      // Exercise actual chart particles and their dynamically mounted hover
+      // rings, not a copied capsule utility on an inert sample.
+      const heatCell = await evaluate(`(()=>{const e=document.querySelector('#heat-case [data-heat-cell]');e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()`)
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...heatCell })
+      await evaluate(`document.querySelector('#heat-case [data-heat-cell]').focus({preventScroll:true})`)
+      for (let i = 0; i < 40; i++) {
+        if (await evaluate(`!!document.querySelector('#heat-case .rounded-inherit')`)) break
+        await pause(25)
       }
-      for (const [preset, expected] of Object.entries(CORNER_PRESETS)) {
-        await evaluate(`window.setUiStyle(${JSON.stringify(preset)})`)
-        // The selected controls animate `transition-colors` (200ms), and the
-        // checkbox's FRAME reads `background-color`/`color` below, so the sweep
-        // must let that settle: a 150ms sample once caught the square→squircle
-        // fill mid-interpolation as an `oklab(...)` mix and reported two boxes
-        // that are in fact identical at rest as unequal.
-        await pause(400)
-        const shape = shapeOf(preset)
-        for (const [selector, radius] of [
-          ['#primary', expected.item],
-          ['#inherit-probe', expected.item], ['#inherit-child', expected.item],
-          ['#md-case [data-slot="message-bubble"] code', expected.inner], ['#md-plain code', expected.inner],
-          ['#segment .absolute', expected.inner], ['#underline [role="tab"][aria-selected="false"]', expected.inner]
-        ]) await assertCorners(selector, radius, shape, preset + ': ' + selector)
-        assert.equal(await style('.lab-field', 'border-radius'), '0px', preset + ': the input underline stays straight')
-        // Change the parent's shape without remounting: inherit must follow
-        // runtime changes, not capture the previous preset's superellipse.
-        await evaluate('document.querySelector("#inherit-probe").classList.add("corner-round")')
-        await assertCorners('#inherit-child', expected.item, 'superellipse(1)', preset + ': dynamic inherited round override')
-        await evaluate('document.querySelector("#inherit-probe").classList.remove("corner-round")')
-        await assertCorners('#inherit-child', expected.item, shape, preset + ': inherited shape restored')
-        await beginFrames('#primary'); await pause(80)
-        const controlFrames = await endFrames()
-        assert.ok(controlFrames.length > 0 && nativeFrames(controlFrames, preset), preset + ': ordinary control paints the expected four-corner curve: ' + JSON.stringify(controlFrames))
-        assert.equal(await style('#status-dot', 'corner-shape'), 'superellipse(1)', preset + ': true circles never acquire the preset shape')
-        assert.equal(await evaluate('(()=>{const e=document.querySelector("#status-dot"),s=getComputedStyle(e),r=e.getBoundingClientRect();return r.width===r.height&&r.width>0&&parseFloat(s.borderTopLeftRadius)>=r.width/2})()'), true, preset + ': the full-round status stays a circle at its actual size')
-        assert.equal(await evaluate('getComputedStyle(document.getElementById("pseudo"),"::before").cornerShape'), 'superellipse(1)', preset + ': pseudo-element full-round stays circular')
-        await assertCorners('#pseudo', expected.item, shape, preset + ': ordinary pseudo-element follows the live shape', '::after')
-        // Exercise actual chart particles and their dynamically mounted hover
-        // rings, not a copied capsule utility on an inert sample.
-        const heatCell = await evaluate(`(()=>{const e=document.querySelector('#heat-case [data-heat-cell]');e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()`)
-        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...heatCell })
-        await evaluate(`document.querySelector('#heat-case [data-heat-cell]').focus({preventScroll:true})`)
-        for (let i = 0; i < 40; i++) {
-          if (await evaluate(`!!document.querySelector('#heat-case .rounded-inherit')`)) break
-          await pause(25)
-        }
-        for (const selector of ['#heat-case [data-heat-cell]', '#heat-case [data-heat-cell] > span', '#heat-case .rounded-inherit']) {
-          await assertCorners(selector, expected.capsule, 'superellipse(1)', preset + ': chart capsule/ring ' + selector)
-        }
-        await assertCorners('#heat-case button.size-3', expected.detail, shape, preset + ': chart legend')
-        await evaluate('document.activeElement.blur();window.scrollTo(0,0)')
-        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }); await pause(180)
-        for (const [token, value] of Object.entries(expected)) {
-          assert.equal(
-            await evaluate(`getComputedStyle(document.documentElement).getPropertyValue("--app-radius-${token}").trim()`),
-            value,
-            preset + ': --app-radius-' + token
-          )
-        }
-        const sendRadius = parseFloat(await style('[aria-label="Send prompt"]', 'border-top-left-radius'))
-        assert.equal(
-          sendRadius,
-          parseFloat(expected.item),
-          preset + ': the composer send control takes the shared icon step, never the capsule step (got ' + sendRadius + ', expected ' + parseFloat(expected.item) + ')'
-        )
-        assert.equal(await style('[aria-label="Send prompt"]', 'corner-shape'), shape, preset + ': the send control follows the active corner shape')
-        // The inline-code highlight box follows the semantic scale too: one step
-        // rounder than the smallest token in the superellipse style, and still a
-        // hard edge in the square style.
-        const inlineRadius = parseFloat(await style('#md-plain code', 'border-top-left-radius'))
-        assert.equal(inlineRadius, parseFloat(expected.inner), preset + ': the inline-code highlight box takes the inner step (got ' + inlineRadius + ', expected ' + parseFloat(expected.inner) + ')')
-        assert.equal(
-          inlineRadius > parseFloat(expected.detail),
-          preset !== 'square',
-          preset + ': the inline-code highlight box is rounder than the smallest scale step in both non-square styles (got ' + inlineRadius + ' against a detail step of ' + parseFloat(expected.detail) + ')'
-        )
-        // Defect 1: the pill LIST takes the scale's card step, never the capsule.
-        // A tall vertical pill list (the Settings nav, the Tools/Skills/
-        // Subagents/Extensions section lists) is much taller than it is wide, so
-        // the capsule's 9999px radius clamps to half its WIDTH and its top and
-        // bottom render as semicircles. `rounded-capsule` is `!important`, so no
-        // call site could have overridden it.
-        const pill = await evaluate('(()=>{const e=document.querySelector("#pill-list [role=tablist]");const r=e.getBoundingClientRect();return {width:r.width,height:r.height,radius:parseFloat(getComputedStyle(e).borderTopLeftRadius),shape:getComputedStyle(e).cornerShape}})()')
-        assert.ok(pill.width > 0 && pill.height > pill.width, preset + ': the fixture pill list is a tall vertical list (got ' + pill.width + '×' + pill.height + ')')
-        assert.equal(pill.radius, parseFloat(expected.card), preset + ': the pill container takes the scale card step, so a tall pill list cannot turn into a capsule (got radius ' + pill.radius + ', expected ' + parseFloat(expected.card) + ' — a capsule would clamp to half its width and read as semicircular ends)')
-        assert.ok(pill.radius < Math.min(pill.width, pill.height) / 2, preset + ': the pill container keeps small rounded corners, not semicircular ends (radius ' + pill.radius + ' on a ' + pill.width + '×' + pill.height + ' list)')
-        assert.equal(pill.shape, shape, preset + ': the pill container follows the preset curve, not a forced capsule')
-        // The moving INDICATOR takes the CONTROL step like its tab: a selected
-        // row reads as a normal small-radius block, never a left/right
-        // semicircle pill.
-        const pillIndicator = await evaluate('(()=>{const e=document.querySelector("#pill-list [role=tablist] > div > span");if(!e)return null;const r=e.getBoundingClientRect();return {width:r.width,height:r.height,radius:parseFloat(getComputedStyle(e).borderTopLeftRadius)}})()')
-        assert.ok(pillIndicator && pillIndicator.width > 0, preset + ': the fixture pill list renders its moving indicator')
-        assert.equal(
-          pillIndicator.radius,
-          parseFloat(expected.item),
-          preset + ': the pill indicator takes the control step like its tab, not semicircular capsule ends (got radius ' + pillIndicator.radius + ', expected ' + parseFloat(expected.item) + ', box ' + pillIndicator.width + '×' + pillIndicator.height + ')'
-        )
-        assert.ok(pillIndicator.radius < Math.min(pillIndicator.width, pillIndicator.height) / 2, preset + ': the pill indicator keeps small rounded corners, not semicircular ends (radius ' + pillIndicator.radius + ' on a ' + pillIndicator.width + '×' + pillIndicator.height + ' row)')
-        // Every tab fill takes the scale's step, so no tab paints a
-        // hard-edged rectangle in the squircle style: the pill nav takes the
-        // control step (asserted above through its moving indicator) and the
-        // compact horizontal strips the inner step — the segment variant's
-        // browser pages AND the underline variant's rail/file tabs.
-        const underline = await evaluate('(()=>{const e=document.querySelector("#underline [role=tab][aria-selected=false]"),s=getComputedStyle(e),r=e.getBoundingClientRect();return {width:r.width,height:r.height,radius:parseFloat(s.borderTopLeftRadius),shape:s.cornerShape}})()')
-        assert.ok(underline.width > 0 && underline.height > 0, `${preset}: the fixture underline tab renders`)
-        assert.equal(
-          underline.radius,
-          parseFloat(expected.inner),
-          `${preset}: the underline tab fill takes the scale inner step (got ${underline.radius}, expected ${parseFloat(expected.inner)})`
-        )
-        assert.ok(
-          underline.radius < underline.height / 2,
-          `${preset}: the compact tab fill keeps small rounded corners rather than clamping into a capsule (radius ${underline.radius} on a ${underline.height}px row)`
-        )
-        assert.equal(underline.shape, shape, `${preset}: the underline tab fill follows the preset curve`)
-        const [toggle, choice, point, radio] = await evaluate(`
-          ['#toggle-checkbox', '#check-mark-box', '#point-checkbox', '[role="radio"][aria-checked="true"]'].map(selector => {
-            const control = document.querySelector(selector)
-            const frame = getComputedStyle(control)
-            const mark = control.querySelector('[data-checkbox-mark], :scope > span')
-            const markStyle = getComputedStyle(mark)
-            const path = mark.querySelector('path[d]')
-            return {
-              size: control.getBoundingClientRect().width,
-              radius: parseFloat(frame.borderTopLeftRadius),
-              shape: frame.cornerShape,
-              fill: frame.backgroundColor,
-              ink: frame.color,
-              tag: mark.localName,
-              glyph: mark.dataset.appIcon,
-              hasPath: !!path?.getAttribute('d')?.trim(),
-              markSize: mark.getBoundingClientRect().width,
-              markRadius: parseFloat(markStyle.borderTopLeftRadius),
-              markShape: markStyle.cornerShape,
-              strokeWidth: path ? parseFloat(getComputedStyle(path).strokeWidth) : 0
-            }
-          })
-        `)
-        const square = preset === 'square'
-        for (const [name, control] of [['checkbox', toggle], ['radio', radio]]) {
-          assert.equal(control.size, 14, `${preset}: the ${name} keeps its text-sized frame`)
-          assert.equal(control.shape, 'superellipse(1)', `${preset}: the ${name} uses circular corners`)
-          assert.ok(square ? control.radius === 0 : control.radius >= control.size / 2, `${preset}: the ${name} frame follows the preset`)
-        }
-        assert.equal(toggle.fill, choice.fill, preset + ': the on toggle uses the filled check option background')
-        assert.equal(toggle.ink, choice.ink, preset + ': the on toggle uses the same contrasting check color')
-        assert.equal(toggle.glyph, 'check', preset + ': the on toggle is marked with a check')
-        assert.ok(toggle.hasPath, preset + ': the check has visible artwork')
-        assert.equal(radio.tag, 'span', preset + ': the selected radio uses a point')
-        assert.equal(radio.markShape, 'superellipse(1)', preset + ': the radio point uses circular corners')
-        assert.ok(square ? radio.markRadius === 0 : radio.markRadius >= radio.markSize / 2, preset + ': the radio point follows the preset')
-        if (square) {
-          assert.ok(toggle.markSize > choice.markSize, 'square: the filled toggle check gains weight at its larger rendered size')
-          assert.equal(point.tag, 'span', 'square: the grouped choice draws its point')
-          assert.equal(point.markRadius, 0, 'square: the grouped choice point keeps its straight edges')
-          assert.equal(point.fill, radio.fill, 'square: the grouped choice shares the outlined radio fill')
-        } else {
-          assert.ok(toggle.strokeWidth > choice.strokeWidth, preset + ': the toggle check has a stronger stroke')
-          assert.equal(point.glyph, 'check', preset + ': the grouped choice draws its rounded check')
-          assert.equal(point.fill, choice.fill, preset + ': both grouped choice controls use the filled check background')
-          assert.equal(point.strokeWidth, choice.strokeWidth, preset + ': grouped choice checks share the standard stroke')
-        }
-        await screenshot(`${theme}-${reduced ? 'reduced' : 'motion'}-${preset}-gallery`)
+      for (const selector of ['#heat-case [data-heat-cell]', '#heat-case [data-heat-cell] > span', '#heat-case .rounded-inherit']) {
+        await assertCorners(selector, expected.capsule, 'superellipse(1)', 'chart capsule/ring ' + selector)
+      }
+      await assertCorners('#heat-case button.size-3', expected.detail, shape, 'chart legend')
+      await evaluate('document.activeElement.blur();window.scrollTo(0,0)')
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }); await pause(180)
+      const sendRadius = parseFloat(await style('[aria-label="Send prompt"]', 'border-top-left-radius'))
+      assert.equal(
+        sendRadius,
+        parseFloat(expected.item),
+        'the composer send control takes the shared icon step, never the capsule step (got ' + sendRadius + ', expected ' + parseFloat(expected.item) + ')'
+      )
+      assert.equal(await style('[aria-label="Send prompt"]', 'corner-shape'), shape, 'the send control follows the active corner shape')
+      // Defect 1: the pill LIST takes the scale's card step, never the capsule.
+      // A tall vertical pill list (the Settings nav, the Tools/Skills/
+      // Subagents/Extensions section lists) is much taller than it is wide, so
+      // the capsule's 9999px radius clamps to half its WIDTH and its top and
+      // bottom render as semicircles. `rounded-capsule` is `!important`, so no
+      // call site could have overridden it.
+      const pill = await evaluate('(()=>{const e=document.querySelector("#pill-list [role=tablist]");const r=e.getBoundingClientRect();return {width:r.width,height:r.height,radius:parseFloat(getComputedStyle(e).borderTopLeftRadius),shape:getComputedStyle(e).cornerShape}})()')
+      assert.ok(pill.width > 0 && pill.height > pill.width, 'the fixture pill list is a tall vertical list (got ' + pill.width + '×' + pill.height + ')')
+      assert.equal(pill.radius, parseFloat(expected.card), 'the pill container takes the scale card step, so a tall pill list cannot turn into a capsule (got radius ' + pill.radius + ', expected ' + parseFloat(expected.card) + ' — a capsule would clamp to half its width and read as semicircular ends)')
+      assert.ok(pill.radius < Math.min(pill.width, pill.height) / 2, 'the pill container keeps small rounded corners, not semicircular ends (radius ' + pill.radius + ' on a ' + pill.width + '×' + pill.height + ' list)')
+      assert.equal(pill.shape, shape, 'the pill container uses continuous corners, not a forced capsule')
+      // The moving INDICATOR takes the CONTROL step like its tab: a selected
+      // row reads as a normal small-radius block, never a left/right
+      // semicircle pill.
+      const pillIndicator = await evaluate('(()=>{const e=document.querySelector("#pill-list [role=tablist] > div > span");if(!e)return null;const r=e.getBoundingClientRect();return {width:r.width,height:r.height,radius:parseFloat(getComputedStyle(e).borderTopLeftRadius)}})()')
+      assert.ok(pillIndicator && pillIndicator.width > 0, 'the fixture pill list renders its moving indicator')
+      assert.equal(
+        pillIndicator.radius,
+        parseFloat(expected.item),
+        'the pill indicator takes the control step like its tab, not semicircular capsule ends (got radius ' + pillIndicator.radius + ', expected ' + parseFloat(expected.item) + ', box ' + pillIndicator.width + '×' + pillIndicator.height + ')'
+      )
+      assert.ok(pillIndicator.radius < Math.min(pillIndicator.width, pillIndicator.height) / 2, 'the pill indicator keeps small rounded corners, not semicircular ends (radius ' + pillIndicator.radius + ' on a ' + pillIndicator.width + '×' + pillIndicator.height + ' row)')
+      // Every tab fill takes the scale's step, so no tab paints a
+      // hard-edged rectangle in the squircle style: the pill nav takes the
+      // control step (asserted above through its moving indicator) and the
+      // compact horizontal strips the inner step — the segment variant's
+      // browser pages AND the underline variant's rail/file tabs.
+      const underline = await evaluate('(()=>{const e=document.querySelector("#underline [role=tab][aria-selected=false]"),s=getComputedStyle(e),r=e.getBoundingClientRect();return {width:r.width,height:r.height,radius:parseFloat(s.borderTopLeftRadius),shape:s.cornerShape}})()')
+      assert.ok(underline.width > 0 && underline.height > 0, `the fixture underline tab renders`)
+      assert.equal(
+        underline.radius,
+        parseFloat(expected.inner),
+        `the underline tab fill takes the scale inner step (got ${underline.radius}, expected ${parseFloat(expected.inner)})`
+      )
+      assert.ok(
+        underline.radius < underline.height / 2,
+        `the compact tab fill keeps small rounded corners rather than clamping into a capsule (radius ${underline.radius} on a ${underline.height}px row)`
+      )
+      assert.equal(underline.shape, shape, `the underline tab fill uses continuous corners`)
+      const [toggle, choice, radio] = await evaluate(`
+        ['#toggle-checkbox', '#check-mark-box', '[role="radio"][aria-checked="true"]'].map(selector => {
+          const control = document.querySelector(selector)
+          const frame = getComputedStyle(control)
+          const mark = control.querySelector('[data-checkbox-mark], :scope > span')
+          const markStyle = getComputedStyle(mark)
+          const path = mark.querySelector('path[d]')
+          return {
+            size: control.getBoundingClientRect().width,
+            radius: parseFloat(frame.borderTopLeftRadius),
+            shape: frame.cornerShape,
+            fill: frame.backgroundColor,
+            ink: frame.color,
+            tag: mark.localName,
+            glyph: mark.dataset.appIcon,
+            family: mark.dataset.iconFamily,
+            hasPath: !!path?.getAttribute('d')?.trim(),
+            markSize: mark.getBoundingClientRect().width,
+            markRadius: parseFloat(markStyle.borderTopLeftRadius),
+            markShape: markStyle.cornerShape,
+            strokeWidth: path ? parseFloat(getComputedStyle(path).strokeWidth) : 0
+          }
+        })
+      `)
+      for (const [name, control] of [['checkbox', toggle], ['radio', radio]]) {
+        assert.equal(control.size, 14, `the ${name} keeps its text-sized frame`)
+        assert.equal(control.shape, 'superellipse(1)', `the ${name} uses circular corners`)
+        assert.ok(control.radius >= control.size / 2, `the ${name} frame is circular`)
+      }
+      assert.equal(toggle.fill, choice.fill, 'the on toggle uses the filled check option background')
+      assert.equal(toggle.ink, choice.ink, 'the on toggle uses the same contrasting check color')
+      assert.equal(toggle.glyph, 'check', 'the on toggle is marked with a check')
+      assert.ok(toggle.hasPath, 'the check has visible artwork')
+      assert.equal(radio.tag, 'span', 'the selected radio uses a point')
+      assert.equal(radio.markShape, 'superellipse(1)', 'the radio point uses circular corners')
+      assert.ok(radio.markRadius >= radio.markSize / 2, 'the radio point is circular')
+      if (toggle.family === 'remix') {
+        assert.ok(toggle.markSize > choice.markSize, 'the filled toggle check gains weight at its larger rendered size')
+      } else {
+        assert.ok(toggle.strokeWidth > choice.strokeWidth, 'the outline toggle check has a stronger stroke')
+      }
+      await screenshot(`${theme}-${reduced ? 'reduced' : 'motion'}-gallery`)
 
       // The dialog is portalled outside #root. Check entry frames, focus trap,
       // shadow, and native corners at every observed frame (not just at rest).
@@ -477,23 +428,13 @@ app.on('window-all-closed',()=>app.quit());`)
       await evaluate(`document.querySelector('[data-trigger="modal"]').click()`); await pause(450)
       const frames = await endFrames()
       assert.ok(frames.length > 4, 'entry frame sampler ran')
-      assert.ok(nativeFrames(frames, preset), preset + ': dialog corners stay native on every entry frame: ' + JSON.stringify(frames))
-      await assertCorners(dialog, expected.window, shape, preset + ': portal dialog')
-      // A preset change while the portal is OPEN must not leave an animation-
-      // owned shape behind. Keep the dialog node and focus through the cycle.
-      await evaluate(`window.savedDialog=document.querySelector(${JSON.stringify(dialog)});void 0`)
-      for (const next of ['squircle', 'rounded', 'square', preset]) {
-        await evaluate(`window.setUiStyle(${JSON.stringify(next)})`); await pause(100)
-        await assertCorners(dialog, CORNER_PRESETS[next].window, shapeOf(next), next + ': live portal switch')
-        assert.equal(await evaluate(`window.savedDialog===document.querySelector(${JSON.stringify(dialog)})`), true, next + ': portal stays mounted')
-      }
+      assert.ok(nativeFrames(frames), 'dialog corners stay native on every entry frame: ' + JSON.stringify(frames))
+      await assertCorners(dialog, expected.window, shape, 'portal dialog')
       if (reduced) assert.ok(frames.every(f => f.transform === 'none'), 'reduced motion has no scale')
       assert.notEqual(await style(dialog, 'box-shadow'), 'none')
-      if (preset === 'square' && !dark && !reduced) {
+      if (!dark && !reduced) {
         // Negative control: the original beUI mask must fail the geometric
-        // oracle despite still reporting corner-shape: squircle. The mask uses
-        // a fixed radius — the square-style branch's own radius is 0 and would
-        // clip nothing.
+        // oracle despite reporting continuous corners.
         await beginFrames(dialog)
         await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(dialog)});e.style.clipPath='inset(0 round 24px)'})()`)
         await pause(80)
@@ -507,7 +448,8 @@ app.on('window-all-closed',()=>app.quit());`)
         const target = await evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(close)}).getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`)
         await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...target }); await pause(180)
         assert.notEqual(await style(close, 'background-color'), transparent, 'the close button gains a fill on hover')
-        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }); await pause(180)
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 })
+        await evaluate(`Promise.all(document.querySelector(${JSON.stringify(close)}).getAnimations().map(animation => animation.finished)).then(() => true)`)
         assert.equal(await style(close, 'background-color'), transparent, 'the close button clears the fill after hover')
       }
       assert.equal(await evaluate('document.activeElement.id'), 'dialog-input', 'dialog initially focuses its field')
@@ -515,7 +457,7 @@ app.on('window-all-closed',()=>app.quit());`)
       assert.equal(await evaluate('document.activeElement.getAttribute("aria-label")'), 'Close dialog', 'Shift+Tab traps at the last control')
       await key('Tab', 'Tab', 9)
       assert.equal(await evaluate('document.activeElement.id'), 'dialog-input', 'Tab wraps to first control')
-      await screenshot(`${theme}-${reduced ? 'reduced' : 'motion'}-${preset}-dialog`)
+      await screenshot(`${theme}-${reduced ? 'reduced' : 'motion'}-dialog`)
       if (!dark && !reduced) {
         await send('Emulation.setDeviceMetricsOverride', { width: 760, height: 700, deviceScaleFactor: 1, mobile: false })
         await evaluate(`document.querySelector(${JSON.stringify(dialog)}).style.maxWidth='none'`)
@@ -526,7 +468,7 @@ app.on('window-all-closed',()=>app.quit());`)
       await beginFrames(dialog)
       await key('Escape'); await pause(350)
       const exits = await endFrames()
-      assert.ok(exits.every(f => f.shape === shape && f.clip === 'none'), preset + ': exit keeps the current shape and never restores circular masks')
+      assert.ok(exits.every(f => f.shape === shape && f.clip === 'none'), 'exit keeps the current shape and never restores circular masks')
       assert.equal(await evaluate('document.activeElement.dataset.trigger'), 'modal', 'Escape returns focus')
       assert.equal(await evaluate(`document.querySelector(${JSON.stringify(dialog)})===null`), true, 'dialog exits completely')
 
@@ -538,8 +480,8 @@ app.on('window-all-closed',()=>app.quit());`)
         await evaluate('window.controls.setPopover(true)'); await pause(500)
         const samples = await endFrames()
         assert.ok(samples.length > 4)
-        assert.ok(nativeFrames(samples, preset), preset + ': popover corners survive every frame: ' + JSON.stringify(samples))
-        await assertCorners(popover, expected.window, shape, preset + ': portal popover')
+        assert.ok(nativeFrames(samples), 'popover corners survive every frame: ' + JSON.stringify(samples))
+        await assertCorners(popover, expected.card, shape, 'portal popover')
         await evaluate('document.getElementById("popover-focus").focus()')
         await key('Escape'); await pause(30)
         assert.equal(await evaluate('document.querySelector("[data-morph-popover-portal]")?.inert ?? true'), true, 'exit releases interaction immediately')
@@ -550,19 +492,22 @@ app.on('window-all-closed',()=>app.quit());`)
         assert.equal(await evaluate('document.querySelector("[data-morph-popover-portal]")===null'), true, 'popover finishes its exit')
         assert.equal(await evaluate('document.activeElement.dataset.trigger'), 'popover')
       }
-      console.log(`${preset}/${theme}/${reduced ? 'reduced' : 'motion'}: ${frames.length} dialog frames; native popovers above/below, instant/reduced paths and focus passed`)
-      }
+      console.log(`${theme}/${reduced ? 'reduced' : 'motion'}: ${frames.length} dialog frames; native popovers above/below, instant/reduced paths and focus passed`)
     }
 
     // A live token change must reach animation-owned corners and tab indicators
     // as well as ordinary CSS consumers, without remounting these components.
     await evaluate('window.controls.setSelect(true);window.controls.setModal(true)')
     await pause(750)
-    await evaluate('document.documentElement.style.setProperty("--app-radius-control","23px");document.documentElement.style.setProperty("--app-radius-window","34px");document.documentElement.style.setProperty("--app-radius-inner","7px")')
-    for (const selector of ['#primary', '.lab-select button[aria-haspopup="listbox"]', '.lab-select [role="listbox"]']) {
-      for (const corner of ['top-left', 'top-right', 'bottom-left', 'bottom-right']) assert.equal(await style(selector, 'border-' + corner + '-radius'), '23px', selector + ': live token on ' + corner)
+    await evaluate('document.documentElement.style.setProperty("--app-radius-control","23px");document.documentElement.style.setProperty("--app-radius-card","17px");document.documentElement.style.setProperty("--app-radius-window","34px");document.documentElement.style.setProperty("--app-radius-inner","7px")')
+    const assertSelectCorners = async () => {
+      await assertCorners('.lab-select button[aria-haspopup="listbox"]', '23px', shape, 'select trigger')
+      await assertCorners('.lab-select [role="listbox"]', '17px', shape, 'floating select list')
     }
-    assert.equal(await style('.lab-field', 'border-radius'), '0px', 'the input underline stays straight through a live corner token change')
+    await assertSelectCorners()
+    await assertCorners('#primary', '23px', shape, 'live button radius')
+    await assertCorners('.lab-multiline', '17px', shape, 'live multiline radius')
+    await assertCorners('.lab-field', '23px', shape, 'live single-line control radius')
     assert.equal(await style('[aria-modal="true"]', 'border-top-left-radius'), '34px')
     assert.equal(await style('#segment .absolute', 'border-top-left-radius'), '7px')
     assert.equal(await style('#underline [role="tab"][aria-selected="false"]', 'border-top-left-radius'), '7px', 'the underline tab fill carries the inner token live')
@@ -573,13 +518,11 @@ app.on('window-all-closed',()=>app.quit());`)
     await evaluate(`Object.assign(document.querySelector('.lab-select').style,{position:'fixed',bottom:'8px',left:'40px',width:'280px'});window.controls.setSelect(true)`)
     await pause(750)
     assert.equal(await evaluate('document.querySelector(".lab-select [role=listbox]").classList.contains("bottom-full")'), true, 'select flips upward')
-    for (const selector of ['.lab-select button[aria-haspopup="listbox"]', '.lab-select [role="listbox"]']) {
-      for (const corner of ['top-left', 'top-right', 'bottom-left', 'bottom-right']) assert.equal(await style(selector, 'border-' + corner + '-radius'), '23px', 'upward Select shares the token')
-    }
-    await evaluate('document.documentElement.style.removeProperty("--app-radius-control");document.documentElement.style.removeProperty("--app-radius-window");document.documentElement.style.removeProperty("--app-radius-inner")')
+    await assertSelectCorners()
+    await evaluate('document.documentElement.style.removeProperty("--app-radius-control");document.documentElement.style.removeProperty("--app-radius-card");document.documentElement.style.removeProperty("--app-radius-window");document.documentElement.style.removeProperty("--app-radius-inner")')
     await key('Escape'); await pause(450)
   }
-  console.log('PASS: square/rounded/squircle native corners, four-corner paint, circular exceptions, pseudo-elements, inherited layers, charts, live tokens, animation frames, themes and focus.')
+  console.log('PASS: squircle native corners, four-corner paint, circular exceptions, pseudo-elements, inherited layers, charts, live tokens, animation frames, themes and focus.')
 } finally {
   ws?.close()
   if (child && child.exitCode === null) {

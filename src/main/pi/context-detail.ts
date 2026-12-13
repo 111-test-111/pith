@@ -1,9 +1,11 @@
+import { addReportedOutput, type OutputUsage } from '../../shared/output-usage'
 import { contextComposition } from './context-composition'
 import type {
   ContextBreakdownDTO,
   ContextDetailDTO,
   ContextRequestDTO,
   ContextUsageDTO,
+  ContextWarmingDTO,
   ThinkingLevel
 } from '../../shared/types'
 
@@ -13,8 +15,8 @@ import type {
  * cost) or by the composer ring's own readout; two things it cannot answer are
  * derived here:
  *
- * - **the reasoning split** — `Usage.reasoning` is a documented subset of
- *   `output` that the SDK's totals drop, so it is summed from the session
+ * - **output splits** — reasoning and generated image tokens are subsets of
+ *   `output` that the SDK's totals drop, so they are summed from the session
  *   entries (the summary entries' usage counts too: those are real LLM calls
  *   that the stats fold in as well);
  * - **composition** — folded system state and SDK estimates, independently of
@@ -43,12 +45,14 @@ export interface ContextDetailInput {
    * change it. Only statistics leave this module. */
   messages: readonly any[]
   /** `sessionManager.getEntries()`: every entry of the file (all branches), for
-   * the reasoning split the stats drop. */
+   * the output splits the stats drop. */
   entries: readonly any[]
   stats: ContextStatsLike
   /** The composer ring's readout, independent of category estimates. */
   usage: ContextUsageDTO
   request?: ContextRequestDTO | null
+  warming?: ContextWarmingDTO['live']
+  compaction?: ContextDetailDTO['compaction']
   meta: {
     sessionId: string
     sessionPath: string | null
@@ -61,6 +65,27 @@ export interface ContextDetailInput {
     createdAt: number | null
     lastActivity: number | null
   }
+}
+
+// Match getSessionStats() on all branches. Nested calls are already billed
+// by their outer tool receipt and must never add another charge.
+function billedUsage(entry: any) {
+  if (entry?.type === 'message') {
+    const m = entry.message
+    return m?.role === 'assistant' || m?.role === 'toolResult' ? m.usage : undefined
+  }
+  if (entry?.type === 'usage' || entry?.type === 'branch_summary' || entry?.type === 'compaction') return entry.usage
+}
+
+export function costsReported(entries: readonly any[]): boolean {
+  let billed = false
+  for (const entry of entries) {
+    const usage = billedUsage(entry)
+    if (!usage) continue
+    if (usage.cost?.totalFromProvider !== true) return false
+    billed = true
+  }
+  return billed
 }
 
 /**
@@ -82,31 +107,25 @@ export function statsFromEntries(entries: readonly any[]): ContextStatsLike {
   let cacheRead = 0
   let cacheWrite = 0
   let cost = 0
-  let totalFromProvider: boolean | undefined
-  const addUsage = (usage: any): void => {
-    if (!usage) return
-    input += usage.input ?? 0
-    output += usage.output ?? 0
-    cacheRead += usage.cacheRead ?? 0
-    cacheWrite += usage.cacheWrite ?? 0
-    cost += usage.cost?.total ?? 0
-    totalFromProvider = totalFromProvider !== false && usage.cost?.totalFromProvider === true
-  }
   for (const entry of entries) {
-    if ((entry?.type === 'usage' || entry?.type === 'branch_summary' || entry?.type === 'compaction') && entry.usage) addUsage(entry.usage)
+    const usage = billedUsage(entry)
+    if (usage) {
+      input += usage.input ?? 0
+      output += usage.output ?? 0
+      cacheRead += usage.cacheRead ?? 0
+      cacheWrite += usage.cacheWrite ?? 0
+      cost += usage.cost?.total ?? 0
+    }
     if (entry?.type !== 'message') continue
     totalMessages++
     const message = entry.message
     if (message?.role === 'user') userMessages++
-    else if (message?.role === 'toolResult') {
-      toolResults++
-      addUsage(message.usage)
-    } else if (message?.role === 'assistant') {
+    else if (message?.role === 'toolResult') toolResults++
+    else if (message?.role === 'assistant') {
       assistantMessages++
       if (Array.isArray(message.content)) {
         toolCalls += message.content.filter((part: any) => part.type === 'toolCall').length
       }
-      addUsage(message.usage)
     }
   }
   return {
@@ -116,7 +135,7 @@ export function statsFromEntries(entries: readonly any[]): ContextStatsLike {
     toolResults,
     totalMessages,
     tokens: { input, output, cacheRead, cacheWrite, total: input + output + cacheRead + cacheWrite },
-    cost, totalFromProvider: totalFromProvider === true
+    cost, totalFromProvider: costsReported(entries)
   }
 }
 
@@ -132,31 +151,36 @@ export function cacheHitRate(tokens: ContextStatsLike['tokens']): number | null 
   return input > 0 ? Math.min(tokens.cacheRead / input, 1) : null
 }
 
-/**
- * Reasoning tokens over the whole session. The SDK reports them per request and
- * drops them from `SessionStats`, so they are summed back from the entries:
- * message entries carry them on the message, `compaction`/`branch_summary` on
- * the entry itself. `null` (not 0) when no provider exposed a split — a real 0
- * and "the provider is silent" must not read the same in the UI.
- */
-export function reasoningTokens(entries: readonly any[]): number | null {
-  let total = 0
-  let reported = false
+// SessionStats drops optional splits. Sum only the same billed entries and
+// never descend into nested calls already included by the parent receipt.
+export function reportedOutput(entries: readonly any[]): OutputUsage {
+  const output: OutputUsage = {}
+  for (const entry of entries) addReportedOutput(output, billedUsage(entry))
+  return output
+}
+
+function warmingCharges(entries: readonly any[], live: ContextWarmingDTO['live'] = null): ContextWarmingDTO {
+  let calls = 0
+  let cost: number | null = 0
+  let reported = true
   for (const entry of entries) {
-    const usage =
-      entry?.type === 'message' ? entry.message?.usage : entry?.type === 'compaction' || entry?.type === 'branch_summary' || entry?.type === 'usage' ? entry.usage : undefined
-    const reasoning = usage?.reasoning
-    if (typeof reasoning !== 'number' || !Number.isFinite(reasoning) || reasoning < 0) continue
-    reported = true
-    total += reasoning
+    if (entry?.type !== 'usage' || entry.kind !== 'cache_warm') continue
+    calls++
+    const charge = entry.usage?.cost
+    if (charge?.totalFromProvider !== true) reported = false
+    if (!Number.isFinite(charge?.total) || charge.total < 0) cost = null
+    else if (cost !== null) cost += charge.total
   }
-  return reported ? total : null
+  return { live, calls, cost, totalFromProvider: calls > 0 && reported && cost !== null }
 }
 
 export function buildContextDetail(input: ContextDetailInput): ContextDetailDTO {
   const { stats, usage, meta } = input
   const projection = contextComposition(input.messages)
+  const output = reportedOutput(input.entries)
   return {
+    warming: warmingCharges(input.entries, input.warming),
+    compaction: input.compaction,
     sessionId: meta.sessionId,
     sessionPath: meta.sessionPath,
     title: meta.title,
@@ -175,7 +199,8 @@ export function buildContextDetail(input: ContextDetailInput): ContextDetailDTO 
     tokens: {
       input: stats.tokens.input,
       output: stats.tokens.output,
-      reasoning: reasoningTokens(input.entries),
+      reasoning: output.reasoning ?? null,
+      imageOutput: output.imageOutput ?? null,
       cacheRead: stats.tokens.cacheRead,
       cacheWrite: stats.tokens.cacheWrite,
       total: stats.tokens.total

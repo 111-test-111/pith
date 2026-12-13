@@ -181,7 +181,7 @@ export function ShortcutsSection() {
 
   return (
     <div className="space-y-6">
-      <p className="px-1 text-xs leading-ui text-muted-foreground">{t('shortcuts.intro')}</p>
+      <p className="text-xs leading-ui text-muted-foreground">{t('shortcuts.intro')}</p>
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
           <Input
@@ -205,7 +205,7 @@ export function ShortcutsSection() {
         </Button>
       </div>
       {storageError ? (
-        <p role="alert" className="px-1 text-xs text-destructive">
+        <p role="alert" className="text-xs text-destructive">
           {t('shortcuts.storageError')}
         </p>
       ) : null}
@@ -221,7 +221,7 @@ export function ShortcutsSection() {
               return (
                 // relative: the floating error note anchors to the row's
                 // bottom-right (the buttons' right edge), never to the page.
-                <div key={id} className="relative px-4 py-3">
+                <div key={id} className="relative py-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div className="min-w-0 flex-1 basis-44">
                       <p
@@ -232,7 +232,7 @@ export function ShortcutsSection() {
                       >
                         {name(id)}
                       </p>
-                      <p className="mt-0.5 text-xs leading-ui-tight text-muted-foreground">
+                      <p className="mt-1 text-sm leading-ui text-muted-foreground">
                         {t(`shortcuts.${id}.hint` as MessageKey)}
                       </p>
                     </div>
@@ -325,7 +325,7 @@ export function ShortcutsSection() {
                   {(editing && error) || (!editing && rowIssue?.id === id) ? (
                     <p
                       role="alert"
-                      className="pointer-events-none absolute right-0 top-full z-20 mt-1.5 w-max max-w-72 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs leading-ui-tight text-destructive shadow-lg"
+                      className="pointer-events-none absolute right-0 top-full z-20 mt-1.5 w-max max-w-72 rounded-card border border-border bg-card px-2.5 py-1.5 text-xs leading-ui-tight text-destructive shadow-overlay"
                     >
                       {editing ? error : rowIssue?.message}
                     </p>
@@ -337,9 +337,9 @@ export function ShortcutsSection() {
         )
       })}
       {matches.length === 0 ? (
-        <p className="px-1 text-xs text-muted-foreground">{t('shortcuts.noResults')}</p>
+        <p className="text-xs text-muted-foreground">{t('shortcuts.noResults')}</p>
       ) : null}
-      <p className="px-1 text-xs leading-ui text-muted-foreground/70">{t('shortcuts.footnote')}</p>
+      <p className="text-xs leading-ui text-muted-foreground/70">{t('shortcuts.footnote')}</p>
     </div>
   )
 }

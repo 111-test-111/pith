@@ -18,6 +18,7 @@ await mkdir(bundleDir, { recursive: true })
 await build({
   entryPoints: {
     mcp: join(repo, 'src/main/pi/mcp.ts'),
+    editor: join(repo, 'src/renderer/src/lib/mcp-config.ts'),
     presets: join(repo, 'src/renderer/src/lib/mcp-presets.ts')
   },
   outdir: bundleDir,
@@ -28,6 +29,7 @@ await build({
   logLevel: 'error'
 })
 const mcp = await import(pathToFileURL(join(bundleDir, 'mcp.mjs')).href)
+const editor = await import(pathToFileURL(join(bundleDir, 'editor.mjs')).href)
 const { MCP_PRESETS, buildMcpPreset, findMcpPreset } = await import(pathToFileURL(join(bundleDir, 'presets.mjs')).href)
 const sdk = import.meta.resolve('@earendil-works/pi-coding-agent')
 const { validateMcpServerConfig } = await import(new URL('./core/mcp-servers.js', sdk))
@@ -43,11 +45,25 @@ const globalConfig = {
   }
 }
 const projectConfig = {
+  $schema: 'https://pi.dev/schemas/mcp.schema.json',
   mcpServers: {
-    duplicate: { url: 'https://project.example/mcp', exposure: 'direct', toolExposure: { 'write_*': 'hidden' } },
-    local: { command: 'node', args: ['server.mjs'], env: { API_KEY: '${API_KEY}' } }
+    duplicate: { url: 'https://project.example/mcp', protocol: '2026-07-28', exposure: 'direct', toolExposure: { 'write_*': 'hidden' } },
+    local: { command: 'node', protocol: 'auto', args: ['server.mjs'], env: { API_KEY: '${API_KEY}' } }
   }
 }
+assert.equal(editor.validateMcpConfigDocument(projectConfig, 'project'), null)
+const edited = editor.upsertMcpServer(projectConfig, editor.serverEntryToForm('duplicate', projectConfig.mcpServers.duplicate))
+assert.equal(edited.mcpServers.duplicate.protocol, '2026-07-28')
+assert.equal(edited.$schema, projectConfig.$schema)
+const stdioForm = editor.serverEntryToForm('local', projectConfig.mcpServers.local)
+assert.equal(editor.formToServerEntry(stdioForm).protocol,'auto')
+stdioForm.protocol = '2026-07-28'
+assert.equal(editor.formToServerEntry(stdioForm).protocol,'2026-07-28')
+assert(!('protocol' in editor.formToServerEntry(editor.createEmptyMcpServerForm())))
+assert.equal(editor.validateMcpConfigDocument({ mcpServers: { override: { enabled: false, protocol: 'auto' } } }, 'project'), 'override.protocol')
+assert.equal(editor.validateMcpConfigDocument({ ...projectConfig, $schema: 3 }), '$schema')
+const invalidProtocol = { mcpServers: { bad: { command: 'node', protocol: 'unknown' } } }
+assert.equal(editor.validateMcpConfigDocument(invalidProtocol), 'bad.protocol')
 await writeFile(globalPath, '\uFEFF' + JSON.stringify(globalConfig, null, 2))
 await writeFile(projectPath, JSON.stringify(projectConfig, null, 2))
 await writeFile(oldProjectPath, JSON.stringify({ mcpServers: { ignored: { command: 'old' } } }))
@@ -84,6 +100,8 @@ assert.ok(mcp.readMcpConfigIssues(cwd, agentDir, false).some((issue) => issue.co
 assert.equal(mcp.mcpServerDetail('beui', live.get('beui').tools).tools[0].name, 'inspect', 'detail comes from live tools')
 
 const initialGlobal = await readFile(globalPath, 'utf8')
+assert.throws(() => mcp.writeMcpConfigFile('global', JSON.stringify(invalidProtocol), cwd, agentDir, true,
+  { path: globalPath, content: initialGlobal }), /protocol/)
 assert.throws(() => mcp.upsertMcpServerEntry({ name: 'beui', originalName: null, entry: { command: 'node' } }, { cwd, agentDir }), /already exists/)
 assert.throws(() => mcp.upsertMcpServerEntry({ name: 'beui', originalName: 'duplicate', entry: { command: 'node' } }, { cwd, agentDir }), /already exists/)
 assert.throws(() => mcp.upsertMcpServerEntry({ name: 'removed', originalName: 'removed', entry: { command: 'node' } }, { cwd, agentDir }), /no longer exists/)
@@ -96,6 +114,8 @@ mcp.setMcpServerDisabled('duplicate', true, { cwd, agentDir, projectTrusted: tru
 let projectOnDisk = JSON.parse(await readFile(projectPath, 'utf8'))
 assert.equal(projectOnDisk.mcpServers.duplicate.enabled, false)
 assert.equal(projectOnDisk.mcpServers.duplicate.toolExposure['write_*'], 'hidden')
+assert.equal(projectOnDisk.mcpServers.duplicate.protocol, '2026-07-28')
+assert.equal(projectOnDisk.$schema, projectConfig.$schema)
 assert.equal(globalConfig.mcpServers.beui.headers.Authorization, 'Bearer ${TOKEN}')
 mcp.setMcpServerDisabled('duplicate', false, { cwd, agentDir, projectTrusted: true })
 projectOnDisk = JSON.parse(await readFile(projectPath, 'utf8'))

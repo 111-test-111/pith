@@ -1,0 +1,40 @@
+html, body {
+  height: auto;
+  background: transparent;
+  overflow: clip;
+}
+
+#visualization-root {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+
+.visualization-stack,
+.visualization-row {
+  display: grid;
+  min-width: 0;
+  gap: 1.25rem;
+}
+
+.visualization-stack {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.visualization-row {
+  --visualization-row-min: 10rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(var(--visualization-row-min), 100%), 1fr));
+  align-items: start;
+}
+
+.visualization-row:has(figure, [data-visualization-steps], [data-visualization-table]) {
+  --visualization-row-min: 17rem;
+  column-gap: 1.5rem;
+}
+
+.visualization-row:has([data-visualization-function], [data-visualization-geometry]) {
+  --visualization-row-min: 21rem;
+}
+
+.visualization-row:has([data-visualization-diagram], [data-visualization-table], [data-visualization-diagnostics], [data-visualization-steps]) {
+  --visualization-row-min: 23rem;
+}

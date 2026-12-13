@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { JSX } from 'react'
+import type { JSX, ReactNode } from 'react'
 import { Bot, Globe, Plus, X } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/motion/tabs'
@@ -52,6 +52,24 @@ const pendingRowOf = (id: string, owner: string, navigateTo?: string): BrowserPa
   pending: true,
   navigateTo
 })
+
+/** One tab's recorded favicon, or the caller's fallback mark once that image
+ *  fails to load. The guest reports the last `page-favicon-updated` URL — not
+ *  whether it is reachable — so an unfetchable icon would otherwise leave
+ *  Chromium's broken-image glyph. */
+function BrowserTabFavicon({ favicon, fallback }: { favicon: string; fallback: ReactNode }): JSX.Element {
+  const [broken, setBroken] = useState<string>()
+  if (broken === favicon) return <>{fallback}</>
+  return (
+    <img
+      src={favicon}
+      alt=""
+      aria-hidden="true"
+      className="size-3.5 shrink-0 rounded-detail object-contain"
+      onError={() => setBroken(favicon)}
+    />
+  )
+}
 
 /** Display url of a page row: localNav truth first, server meta as fallback;
  *  markers (the hosting convention, not a user-facing location) read as
@@ -786,6 +804,14 @@ export function BrowserPane({
                 // a page that has, in fact, already appeared.
                 const label = nav?.title || page.title || url || 'about:blank'
                 const isActive = page.id === effectiveSelectedId
+                // A page without a usable logo shows the browser's own mark:
+                // the guest only ever reports a favicon URL, and that URL can
+                // fail (blocked, private, a dead path), which would otherwise
+                // leave Chromium's broken-image glyph in the strip.
+                const favicon = nav?.favicon
+                const fallbackIcon = !isHumanBrowserOwner(page.owner)
+                  ? <Bot aria-hidden="true" className="size-4 shrink-0" />
+                  : <Globe aria-hidden="true" className="size-3.5 shrink-0" />
                 return (
                   <div key={page.id} className="group/browser-page relative flex items-center" data-browser-tab={page.id}>
                     <LabelTooltip content={url || undefined} wrap>
@@ -793,18 +819,7 @@ export function BrowserPane({
                         value={page.id}
                         className={cn('h-7 min-h-0 gap-1.5 pl-2.5 pr-7', isActive && 'text-foreground')}
                       >
-                        {nav?.favicon ? (
-                          <img
-                            src={nav.favicon}
-                            alt=""
-                            aria-hidden="true"
-                            className="size-3.5 shrink-0 rounded-detail object-contain"
-                          />
-                        ) : !isHumanBrowserOwner(page.owner) ? (
-                          <Bot aria-hidden="true" className="size-4 shrink-0" />
-                        ) : (
-                          <Globe aria-hidden="true" className="size-3.5 shrink-0" />
-                        )}
+                        {favicon ? <BrowserTabFavicon favicon={favicon} fallback={fallbackIcon} /> : fallbackIcon}
                         <MiddleEllipsis name={label} className="max-w-28 text-xs" />
                       </TabsTrigger>
                     </LabelTooltip>

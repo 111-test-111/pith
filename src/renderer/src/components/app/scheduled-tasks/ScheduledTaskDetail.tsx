@@ -138,23 +138,25 @@ export function ScheduledTaskDetail({ task, onRunNow, onTogglePause, onEditConfi
             onChange={source => { setDraft({ ...draft, source }); setError(null) }}
             className="min-h-0 flex-1"
             classNames={{
-              field: 'flex min-h-0 flex-1 flex-col border-l-0! py-2',
+              field: 'flex min-h-0 flex-1 flex-col py-2',
               input: 'h-auto! min-h-0 max-h-[round(down,100%,1lh)] flex-1 font-mono text-content leading-content [mask-image:var(--scheduled-source-fade,none)]'
             }}
           />
         ) : (
-          <FadeScroll
-            key={task.revision}
-            data-scheduled-prompt
-            data-file-markdown
-            role="region"
-            aria-label={t('scheduledTasks.editor.prompt')}
-            tabIndex={0}
-            className="min-h-0 outline-none focus-visible:outline-1 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-            contentClassName="px-1 py-2"
-          >
-            <Markdown>{task.prompt}</Markdown>
-          </FadeScroll>
+          <div className="app-input-field flex min-h-0 flex-col overflow-hidden rounded-card">
+            <FadeScroll
+              key={task.revision}
+              data-scheduled-prompt
+              data-file-markdown
+              role="region"
+              aria-label={t('scheduledTasks.editor.prompt')}
+              tabIndex={0}
+              className="min-h-0 outline-none"
+              contentClassName="px-3.5 py-2"
+            >
+              <Markdown>{task.prompt}</Markdown>
+            </FadeScroll>
+          </div>
         )}
         {error ? (
           <p id={errorId} role="alert" className="flex shrink-0 items-center gap-1.5 text-xs text-destructive">

@@ -1,3 +1,4 @@
+import { addReportedOutput, type OutputUsage } from '../../../shared/output-usage'
 import type {
   UsageStatsDTO
 } from '../../../shared/types'
@@ -199,7 +200,7 @@ export interface UsageLayer {
   requests: number
 }
 
-export interface UsageChartModel {
+export interface UsageChartModel extends OutputUsage {
   days: string[]
   /** Bottom→top stacking order (Other and the smallest series at the bottom). */
   layers: UsageLayer[]
@@ -233,6 +234,7 @@ export function buildUsageChartModel(
   const days = usageRangeDays(range, today, stats.firstDay)
   const dayIndex = new Map(days.map((d, i) => [d, i]))
 
+  const output: OutputUsage = {}
   let allReported = true
   interface Group { label: string; daily: number[]; cost: number; requests: number; total: number }
   const groups = new Map<string, Group>()
@@ -248,6 +250,7 @@ export function buildUsageChartModel(
       if (!p) continue
       const i = dayIndex.get(day)
       if (i === undefined) continue
+      addReportedOutput(output, p)
       g.daily[i] += p.tokens
       if (p.requests > 0) allReported &&= p.totalFromProvider === true
       g.cost += p.cost
@@ -311,6 +314,7 @@ export function buildUsageChartModel(
   })
 
   return {
+    ...output,
     days,
     layers,
     legend: [...layers].reverse(),

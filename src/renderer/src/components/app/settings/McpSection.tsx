@@ -20,6 +20,7 @@ import { Checkbox } from '@/components/motion/checkbox'
 import { Input } from '@/components/motion/input'
 import { RadioGroup, RadioGroupItem } from '@/components/motion/radio'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/motion/select'
+import { Tabs, TabsList, TabsTrigger } from '@/components/motion/tabs'
 import { Tooltip } from '@/components/motion/tooltip'
 import { useI18n } from '@/i18n'
 import { useOpenWebLink } from '@/lib/browser/open-link'
@@ -30,6 +31,7 @@ import { AgentDisclosure } from '@/components/agents/agent-disclosure'
 import {
   MCP_DOCS_URL,
   MCP_EXPOSURES,
+  MCP_PROTOCOLS,
   isMcpOverride,
   mcpServerKey,
   createEmptyMcpServerForm,
@@ -73,6 +75,7 @@ import type {
 import { ConfirmDialog } from '../ConfirmDialog'
 import { LabelTooltip } from '../LabelTooltip'
 import { McpCatalog, McpPresetDialog, McpServerIcon, useMcpPresetSearch } from './McpCatalog'
+import { SettingsList } from './SettingsRow'
 import { SettingsHeader } from './SettingsHeader'
 
 /**
@@ -384,9 +387,9 @@ export function McpSection({ active, onOpenProviders }: { active: boolean; onOpe
       ) : null}
 
       <section aria-labelledby="mcp-servers-title">
-        <div className="mb-3 flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
+        <div className="mb-4 flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
           <div className="min-w-0">
-            <h3 id="mcp-servers-title" className="text-sm font-semibold text-foreground">{t('mcp.configuredTitle')}</h3>
+            <h3 id="mcp-servers-title" className="text-base font-semibold text-foreground">{t('mcp.configuredTitle')}</h3>
             <LabelTooltip content={data.global.path} wrap wrapperClassName="mt-1 block max-w-full min-w-0">
               <p className="truncate font-mono text-xs leading-ui-tight text-muted-foreground">{shortenPath(data.global.path)}</p>
             </LabelTooltip>
@@ -409,7 +412,7 @@ export function McpSection({ active, onOpenProviders }: { active: boolean; onOpe
         {status === 'error' ? <p role="alert" className="mb-3 break-words text-xs text-destructive">{t('mcp.loadFailed')} {error}</p> : null}
         {data.configIssues.length > 0 ? <ConfigIssues issues={data.configIssues} /> : null}
 
-        <div data-mcp-roster className="divide-y divide-border/60 rounded-card border border-border/70 bg-card">
+        <SettingsList leadingDivider data-mcp-roster>
           {roster.length === 0 ? (
             <div className="flex min-h-28 flex-col items-center justify-center gap-2 px-4 py-4 text-center">
               <Plug className="size-5 text-muted-foreground" />
@@ -432,7 +435,7 @@ export function McpSection({ active, onOpenProviders }: { active: boolean; onOpe
               onOpenProviders={onOpenProviders}
             />
           ))}
-        </div>
+        </SettingsList>
         <Button
           variant="ghost"
           size="sm"
@@ -444,7 +447,7 @@ export function McpSection({ active, onOpenProviders }: { active: boolean; onOpe
           <ChevronRight className={cn('size-3.5', jsonOpen && 'rotate-90')} />
           {t('mcp.jsonConfig')}
         </Button>
-        <div id="mcp-json-config" hidden={!jsonOpen} className="mt-2 rounded-card border border-border/70 bg-card p-4">
+        <div id="mcp-json-config" hidden={!jsonOpen} className="mt-2">
           <GlobalJsonConfig key={data.global.path} file={data.global} />
         </div>
       </section>
@@ -574,7 +577,7 @@ function ServerRow({
         : null
 
   return (
-    <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 px-4 py-2.5 @min-[28rem]:grid-cols-[auto_minmax(0,1fr)_auto]" data-mcp-server={server.name}>
+    <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 py-3.5 @min-[28rem]:grid-cols-[auto_minmax(0,1fr)_auto]" data-mcp-server={server.name}>
       <McpServerIcon preset={preset} transport={server.transport} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -836,9 +839,9 @@ function ServerEditorDialog({
 
   return (
     <CenterMorphModal open={editor !== null} onOpenChange={onOpenChange}>
-      <CenterMorphModalContent ariaLabel={title} showCloseButton={false} dismissible={!saving} className="max-w-[52rem] p-5">
+      <CenterMorphModalContent ariaLabel={title} showCloseButton={false} dismissible={!saving} className="max-w-[52rem]">
       {form && editor ? (
-        <div className="flex max-h-[calc(100dvh-6rem)] flex-col">
+        <div className="flex max-h-[calc(100dvh-6rem)] flex-col p-5">
           <h2 className={FORM_PANEL_TITLE}>{title}</h2>
           <div data-form-items className="mt-3 grid min-h-0 flex-1 gap-5 overflow-y-auto overscroll-contain p-1 md:grid-cols-2">
             {!editor.targetPath ? (
@@ -886,7 +889,7 @@ function ServerEditorDialog({
                   classNames={{ ...FORM_INPUT_LABEL, input: 'font-mono text-sm leading-ui' }}
                   onChange={onSnippetChange}
                 />
-                <p className="mt-1.5 text-caption leading-ui-tight text-muted-foreground/70">
+                <p className="mt-1.5 text-xs leading-ui-tight text-muted-foreground/70">
                   {t('mcp.snippetHint')}
                 </p>
               </div>
@@ -904,15 +907,16 @@ function ServerEditorDialog({
 
             <div>
               <p className={FORM_FIELD_HEADING}>{t('mcp.type')}</p>
-              <RadioGroup
+              <Tabs
+                variant="underline"
                 value={form.transport}
                 onValueChange={(transport) => set({ transport: transport as McpTransportKind })}
-                orientation="horizontal"
-                className="w-full"
               >
-                <RadioGroupItem value="stdio" label={t('mcp.type.stdio')} className={cn('flex-1', FORM_CHOICE_TEXT)} />
-                <RadioGroupItem value="http" label={t('mcp.type.http')} className={cn('flex-1', FORM_CHOICE_TEXT)} />
-              </RadioGroup>
+                <TabsList ariaLabel={t('mcp.type')} className="app-single-line flex w-full items-stretch text-xs">
+                  <TabsTrigger value="stdio" className="min-h-0 flex-1 justify-center text-xs">{t('mcp.type.stdio')}</TabsTrigger>
+                  <TabsTrigger value="http" className="min-h-0 flex-1 justify-center text-xs">{t('mcp.type.http')}</TabsTrigger>
+                </TabsList>
+              </Tabs>
             </div>
 
             <Input
@@ -1005,9 +1009,9 @@ function ServerEditorDialog({
                   <AgentDisclosure id="mcp-oauth-options" open={oauthOpen} className="grid gap-5 pt-2 md:grid-cols-2">
                 <div>
                   <p className={FORM_FIELD_HEADING}>{t('mcp.oauthRegistration')}</p>
-                  <Select value={form.oauthRegistration ?? 'auto'} onValueChange={value => set({ oauthRegistration: value as McpServerForm['oauthRegistration'] })}>
+                  <Select textClassName="text-xs" value={form.oauthRegistration ?? 'auto'} onValueChange={value => set({ oauthRegistration: value as McpServerForm['oauthRegistration'] })}>
                     <SelectTrigger aria-label={t('mcp.oauthRegistration')}><SelectValue /></SelectTrigger>
-                    <SelectContent>
+                    <SelectContent portal>
                       <SelectItem value="auto">{t('mcp.registrationAuto')}</SelectItem>
                       <SelectItem value="dcr">{t('mcp.registrationDcr')}</SelectItem>
                       <SelectItem value="cimd">{t('mcp.registrationCimd')}</SelectItem>
@@ -1083,6 +1087,22 @@ function ServerEditorDialog({
               </>
             )}
 
+            <div>
+              <p className={FORM_FIELD_HEADING}>{t('mcp.protocol')}</p>
+              <Select textClassName="text-xs" value={form.protocol ?? 'auto'} onValueChange={protocol => set({ protocol: protocol as McpServerEntry['protocol'] })}>
+                <SelectTrigger aria-label={t('mcp.protocol')}><SelectValue /></SelectTrigger>
+                <SelectContent portal>
+                  {MCP_PROTOCOLS.map(protocol => (
+                    <SelectItem key={protocol} value={protocol}>
+                      {protocol === 'auto' ? t('mcp.protocolAuto') : protocol}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="mt-1.5 text-xs leading-ui-tight text-muted-foreground">
+                {t(form.protocol === '2026-07-28' ? 'mcp.protocolStatelessHint' : 'mcp.protocolAutoHint')}
+              </p>
+            </div>
             <ExposureField value={form.exposure} onChange={(exposure) => set({ exposure })} />
             <ToolExposureEditor rows={form.toolExposure} onChange={(toolExposure) => set({ toolExposure })} />
             <label className="flex items-center gap-2 text-xs text-foreground">
@@ -1119,17 +1139,17 @@ function ExposureField({ value, onChange }: { value: McpExposure; onChange: (val
   return (
     <div>
       <p className={FORM_FIELD_HEADING}>{t('mcp.exposure')}</p>
-      <Select value={value} onValueChange={(next) => onChange(next as McpExposure)}>
-        <SelectTrigger className="w-full text-xs" aria-label={t('mcp.exposure')}><SelectValue /></SelectTrigger>
+      <Select textClassName="text-xs" value={value} onValueChange={(next) => onChange(next as McpExposure)}>
+        <SelectTrigger aria-label={t('mcp.exposure')}><SelectValue /></SelectTrigger>
         <SelectContent portal>
           {MCP_EXPOSURES.map((exposure) => (
-            <SelectItem key={exposure} value={exposure} className="text-xs">
+            <SelectItem key={exposure} value={exposure}>
               {t(`mcp.exposure.${exposure}` as MessageKey)}
             </SelectItem>
           ))}
         </SelectContent>
       </Select>
-      <p className="mt-1.5 text-caption leading-ui-tight text-muted-foreground">{t(`mcp.exposureHint.${value}` as MessageKey)}</p>
+      <p className="mt-1.5 text-xs leading-ui-tight text-muted-foreground">{t(`mcp.exposureHint.${value}` as MessageKey)}</p>
     </div>
   )
 }
@@ -1152,15 +1172,16 @@ function ToolExposureEditor({ rows, onChange }: { rows: McpKeyValue[]; onChange:
               onChange={(key) => onChange(rows.map((item, i) => i === index ? { ...item, key } : item))}
             />
             <Select
+              textClassName="text-xs"
               value={MCP_EXPOSURES.includes(row.value as McpExposure) ? row.value : 'codemode'}
               onValueChange={(value) => onChange(rows.map((item, i) => i === index ? { ...item, value } : item))}
             >
-              <SelectTrigger className="w-44 text-xs" aria-label={t('mcp.toolExposure')}>
+              <SelectTrigger className="w-44" aria-label={t('mcp.toolExposure')}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent portal>
                 {MCP_EXPOSURES.map((exposure) => (
-                  <SelectItem key={exposure} value={exposure} className="text-xs">
+                  <SelectItem key={exposure} value={exposure}>
                     {t(`mcp.exposure.${exposure}` as MessageKey)}
                   </SelectItem>
                 ))}
@@ -1176,7 +1197,7 @@ function ToolExposureEditor({ rows, onChange }: { rows: McpKeyValue[]; onChange:
           <Plus className="size-3.5" />{t('mcp.addToolExposure')}
         </Button>
       </div>
-      <p className="mt-1.5 text-caption leading-ui-tight text-muted-foreground">{t('mcp.toolExposureHint')}</p>
+      <p className="mt-1.5 text-xs leading-ui-tight text-muted-foreground">{t('mcp.toolExposureHint')}</p>
     </div>
   )
 }

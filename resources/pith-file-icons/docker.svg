@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <style>@media(prefers-color-scheme:dark){:root{--paint-0:#89bdff}}</style>
+  <path d="M1.31 8.9H11.53Q12.72 8.32 12.45 6.27L14.84 7.46Q12.82 13.95 6.47 13.95Q1.96 13.95 1.31 8.9Z" fill="none" stroke="var(--paint-0,#3978c9)" stroke-width="1.41" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="6.47" y="0.94" width="2.04" height="2.01" rx="0.42" fill="var(--paint-0,#3978c9)"/>
+  <rect x="1.29" y="3.46" width="2.04" height="2.01" rx="0.42" fill="var(--paint-0,#3978c9)"/>
+  <rect x="3.88" y="3.46" width="2.04" height="2.01" rx="0.42" fill="var(--paint-0,#3978c9)"/>
+  <rect x="6.47" y="3.46" width="2.04" height="2.01" rx="0.42" fill="var(--paint-0,#3978c9)"/>
+  <rect x="1.29" y="5.98" width="2.04" height="2.01" rx="0.42" fill="var(--paint-0,#3978c9)"/>
+  <rect x="3.88" y="5.98" width="2.04" height="2.01" rx="0.42" fill="var(--paint-0,#3978c9)"/>
+  <rect x="6.47" y="5.98" width="2.04" height="2.01" rx="0.42" fill="var(--paint-0,#3978c9)"/>
+  <rect x="9.059999999999999" y="5.98" width="2.04" height="2.01" rx="0.42" fill="var(--paint-0,#3978c9)"/>
+</svg>

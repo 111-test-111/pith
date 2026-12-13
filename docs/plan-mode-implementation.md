@@ -28,6 +28,8 @@ Mode changes and approvals take the synchronous lock before any await. Prompt/ba
 
 The model supplies only `plan`. Main normalizes line endings, trims, rejects empty or over-128-KiB UTF-8 bodies, and stamps plan ID, revision, planning turn, entry and SHA-256. Never truncate a submitted document. Successful results must match the selected persisted branch and hash before becoming eligible.
 
+Plan revision instructions stay constant across turns. The stream overlay verifies the latest committed submission against its identity, hash, Markdown and visible result text. If compaction or an extension removes that result, the parent request receives one quoted copy before the latest user feedback. This temporary reference creates no branch entry, permission or approval. The tool call and result stay paired and the full document is still required for submission.
+
 A later awaited `agent.subscribe` runs after SDK persistence, fsyncs the exact result, publishes and seals the planning turn. The seal blocks later tools and background wakes until an admitted user opening or explicit transition. Queued steer/follow-up input remains queued and blocks approval. A later user turn marks the prior submission revision-pending until a complete replacement arrives.
 
 Approval under the lock:

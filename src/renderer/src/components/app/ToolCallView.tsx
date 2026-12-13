@@ -22,6 +22,7 @@ import { AskUserAnswers } from './AskUserPanel'
 import { ImagePreviewGroup, PreviewThumb } from './ImagePreview'
 import { ImageGenerationResult } from './ImageGenerationResult'
 import { ToolFileOutput } from './ToolFileOutput'
+import { FileTypeIcon } from './FileTypeIcon'
 import { searchRoot } from '@/lib/tool-output'
 import type { ImageContent, ToolCallContent, ToolResultMsg, ReadRangeDTO } from '../../../../shared/types'
 import type { DebugSessionDTO } from '../../../../shared/types'
@@ -212,8 +213,9 @@ function FileToolLabel({ tool, path, cwd, suffix, line }: { tool: string; path: 
  event.stopPropagation()
  navigation.openPath(resolveFromCwd(path, cwd), line)
  }}
- className="cursor-pointer font-medium text-primary underline underline-offset-4 hover:opacity-80"
+ className="cursor-pointer font-normal text-primary underline underline-offset-4 hover:opacity-80"
  >
+ <FileTypeIcon path={path} />
  {basename(path)}{suffix ?? ''}
  </span>
  {dir ? ` — ${dir}` : ''}
@@ -290,6 +292,7 @@ function LazyDiff({ file, diff, status, tool }: LazyDiffProps) {
   const highlight = diff.length <= 32_000 && diffContentLines(lines).length <= 400
   return (
     <FileDiff
+      bodyClassName="mr-1"
       lazyContent
       icon={<ToolIcon name={tool} className="text-muted-foreground" />}
       file={file}

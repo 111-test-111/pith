@@ -53,7 +53,8 @@ export function useHeatCalendarModel({
   const start = useMemo(() => (end ? addDays(mondayOf(end), -(weeks - 1) * 7) : null), [end, weeks]);
 
   const level = (w: number, d: number) => Math.max(0, Math.min(1, values?.[w]?.[d] ?? 0));
-  const bucket = (v: number) => Math.min(4, Math.floor(v * 5));
+  // local patch (pi-app): reserve the neutral bucket for days without activity.
+  const bucket = (v: number) => Math.ceil(v * (STEPS.length - 1));
   const fill = (b: number) => (b === 0 ? EMPTY : `color-mix(in srgb, ${color} ${STEPS[b]}%, transparent)`);
   const count = (v: number) => Math.round(v * maxCount);
   const dateOf = (w: number, d: number) => (start ? addDays(start, w * 7 + d) : null);

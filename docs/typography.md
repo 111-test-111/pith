@@ -18,7 +18,7 @@ PDF pages, HTML previews, browser guests, image/media canvases and font specimen
 
 Appearance composes `FontSizesGroup` from beUI inputs and buttons. A field edits a draft; blur or Enter clamps the integer to its supported range and commits it. Empty input restores the saved value; Escape cancels the draft without closing the enclosing settings surface. Restore defaults updates all three bases.
 
-The renderer stores one validated preference at `pi-app:font-sizes` in localStorage, alongside existing renderer appearance preferences. Invalid stored fields fall back independently; malformed JSON falls back to all defaults. `main.tsx` initializes the scale before mounting React. Storage events synchronize main and picture-in-picture renderers sharing the origin. No IPC or duplicate `AppSettings` shape is needed.
+The renderer stores one validated preference at `pi-app:font-sizes` in localStorage, alongside existing renderer appearance preferences. Invalid stored fields fall back independently; malformed JSON falls back to all defaults. `main.tsx` initializes the scale before mounting React. Storage events synchronize font sizes across same-origin windows. No IPC or duplicate `AppSettings` shape is needed.
 
 ## Geometry and rendering
 
@@ -30,7 +30,9 @@ The native plaintext prompt editor remains mounted; its existing observer recalc
 
 All single-line fields share the sessions sidebar filter's text and insets through [`lib/input-style.ts`](../src/renderer/src/lib/input-style.ts): the small interface text role, symmetric vertical padding and horizontal padding, including numeric fields, branch creation, searches and editable pickers. Height follows the chosen text role's line box; consumers supply widths, font families, alignment and adornments while the shared style owns text size and padding. Icons reserve additional text space. Input actions fill that height, and containing toolbars can grow with enlarged interface text. Multiline fields retain their separate row, text and padding geometry.
 
-Dropdown option names use the same text role as the selected value in their trigger. `Select` and the model picker carry that role through `textClassName`, including portalled lists. The composer uses small interface text in its model picker. Settings and record editors use the standard interface size for model choices, with smaller metadata and input badges. Horizontal tab and segmented choices use the beUI underline variant.
+Dropdown option names use the same text role as the selected value in their trigger. `Select` and the model picker carry that role through `textClassName`, including portalled lists. The composer uses small interface text in its model picker. Settings and record editors use the standard interface size for model choices, with smaller metadata and input badges.
+
+Triggers that display a selected value use `app-picker-trigger` in `styles.css` for a fill without a border. Single-line inputs retain their borders. Both use the same font-relative height, including the space occupied by the input's two edges, so fields with icons also align. The composer's model and permission controls, Git branch and review turn show a fill only on hover. The inline project link follows the heading. Callers can adjust width and horizontal spacing. Long values truncate by default, while explicitly wrapped labels can grow. Horizontal tab and segmented choices use the beUI underline variant.
 
 Markdown inline code scales with its containing text using the code/content ratio, so body code keeps the code preference and heading code grows with its heading. A registered inherited cap-height metric aligns the monospace run with the surrounding type; native inline fragments retain wrapping. Fenced code and other code views retain their independent base.
 

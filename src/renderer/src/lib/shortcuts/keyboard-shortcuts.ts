@@ -15,7 +15,6 @@ export const SHORTCUTS = [
   { id: 'newSession', group: 'chat', defaults: ['Mod+KeyN'] },
   { id: 'stopAgent', group: 'chat', defaults: ['Escape'] },
   // navigation
-  { id: 'commandPalette', group: 'navigation', defaults: ['Mod+KeyK'] },
   { id: 'sessionSearch', group: 'navigation', defaults: ['Mod+Shift+KeyF'] },
   { id: 'openSettings', group: 'navigation', defaults: ['Mod+Comma'] },
   { id: 'toggleSidebar', group: 'navigation', defaults: ['Mod+KeyB'] },

@@ -45,4 +45,4 @@ The pure lane calculation and SVG path geometry are adapted from ZCode under Apa
 
 ## Verification
 
-Run `npm run typecheck && npm run build`, then `npm test -- --no-prepare --suite git --suite git-ui --suite rewind-sdk --suite rewind --suite window-chrome --suite command-palette --strict-skips`. The Git integration suite uses disposable real repositories and a local bare remote; UI checks exercise the real pane, preload and IPC. No model or public-network access is required.
+Run `npm run typecheck && npm run build`, then `npm test -- --no-prepare --suite git --suite git-ui --suite rewind-sdk --suite rewind --suite window-chrome --strict-skips`. The Git integration suite uses disposable real repositories and a local bare remote; UI checks exercise the real pane, preload and IPC. No model or public-network access is required.

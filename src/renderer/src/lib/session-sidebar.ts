@@ -171,7 +171,7 @@ export interface SidebarListGroup {
 
 const SIDEBAR_PAGE_SIZE = 5
 
-export function sidebarGroupPage(group: SidebarListGroup, pages: number, activeRoot: string | null) {
+export function sidebarGroupPage<T extends { path: string }>(group: { sessions: readonly T[] }, pages: number, activeRoot: string | null) {
   // The current conversation (or the parent of a selected child) stays
   // reachable without spending one of the group's page slots.
   const sessions = group.sessions.slice(0, pages * SIDEBAR_PAGE_SIZE)
@@ -193,20 +193,20 @@ function dateBucket(timestamp: string, now: Date): SidebarGroupKind {
   return 'older'
 }
 
-export function buildSidebarGroups(sessions: SessionSummaryDTO[], folders: SidebarFolder[], preferences: SessionSidebarPreferences, options: { archived?: boolean; runningPaths?: ReadonlySet<string>; now?: Date } = {}): SidebarListGroup[] {
+export function buildSidebarGroups(sessions: SessionSummaryDTO[], folders: SidebarFolder[], preferences: SessionSidebarPreferences, options: { runningPaths?: ReadonlySet<string>; now?: Date } = {}): SidebarListGroup[] {
   const archived = new Set(preferences.archived), pinned = new Set(preferences.pinned), unread = new Set(preferences.unread)
   const filtering = preferences.filter !== 'all'
   const visible = sessions.filter((session) => {
-    if (archived.has(session.path) !== !!options.archived) return false
+    if (archived.has(session.path)) return false
     if (preferences.filter === 'running' && !(session.running || options.runningPaths?.has(session.path))) return false
     if (preferences.filter === 'unread' && !unread.has(session.path)) return false
     return true
   })
-  const pinnedSessions = options.archived ? [] : orderSessions(visible.filter((session) => pinned.has(session.path)), preferences.pinned)
-  const rest = options.archived ? visible : visible.filter((session) => !pinned.has(session.path))
+  const pinnedSessions = orderSessions(visible.filter((session) => pinned.has(session.path)), preferences.pinned)
+  const rest = visible.filter((session) => !pinned.has(session.path))
   const sort = (rows: SessionSummaryDTO[]) => orderSessions(rows, preferences.order, preferences.sort)
   const result: SidebarListGroup[] = pinnedSessions.length ? [{ id: PINNED_GROUP, kind: 'pinned', sessions: pinnedSessions }] : []
-  if (preferences.view === 'timeline' || options.archived) {
+  if (preferences.view === 'timeline') {
     const buckets = new Map<SidebarGroupKind, SessionSummaryDTO[]>()
     const effectiveSort = preferences.sort === 'manual' ? 'updated' : preferences.sort
     for (const session of orderSessions(rest, [], effectiveSort)) {
@@ -243,8 +243,8 @@ export function buildSidebarGroups(sessions: SessionSummaryDTO[], folders: Sideb
   return [...result, ...sections.sort((a, b) => preferences.sectionOrder.indexOf(a.id) - preferences.sectionOrder.indexOf(b.id))]
 }
 
-export function canMoveSidebarResource(preferences: SessionSidebarPreferences, sessions: ReadonlyMap<string, SessionSummaryDTO>, move: SidebarResourceMove, archived = false): boolean {
-  if (move.position === 'inside' || !move.targetId || move.itemId === move.targetId || archived) return false
+export function canMoveSidebarResource(preferences: SessionSidebarPreferences, sessions: ReadonlyMap<string, SessionSummaryDTO>, move: SidebarResourceMove): boolean {
+  if (move.position === 'inside' || !move.targetId || move.itemId === move.targetId) return false
   if (preferences.view === 'projects') {
     if (preferences.sectionOrder.includes(move.itemId) && preferences.sectionOrder.includes(move.targetId)) return true
     if (move.itemId.startsWith('folder:') && move.targetId.startsWith('folder:')) return true

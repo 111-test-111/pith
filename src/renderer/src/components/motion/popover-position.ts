@@ -70,13 +70,25 @@ export function usePopoverPortalPosition<
     const trigger = triggerRef.current;
     const content = contentRef.current;
     const observer = new ResizeObserver(update);
-    if (trigger) observer.observe(trigger);
+    if (trigger) {
+      observer.observe(trigger);
+      // local patch (pi-app): a sliding rail moves its fixed-width trigger without resizing it.
+      const rail = trigger.closest('[data-panel="right"]');
+      if (rail) observer.observe(rail);
+    }
     if (content) observer.observe(content);
+
+    // Sidebar rows animate via transforms after filtering or reordering.
+    // ResizeObserver cannot see that movement when the row size stays fixed.
+    const row = trigger?.closest('[role="treeitem"][data-resource-id]');
+    const motion = row ? new MutationObserver(update) : null;
+    if (row) motion?.observe(row, { attributeFilter: ["style"] });
 
     window.addEventListener("scroll", update, true);
     window.addEventListener("resize", update);
     return () => {
       observer.disconnect();
+      motion?.disconnect();
       window.removeEventListener("scroll", update, true);
       window.removeEventListener("resize", update);
     };

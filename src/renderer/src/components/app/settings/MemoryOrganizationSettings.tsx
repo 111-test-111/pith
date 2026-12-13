@@ -4,7 +4,7 @@ import { FolderOpen, Loader2 } from '@/lib/icons'
 import { useI18n } from '@/i18n'
 import type { MemoryOrganizationFolder, MemoryOrganizationState } from '../../../../../shared/memory'
 import { useToast } from '../ToastProvider'
-import { SettingsCard, SettingsRow } from './SettingsRow'
+import { SettingsList, SettingsRow } from './SettingsRow'
 
 export function MemoryOrganizationSettings({ active }: { active: boolean }) {
   const { t, locale } = useI18n()
@@ -43,27 +43,25 @@ export function MemoryOrganizationSettings({ active }: { active: boolean }) {
   const completed = state?.lastCompletedAt ? new Date(state.lastCompletedAt) : null
   const error = failed ? t('memory.organizationUnavailable') : state?.error ? t(`memory.organizationError.${state.error}`) : null
 
-  return <div data-memory-organization>
-    <SettingsCard>
-      <SettingsRow label={t('memory.organization')} description={t('memory.organizationHint')}>
-        <Button size="sm" variant="outline" className="whitespace-nowrap" disabled={running} aria-busy={running}
-          onClick={() => void start()}>
-          {running && <Loader2 aria-hidden className="size-3.5 animate-spin" />}
-          {t(running ? 'memory.organizing' : 'memory.organize')}
-        </Button>
-      </SettingsRow>
-      <SettingsRow className="flex-wrap" controlClassName="flex-wrap" label={t('memory.lastOrganized')}
-        description={completed ? <time dateTime={completed.toISOString()}>
-          {completed.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'medium' })}
-        </time> : t('memory.neverOrganized')}>
-        <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => void open('logs')}>
-          <FolderOpen aria-hidden className="size-3.5" />{t('memory.openOrganizationLogs')}
-        </Button>
-        <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => void open('backup')}>
-          <FolderOpen aria-hidden className="size-3.5" />{t('memory.openOrganizationBackup')}
-        </Button>
-      </SettingsRow>
-    </SettingsCard>
-    {error && <p role="alert" className="mt-2 text-xs text-destructive">{error}</p>}
-  </div>
+  return <SettingsList leadingDivider data-memory-organization>
+    <SettingsRow label={t('memory.organization')} description={t('memory.organizationHint')}>
+      <Button size="sm" variant="outline" className="whitespace-nowrap" disabled={running} aria-busy={running}
+        onClick={() => void start()}>
+        {running && <Loader2 aria-hidden className="size-3.5 animate-spin" />}
+        {t(running ? 'memory.organizing' : 'memory.organize')}
+      </Button>
+    </SettingsRow>
+    <SettingsRow controlClassName="flex-wrap" label={t('memory.lastOrganized')}
+      description={completed ? <time dateTime={completed.toISOString()}>
+        {completed.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'medium' })}
+      </time> : t('memory.neverOrganized')}>
+      <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => void open('logs')}>
+        <FolderOpen aria-hidden className="size-3.5" />{t('memory.openOrganizationLogs')}
+      </Button>
+      <Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => void open('backup')}>
+        <FolderOpen aria-hidden className="size-3.5" />{t('memory.openOrganizationBackup')}
+      </Button>
+    </SettingsRow>
+    {error && <p role="alert" className="pb-3 text-xs text-destructive">{error}</p>}
+  </SettingsList>
 }

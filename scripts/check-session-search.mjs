@@ -311,13 +311,17 @@ import '/src/styles.css';
 localStorage.setItem('pi-app:locale','en');
 const iso=new Date(0).toISOString();
 const hit=(id,text)=>({id,path:'/fixture/'+id+'.jsonl',cwd:'/fixture/project',projectless:false,label:'',title:{text,ranges:[]},snippet:null,modified:iso});
-const SESSIONS=Array.from({length:30},(_,i)=>hit('s'+i,'saved conversation '+i));
+const SESSIONS=Array.from({length:30},(_,i)=>({
+  ...hit('s'+i,'saved conversation '+i),label:'saved conversation '+i,
+  cwd:i<15?'/fixture/project':'/fixture/other',
+  subagents:i===0?[1,2].map(n=>({path:'/fixture/child'+n+'.jsonl',description:'child '+n,status:'completed',createdAt:iso})):[]
+}));
 window.requests=[];
 window.replyDelay=0;
 window.pi={searchSessions:(request)=>{
   window.requests.push(request);
   const query=request.query||'',hits=[];
-  if(query.includes('prose'))hits.push(hit('prose','prose result'));
+  if(query.includes('prose'))hits.push(hit('s0','prose result'));
   if(request.includeDetails&&query.includes('toolonly'))hits.push(hit('tool','toolonly result'));
   const result={hits,total:hits.length,incomplete:0};
   return window.replyDelay?new Promise((resolve)=>setTimeout(()=>resolve(result),window.replyDelay)):Promise.resolve(result);
@@ -330,6 +334,9 @@ function Fixture(){
 createRoot(document.getElementById('root')).render(React.createElement(Fixture));
 window.press=(node)=>{node.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerId:1,pointerType:'mouse',buttons:1}));node.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerId:1,pointerType:'mouse'}));node.click()};
 window.type=(value)=>{const input=document.querySelector('input');const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;set.call(input,value);input.dispatchEvent(new Event('input',{bubbles:true}))};
+window.project=()=>document.querySelector('[data-search-folder="/fixture/project"]');
+window.folderRows=()=>[window.project(),document.querySelector('[data-search-folder="/fixture/other"]')].map(folder=>folder.querySelectorAll('[data-search-title]').length);
+window.subagentLabels=()=>[...document.querySelectorAll('[data-search-subagents]')].map(node=>node.textContent.trim());
 window.panel=()=>{
   const box=[...document.querySelectorAll('[role="checkbox"]')][0]||null;
   const label=box?document.querySelector('label[for="'+box.id+'"]'):null;
@@ -419,10 +426,27 @@ app.on('window-all-closed',()=>app.quit());`)
       await writeFile(join(process.env.PI_SESSION_SEARCH_SCREENSHOT_DIR, 'search-exclude-toggle.png'), Buffer.from((await uiSend('Page.captureScreenshot')).data, 'base64'))
     }
 
+    // Each folder has its own five-row window. Two full folders also keep
+    // the initial frame tall enough for the geometry checks below.
+    assert.deepEqual(await uiEval('window.folderRows()'), [5, 5], 'each folder starts with five sessions')
+    assert.deepEqual(await uiEval('window.subagentLabels()'), ['2 subagents'], 'only the parent shows sessionSidebar.subagentCount')
+    for (const count of [10, 15]) {
+      await uiEval(`window.press(window.project().querySelector('[data-search-more]'))`)
+      await pause(150)
+      assert.deepEqual(await uiEval('window.folderRows()'), [count, 5], 'show more adds five only in the selected folder')
+    }
+    assert.ok(await uiEval(`!window.project().querySelector('[data-search-more]')`), 'no more button after the last session')
+    for (const count of [0, 5]) {
+      await uiEval(`window.press(window.project().querySelector('button[aria-expanded]'))`)
+      await pause(300)
+      assert.deepEqual(await uiEval('window.folderRows()'), [count, 5], 'collapsing removes rows and reopening resets the limit')
+    }
+
     // Default behaviour: prose hits, tool-only text does not.
     await uiEval(`window.type('prose')`)
     await pause(800)
     assert.ok(await uiEval(`document.querySelectorAll('[data-search-folder]').length > 0`), 'prose still hits with the default exclusion on')
+    assert.deepEqual(await uiEval('window.subagentLabels()'), ['2 subagents'], 'search hits reuse the session’s subagent count by path')
     await uiEval(`window.type('toolonly')`)
     await pause(800)
     const excluded = await uiEval('window.panel()')

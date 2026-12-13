@@ -39,6 +39,7 @@
               "role": "system",
               "sections": {
                 "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                 "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
               },
               "timestamp": 0
@@ -56,6 +57,15 @@
           ]
         },
         "options": {
+          "identity": {
+            "attribution": {
+              "categories": [
+                "cli-agent"
+              ],
+              "name": "pi",
+              "url": "https://pi.dev"
+            }
+          },
           "maxRetryDelayMs": 60000,
           "sessionId": "{{session}}",
           "toolExecution": "parallel",
@@ -92,6 +102,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0
@@ -117,6 +128,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0
@@ -430,6 +442,7 @@
               "role": "system",
               "sections": {
                 "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                 "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
               },
               "timestamp": 0
@@ -486,6 +499,15 @@
           ]
         },
         "options": {
+          "identity": {
+            "attribution": {
+              "categories": [
+                "cli-agent"
+              ],
+              "name": "pi",
+              "url": "https://pi.dev"
+            }
+          },
           "maxRetryDelayMs": 60000,
           "sessionId": "{{session}}",
           "toolExecution": "parallel",
@@ -522,6 +544,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0
@@ -586,6 +609,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0
@@ -918,6 +942,7 @@
         "role": "system",
         "sections": {
           "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+          "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
           "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
         },
         "timestamp": 0
@@ -1092,6 +1117,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0
@@ -1152,6 +1178,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0
@@ -1235,6 +1262,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0
@@ -1334,6 +1362,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0

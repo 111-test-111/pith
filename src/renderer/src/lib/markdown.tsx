@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type ComponentPropsWithoutRef,
@@ -17,6 +18,8 @@ import { FileTypeIcon } from '@/components/app/FileTypeIcon'
 import { ImagePreviewGroup, PreviewThumb } from '@/components/app/ImagePreview'
 import { MarkdownMath } from '@/components/app/MarkdownMath'
 import { MarkdownMermaid } from '@/components/app/MarkdownMermaid'
+import { VisualizationCard } from '@/components/app/VisualizationCard'
+import { remarkVisualizations, visualizationTag } from '@/lib/remark-visualizations'
 import { FILE_REMARK_PLUGINS, REMARK_PLUGINS } from '@/lib/markdown-plugins'
 import { splitMarkdownBlocks } from '@/lib/markdown-blocks'
 import { rehypeTextArrivals, STREAM_TEXT_FADE_MS, type TextArrival } from '@/lib/stream-text-arrivals'
@@ -30,9 +33,11 @@ import { useScrollFade } from '@/lib/hooks/use-scroll-fade'
 import { useWebsiteFavicon } from '@/lib/hooks/use-website-favicon'
 import { useWheelScroll } from '@/lib/hooks/use-wheel-scroll'
 import { useI18n } from '@/i18n'
-import { cn } from '@/lib/utils'
-import { Check, CircleAlert, CircleX, Info, Lightbulb } from '@/lib/icons'
+import { AlertTriangle, Check, CircleAlert, CircleX, Info, Lightbulb, Zap } from '@/lib/icons'
 import type { MarkdownAlertKind } from '@/lib/remark-alerts'
+import type { PluggableList } from 'unified'
+import type { Element } from 'hast'
+import type { VisualizationRef } from '../../../shared/visualization'
 
 /**
  * Assistant markdown renderer: react-markdown + GFM (tables, task lists,
@@ -52,17 +57,29 @@ import type { MarkdownAlertKind } from '@/lib/remark-alerts'
 /** True while the surrounding Markdown is streaming — CodeBlock renders its
  * streaming state (live tail, no highlighting) instead of "complete". */
 const StreamingMarkdownContext = createContext(false)
+
+export type MarkdownVisualizations = { references: readonly VisualizationRef[]; interactive: boolean }
+const MarkdownVisualizationsContext = createContext<MarkdownVisualizations | undefined>(undefined)
 const StreamingLinkSourceContext = createContext<string | null>(null)
 const PreserveLineBreaksContext = createContext(false)
 const FootnoteLabelContext = createContext('footnote-label')
+const RehypePluginsContext = createContext<PluggableList | undefined>(undefined)
 
-export function MarkdownAlert({ kind, children }: { kind: MarkdownAlertKind | 'error'; children: ReactNode }) {
+const alertIcons = {
+  note: Info,
+  tip: Lightbulb,
+  important: Zap,
+  warning: AlertTriangle,
+  caution: CircleAlert,
+  error: CircleX
+}
+
+export function MarkdownAlert({ kind, children, ...props }: ComponentPropsWithoutRef<'blockquote'> & { kind: MarkdownAlertKind | 'error' }) {
   const { t } = useI18n()
-  const Icon = kind === 'error' ? CircleX
-    : kind === 'warning' || kind === 'caution' ? CircleAlert : kind === 'tip' ? Lightbulb : Info
+  const Icon = alertIcons[kind]
   return (
-    <blockquote data-markdown-alert={kind} className="border-l-2 pl-3 text-foreground">
-      <p data-markdown-alert-title className="mb-1 flex items-center gap-1.5 font-medium">
+    <blockquote {...props} data-markdown-alert={kind}>
+      <p data-markdown-alert-title>
         <Icon className="size-4 shrink-0" aria-hidden="true" />{t(`markdown.alert.${kind}`)}
       </p>
       {children}
@@ -214,6 +231,14 @@ function ArrivingText({ at, id, children }: { at: number; id: string; children: 
   return <span data-stream-text={id} className="stream-text-arrival" style={{ animationDelay: `-${delay}ms` }}>{children}</span>
 }
 
+function MarkdownView({ node }: { node?: Element }) {
+  const scope = useContext(MarkdownVisualizationsContext)
+  const id = node?.properties['data-pith-view']
+  const view = scope?.references.find(reference => reference.id === id)
+  return view && scope ? <VisualizationCard reference={view} interactive={scope.interactive}
+    caption={node?.properties['data-pith-view-caption'] === true} /> : null
+}
+
 const components: MarkdownComponents = {
   span({ node, children }) {
     const props = node?.properties
@@ -246,13 +271,9 @@ const components: MarkdownComponents = {
   },
   code({ children }) {
     // Only inline code reaches this override — fenced code is consumed by `pre`.
-    return (
-      <code data-inline-code className="rounded-inner px-1.5 py-0.5 font-mono text-code-inline text-foreground">
-        {children}
-      </code>
-    )
+    return <code data-inline-code>{children}</code>
   },
-  a({ node, href, title, children, className, ...props }) {
+  a({ node, href, title, children, ...props }) {
     const navigation = useFileNavigation()
     const fileTarget = href ? localFileTarget(href, navigation.cwd) : null
     const footnoteLabel = useContext(FootnoteLabelContext)
@@ -278,6 +299,7 @@ const components: MarkdownComponents = {
     const link = (
       <a
         {...props}
+        data-markdown-link
         ref={favicon.ref}
         href={href}
         title={title}
@@ -302,7 +324,6 @@ const components: MarkdownComponents = {
             }
           } else navigation.open(href, undefined, event)
         }}
-        className={cn('font-medium text-primary hover:opacity-80', className)}
       >
         {icon && <span data-markdown-link-icon aria-hidden="true">{icon}</span>}
         {children}
@@ -336,15 +357,6 @@ const components: MarkdownComponents = {
   td({ node, children, ...props }) {
     return <td {...props}><div>{children}</div></td>
   },
-  ul({ node, children, className, ...props }) {
-    return <ul {...props} className={cn('ml-5 list-disc space-y-1 marker:text-muted-foreground', className)}>{children}</ul>
-  },
-  ol({ node, children, className, ...props }) {
-    return <ol {...props} className={cn('ml-5 list-decimal space-y-1 marker:text-muted-foreground', className)}>{children}</ol>
-  },
-  li({ node, children, className, ...props }) {
-    return <li {...props} className={cn('pl-1 [>&]:min-w-0', className, className?.split(' ').includes('task-list-item') && 'list-none')}>{children}</li>
-  },
   input({ node, checked, ...props }) {
     return (
       <span data-markdown-task-checkbox>
@@ -353,27 +365,13 @@ const components: MarkdownComponents = {
       </span>
     )
   },
-  h1({ node, children, className, ...props }) {
-    return <h1 {...props} className={cn('text-content-heading font-bold text-foreground', className)}>{children}</h1>
-  },
-  h2({ node, children, className, id, ...props }) {
+  h2({ node, id, ...props }) {
     const footnoteLabel = useContext(FootnoteLabelContext)
-    return <h2 {...props} id={id === 'footnote-label' ? footnoteLabel : id} className={cn('text-content-heading font-semibold text-foreground', className)}>{children}</h2>
+    return <h2 {...props} id={id === 'footnote-label' ? footnoteLabel : id} />
   },
-  h3({ node, children, className, ...props }) {
-    return <h3 {...props} className={cn('text-content-tight font-semibold text-foreground', className)}>{children}</h3>
-  },
-  h4({ node, children, className, ...props }) {
-    return <h4 {...props} className={cn('text-content-tight font-semibold text-foreground', className)}>{children}</h4>
-  },
-  blockquote({ node, children }) {
+  blockquote({ node, ...props }) {
     const kind = node?.properties?.['data-markdown-alert'] as MarkdownAlertKind | undefined
-    if (kind) return <MarkdownAlert kind={kind}>{children}</MarkdownAlert>
-    return (
-      <blockquote className="border-l border-border pl-3 text-foreground">
-        {children}
-      </blockquote>
-    )
+    return kind ? <MarkdownAlert {...props} kind={kind} /> : <blockquote {...props} />
   },
   img: MarkdownImage
 }
@@ -407,7 +405,14 @@ function ParsedMarkdown({ source, offset = 0, arrivals }: { source: string; offs
   const { t } = useI18n()
   const preserveLineBreaks = useContext(PreserveLineBreaksContext)
   const streaming = useContext(StreamingMarkdownContext)
+  const visualizations = useContext(MarkdownVisualizationsContext)
+  const references = visualizations?.references
+  const renderers = useMemo(() => references?.length ? {
+    ...components,
+    ...Object.fromEntries(references.map(view => [visualizationTag(view.id), MarkdownView]))
+  } : components, [references])
   const idPrefix = `markdown-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}-`
+  const extraRehypePlugins = useContext(RehypePluginsContext)
   // Both normalizers only rewrite rendering input, before the parser sees it:
   // quoted math keeps a Jupyter formula's quote structure, and link spaces
   // wrap a destination CommonMark would otherwise refuse as literal text.
@@ -422,18 +427,23 @@ function ParsedMarkdown({ source, offset = 0, arrivals }: { source: string; offs
     return text.startsWith(before) && text.startsWith(through)
       ? [{ ...arrival, start: before.length, end: through.length }] : []
   })
+  const rehypePlugins: PluggableList | undefined = localArrivals?.length
+    ? [[rehypeTextArrivals, { source: text, arrivals: localArrivals, now: performance.now() }], ...(extraRehypePlugins ?? [])]
+    : extraRehypePlugins
   return (
     <StreamingLinkSourceContext.Provider value={streaming ? text : null}>
       <FootnoteLabelContext.Provider value={`${idPrefix}footnote-label`}>
         <ReactMarkdown
-          remarkPlugins={preserveLineBreaks ? FILE_REMARK_PLUGINS : REMARK_PLUGINS}
-          rehypePlugins={localArrivals?.length ? [[rehypeTextArrivals, { source: text, arrivals: localArrivals, now: performance.now() }]] : undefined}
+          remarkPlugins={visualizations
+            ? [...REMARK_PLUGINS, [remarkVisualizations, { references: visualizations.references, streaming }]]
+            : preserveLineBreaks ? FILE_REMARK_PLUGINS : REMARK_PLUGINS}
+          rehypePlugins={rehypePlugins}
           remarkRehypeOptions={{
             clobberPrefix: idPrefix,
             footnoteLabel: t('markdown.footnotes'),
             footnoteBackLabel: (index, occurrence) => t('markdown.backToReference', { number: `${index + 1}${occurrence > 1 ? `-${occurrence}` : ''}` })
           }}
-          components={components}
+          components={renderers}
           urlTransform={markdownUrlTransform}
         >
           {text}
@@ -453,13 +463,13 @@ const MarkdownBlock = memo(function MarkdownBlock({ children, offset, arrivals }
  * Mounting/restoring a message adopts its existing source without animating it.
  * A short bounded history preserves overlapping deltas; CSS finishes the fade
  * without timers, layout animation or a frame loop. */
-function StreamingMarkdown({ source }: { source: string }) {
+function useTextArrivals(source: string, streaming: boolean) {
   const appReduce = useReduceMotion()
   const osReduce = useSystemReducedMotion()
   const reduce = appReduce || osReduce
   const [record, setRecord] = useState<{ source: string; arrivals: TextArrival[] }>(() => ({ source, arrivals: [] }))
   let current = record
-  if (source !== record.source || (reduce && record.arrivals.length > 0)) {
+  if (streaming && (source !== record.source || (reduce && record.arrivals.length > 0))) {
     const now = performance.now()
     const arrivals = !reduce && source.length > record.source.length && source.startsWith(record.source)
       ? [...record.arrivals.filter((arrival) => now - arrival.at < STREAM_TEXT_FADE_MS), { start: record.source.length, end: source.length, at: now }].slice(-16)
@@ -467,40 +477,55 @@ function StreamingMarkdown({ source }: { source: string }) {
     current = { source, arrivals }
     setRecord(current)
   }
+  return streaming ? current.arrivals : undefined
+}
+
+function StreamingMarkdown({ source }: { source: string }) {
+  const activeArrivals = useTextArrivals(source, true)
   const blocks = splitMarkdownBlocks(source)
   let offset = 0
   return [...blocks.stable, blocks.tail].map((block) => {
     const start = offset
     offset += block.length
     if (!block) return null
-    const arrivals = current.arrivals.some((arrival) => arrival.start < offset && arrival.end > start) ? current.arrivals : undefined
+    const arrivals = activeArrivals?.some((arrival) => arrival.start < offset && arrival.end > start) ? activeArrivals : undefined
     return <MarkdownBlock key={start} offset={start} arrivals={arrivals}>{block}</MarkdownBlock>
   })
+}
+
+/** A receipt-bearing reply keeps the same parsed tree and guest positions as
+ * it settles. Parsing the full reply also gives all anchors one dedupe scope. */
+function VisualizationMarkdown({ source, streaming }: { source: string; streaming: boolean }) {
+  const arrivals = useTextArrivals(source, streaming)
+  return <MarkdownBlock arrivals={arrivals}>{source}</MarkdownBlock>
 }
 
 export const Markdown = memo(function Markdown({
   children,
   streaming = false,
-  preserveLineBreaks = false
+  preserveLineBreaks = false,
+  rehypePlugins,
+  visualizations
 }: {
   children: string
   streaming?: boolean
   preserveLineBreaks?: boolean
+  rehypePlugins?: PluggableList
+  visualizations?: MarkdownVisualizations
 }) {
   return (
     <StreamingMarkdownContext.Provider value={streaming}>
       <PreserveLineBreaksContext.Provider value={preserveLineBreaks}>
-        <ImagePreviewGroup>
-          {/* `overflow-wrap: anywhere` keeps unbroken tokens (long paths, URLs)
-              from widening the bubble; code blocks opt out via their own
-              whitespace-pre. Stacked streaming blocks keep single-parse spacing
-              through this wrapper's own `space-y-3`. */}
-          <div data-markdown className="space-y-3 text-content text-foreground [overflow-wrap:anywhere]">
-            {streaming ? <StreamingMarkdown source={children} /> : (
-              <MarkdownBlock>{children}</MarkdownBlock>
-            )}
-          </div>
-        </ImagePreviewGroup>
+        <RehypePluginsContext.Provider value={rehypePlugins}>
+          <MarkdownVisualizationsContext.Provider value={visualizations}>
+            <ImagePreviewGroup>
+              <div data-markdown className="text-content text-foreground [overflow-wrap:anywhere]">
+                {visualizations?.references.length ? <VisualizationMarkdown source={children} streaming={streaming} />
+                  : streaming ? <StreamingMarkdown source={children} /> : <MarkdownBlock>{children}</MarkdownBlock>}
+              </div>
+            </ImagePreviewGroup>
+          </MarkdownVisualizationsContext.Provider>
+        </RehypePluginsContext.Provider>
       </PreserveLineBreaksContext.Provider>
     </StreamingMarkdownContext.Provider>
   )

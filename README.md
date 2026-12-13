@@ -2,20 +2,21 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Pith is a desktop client for pi-agent, bringing coding conversations, files, terminals and task management into one window. It supports switching between square, rounded and squircle UI styles in Settings → Appearance. Electron hosts the Pi SDK, with a beUI interface built on React and Tailwind CSS.
+Pith is a desktop client for pi-agent, bringing coding conversations, files, terminals and task management into one window. Electron hosts the Pi SDK, with a beUI interface built on React and Tailwind CSS.
 
 ## Features
 
 - **Projects and conversations**: organize sessions by folder or start a projectless chat; search history, stream responses, inspect thinking and tools, steer, stop, continue, retry and fork.
+- **Inline visualizations**: explore charts, step through diagrams, adjust a calculator or filter a table directly in the reply. The built-in components run offline and follow the selected conversation branch.
 - **Files and changes**: mention files, attach inputs and preview code, Markdown, math, notebooks, images and PDFs; review turn changes and diffs, and open files delivered by the agent.
 - **Git workbench**: inspect repository changes and history, stage or unstage files, review discard confirmations, commit, switch branches and fetch/pull/push from the right panel.
 - **Planning and Rewind**: review a submitted plan before explicitly approving execution; capture checkpoints before user messages, restore files, conversations or both, and undo or redo the latest restore.
 - **Parallel work**: task lists, managed background commands, independent subagents and scheduled tasks. Inspect, guide or continue subagent work; schedules run while the app is running and the computer is awake.
-- **Work panels**: interactive terminals, an embedded browser, a DAP debugger and picture in picture. Browser agent tools require enabling them in Settings and first-use consent; debugging requires enabling it and installing the relevant adapter.
+- **Work panels**: interactive terminals, an embedded browser and a DAP debugger. Browser agent tools require enabling them in Settings and first-use consent; debugging requires enabling it and installing the relevant adapter.
 - **Remote work**: model-controlled persistent SSH terminals with password/key/agent login, keepalives and reconnect, visible in the sidebar. Remote tmux preserves jobs and shell state across disconnects; see [SSH setup](docs/ssh-implementation.md).
 - **Models and extensions**: API key / OAuth sign-in, custom providers and models, thinking levels, MCP, Skills and Pi extensions; optional Jev judgments and workflow integration.
 - **Run records**: inspect model requests, tool execution, context estimates, token usage and costs, and export execution records.
-- **Appearance and language**: English / Simplified Chinese, light / dark / system themes, accent colors, and square / rounded / squircle interface styles.
+- **Appearance and language**: English / Simplified Chinese, light / dark / system themes, and accent colors.
 
 ## Run from source
 
@@ -26,7 +27,13 @@ npm ci
 npm run dev
 ```
 
-Pith pins Pi SDK 1.6.0. At startup it migrates legacy Azure provider IDs and Kimi Coding base URLs in the active Pi profile. Saved Azure credentials and model selections use `azure`. The Responses transport retains its `azure-openai-responses` name. OpenRouter chat model lists, limits and prices follow the active account.
+Pith pins Pi SDK 1.10.0. At startup it migrates legacy Azure provider IDs and Kimi Coding base URLs in the active Pi profile. Saved Azure credentials and model selections use `azure`. The Responses transport retains its `azure-openai-responses` name. OpenRouter chat model lists, limits and prices follow the active account.
+
+Pi migrates saved OpenRouter image catalogs. In custom model definitions, use `openrouter-chat-images` for `/chat/completions` and `openrouter-images` for `/images`. Pith leaves explicit API names in user definitions unchanged.
+
+The model picker supports search by name, ID, label or provider. Pi supplies model ranks, labels and thinking levels. Provider settings also support Google AI Ultra sign-in.
+
+Both image routes now share Pi's `openrouter` provider. Update scripts that explicitly named the former `openrouter-native` mirror. Use [Pith's image tool](docs/image-generation.md) for saved files and Pi's codemode image API for inline results. Calling both generates twice.
 
 Install scripts apply compatibility patches for the pinned Pi SDK, prepare the terminal's native helpers and generate file-type icons. Keep these scripts enabled; do not pass `--ignore-scripts`.
 
@@ -64,7 +71,9 @@ After verification, `npm run clean` returns the checkout to an unbuilt state. Th
 
 Use beUI components and place app compositions in `components/app/`. Add every new user-visible string to both the English and Simplified Chinese dictionaries. The main process owns the SDK and system capabilities; the renderer accesses them only through preload IPC. See [AGENTS.md](AGENTS.md) for the full contribution rules.
 
-UI glyphs use Remix Icon Line in the square interface and Hugeicons Stroke Rounded in rounded and squircle interfaces, through one semantic adapter. Remix drawings favour centered, compact silhouettes and retain their native filled outlines; its Remix Icon License v1.0 ships in `src/renderer/public/licenses/remix-icons.txt`. macOS shortcut symbols use Unicode text. SVG keyboard artwork and its Lucide licenses ship in `src/renderer/public/lucide-keycaps/`. File-type icons use app-owned square Pierre adaptations in square and native Codex Pierre Icons with a local Sass override in rounded and squircle, with local document/media additions and the same Pierre light/dark palette. Brand and provider marks retain their own SVGs. Original artwork and licenses are vendored in `resources/bearded-icons/` (GPL-3.0) and `resources/pierre-icons/` (Apache-2.0); additions and overrides live separately in `resources/pierre-icons-extensions/`, and square adaptations in `resources/pierre-icons-square/` with their own attribution notices. Selected language/brand icons retain their complete native artwork in all three styles. Bearded artwork/maps remain available for rollback. `npm ci`, development and builds prepare `src/renderer/public/file-icons/` offline, including licenses and addition notices; this generated directory stays outside version control. See [file icons](docs/file-icons.md) for exceptions and snapshot maintenance.
+The interface uses continuous squircle corners and Pith Contour icons. The artwork switches to its compact cut at 16 px and below. Set `VITE_PITH_UI_ICON_FAMILY=soft` to restore Pith Soft, `tabler` for Tabler Outline, `lucide` for Lucide, `remix` for Remix, or `legacy` for Hugeicons. The UI pack licenses ship in `src/renderer/public/licenses/`. macOS shortcut symbols use Unicode text, and SVG keyboard artwork ships in `src/renderer/public/lucide-keycaps/`. Brand and provider marks use their own SVGs.
+
+File trees, tabs, attachments and file links share the same artwork lookup. Pith Soft Geometry provides light and dark SVGs for code, project files, documents, media, archives and unknown types. Set `VITE_PITH_FILE_ICON_FAMILY` to `untitled-ui` (Material and Untitled UI), `tabler`, `unfancy` or `pierre` to select a retained pack. Install, development and production builds generate offline SVGs and licenses in `src/renderer/public/file-icons/`. [File icon resources and maintenance](docs/file-icons.md)
 
 ## Packaging
 

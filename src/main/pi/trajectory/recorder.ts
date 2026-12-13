@@ -1,3 +1,4 @@
+import { addReportedOutput } from '../../../shared/output-usage'
 import { randomUUID } from 'node:crypto'
 import type { AgentSession, AgentSessionEvent } from '@earendil-works/pi-coding-agent'
 import type { TrajectoryDocumentKind, TrajectoryRecord } from '../../../shared/trajectory'
@@ -5,6 +6,7 @@ import type { TraceWrite } from './protocol'
 import type { TrajectoryClient } from './client'
 import type { ContextRequestDTO } from '../../../shared/types'
 import type { CompactionRequestDTO } from '../../../shared/compaction'
+import { comparePrefix, fingerprint, type RequestFingerprint } from './prefix'
 import { contextComposition } from '../context-composition'
 import { currentSystemPrompt } from '../transcript-context'
 import { providerErrorDiagnostic } from '../provider-errors.mjs'
@@ -31,6 +33,7 @@ export class TrajectoryRecorder {
   private retry: PendingRecord | null = null
   private latestRequest: string | undefined
   private contextRecord: PendingRecord | null = null
+  private baseline: { record: PendingRecord; fingerprint: RequestFingerprint } | null = null
   private contextVersion = 0
   private promptSnapshot: { anchor: string; text: string } | null = null
   private disposed = false
@@ -140,6 +143,13 @@ export class TrajectoryRecorder {
     const requestDocuments = { context: capturedContext, options: requestOptions }
     await this.save(record, requestDocuments, memoryMessages)
     const attempts = [record]
+    // The same record's anchor moves to the committed assistant entry on
+    // message_end. A rewind past it cannot inherit this comparison baseline.
+    const primary = !!record.record.contextStats && options?.sessionId === this.session.sessionId
+    const baseline = primary && this.baseline?.record.sessionId === this.session.sessionId &&
+      this.session.sessionManager.getBranch().some(entry => entry.id === this.baseline?.record.anchor)
+      ? this.baseline.fingerprint : null
+    let candidate: RequestFingerprint | null = null
     let payloads = 0
     let finished = false
     const finish = async (message: Reply): Promise<void> => {
@@ -149,14 +159,18 @@ export class TrajectoryRecorder {
       record.record.status = message.stopReason === 'aborted' ? 'cancelled' : message.stopReason === 'error' ? 'failed' : 'completed'
       record.record.stopReason = message.stopReason
       record.record.durationMs = message.durationMs
-      record.record.usage = { input: message.usage.input, output: message.usage.output,
+      record.record.usage = { ...addReportedOutput({}, message.usage), input: message.usage.input, output: message.usage.output,
         cacheRead: message.usage.cacheRead, cacheWrite: message.usage.cacheWrite, cost: message.usage.cost.total,
         ...(message.usage.cost.totalFromProvider ? { totalFromProvider: true } : {}) }
       const input = message.usage.input + message.usage.cacheRead + message.usage.cacheWrite
-      this.updateContext(record, { inputTokens: input > 0 || record.record.status === 'completed' ? input : null })
+      const reported = input > 0 || record.record.status === 'completed'
+      this.updateContext(record, { inputTokens: reported ? input : null,
+        ...(reported ? { cache: { input: message.usage.input, read: message.usage.cacheRead, write: message.usage.cacheWrite } } : {}) })
+      if (primary && !this.disposed && record.record.status === 'completed') this.baseline = candidate ? { record, fingerprint: candidate } : null
       if (this.run) {
         const usage = this.run.record.usage ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }
         for (const key of ['input', 'output', 'cacheRead', 'cacheWrite', 'cost'] as const) usage[key] += record.record.usage[key]
+        addReportedOutput(usage, record.record.usage)
         const allReported = (!this.run.record.usage || usage.totalFromProvider) && record.record.usage.totalFromProvider
         if (allReported) usage.totalFromProvider = true
         else delete usage.totalFromProvider
@@ -192,12 +206,14 @@ export class TrajectoryRecorder {
             attempts.push(record)
             this.latestRequest = record.record.id
             this.updateContext(record, { id: record.record.id, startedAt: record.record.startedAt,
-              inputTokens: null, payloadCaptured: false })
+              inputTokens: null, payloadCaptured: false, prefix: undefined })
             await this.save(record, requestDocuments, memoryMessages)
           }
           record.record.provider = requestModel.provider
           record.record.model = requestModel.id
-          this.updateContext(record, { provider: requestModel.provider, model: requestModel.id, payloadCaptured: true })
+          if (primary) candidate = fingerprint(actual, requestModel)
+          this.updateContext(record, { provider: requestModel.provider, model: requestModel.id, payloadCaptured: true,
+            ...(primary ? { prefix: comparePrefix(baseline, candidate) } : {}) })
           await this.save(record, { payload: actual })
           return replacement
         },
@@ -321,6 +337,7 @@ export class TrajectoryRecorder {
       this.maintenance = this.create('compaction', event.reason)
       void this.save(this.maintenance, { event })
     } else if (event.type === 'compaction_end') {
+      if (!event.aborted && !event.errorMessage && event.result) this.baseline = null
       if (this.maintenance) {
         const leaf = this.session.sessionManager.getLeafEntry()
         if (leaf?.type === 'compaction') this.maintenance.entryId = this.maintenance.anchor = leaf.id
@@ -357,6 +374,7 @@ export class TrajectoryRecorder {
 
   async dispose(): Promise<void> {
     this.disposed = true
+    this.baseline = null
     this.resetSystemPrompt()
     if (this.session.agent.streamFunction === this.wrapper) this.session.agent.streamFunction = this.previous
     await this.flush()

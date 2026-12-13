@@ -1,4 +1,4 @@
-import { LinkBackward, LinkForward, RestoreConversation, RestoreFiles, RestoreFilesAndConversation, type IconComponent } from '@/lib/icons'
+import { LinkForward, RestoreConversation, RestoreFiles, Rewind, type IconComponent } from '@/lib/icons'
 import { UI_ICON_SIZE } from '@/lib/icon-metrics'
 import { Button } from '@/components/motion/button'
 import { Tooltip } from '@/components/motion/tooltip'
@@ -9,7 +9,7 @@ const restoreModes = ['files', 'conversation', 'all'] as const
 const restoreIcons: Record<RewindMode, IconComponent> = {
   files: RestoreFiles,
   conversation: RestoreConversation,
-  all: RestoreFilesAndConversation
+  all: Rewind
 }
 
 export function RewindActions({ mode, action, actionLabel, confirming, executing, isDisabled, onRestore }: {
@@ -23,12 +23,12 @@ export function RewindActions({ mode, action, actionLabel, confirming, executing
 }) {
   const { t } = useI18n()
   return (action ? [mode] : restoreModes).map(target => {
-    const Icon = action === 'undo' ? LinkBackward : action === 'redo' ? LinkForward : restoreIcons[target]
+    const Icon = action === 'redo' ? LinkForward : restoreIcons[target]
     const label = actionLabel ?? t(`rewind.restoreMode.${target}`)
     return <Tooltip key={target} content={executing ? t('rewind.executing') : label} disabled={confirming} wrapperClassName="shrink-0">
       <Button data-rewind-restore={target} data-rewind-history-action={action} variant="ghost" size="icon"
         disabled={isDisabled(target)} aria-label={label} aria-pressed={action ? undefined : target === mode} onClick={event => onRestore(target, event.currentTarget)}>
-        <Icon size={action ? UI_ICON_SIZE.primary : UI_ICON_SIZE.normal} aria-hidden="true" />
+        {action === 'undo' ? <Rewind className="size-4" aria-hidden="true" /> : <Icon size={action ? UI_ICON_SIZE.primary : UI_ICON_SIZE.normal} aria-hidden="true" />}
       </Button>
     </Tooltip>
   })

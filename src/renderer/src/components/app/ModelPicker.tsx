@@ -150,6 +150,7 @@ export function ModelPicker({
     setSubmenu(null)
     setOpen(false)
   }, [])
+
   /**
    * Model key whose snapshot is in flight. Cleared in a render-phase adjust
    * the moment `value` becomes that key (the snapshot landed); the ref-free
@@ -173,7 +174,7 @@ export function ModelPicker({
       .map(([providerId, entry]) => ({
         providerId,
         providerName: entry.providerName,
-        models: entry.models.sort((a, b) => a.name.localeCompare(b.name))
+        models: entry.models.sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
       }))
       .sort((a, b) => a.providerName.localeCompare(b.providerName))
   }, [models])
@@ -268,7 +269,7 @@ export function ModelPicker({
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (event.isComposing || event.defaultPrevented || event.key !== 'Escape') return
       event.preventDefault()
       close()
     }
@@ -448,7 +449,7 @@ export function ModelPicker({
               {activeProvider.providerName}
             </h3>
           ) : (
-            <p className="px-4 py-4 text-muted-foreground">{t('model.noProviders')}</p>
+            <p role="status" className="px-4 py-4 text-muted-foreground">{t('model.noProviders')}</p>
           )}
           <div id={listId} role="listbox" aria-label={t('model.listAria')} onKeyDown={focusAdjacent}
             className="flex min-h-0 flex-1 flex-col"
@@ -477,7 +478,10 @@ export function ModelPicker({
                       className={rowClassName}
                     >
                       <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate font-medium text-foreground" title={model.name}>{model.name}</span>
+                        <span className="flex min-w-0 items-baseline gap-2">
+                          <span className="truncate font-medium text-foreground" title={model.name}>{model.name}</span>
+                          {model.label && <span className="max-w-[45%] shrink-0 truncate text-muted-foreground" title={model.label}>{model.label}</span>}
+                        </span>
                         <span className="flex min-h-[var(--app-line-ui)] min-w-0 items-center text-xs text-muted-foreground">
                           <span data-model-meta className="min-w-0 truncate" title={description}>{description}</span>
                         </span>
@@ -577,14 +581,14 @@ export function ModelPicker({
             setOpen(true)
           }
         }}
-        className={cn("relative z-10 flex h-8 w-auto items-center justify-between gap-2 rounded-control border-0 bg-transparent px-2.5 font-normal text-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50", fluidLabels && 'max-w-full', textClassName, triggerClassName)}
+        className={cn("app-picker-trigger relative z-10 flex w-auto items-center justify-between gap-2 px-2.5 font-normal text-foreground", fluidLabels && 'max-w-full', textClassName, triggerClassName)}
       >
         <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
           {current ? (
             <ProviderIcon providerId={current.providerId} name={current.providerName} size={14} />
           ) : null}
           <span className={cn('truncate', fluidLabels ? 'min-w-0 max-w-full' : 'max-w-36')}>
-            {current ? current.name : (value ? unknownModelLabel : undefined) ?? inheritLabel ?? t('model.choose')}
+            {current ? [current.name, current.label].filter(Boolean).join(' · ') : (value ? unknownModelLabel : undefined) ?? inheritLabel ?? t('model.choose')}
           </span>
           {showLevel ? (
             <span className="flex min-w-0 items-center gap-1 text-muted-foreground">

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <style>@media(prefers-color-scheme:dark){:root{--paint-0:#ff8887;--paint-1:#ffac7b;--paint-2:#c0a6ff;--paint-3:#6bd6a8;--paint-4:#78d6ee}}</style>
+  <path d="M7.98 1.54H5.75C2.97 1.54 2.97 5.88 5.75 5.88H7.98Z" fill="none" stroke="var(--paint-0,#d75454)" stroke-width="1.23" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M8 1.54H10.25C13.03 1.54 13.03 5.88 10.25 5.88H8Z" fill="none" stroke="var(--paint-1,#df6a35)" stroke-width="1.23" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M7.98 5.88H5.75C2.97 5.88 2.97 10.12 5.75 10.12H7.98Z" fill="none" stroke="var(--paint-2,#7755bf)" stroke-width="1.23" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M7.98 10.12H5.75C2.97 10.12 2.97 14.46 5.75 14.46Q7.98 14.46 7.98 12.24Z" fill="none" stroke="var(--paint-3,#28966d)" stroke-width="1.23" stroke-linecap="round" stroke-linejoin="round"/>
+  <ellipse cx="10.22" cy="8" rx="2.18" ry="2.12" stroke="var(--paint-4,#168eae)" stroke-width="1.23" fill="none"/>
+</svg>

@@ -855,7 +855,7 @@ export function BrowserPageView({ page, selected, displayUrl, onNavChange, onWeb
           <div
             inert={!active}
             data-browser-find
-            className="absolute right-2 top-2 z-10 flex min-h-9 items-center gap-0.5 rounded-control border border-border bg-background px-1 py-0.5 shadow-overlay"
+            className="absolute right-2 top-2 z-10 flex min-h-9 items-center gap-0.5 rounded-card border border-border bg-background px-1 py-0.5 shadow-overlay"
             onKeyDown={(event) => {
               // Esc anywhere in the bar closes it; stopPropagation keeps the
               // window-level Esc handling (Esc-to-stop) out of the same

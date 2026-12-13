@@ -10,7 +10,7 @@ import type {
 } from "react";
 import { cn } from "@/lib/utils";
 // local patch (pi-app): searchable fields share the sidebar filter style.
-import { SINGLE_LINE_INPUT_PADDING, SINGLE_LINE_INPUT_TEXT } from "@/lib/input-style";
+import { COMBOBOX_TRIGGER_FRAME, SINGLE_LINE_INPUT_TEXT } from "@/lib/input-style";
 import { mergeRefs, useComboboxContext } from "./context";
 
 export interface ComboboxTriggerProps {
@@ -34,10 +34,9 @@ export function ComboboxTrigger({ children, className }: ComboboxTriggerProps) {
         context.setOpen(true);
       }}
       className={cn(
-        // local patch (pi-app): the editable picker shares single-line field chrome.
-        "app-input-line relative z-20 flex w-full min-w-52 cursor-text items-center justify-between gap-3 text-foreground",
-        SINGLE_LINE_INPUT_TEXT,
-        SINGLE_LINE_INPUT_PADDING,
+        // local patch (pi-app): editable pickers share the borderless trigger.
+        COMBOBOX_TRIGGER_FRAME,
+        "relative z-20 flex w-full min-w-52 cursor-text items-center justify-between gap-3 text-foreground",
         context.disabled && "pointer-events-none opacity-50",
         className,
       )}

@@ -6,6 +6,15 @@ notebook cells. Parsing uses CommonMark, `remark-gfm`, math and the shared
 IDs, classes and accessibility attributes; footnote reference/return links use
 unique IDs per rendered block and navigate within their own Markdown region.
 
+## Typography and spacing
+
+Headings scale with the configured content size. Section breaks have more space
+above the heading than below it. Chat replies, file previews and other Markdown
+surfaces use the same block spacing, including while a reply streams. Nested
+lists use native markers, and read-only checkboxes occupy the marker gutter so
+wrapped task text hangs from its first line. Quotes have a neutral rail and
+wash. Alerts use a localized title, icon and color for each kind.
+
 ## Streaming text
 
 Live replies keep stable Markdown blocks memoized and reparse the trailing block.
@@ -15,6 +24,13 @@ ranges are bounded and expire on later deltas, with CSS finishing each fade.
 Source offsets and grapheme boundaries preserve inline syntax, emoji and combining
 characters; code and parser-produced math keep their own renderers. Both the app
 and system reduced-motion preferences disable the effect.
+
+A final answer with committed visualization references keeps one Markdown tree
+through streaming and completion. During streaming, the provider's final-answer
+phase identifies the text that can host a guest. For unmarked replies the app
+resolves references at turn completion. The parser resolves each closed
+top-level reference paragraph once so later text and settlement can reuse the
+already-mounted guest. [Visualization references](visualization.md#conversation-and-guest-lifetime)
 
 ## Math compatibility
 
@@ -77,11 +93,11 @@ hidden. Reference/return links preserve focus and scroll only their file pane.
 
 ## Tables
 
-Chat, file and notebook Markdown share native GFM tables with transparent
-cells. The table text is 1px smaller than the surrounding prose. Cells align
-on their first text baseline, including rows with inline formulas, and retain
-the source column alignment. The header separator matches the Markdown rule
-in width and color. Body rows use the same single-pixel stroke at half opacity.
+Chat, file and notebook Markdown share native GFM tables with a tinted header
+and alternating body shading. The table text is 1px smaller than the surrounding
+prose. Cells align on their first text baseline, including rows with inline
+formulas, and retain the source column alignment. Background shading alone separates
+the header and body rows. Standalone Markdown rules remain visible.
 
 Tables fill the reader width. As the column count grows, CSS reduces the
 preferred width of long cells to preserve room for short labels and numbers.
@@ -103,6 +119,8 @@ PDF, table, font, HTML and attachment readers, plus native file actions. Only
 the leading home marker expands: `./~/file`, embedded tildes and `~name`
 remain literal filenames. Filesystem paths from attachment metadata are encoded
 before link parsing so literal `#`, `%`, `?` and `:` retain their meaning.
+The resolved path also selects the file link's prefix through `FileTypeIcon`,
+using the same format artwork as the file tree. [File-type icons](file-icons.md)
 
 `FileBrowserStore` resolves home targets through typed preload IPC before
 publishing absolute tab/cache/media identities. A newer open, tab selection,
@@ -154,13 +172,13 @@ cache, input size and edge count. A hidden measurement container is removed on
 success or failure. Strict security and SVG-only labels cannot be weakened by
 source directives. `mermaid-layout.ts` decorates the official public ELK loader;
 `mermaid-image.ts` removes source HTML before adapting rectangular frames.
-Square frames remain SVG rectangles. Squircle frames use app-created empty
+Rectangular frames use app-created empty
 CSS boxes in SVG `foreignObject`, with the app's semantic radii and native
 `corner-shape`; they contain no source labels, children or event handlers.
 Circles, cylinders and other semantic shapes retain their native artwork.
 The generated self-contained SVG is displayed as an image,
 without DOM insertion or callback bindings, and includes a theme background so
-labels remain readable over the image overlay. Theme, corner and font changes
+labels remain readable over the image overlay. Theme and font changes
 regenerate mounted previews. Inline previews retain the SVG's native scale so
 ordinary labels keep the compact interface text size even in complex
 diagrams. Small graphs remain centered; larger ones scroll in both axes inside
@@ -195,7 +213,7 @@ concurrent diagram types, invalid input,
 directive confinement, narrow file panes, locales and enlarged-view focus.
 Direct dragging covers both axes, cancellation, lost capture and release
 outside the canvas; mixed galleries preserve ordinary image hover/click/focus.
-The complex flow/sequence fixtures also cover live interface fonts, both corner
-styles, accent changes with preserved explicit colors, readable displayed text
+The complex flow/sequence fixtures also cover live interface fonts, continuous corners,
+accent changes with preserved explicit colors, readable displayed text
 at both wide/narrow pane sizes, horizontal scrolling, and vector zoom sizing.
-Set `PI_MERMAID_SCREENSHOT_DIR` to retain the light/dark square/squircle gallery.
+Set `PI_MERMAID_SCREENSHOT_DIR` to retain the light/dark gallery.

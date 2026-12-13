@@ -331,16 +331,16 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
                 <div className="flex shrink-0 flex-col gap-1.5 px-3 py-2.5">
                   <Input value={query} onChange={(value) => { setQuery(value); setHistoryLimit(RUN_PAGE_SIZE) }} placeholder={t('scheduledTasks.history.search')} aria-label={t('scheduledTasks.history.search')} className="w-full min-w-0"  />
                   <div className="flex gap-1.5">
-                    <Select value={runFilter} onValueChange={changeRunFilter} className="min-w-0 flex-1">
-                      <SelectTrigger aria-label={t('scheduledTasks.history.filter')} className="h-8 min-w-0 flex-1 whitespace-nowrap text-xs"><SelectValue /></SelectTrigger>
+                    <Select textClassName="text-xs" value={runFilter} onValueChange={changeRunFilter} className="min-w-0 flex-1">
+                      <SelectTrigger aria-label={t('scheduledTasks.history.filter')} className="min-w-0 flex-1 whitespace-nowrap"><SelectValue /></SelectTrigger>
                       <SelectContent portal>
                         {(['all', 'unread', 'active', 'waiting', 'succeeded', 'failed', 'interrupted', 'cancelled'] as const).map((value) => (
                           <SelectItem key={value} value={value} className="text-xs">{t(`scheduledTasks.history.filter.${value}`)}</SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
-                    <Select value={runSort} onValueChange={(value) => { setRunSort(value as RunSortOrder); setHistoryLimit(RUN_PAGE_SIZE) }} className="min-w-0 flex-1">
-                      <SelectTrigger aria-label={t('scheduledTasks.history.sort')} className="h-8 min-w-0 flex-1 whitespace-nowrap text-xs"><SelectValue /></SelectTrigger>
+                    <Select textClassName="text-xs" value={runSort} onValueChange={(value) => { setRunSort(value as RunSortOrder); setHistoryLimit(RUN_PAGE_SIZE) }} className="min-w-0 flex-1">
+                      <SelectTrigger aria-label={t('scheduledTasks.history.sort')} className="min-w-0 flex-1 whitespace-nowrap"><SelectValue /></SelectTrigger>
                       <SelectContent portal portalWidth={160}>
                         <SelectItem value="newest" className="text-xs">{t('scheduledTasks.history.sort.newest')}</SelectItem>
                         <SelectItem value="oldest" className="text-xs">{t('scheduledTasks.history.sort.oldest')}</SelectItem>
@@ -412,8 +412,8 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
                     className="flex-1"
 
                   />
-                  <Select value={statusFilter} onValueChange={(value) => setStatusFilter(value as StatusFilter)}>
-                    <SelectTrigger aria-label={t('scheduledTasks.filter.all')} className="h-8 w-24 text-xs">
+                  <Select textClassName="text-xs" value={statusFilter} onValueChange={(value) => setStatusFilter(value as StatusFilter)}>
+                    <SelectTrigger aria-label={t('scheduledTasks.filter.all')} className="w-24">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent portal>

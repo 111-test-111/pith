@@ -1,6 +1,6 @@
 /** Real packaged Mermaid images and interactions; no provider or remote renderer.
  * PI_MERMAID_SCREENSHOT_DIR retains complex flow/sequence images in both
- * interface styles and light/dark, plus enlarged Chinese label previews. */
+ * light and dark themes, plus enlarged Chinese label previews. */
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
@@ -37,12 +37,10 @@ import {Markdown} from '@/lib/markdown';
 import {FileMarkdown} from '@/components/app/FileMarkdown';
 import {ImagePreviewProvider} from '@/components/app/ImagePreview';
 import {I18nProvider,useI18n} from '@/i18n';
-import {applyUiStyle,setUiStyle} from '@/lib/ui-style';
 import {setFontSizes} from '@/lib/typography';
 import {setMermaidDefaultView} from '@/lib/mermaid-default-view';
 import './fixture.css';
 localStorage.setItem('pi-app:locale','en');
-applyUiStyle('square'); window.setUiStyle=setUiStyle;
 window.setFontSizes=setFontSizes;
 window.setMermaidDefaultView=setMermaidDefaultView;
 const root = createRoot(document.getElementById('root'));
@@ -302,7 +300,7 @@ app.on('window-all-closed',()=>app.quit());`)
     const root=new DOMParser().parseFromString(decodeURIComponent(image.src.split(',').slice(1).join(',')),'image/svg+xml').documentElement
     const host=document.createElement('div');document.body.append(host);host.attachShadow({mode:'closed'}).append(root)
     try { return [...root.querySelectorAll('.edgeLabel .label')].filter(label=>label.textContent.trim()).every(label=>{
-      const node=label.querySelector('text'),text=node.getBBox(),frame=label.querySelector('rect.background').getBBox()
+      const node=label.querySelector('text'),text=node.getBBox(),frame=label.querySelector('foreignObject[data-mermaid-frame]').getBBox()
       const font=parseFloat(getComputedStyle(node).fontSize)
       return frame.width>=text.width+font*1.2&&frame.height>=text.height+font*0.4
     }) } finally {host.remove()}
@@ -318,31 +316,29 @@ app.on('window-all-closed',()=>app.quit());`)
   assert.equal(green[1].fill,blue[1].fill,'accent changes do not retint explicit fills')
   assert.equal(green[2].fill,blue[2].fill,'accent changes do not retint explicit cylinder fills')
   const samples={}
-  for(const dark of [false,true]) for(const style of ['square','rounded','squircle']) {
+  for(const dark of [false,true]) {
     // Switch away and back to also exercise a cached theme/corner result.
     await render('Plain Markdown')
-    await page.evaluate(({dark,style})=>{document.documentElement.classList.toggle('dark',dark);document.documentElement.dataset.accent='blue';window.setUiStyle(style)},{dark,style})
+    await page.evaluate((dark)=>{document.documentElement.classList.toggle('dark',dark);document.documentElement.dataset.accent='blue'},dark)
     for(const [kind,source] of [['flow',complexFlow],['sequence',complexSequence]]) {
       await render(fence(source)); await ready()
       await assertReadable(kind==='flow'?'.node text':'.messageText')
-      samples[`${kind}-${dark?'dark':'light'}-${style}`]=await image().getAttribute('src')
+      samples[`${kind}-${dark?'dark':'light'}`]=await image().getAttribute('src')
       artwork=await svg()
       assert.ok(artwork.includes(kind==='flow'?'可观测性':'释放库存并标记 FAILED'),'complex diagram retains Chinese labels and nested groups')
       const frames=await inspect(kind==='flow'?selectors:['rect.actor','foreignObject'])
       const first=kind==='flow'?frames[0]:frames.find(Boolean)
       assert.ok(first,'participant/node artwork exists')
-      if(style!=='square') {
-        assert.equal(first.shape,'div','rectangular frames use native CSS geometry')
-        const appCorner=await page.getByRole('tab',{name:'Preview',exact:true}).evaluate(element=>getComputedStyle(element).getPropertyValue('corner-shape'))
-        assert.equal(first.corner,appCorner,'the diagram uses the same native corner shape as the app')
-        assert.equal(first.corner,style==='rounded'?'superellipse(1)':'superellipse(2)','ordinary rounded diagrams never keep superellipse corners')
-        assert.notEqual(first.radius,'0px')
-      } else assert.notEqual(first.shape,'div','square frames retain crisp SVG rectangles')
+      assert.equal(first.shape,'div','rectangular frames use native CSS geometry')
+      const appCorner=await page.getByRole('tab',{name:'Preview',exact:true}).evaluate(element=>getComputedStyle(element).getPropertyValue('corner-shape'))
+      assert.equal(first.corner,appCorner,'the diagram uses the same native corner shape as the app')
+      assert.equal(first.corner,'superellipse(2)')
+      assert.notEqual(first.radius,'0px')
       if(kind==='sequence') {
         const [number,badge]=await inspect(['.sequenceNumber','marker[id$="-sequencenumber"] circle'])
         assert.ok(contrast(number.fill,badge.fill)>=4.5,'autonumber labels remain readable in both color modes')
       }
-      if(kind==='flow'&&!dark&&style==='squircle') await downloadSvg(artwork)
+      if(kind==='flow'&&!dark) await downloadSvg(artwork)
       if(process.env.PI_MERMAID_SCREENSHOT_DIR) {
         await mkdir(process.env.PI_MERMAID_SCREENSHOT_DIR,{recursive:true})
         const inline=page.locator('[data-mermaid-viewport]')
@@ -350,9 +346,9 @@ app.on('window-all-closed',()=>app.quit());`)
         await page.evaluate(()=>document.activeElement instanceof HTMLElement&&document.activeElement.blur())
         await page.waitForFunction(()=>!document.querySelector('[role="tooltip"]'))
         await inline.evaluate(element=>{element.scrollLeft=0;element.scrollTop=0})
-        await inline.screenshot({path:join(process.env.PI_MERMAID_SCREENSHOT_DIR,`${kind}-${dark?'dark':'light'}-${style}.png`)})
-        await writeFile(join(process.env.PI_MERMAID_SCREENSHOT_DIR,`${kind}-${dark?'dark':'light'}-${style}.svg`),artwork)
-        if(!dark&&style==='squircle') {
+        await inline.screenshot({path:join(process.env.PI_MERMAID_SCREENSHOT_DIR,`${kind}-${dark?'dark':'light'}.png`)})
+        await writeFile(join(process.env.PI_MERMAID_SCREENSHOT_DIR,`${kind}-${dark?'dark':'light'}.svg`),artwork)
+        if(!dark) {
           await trigger.click()
           await page.locator('[role="dialog"] img').waitFor()
           await page.getByRole('button',{name:'Zoom in',exact:true}).click()
@@ -391,7 +387,7 @@ app.on('window-all-closed',()=>app.quit());`)
   await appearance(()=>{document.documentElement.style.removeProperty('--app-font-ui');window.setFontSizes({ui:14,content:14,code:12})})
   if(process.env.PI_MERMAID_SCREENSHOT_DIR) await writeFile(join(process.env.PI_MERMAID_SCREENSHOT_DIR,'styles.json'),JSON.stringify(samples))
   await appearance(()=>document.documentElement.classList.remove('dark'))
-  console.log('PASS: complex ELK flow/sequence diagrams, square/rounded/native squircle, restrained app accents, explicit colors and live interface fonts')
+  console.log('PASS: complex ELK flow/sequence diagrams, native squircle, restrained app accents, explicit colors and live interface fonts')
 
   await render('---\ntitle: 示例\n---\n\n# Markdown 文件\n\n'+fence(flow),{file:true,width:360})
   await ready()

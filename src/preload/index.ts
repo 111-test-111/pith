@@ -1,6 +1,14 @@
+import type { ToolPreset } from '../shared/tool-preset'
 import type { TrajectoryQuery, TrajectoryPage, TrajectoryDetail, TrajectoryNodeRequest, TrajectoryNodePage } from '../shared/types'
+import type { PanelLayout, WindowResizeDTO } from '../shared/workspace-layout'
 import type { ImageReplayRequest, ImageReplaySnapshot } from '../shared/image-replay'
 import type { GoalActionRequest, GoalActionResult } from '../shared/goal'
+import type {
+  VisualizationFrameEvent, VisualizationFrameOptions, VisualizationOpenResult, VisualizationRequest,
+  VisualizationScrollEvent, VisualizationSelectEvent, VisualizationSelectReply, VisualizationTheme
+} from '../shared/visualization'
+import type { RoomBot, RoomBotInput, RoomClearInput, RoomInput, RoomInstallPresetInput, RoomMember, RoomMemberInput, RoomMessage, RoomResult, RoomSendInput,
+  RoomSnapshot, RoomSuggestedModels, RoomSummary, RoomsCatalog, RoomsEvent } from '../shared/rooms'
 import type { VisionModelSelection, PromptAdmissionDTO } from '../shared/vision'
 import type { SessionNamingModelSelection } from '../shared/session-naming'
 import type { ComposerPredictionRequest } from '../shared/composer-prediction'
@@ -95,10 +103,6 @@ import type {
   McpStatusPushDTO,
   McpUpsertServerPayload,
   PiEvent,
-  PictureInPictureFrameDTO,
-  PictureInPictureOpenRequest,
-  PictureInPicturePreferencesDTO,
-  PictureInPictureStateDTO,
   PromptPayload,
   ProviderDTO,
   ProviderModelDTO,
@@ -135,6 +139,26 @@ import type {
 
 let sshSubscriptions = 0
 const api = {
+  roomsCatalog: (): Promise<RoomsCatalog> => ipcRenderer.invoke('rooms:catalog'),
+  roomsSuggestedModels: (): Promise<RoomSuggestedModels> => ipcRenderer.invoke('rooms:suggestedModels'),
+  roomsSaveBot: (input: RoomBotInput): Promise<RoomResult<RoomBot>> => ipcRenderer.invoke('rooms:saveBot', input),
+  roomsInstallPreset: (input: RoomInstallPresetInput): Promise<RoomResult<RoomBot>> => ipcRenderer.invoke('rooms:installPreset', input),
+  roomsArchiveBot: (input: { id: string; expectedRevision: number }): Promise<RoomResult<null>> => ipcRenderer.invoke('rooms:archiveBot', input),
+  roomsSetTemplate: (input: { text: string; expectedRevision: number }): Promise<RoomResult<null>> => ipcRenderer.invoke('rooms:setTemplate', input),
+  roomsSaveRoom: (input: RoomInput): Promise<RoomResult<RoomSummary>> => ipcRenderer.invoke('rooms:saveRoom', input),
+  roomsSaveMember: (input: RoomMemberInput): Promise<RoomResult<RoomMember>> => ipcRenderer.invoke('rooms:saveMember', input),
+  roomsArchiveRoom: (input: { id: string; expectedRevision: number }): Promise<RoomResult<null>> => ipcRenderer.invoke('rooms:archiveRoom', input),
+  roomsListArchivedRooms: (): Promise<RoomResult<RoomSummary[]>> => ipcRenderer.invoke('rooms:listArchivedRooms'),
+  roomsRestoreRoom: (input: { id: string; expectedRevision: number }): Promise<RoomResult<null>> => ipcRenderer.invoke('rooms:restoreRoom', input),
+  roomsDeleteArchivedRoom: (input: { id: string; expectedRevision: number }): Promise<RoomResult<null>> => ipcRenderer.invoke('rooms:deleteArchivedRoom', input),
+  roomsClear: (input: RoomClearInput): Promise<RoomResult<null>> => ipcRenderer.invoke('rooms:clear', input),
+  roomsSnapshot: (roomId: string, beforeSeq?: number): Promise<RoomResult<RoomSnapshot>> => ipcRenderer.invoke('rooms:snapshot', roomId, beforeSeq),
+  roomsSend: (input: RoomSendInput): Promise<RoomResult<RoomMessage>> => ipcRenderer.invoke('rooms:send', input),
+  roomsSetPaused: (input: { roomId: string; paused: boolean }): Promise<RoomResult<null>> => ipcRenderer.invoke('rooms:setPaused', input),
+  roomsStopMember: (input: { roomId: string; memberId: string }): Promise<RoomResult<null>> => ipcRenderer.invoke('rooms:stopMember', input),
+  roomsRetry: (input: { roomId: string; runId: string }): Promise<RoomResult<null>> => ipcRenderer.invoke('rooms:retry', input),
+  roomsPickDirectory: (): Promise<{ path: string } | { cancelled: true }> => ipcRenderer.invoke('rooms:pickDirectory'),
+  onRoomsEvent: (listener: (event: RoomsEvent) => void) => subscribe('rooms:event', listener),
   gitStatus: (request: GitWorkspaceRequest): Promise<GitResult<GitRepository>> => ipcRenderer.invoke('git:status', request),
   gitTreeStatus: (request: GitWorkspaceRequest): Promise<GitResult<GitChange[]>> => ipcRenderer.invoke('git:treeStatus', request),
   gitDiff: (request: GitDiffRequest): Promise<GitResult<GitDiff>> => ipcRenderer.invoke('git:diff', request),
@@ -207,26 +231,19 @@ const api = {
   setStartup: (mode: StartupSessionMode): Promise<StartupSessionMode> =>
     ipcRenderer.invoke('app:setStartup', mode),
   setWindowTheme: (theme: WindowTheme): void => ipcRenderer.send('window:setTheme', theme),
+  observeWindowResize: (listener: (state: WindowResizeDTO) => void): (() => void) => {
+    const off = subscribe('window:resizeState', listener)
+    ipcRenderer.send('window:requestResizeState')
+    return off
+  },
+  setWindowPanelWidths: (panels: PanelLayout | null): void => ipcRenderer.send('window:panelWidths', panels),
   observeWindowFocus: (listener: (state: WindowFocusDTO) => void): (() => void) => {
     const off = subscribe('window:focusState', listener)
     ipcRenderer.send('window:requestFocusState')
     return off
   },
   setDockUnreadCount: (update: DockUnreadCountDTO): void => ipcRenderer.send('app:setDockUnreadCount', update),
-setAlwaysOnTop: (flag: boolean): Promise<boolean> => ipcRenderer.invoke('window:setAlwaysOnTop', flag),
-  openPictureInPicture: (request: PictureInPictureOpenRequest): Promise<boolean> => ipcRenderer.invoke('window:pipOpen', request),
-  pictureInPicturePreferences: (): Promise<PictureInPicturePreferencesDTO> => ipcRenderer.invoke('window:pipPreferences'),
-  setPictureInPicturePreferences: (update: Partial<PictureInPicturePreferencesDTO>): Promise<PictureInPicturePreferencesDTO> =>
-    ipcRenderer.invoke('window:pipSetPreferences', update),
-  pictureInPictureState: (): Promise<PictureInPictureStateDTO | null> => ipcRenderer.invoke('window:pipState'),
-  pictureInPictureFrame: (): Promise<PictureInPictureFrameDTO | null> => ipcRenderer.invoke('window:pipFrameSnapshot'),
-  onPictureInPictureFrame: (listener: (frame: PictureInPictureFrameDTO) => void) => subscribe('window:pipFrame', listener),
-  onPictureInPictureState: (listener: (state: PictureInPictureStateDTO) => void) => subscribe('window:pipStateChanged', listener),
-  setPictureInPicturePinned: (pinned: boolean): Promise<PictureInPictureStateDTO | null> =>
-    ipcRenderer.invoke('window:pipPinned', pinned),
-  zoomPictureInPicture: (direction: 'in' | 'out'): Promise<PictureInPictureStateDTO | null> =>
-    ipcRenderer.invoke('window:pipZoom', direction),
-  restoreFromPictureInPicture: (): Promise<boolean> => ipcRenderer.invoke('window:pipRestore'),
+  setAlwaysOnTop: (flag: boolean): Promise<boolean> => ipcRenderer.invoke('window:setAlwaysOnTop', flag),
   terminalCreate: (payload: TerminalCreatePayload): Promise<TerminalCreateResult> =>
     ipcRenderer.invoke('terminal:create', payload),
   terminalInput: (id: string, data: string, binary = false): void =>
@@ -341,6 +358,10 @@ setAlwaysOnTop: (flag: boolean): Promise<boolean> => ipcRenderer.invoke('window:
   officePreviewEnabled: (): Promise<boolean> => ipcRenderer.invoke('app:officePreviewEnabled'),
   setOfficePreviewEnabled: (enabled: boolean): Promise<boolean> => ipcRenderer.invoke('app:setOfficePreviewEnabled', enabled),
   onOfficePreviewEnabledChanged: (listener: (enabled: boolean) => void) => subscribe('app:officePreviewEnabledChanged', listener),
+  setNewChatToolPreset: (preset: ToolPreset): Promise<ToolPreset> =>
+    ipcRenderer.invoke('app:setNewChatToolPreset', preset),
+  setReferenceLargeFiles: (enabled: boolean): Promise<boolean> =>
+    ipcRenderer.invoke('app:setReferenceLargeFiles', enabled),
   setContextFiles: (enabled: boolean): Promise<boolean> =>
     ipcRenderer.invoke('app:setContextFiles', enabled),
   pickDirectory: (): Promise<{ cwd: string } | { cancelled: true }> =>
@@ -495,6 +516,16 @@ setAlwaysOnTop: (flag: boolean): Promise<boolean> => ipcRenderer.invoke('window:
   readAttachmentPreview: (request: FileBrowserRequest): Promise<AttachmentPreviewDTO | null> => ipcRenderer.invoke('files:attachmentPreview', request),
   fileDefaultApp: (request: FileBrowserRequest): Promise<FileDefaultAppDTO | null> => ipcRenderer.invoke('files:defaultApp', request),
   htmlPreview: (request: FileBrowserRequest): Promise<HtmlPreviewDTO> => ipcRenderer.invoke('files:htmlPreview', request),
+  openVisualization: (request: VisualizationRequest, options: VisualizationFrameOptions): Promise<VisualizationOpenResult> =>
+    ipcRenderer.invoke('visualization:open', request, options),
+  closeVisualization: (mountId: string): Promise<void> => ipcRenderer.invoke('visualization:close', mountId),
+  updateVisualizationTheme: (mountId: string, theme: VisualizationTheme): Promise<void> => ipcRenderer.invoke('visualization:theme', mountId, theme),
+  onVisualizationFrame: (listener: (event: VisualizationFrameEvent) => void) => subscribe('visualization:frame', listener),
+  onVisualizationScroll: (listener: (event: VisualizationScrollEvent) => void) => subscribe('visualization:scroll', listener),
+  onVisualizationSelect: (listener: (event: VisualizationSelectEvent) => void) => subscribe('visualization:select', listener),
+  replyToVisualizationSelect: (mountId: string, reply: VisualizationSelectReply): Promise<void> =>
+    ipcRenderer.invoke('visualization:select-reply', mountId, reply),
+  onVisualizationAvailable: (listener: () => void) => subscribe('visualization:available', listener),
   prepareOfficePreview: (request: OfficePreviewRequest): Promise<OfficePreviewResult> => ipcRenderer.invoke('files:officePreview', request),
   officePdfRange: (id: string, begin: number, end: number): Promise<Uint8Array> => ipcRenderer.invoke('files:officePdfRange', id, begin, end),
   releaseOfficePreview: (id: string): void => ipcRenderer.send('files:releaseOfficePreview', id),

@@ -10,7 +10,7 @@ import { MEMORY_PAGE_SIZE, MEMORY_QUERY_LIMIT, type MemoryFileLocation, type Mem
 import { MemoryEditor } from '../MemoryEditor'
 import { useToast } from '../ToastProvider'
 import { MemoryOrganizationSettings } from './MemoryOrganizationSettings'
-import { SettingsCard, SettingsRow } from './SettingsRow'
+import { SettingsList, SettingsRow } from './SettingsRow'
 
 export function MemorySection({ active, onOpenSource }: {
   active: boolean
@@ -108,20 +108,22 @@ export function MemorySection({ active, onOpenSource }: {
   }
 
   return <div className="space-y-5" data-memory-settings>
-    <SettingsCard>
-      <SettingsRow label={t('memory.enabled')} description={t('memory.enabledHint')}>
-        <Checkbox mark="square" aria-label={t('memory.enabled')} checked={data?.enabled ?? false}
-          disabled={toggleBusy || !data} onCheckedChange={value => void setEnabled(value)} />
-      </SettingsRow>
-      <SettingsRow label={t('memory.file')} description={fileLocation ?
-        <code className="block [overflow-wrap:anywhere]">{fileLocation.filePath}</code> : locationFailed ? t('memory.fileUnavailable') : undefined}>
-        <Button variant="outline" size="sm" className="whitespace-nowrap" disabled={!fileLocation} onClick={() => void openMemoryFolder()}>
-          <FolderOpen aria-hidden className="size-4 shrink-0" />
-          {t('memory.openFolder')}
-        </Button>
-      </SettingsRow>
-    </SettingsCard>
-    <MemoryOrganizationSettings active={active} />
+    <div>
+      <SettingsList>
+        <SettingsRow label={t('memory.enabled')} description={t('memory.enabledHint')}>
+          <Checkbox mark="square" aria-label={t('memory.enabled')} checked={data?.enabled ?? false}
+            disabled={toggleBusy || !data} onCheckedChange={value => void setEnabled(value)} />
+        </SettingsRow>
+        <SettingsRow label={t('memory.file')} description={fileLocation ?
+          <code className="block [overflow-wrap:anywhere]">{fileLocation.filePath}</code> : locationFailed ? t('memory.fileUnavailable') : undefined}>
+          <Button variant="outline" size="sm" className="whitespace-nowrap" disabled={!fileLocation} onClick={() => void openMemoryFolder()}>
+            <FolderOpen aria-hidden className="size-4 shrink-0" />
+            {t('memory.openFolder')}
+          </Button>
+        </SettingsRow>
+      </SettingsList>
+      <MemoryOrganizationSettings active={active} />
+    </div>
     <div className="flex items-center gap-2">
       <Input value={query} onChange={value => { setQuery(value); setOffset(0) }} leftIcon={<Search className="size-4" />} className="min-w-0 flex-1"
         maxLength={MEMORY_QUERY_LIMIT} aria-label={t('memory.find')} placeholder={t('memory.find')} />
@@ -133,8 +135,8 @@ export function MemorySection({ active, onOpenSource }: {
       <p>{t('memory.error.unavailable')}</p>
       <Button variant="ghost" size="sm" onClick={() => refresh(value => value + 1)}>{t('memory.retry')}</Button>
     </div> : null}
-    {data?.records.length ? <ul className="divide-y divide-border rounded-control border border-border">
-      {data.records.map(item => <li key={item.id} data-memory-record={item.id} className="min-w-0 px-4 py-3">
+    {data?.records.length ? <ul className="divide-y divide-border/70">
+      {data.records.map(item => <li key={item.id} data-memory-record={item.id} className="min-w-0 py-3.5">
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
             <h3 className="flex items-center gap-2 break-words text-sm font-medium">

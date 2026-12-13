@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <style>@media(prefers-color-scheme:dark){:root{--paint-0:#703f59;--paint-1:#f8a1cc}}</style>
+  <rect x="1" y="1.25" width="14" height="13.5" rx="3.7" fill="var(--paint-0,#f8cde4)"/>
+  <g transform="translate(5.3 8) scale(0.6034999999999999 0.85) translate(-3 -4)">
+    <path d="M1 0H5M3 0V8M1 8H5" fill="none" stroke="var(--paint-1,#bc5289)" stroke-width="2.08" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g transform="translate(10.88 8) scale(0.6034999999999999 0.85) translate(-3 -4)">
+    <path d="M0 0V8H2.2C7.2 8 7.2 0 2.2 0Z" fill="none" stroke="var(--paint-1,#bc5289)" stroke-width="2.08" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

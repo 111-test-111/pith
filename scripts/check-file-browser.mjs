@@ -1,6 +1,7 @@
 /** File browser IO + actual Workspace/Chromium. Isolated data, no model calls.
  * Run after building: node scripts/check-file-browser.mjs */
 import assert from 'node:assert/strict'
+import { fileIconFamily, interfaceIconFamily } from './lib/icon-families.mjs'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdtemp, mkdir, writeFile, readFile, symlink, rm, realpath, readdir } from 'node:fs/promises'
@@ -176,10 +177,10 @@ import React from 'react';import {createRoot} from 'react-dom/client';import {Th
 import {Workspace} from '/src/components/app/Workspace.tsx';import {ImagePreviewProvider} from '/src/components/app/ImagePreview.tsx';import {ToastProvider} from '/src/components/app/ToastProvider.tsx';
 import {I18nProvider,useI18n} from '/src/i18n/index.tsx';import {PiStore} from '/src/state/pi-store.ts';
 import {FileBrowserStore} from '/src/state/file-browser-store.ts';import {localFileTarget} from '/src/lib/file-navigation.tsx';
-import {initFonts} from '/src/lib/fonts.ts';import {setUiStyle} from '/src/lib/ui-style.ts';import {setReduceMotion} from '/src/lib/reduce-motion.ts';import '/src/styles.css';
+import {initFonts} from '/src/lib/fonts.ts';import {setReduceMotion} from '/src/lib/reduce-motion.ts';import '/src/styles.css';
 localStorage.setItem('pi-app:locale','en');localStorage.setItem('pi-app:panel-layout',JSON.stringify({left:200,right:650}));initFonts();
 const LocaleBridge=()=>{window.setLocale=useI18n().setLocale;return null};
-window.resolveFile=localFileTarget;window.setFixtureUiStyle=setUiStyle;window.setFixtureReduceMotion=setReduceMotion;window.store=new PiStore();
+window.resolveFile=localFileTarget;window.setFixtureReduceMotion=setReduceMotion;window.store=new PiStore();
 // Most assertions exercise the foreground preview. Retained layers are
 // intentionally still in the DOM, and a collapsed rail can still host them.
 window.shownAll=selector=>Array.from(document.querySelectorAll(selector)).filter(node=>!node.closest('[data-sidebar-file-preview=retained], [data-panel=right][aria-hidden=true]'));
@@ -300,9 +301,22 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   assert.equal(await evaluate(breadcrumbPath), join(outside, 'plain.md').replaceAll('\\', '/'),
     'the breadcrumb shows an absolute path after an outside document loads')
   console.log('PASS: actual Markdown home link resolves through production preload IPC')
+  const fileFamily = fileIconFamily()
+  const treeIcons = fileFamily === 'untitled-ui' ? [
+    './file-icons/material-file-icons/readme.svg',
+    './file-icons/material-file-icons/nodejs.svg',
+    './file-icons/material-file-icons/json.svg',
+    './file-icons/untitled-ui/txt.svg'
+  ] : {
+    pith: ['md.svg','pkg.svg','json.svg','txt.svg'],
+    tabler: ['info-circle.svg','brand-npm.svg','json.svg','file-description.svg'],
+    'unfancy-lucide': ['info.svg','package.svg','data.svg','doc.svg'],
+    pierre: ['markdown.svg','json.svg','json.svg','text.svg']
+  }[fileFamily].map(name=>`./file-icons/${fileFamily}/${name}`)
   // The sent file chip wears the file's own artwork rather than a generic glyph,
   // at the compact tree size, and its public URL decodes inside the transcript.
   assert.deepEqual(await evaluate(`(()=>{const image=shown('[data-from="user"] [data-file-icon]');return image?{path:image.dataset.fileIcon,kind:image.dataset.fileIconKind,side:image.getBoundingClientRect().width,decoded:image.complete&&image.naturalWidth>0}:null})()`),{path:join(project,'file#25%.txt'),kind:'tree',side:16,decoded:true},'the sent attachment chip shows the file-type artwork')
+  assert.equal(await evaluate(`shown('[data-from="user"] [data-file-icon]').getAttribute('src')`),treeIcons[3],'the transcript attachment and tree use the same text artwork')
   await evaluate(`Array.from(shownAll('button')).find(button=>button.textContent==='file#25%.txt').click()`)
   await waitFor('shown("[data-file-source]")?.textContent.includes("literal attachment path")','literal attachment path in sidebar')
   await click('a[href="README.md"]')
@@ -317,11 +331,16 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
     await waitFor(`${link}.matches(':hover')`, `hovered ${link}`)
   }
   const decorationLine = link => evaluate(`getComputedStyle(${link}).textDecorationLine`)
+  const tsxIcon = () => {
+    const family = fileIconFamily('App.tsx')
+    const icon = { pith: 'tsx', 'material-file-icons': 'react_ts', tabler: 'brand-react', 'unfancy-lucide': 'template' }[family] ?? 'react'
+    return `./file-icons/${family}/${icon}.svg`
+  }
   for (const region of ['[data-from="assistant"]', '[data-file-markdown]']) {
     const link = `shown(${JSON.stringify(`${region} a[href="src/App.tsx:2"]`)})`
     const icon = `${link}.querySelector('[data-file-icon]')`
     await waitFor(`${icon}?.naturalWidth > 0`, `${region} file icon decoded`)
-    assert.equal(await evaluate(`${icon}.getAttribute('src')`), './file-icons/pierre-square/react.svg', `${region} icon uses the file type and active style`)
+    assert.equal(await evaluate(`${icon}.getAttribute('src')`), tsxIcon(), `${region} icon uses the file type`)
     const { clips, ...gaps } = await evaluate(`(() => {
       const anchor = ${link}
       const image = ${icon}
@@ -384,13 +403,10 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
     }
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
   }
-  for (const [style, pack] of [['rounded', 'pierre'], ['squircle', 'pierre'], ['square', 'pierre-square']]) {
-    await evaluate(`setFixtureUiStyle(${JSON.stringify(style)})`)
-    await waitFor(`(() => {
-      const icons = [...shownAll('[data-markdown] a[href="src/App.tsx:2"] [data-file-icon]')]
-      return icons.length === 2 && icons.every(icon => icon.getAttribute('src') === './file-icons/${pack}/react.svg' && icon.naturalWidth > 0)
-    })()`, `both file links show ${style} artwork`)
-  }
+  await waitFor(`(() => {
+    const icons = [...shownAll('[data-markdown] a[href="src/App.tsx:2"] [data-file-icon]')]
+    return icons.length === 2 && icons.every(icon => icon.getAttribute('src') === ${JSON.stringify(tsxIcon())} && icon.naturalWidth > 0)
+  })()`, `both file links show the configured artwork`)
   console.log('PASS: Markdown file icons preserve spacing and selection, and file, web and fragment links share hover styling')
   // A conversation link opens the preview on its own: the tab's tree column
   // stays folded, and showing it is the toolbar's own action for that tab.
@@ -415,7 +431,17 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   assert.equal(await evaluate(`shown('[data-file-preview] [role=tab][aria-selected=true] > span').getBoundingClientRect().height`),1,'native beUI underline indicator')
   await click('[aria-label="Show file tree"]')
   await waitFor('shown("[data-file-tree] [data-file-icon$=\\"package.json\\"]")','file type icons')
-  assert.deepEqual(await evaluate(`['README.md','package.json','data.json','file#25%.txt'].map(name=>shown('[data-file-tree] [data-file-icon$="'+name+'"]').getAttribute('src').split('/').pop())`),['markdown.svg','json.svg','json.svg','text.svg'],'file rows render the selected Pierre filename and extension associations')
+  assert.deepEqual(await evaluate(`['README.md','package.json','data.json','file#25%.txt'].map(name=>shown('[data-file-tree] [data-file-icon$="'+name+'"]').getAttribute('src'))`),treeIcons,'the file tree renders the configured filename and extension associations at relative URLs')
+  const srcFolder = '[data-file-tree] [role="treeitem"][aria-label="src"][aria-expanded]'
+  const uiFamily = interfaceIconFamily()
+  const assertUiGlyph = async (selector, name) => {
+    const glyph = `shown(${JSON.stringify(selector)})?.querySelector(${JSON.stringify(`svg[data-app-icon="${name}"]`)})`
+    await waitFor(`${glyph}?.dataset.iconFamily === ${JSON.stringify(uiFamily)}`, `${name} uses the configured UI glyph family`)
+  }
+  await assertUiGlyph(srcFolder, 'Folder')
+  assert.equal(await evaluate(`shown(${JSON.stringify(srcFolder)}).querySelector('img[data-file-icon]') === null`),true,'the actual folder row does not render a file-pack image')
+  await assertUiGlyph('[data-file-toolbar] [aria-label="Hide file tree"]', 'FolderTree')
+  await assertUiGlyph('[data-file-toolbar] [aria-label="Refresh files"]', 'RefreshCw')
   // The icons are separate SVG files in the public directory, so this also
   // proves the relative URL resolves in the packaged file:// renderer.
   assert.equal(await evaluate(`Array.from(shownAll('[data-file-tree] [data-file-icon]')).filter(img=>!(img.complete&&img.naturalWidth>0)).length`),0,'file-type icons decode')
@@ -437,6 +463,12 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   await evaluate(`files.open(${JSON.stringify(project)},{path:${JSON.stringify(join(project,'src/App.tsx'))}})`)
   await waitFor(`files.getSnapshot().expanded.includes(${JSON.stringify(join(project,'src'))})`,'browsing opens reveal the file in the tree')
   await waitFor('shown("[data-file-tree] [aria-selected=true]")','revealed file shows its selected row')
+  await assertUiGlyph(srcFolder, 'FolderOpen')
+  const appFileIcons = ['[data-file-tree] [aria-selected="true"] [data-file-icon]', '[data-sidebar-tabs] [role="tab"][aria-selected="true"] [data-file-icon]']
+  await waitFor(`${JSON.stringify(appFileIcons)}.every(selector=>shown(selector)?.naturalWidth>0)`,'revealed tree row and active file tab decode')
+  assert.deepEqual(await evaluate(`${JSON.stringify(appFileIcons)}.map(selector=>{
+    const icon=shown(selector);return [icon.getAttribute('src'),icon.getBoundingClientRect().width];
+  })`),[[tsxIcon(),16],[tsxIcon(),16]],'tree row and file tab match the 16px conversation and Markdown icon')
   await selectTab('README.md')
   await waitFor('shown("[data-file-markdown]")','back to the markdown tab')
   await view('Source');await waitFor('shown("[data-file-source] [style*=agent-code-light]")','markdown source highlighting')
@@ -1064,21 +1096,18 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   const markColors = []
   for (const theme of ['light','dark']) {
     await evaluate(`document.documentElement.classList.toggle('dark',${theme==='dark'})`)
-    for (const [style, family] of [['square','remix'],['rounded','hugeicons'],['squircle','hugeicons']]) {
-      await evaluate(`setFixtureUiStyle(${JSON.stringify(style)})`)
-      await waitFor(`${gitMark('src/App.tsx')}?.dataset.iconFamily === ${JSON.stringify(family)}`, `${style} Git glyph family`)
-      assert.deepEqual(await evaluate(`[${gitMark('src/App.tsx')},${gitMark('untracked.py')},${gitMark('deleted.txt')}].map(mark=>mark.dataset.iconFamily)`), [family,family,family])
-      assert.equal(await evaluate(`parseFloat(getComputedStyle(shown(${JSON.stringify(gitToggle)})).borderTopLeftRadius)===0`), style === 'square')
-      if (process.env.PI_FILES_SCREENSHOT_DIR && style !== 'squircle') {
-        const clip = await evaluate(`(() => {
-          const tree = shown('[data-file-tree-column]').getBoundingClientRect()
-          const top = Math.max(tree.top, ${treeRow('src')}.getBoundingClientRect().top - 4)
-          const bottom = Math.min(tree.bottom, ${treeRow('deleted.txt')}.getBoundingClientRect().bottom + 4)
-          return {x:tree.x,y:top,width:tree.width,height:bottom-top,scale:1}
-        })()`)
-        const { data } = await send('Page.captureScreenshot', { format: 'png', clip })
-        await writeFile(join(process.env.PI_FILES_SCREENSHOT_DIR,`git-tree-${style}-${theme}.png`), Buffer.from(data,'base64'))
-      }
+    await waitFor(`${gitMark('src/App.tsx')}?.dataset.iconFamily === ${JSON.stringify(uiFamily)}`, `Git glyph family`)
+    assert.deepEqual(await evaluate(`[${gitMark('src/App.tsx')},${gitMark('untracked.py')},${gitMark('deleted.txt')}].map(mark=>mark.dataset.iconFamily)`), [uiFamily,uiFamily,uiFamily])
+    assert.ok(await evaluate(`parseFloat(getComputedStyle(shown(${JSON.stringify(gitToggle)})).borderTopLeftRadius)>0`), 'Git toggle has continuous corners')
+    if (process.env.PI_FILES_SCREENSHOT_DIR) {
+      const clip = await evaluate(`(() => {
+        const tree = shown('[data-file-tree-column]').getBoundingClientRect()
+        const top = Math.max(tree.top, ${treeRow('src')}.getBoundingClientRect().top - 4)
+        const bottom = Math.min(tree.bottom, ${treeRow('deleted.txt')}.getBoundingClientRect().bottom + 4)
+        return {x:tree.x,y:top,width:tree.width,height:bottom-top,scale:1}
+      })()`)
+      const { data } = await send('Page.captureScreenshot', { format: 'png', clip })
+      await writeFile(join(process.env.PI_FILES_SCREENSHOT_DIR,`git-tree-${theme}.png`), Buffer.from(data,'base64'))
     }
     const palette = await evaluate(`(() => {
       const modifiedRow = ${treeRow('src/App.tsx')}
@@ -1106,7 +1135,7 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
     markColors.push(palette.modified)
   }
   assert.notDeepEqual(...markColors, 'Git colors adapt to light and dark themes')
-  await evaluate(`setFixtureUiStyle('square'); document.documentElement.classList.remove('dark'); shown('[data-file-tree-column]').style.setProperty('--file-tree-width','112px')`)
+  await evaluate(`document.documentElement.classList.remove('dark'); shown('[data-file-tree-column]').style.setProperty('--file-tree-width','112px')`)
   assert.ok(await evaluate(`(() => {
     const row=${treeRow('src/App.tsx')}, mark=${gitMark('src/App.tsx')}
     return row.querySelector('[data-git-file-stats]').getBoundingClientRect().width===0 && mark.getBoundingClientRect().right<=row.getBoundingClientRect().right
@@ -1432,6 +1461,16 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   await waitFor(firstTurn, 'the turn picker lists the earlier prompt')
   assert.ok(await evaluate(`(${firstTurn}).textContent.includes('+1')`), 'each turn exposes its change count')
   await waitFor(`document.activeElement?.getAttribute('role')==='option' && document.activeElement.textContent.includes('Second original prompt')`, 'the picker focuses the selected turn')
+  await waitFor(`(()=>{
+    const bounds=(${firstTurn}).closest('[role="listbox"]').getBoundingClientRect(), trigger=shown(${JSON.stringify(turnPicker)}).getBoundingClientRect()
+    return Math.abs(bounds.left-trigger.left)<1 && Math.abs(bounds.right-trigger.right)<1
+  })()`, 'the turn list follows the trigger as the rail opens')
+  const turnBox=await evaluate(`(()=>{
+    const row=(${firstTurn}), list=row.closest('[role="listbox"]')
+    const edges=row.getBoundingClientRect(), bounds=list.getBoundingClientRect()
+    return {search:!!list.querySelector('input'),height:row.offsetHeight,insets:[edges.left-bounds.left,bounds.right-edges.right]}
+  })()`)
+  assert(!turnBox.search && turnBox.height===36 && turnBox.insets.every(inset=>Math.abs(inset-7)<1), 'turn list matches branch row geometry without a search field: '+JSON.stringify(turnBox))
   await press('ArrowUp', 38)
   await press('Enter', 13)
   await waitFor(`shown('[data-review-file-header]')?.textContent.includes('review-0.txt')`, 'selecting a turn displays only its diff')

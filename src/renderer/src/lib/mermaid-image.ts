@@ -18,13 +18,6 @@ function applyCorners(root: SVGSVGElement, appearance: MermaidAppearance, contai
       const activation = rect.matches('[class^="activation"]')
       const radius = label ? appearance.labelRadius : activation ? appearance.detailRadius
         : rect.closest('.cluster') ? appearance.groupRadius : appearance.nodeRadius
-      if (!radius) {
-        rect.setAttribute('rx', '0')
-        rect.setAttribute('ry', '0')
-        rect.style.setProperty('rx', '0')
-        rect.style.setProperty('ry', '0')
-        continue
-      }
       const css = getComputedStyle(rect)
       const width = rect.width.baseVal.value, height = rect.height.baseVal.value
       if (width <= 0 || height <= 0) continue
@@ -48,7 +41,7 @@ function applyCorners(root: SVGSVGElement, appearance: MermaidAppearance, contai
         width: '100%', height: '100%', boxSizing: 'border-box', pointerEvents: 'none',
         backgroundColor: alpha(fill, css.fillOpacity), borderColor: alpha(stroke, css.strokeOpacity),
         borderWidth: `${borderWidth}px`, borderStyle: css.strokeDasharray.split(/[\s,]+/).some(value => parseFloat(value) > 0) ? 'dashed' : 'solid',
-        borderRadius: `${radius}px`, cornerShape: appearance.cornerShape, opacity: css.opacity
+        borderRadius: `${radius}px`, cornerShape: 'squircle', opacity: css.opacity
       })
       frame.append(box)
       rect.replaceWith(frame)

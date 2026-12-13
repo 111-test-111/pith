@@ -449,7 +449,7 @@ function UsageRecordsTable({
             const rangeTitle = `${formatRecordTime(r.startTs, locale)} – ${formatRecordTime(r.endTs, locale)} · ${r.requests}`
             return (
               <tr key={`${r.startTs}-${r.endTs}-${from + i}`} className="border-b border-border/40 last:border-0">
-                <td className="truncate px-1 py-1.5 tabular-nums text-muted-foreground" title={rangeTitle}>
+                <td className="px-1 py-1.5 tabular-nums text-muted-foreground" title={rangeTitle}>
                   {formatRecordTime(r.startTs, locale)}
                 </td>
                 <td className="truncate px-1 py-1.5 text-muted-foreground" title={provider.title}>
@@ -459,7 +459,7 @@ function UsageRecordsTable({
                   {model.label}
                 </td>
                 <td className="px-1 py-1.5 text-right tabular-nums">{formatTokenCount(r.tokens)}</td>
-                <td className="whitespace-nowrap px-1 py-1.5 text-right tabular-nums">{formatCost(r.cost)} <span className="text-muted-foreground">{t(r.totalFromProvider ? 'billing.reported' : 'billing.estimated')}</span></td>
+                <td className="px-1 py-1.5 text-right tabular-nums">{formatCost(r.cost)} <span className="text-muted-foreground">{t(r.totalFromProvider ? 'billing.reported' : 'billing.estimated')}</span></td>
               </tr>
             )
           })}
@@ -515,7 +515,7 @@ export function UsageTrendsPanel({ stats, today }: { stats: UsageStatsDTO; today
   }, [stats, model])
 
   const exportCsv = () => {
-    const header = ['Started', 'Ended', 'Models', 'Requests', 'Tokens', 'Cost (USD)'].join(',')
+    const header = ['Started', 'Ended', 'Models', 'Requests', 'Tokens', 'Cost (USD)', 'Reported reasoning tokens', 'Reported image output tokens'].join(',')
     const rows = rangeRecords.map((r) =>
       [
         new Date(r.startTs).toISOString(),
@@ -523,7 +523,9 @@ export function UsageTrendsPanel({ stats, today }: { stats: UsageStatsDTO; today
         r.models.map((m) => `${m.provider}/${m.model}`).join('; '),
         r.requests,
         r.tokens,
-        r.cost
+        r.cost,
+        r.reasoning ?? '',
+        r.imageOutput ?? ''
       ].map(csvCell).join(',')
     )
     // BOM so Excel opens UTF-8 correctly.
@@ -563,6 +565,14 @@ export function UsageTrendsPanel({ stats, today }: { stats: UsageStatsDTO; today
         ))}
       </div>
 
+      {model.reasoning !== undefined || model.imageOutput !== undefined ? (
+        <div data-usage-output className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          <span>{t('settings.usage.outputDetail')}</span>
+          {model.reasoning !== undefined && <span>{t('contextDetail.reasoningTokens')} <strong className="font-medium text-foreground tabular-nums">{formatTokenCount(model.reasoning)}</strong></span>}
+          {model.imageOutput !== undefined && <span>{t('contextDetail.imageOutput')} <strong className="font-medium text-foreground tabular-nums">{formatTokenCount(model.imageOutput)}</strong></span>}
+        </div>
+      ) : null}
+
       {/* chart card */}
       <section className="rounded-card border border-border/70 bg-card p-4 sm:p-5">
         <div className="mb-3 flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
@@ -574,7 +584,7 @@ export function UsageTrendsPanel({ stats, today }: { stats: UsageStatsDTO; today
             <Select value={groupBy} onValueChange={(value) => setGroupBy(value as UsageGroupBy)} textClassName="text-caption">
               <SelectTrigger
                 aria-label={t('settings.usage.groupBy')}
-                className="h-7 gap-1.5 rounded-control px-2.5"
+                className="gap-1.5 px-2.5"
               >
                 {groupBy === 'model' ? t('settings.usage.groupBy.model') : t('settings.usage.groupBy.provider')}
               </SelectTrigger>

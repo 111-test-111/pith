@@ -9,6 +9,8 @@ Read this skill before calling `image`. Read [model guidance](references/models.
 for the selected family and [parameter combinations](references/parameters.md)
 before choosing controls. Reuse guidance already present in context. This skill
 uses Pith's first-party `image` tool and its configured OpenRouter account.
+For a saved file, make one generation through `image`. Calling
+`models.generateImages()` as well would request a second generation.
 
 ## Choose the model and controls
 
@@ -81,9 +83,10 @@ the same controls across vendors. Set `model` explicitly when selecting above.
   a recognized mismatch. With a hard size/alpha/format requirement, use compatible
   controls and `protocol: "native"` to prevent a chat downgrade, then verify the
   saved output. `require_parameters: true` also blocks an unsupported chat
-  downgrade locally; it is not a verified native provider capability filter.
-  The app's chat adapter cannot forward these generation controls, even where
-  OpenRouter's own chat API offers an `image_config` option.
+  downgrade locally. Native provider filtering by this field is unverified.
+  Chat accepts `aspect_ratio` and supported `1K`, `2K` or `4K` tiers through
+  `image_config`. Use native for `512`, `768` and `1.5K` on eligible models.
+  Exact pixel dimensions, batches, quality, encoding, alpha and seed need native.
 - Native image routing does not currently document `data_collection`. Do not
   rely on `data_collection: "deny"` to enforce a native image privacy requirement.
   Use a verified eligible chat route if its controls meet the request, or explain

@@ -130,11 +130,16 @@ transparency from an input only when the selected editing route supports it.
   If required dimensions/alpha/encoding demand native controls, explain the
   incompatibility and obtain a changed requirement before sending the request.
   [Chat provider routing](https://openrouter.ai/docs/guides/routing/provider-selection).
-- The app's **chat adapter** cannot express `n>1`, `resolution`, `aspect_ratio`,
-  `size`, `quality`, `output_format`, `background`, `output_compression` or `seed`.
-  It reports them in `ignoredParameters`; `require_parameters:true` rejects that
-  downgrade before making the chat request. Routing restrictions remain applied.
-  A supported request still requires output inspection.
+- Pi sends `aspect_ratio` and `resolution` to chat as `image_config.aspect_ratio`
+  and `image_config.image_size`. Chat supports `1K`, `2K` and `4K` on eligible models.
+  The `512`, `768` and `1.5K` tiers require native. Chat rejects them locally.
+  For `data_collection:"deny"`, use a compatible chat tier or explain the conflict.
+  A supported tier in `size` works as shorthand when `resolution` is absent.
+  If both disagree, chat uses `resolution`.
+  Pith lists conflicting or pixel `size`, `n>1`, `quality`, `output_format`,
+  `background`, `output_compression` and `seed` in `ignoredParameters` on chat.
+  `require_parameters:true` rejects that downgrade before the request.
+  Routing restrictions still apply. Inspect the actual output.
 - Do not invent tool arguments from upstream examples: Pith does not expose
   `provider.options`, `steps`, `guidance`, `negative_prompt`, `mask`,
   `input_fidelity`, `moderation`, font inputs, grounding, streaming or safety

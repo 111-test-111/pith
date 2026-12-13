@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Chat01, Folder, FolderPlus } from '@/lib/icons'
+import { FolderPlus, FolderX } from '@/lib/icons'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/motion/select'
 import { useI18n } from '@/i18n'
 
@@ -53,35 +53,28 @@ export function NewSessionHeader({ projectName, cwd, projects, onProjectChange, 
   }
 
   return (
-    <div className="mb-6 flex flex-col items-start text-left">
-      {/* The landing page opens on its project, not on a brand header: the
-          selector is the only thing the row carries. */}
-      <div className="mb-5 flex max-w-full items-center text-xs text-muted-foreground">
+    <div className="mb-6 text-center">
+      <div role="heading" aria-level={1} className="w-full text-balance text-xl font-normal leading-snug tracking-tight text-foreground @lg:text-2xl">
         <Select
           value={cwd ?? NO_PROJECT}
           onValueChange={handleProjectChange}
           disabled={switching}
           textClassName="text-xs"
-          className="w-auto"
+          className="inline-block max-w-[50%] align-baseline"
         >
           <SelectTrigger
             aria-label={t('newSession.projectAria')}
-            className="h-7 w-auto gap-1.5 rounded-control border-0 bg-transparent px-1.5 font-normal text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="new-session-project-link cursor-pointer px-1 text-muted-foreground hover:text-foreground [&>span[aria-hidden]]:hidden"
           >
-            <span className="flex min-w-0 items-center gap-1.5">
-              <Folder aria-hidden="true" className="size-3 shrink-0" />
-              <span className="max-w-56 truncate">{projectName ?? t('newSession.noProject')}</span>
+            <span className="truncate underline decoration-dotted decoration-1 decoration-muted-foreground/70 underline-offset-4" title={projectName ?? undefined}>
+              {projectName ?? t('newSession.noProjectLabel')}
             </span>
           </SelectTrigger>
-          {/* z-30, above the composer's own z-20 controls row (the model and
-              sandbox triggers): an equal z-index is settled by document order,
-              and the composer row comes later — it painted over the panel's
-              lower half. A landing-page dropdown floats over the whole card. */}
-          <SelectContent className="left-0 right-auto z-30 w-72">
+          <SelectContent portal portalWidth={288} className="text-left">
             <div className="max-h-72 overflow-y-auto">
               <SelectItem value={NO_PROJECT} className="py-1.5">
                 <span className="flex min-w-0 flex-1 items-center gap-2">
-                  <Chat01 aria-hidden="true" className="size-4 shrink-0" />
+                  <FolderX aria-hidden="true" className="size-4 shrink-0" />
                   <span className="truncate text-foreground">
                     {t('newSession.noProject')}
                   </span>
@@ -112,10 +105,8 @@ export function NewSessionHeader({ projectName, cwd, projects, onProjectChange, 
             </div>
           </SelectContent>
         </Select>
+        {' — '}{t('newSession.title')}
       </div>
-      <h1 className="text-2xl font-medium tracking-tight text-foreground @lg:leading-tight">
-        {t('newSession.title')}
-      </h1>
     </div>
   )
 }

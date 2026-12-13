@@ -10,11 +10,13 @@
 | 48rem | Four columns; navigation/inspector side by side |
 | 72rem | Six columns |
 
-`pane-readable` caps prose/chat/composer at 48rem, `pane-data` caps structured data at 72rem, and `pane-picker` caps the new-tab page at 44rem. Source/diff/terminal/browser/table/media canvases retain available width.
+`pane-readable` caps file and notebook prose at 48rem, `pane-data` caps structured data at 72rem, and `pane-picker` caps the new-tab page at 44rem. Conversations and their composers share the `chat-column` width. Source/diff/terminal/browser/table/media canvases retain available width.
 
 The new-tab page shows two pane cards per row, using the same icons as the open tabs. Shortcut hints follow the current bindings and collapse at narrow widths. Recently opened pages and files sit below the cards and can share a row in a wider pane. Web entries show the full URL beneath the title. Each list has its own clear action.
 
-Context separates current context, composition, latest-request metadata and cumulative session statistics. The four current measurements cap at four columns. Source fields cap at two columns; request metadata uses three columns/two rows from the wide-pane breakpoint. Composition has independent instruction/tool and conversation columns there, with aligned token/share columns and collapsed named entries; expanding one list does not insert gaps into the other. Billing and activity also share the wide pane. Long estimate explanations expand on demand. All layouts follow the named pane container and preserve mounted readouts and expansion state during resizing and polling.
+Context uses the full pane width. The system prompt and available memory excerpts expand as plain text with independent scrollports. Both use the same two interface sizes as the statistics. Their counts and copy actions wrap below the disclosure label when needed.
+
+Current context shares column tracks between the four live measurements and the provider, model, thinking level and automatic compaction threshold below. Both rows fold into pairs when the live measurements no longer fit. Long identifiers wrap within their column. Wide panes show three request fields per row and independent columns for instructions/tools and conversation content. Billing and activity also share the wide pane. Usage changes and turn boundaries update statistics automatically. Request revisions refresh memory and any open prompt. Polling and resizing preserve expansions. Changing sessions clears the previous readout immediately.
 
 `pane-workspace` bounds independent navigation/detail scrollports. Narrow panes start at 40%/60% with an adjustable horizontal handle; wide panes use a vertical handle. Keep narrow minima 8rem/10rem and wide minima 14rem/20rem. Each orientation retains its saved size and clamps to current bounds. No detail yields one master row. `pane-columns` provides similar proportions for sections sharing a scrollport.
 
@@ -27,6 +29,25 @@ Record excerpts and exact tool-call jumps use bounded worker metadata, not full 
 All controls use beUI/theme tokens/i18n. Use independent `FadeScroll` edges, invisible scrollbar chrome and focus-ring padding. Content surfaces have no hover elevation.
 
 Audio and video previews share beUI playback controls (Button, Range Slider and Select) over native media elements using the seekable `pith-media` stream. Their own named pane container wraps the controls as space narrows, preserving the media element, position, volume and rate during resizing and refresh. Video full screen includes the control surface; speed options stay inside that surface while full screen is active. Playback rejection is recoverable, while decode failures show the existing file notice. `media-preview` exercises these interactions with actual audio/video fixtures.
+
+## Workspace width and divider behaviour
+
+The permanent navigation strip sits outside the width shared by sessions, conversation and the right rail. The native minimum content width is the navigation strip plus the conversation floor. `src/shared/workspace-layout.ts` defines these limits and the distance the pointer must travel through a stop. `lib/panel-layout.ts` fits the visible split, and `use-workspace-panels.ts` applies it to the panels.
+
+The conversation gives up spare width first. Once it reaches its floor, the result depends on the gesture.
+
+| Gesture | At the conversation floor |
+| --- | --- |
+| Grow sessions to the right | Compress the docked rail. At its minimum, further travel through the stop folds it. Sessions stop at their own maximum or the space left by the conversation. |
+| Grow the rail to the left | Hold the sessions width fixed. The rail has no fixed upper limit. Pulling through the stop expands the rail over the conversation. Exiting restores the previous docked split when it still fits. |
+| Shrink either panel directly | Hold at its minimum, then fold on continued travel. Reopening uses its previous preferred width. |
+| Shrink the native window | Compress the panel opposite the moving edge, or the only visible panel. Fold it before compressing the remaining panel. A large bounds change can cross both stops. |
+
+Main reads the native origin and width together, including corner resizes. Manual macOS and Windows window-edge drags use Electron’s cancellable `will-resize` event for resistance. Other window managers and programmatic bounds changes fit the accepted size immediately. Window growth restores panels folded for space with a small margin to prevent repeated toggling near a boundary. Explicitly folded panels stay closed.
+
+When sessions cannot dock, their trigger opens the existing sheet. A requested right tab that cannot dock even on its own opens over the conversation. Exiting that overlay returns to chat. The conversation’s pane session owns the right rail mode throughout.
+
+Direct resizing writes each panel’s own width variable. Only a deliberate divider adjustment saves a preferred width, leaving the other preference intact. The `panel-layout` suite covers the fitting rules. The built `window-chrome` fixture measures live divider movement, native bounds changes from both sides, the narrowest window and fullscreen transitions.
 
 ## Conversation ownership
 
@@ -48,4 +69,4 @@ node scripts/check-context-detail-ui.mjs
 node scripts/check-debug-ui.mjs
 ```
 
-UI checks require a build and measure narrow/docked/breakpoint/fullscreen states across supported locales/themes/corner presets. `PI_PANE_SCREENSHOT_DIR` retains context and trajectory galleries. Shared rail changes also require file-browser, written-file-preview, window-chrome, corners and terminal checks.
+UI checks require a build and measure narrow/docked/breakpoint/fullscreen states across supported locales and themes. `PI_PANE_SCREENSHOT_DIR` retains context and trajectory galleries. Shared rail changes also require file-browser, written-file-preview, window-chrome, corners and terminal checks.

@@ -1,0 +1,148 @@
+.visualization-diagram-frame {
+  box-sizing: content-box;
+  margin-inline: auto;
+}
+
+.visualization-diagram-canvas {
+  position: relative;
+  width: 100%;
+  line-height: 1.2;
+  --diagram-tone: var(--muted-foreground);
+}
+
+[data-diagram-tone='neutral'] { --diagram-tone: var(--muted-foreground); }
+[data-diagram-tone='accent'] { --diagram-tone: var(--pith-viz-accent); }
+[data-diagram-tone='red'] { --diagram-tone: var(--pith-viz-red); }
+[data-diagram-tone='green'] { --diagram-tone: var(--pith-viz-green); }
+[data-diagram-tone='blue'] { --diagram-tone: var(--pith-viz-blue); }
+[data-diagram-tone='amber'] { --diagram-tone: var(--pith-viz-amber); }
+[data-diagram-tone='violet'] { --diagram-tone: var(--pith-viz-violet); }
+[data-diagram-tone='cyan'] { --diagram-tone: var(--pith-viz-cyan); }
+
+.visualization-diagram-edges,
+.visualization-diagram-diamond {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.visualization-diagram-edges {
+  overflow: visible;
+}
+
+.visualization-diagram-edges polyline {
+  fill: none;
+  stroke: var(--diagram-tone);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.visualization-diagram-node,
+.visualization-diagram-matrix {
+  position: absolute;
+  display: grid;
+  border: 1px solid color-mix(in oklab, var(--diagram-tone) 65%, var(--border));
+  background: color-mix(in oklab, var(--diagram-tone) 11%, var(--background));
+  color: color-mix(in oklab, var(--diagram-tone) 35%, var(--foreground));
+  overflow: hidden;
+}
+
+.visualization-diagram-node {
+  container-type: size;
+  place-items: center;
+  padding-inline: 4px;
+  text-align: center;
+  font-weight: 500;
+}
+
+.visualization-diagram-node:is([data-diagram-shape='text'], [data-diagram-shape='operator'], [data-diagram-shape='diamond']) {
+  border: none;
+  background: none;
+}
+
+.visualization-diagram-node[data-diagram-shape='text'][data-diagram-tone='neutral'] {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+
+.visualization-diagram-node[data-diagram-shape='operator'] {
+  font-size: var(--app-text-ui-lg);
+}
+
+.visualization-diagram-diamond path {
+  fill: color-mix(in oklab, var(--diagram-tone) 11%, var(--background));
+  stroke: color-mix(in oklab, var(--diagram-tone) 65%, var(--border));
+}
+
+[data-diagram-shape='diamond'] .visualization-diagram-readout {
+  position: relative;
+  max-width: 68%;
+}
+
+.visualization-diagram-readout {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  /* Limit the number of lines before centering the text in its shape. */
+  -webkit-line-clamp: clamp(1, round(down, 100cqh / 1lh, 1), 2);
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.visualization-diagram-cell {
+  container-type: size;
+  display: grid;
+  place-items: center;
+  border-style: solid;
+  border-color: color-mix(in oklab, var(--diagram-tone) 45%, var(--border));
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  text-align: center;
+  font-size: var(--app-text-ui-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.visualization-diagram-matrix[data-diagram-tone='neutral'] {
+  background: color-mix(in oklab, var(--muted) 64%, var(--background));
+  border-color: color-mix(in oklab, var(--diagram-tone) 38%, var(--border));
+}
+
+.visualization-diagram-matrix[data-diagram-tone='neutral'] .visualization-diagram-cell:not([data-diagram-tone]) {
+  border-color: color-mix(in oklab, var(--diagram-tone) 28%, var(--border));
+}
+
+.visualization-diagram-cell[data-diagram-tone] {
+  background: color-mix(in oklab, var(--diagram-tone) 22%, var(--background));
+  color: color-mix(in oklab, var(--diagram-tone) 35%, var(--foreground));
+  font-weight: 500;
+}
+
+.visualization-diagram-labels {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+}
+
+.visualization-diagram-edge-label {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max-content;
+  max-width: min(42%, 14em);
+  overflow-wrap: anywhere;
+  padding-inline: 4px;
+  transform: translate(-50%, -50%);
+  color: color-mix(in oklab, var(--diagram-tone) 65%, var(--foreground));
+  text-align: center;
+  font-size: var(--app-text-ui-caption);
+}
+
+.visualization-diagram-edge-label:not([data-diagram-edge-label]) {
+  visibility: hidden;
+}

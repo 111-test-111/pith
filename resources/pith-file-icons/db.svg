@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <style>@media(prefers-color-scheme:dark){:root{--paint-0:#89bdff;--paint-1:#6499d6;--paint-2:#3a5983}}</style>
+  <path fill="var(--paint-0,#3978c9)" d="M1.8 7.8H14.2V11.8C14.2 16.1 1.8 16.1 1.8 11.8Z"/>
+  <path fill="var(--paint-1,#78b1ef)" d="M1.8 4.2H14.2V8C14.2 12.3 1.8 12.3 1.8 8Z"/>
+  <ellipse cx="8" cy="4.2" rx="6.2" ry="3.05" fill="var(--paint-2,#c5defd)"/>
+</svg>

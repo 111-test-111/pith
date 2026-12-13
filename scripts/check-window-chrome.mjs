@@ -8,6 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import electron from 'electron'
+import { checkWorkspacePanels } from './lib/check-workspace-panels.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const temporary = await mkdtemp(join(tmpdir(), 'pith-window-'))
@@ -17,11 +18,12 @@ try {
   const preload = join(temporary, 'preload.mjs')
   await writeFile(preload, `import ${JSON.stringify(pathToFileURL(join(repo, 'out/preload/index.mjs')).href)};
 import {contextBridge,ipcRenderer} from 'electron';
-contextBridge.exposeInMainWorld('fixture',{window:()=>ipcRenderer.invoke('fixture:window'),alpha:rect=>ipcRenderer.invoke('fixture:alpha',rect),resize:(width,height)=>ipcRenderer.invoke('fixture:resize',width,height),fullscreen:value=>ipcRenderer.invoke('fixture:fullscreen',value),scenario:value=>ipcRenderer.invoke('fixture:scenario',value),event:event=>ipcRenderer.invoke('fixture:event',event),startupChoices:()=>ipcRenderer.invoke('fixture:startupChoices'),reloads:()=>ipcRenderer.invoke('fixture:reloads'),compacts:()=>ipcRenderer.invoke('fixture:compacts'),opens:()=>ipcRenderer.invoke('fixture:opens')});`)
+contextBridge.exposeInMainWorld('fixture',{window:()=>ipcRenderer.invoke('fixture:window'),alpha:rect=>ipcRenderer.invoke('fixture:alpha',rect),resize:(width,height,edge)=>ipcRenderer.invoke('fixture:resize',width,height,edge),probeResize:width=>ipcRenderer.invoke('fixture:probeResize',width),fullscreen:value=>ipcRenderer.invoke('fixture:fullscreen',value),scenario:value=>ipcRenderer.invoke('fixture:scenario',value),event:event=>ipcRenderer.invoke('fixture:event',event),startupChoices:()=>ipcRenderer.invoke('fixture:startupChoices'),reloads:()=>ipcRenderer.invoke('fixture:reloads'),compacts:()=>ipcRenderer.invoke('fixture:compacts'),opens:()=>ipcRenderer.invoke('fixture:opens')});`)
   const main = join(temporary, 'main.cjs')
   await build({ stdin: { contents: `
 import {app,BrowserWindow,ipcMain,nativeTheme} from 'electron';
-import {windowChromeOptions,setWindowTheme} from ${JSON.stringify(join(repo, 'src/main/window-chrome.ts'))};
+import {WINDOW_MIN_WIDTH} from ${JSON.stringify(join(repo, 'src/shared/workspace-layout.ts'))};
+import {windowChromeOptions,setWindowTheme,installWindowResizeWiring} from ${JSON.stringify(join(repo, 'src/main/window-chrome.ts'))};
 app.setPath('userData',${JSON.stringify(join(temporary, 'profile'))});
 app.commandLine.appendSwitch('remote-debugging-port','0');
 app.whenReady().then(()=>{
@@ -47,7 +49,7 @@ app.whenReady().then(()=>{
  ipcMain.handle('pi:init',()=>snapshot(scenario==='projectless'?'/internal/private-workspace':'/workspace/pi-app'));
  ipcMain.handle('pi:newSession',(_,cwd)=>{scenario=cwd?'project':'projectless';return snapshot(cwd??'/internal/private-workspace')});
  ipcMain.handle('pi:listSessions',()=>scenario==='long'?[{...sessions[0],label:'A very long session title / 很长的会话标题 '.repeat(12)},...sessions.slice(1)]:sessions);
- ipcMain.handle('pi:openSession',(_,path)=>{opens.push(path);return snapshot()});ipcMain.handle('pi:models',()=>[model]);ipcMain.handle('bash:list',()=>[]);ipcMain.handle('pi:providers',()=>[]);
+ ipcMain.handle('pi:openSession',(_,path)=>{opens.push(path);return {...snapshot(),sessionPath:path}});ipcMain.handle('pi:models',()=>[model]);ipcMain.handle('bash:list',()=>[]);ipcMain.handle('pi:providers',()=>[]);
  ipcMain.handle('scheduled:snapshot',()=>({tasks:[],runs:[],serverTime:new Date().toISOString(),defaultPermissionMode:'workspace-write',dedicatedRoot:'/fixture/scheduled',unreadCount:0}));
  ipcMain.handle('rewind:list',()=>({value:{checkpoints:[],operations:[],pending:[],enabled:true,busy:false,bytes:0}}));
  ipcMain.handle('pi:reload',(_,sessionPath)=>{reloads.push(sessionPath);return snapshot()});
@@ -60,10 +62,12 @@ app.whenReady().then(()=>{
   }
   return snapshot();
  });
+ ipcMain.handle('files:listRecent',()=>[]);
  ipcMain.handle('pi:searchSessions',()=>({sessions:[],groups:[],total:0,hasMore:false}));
- const w=new BrowserWindow({...windowChromeOptions(),width:1320,height:880,minWidth:760,minHeight:560,title:'Pith · Layout check',backgroundColor:process.platform==='darwin'?'#00000000':'#0b0b0d',webPreferences:{preload:${JSON.stringify(preload)},contextIsolation:true,nodeIntegration:false,sandbox:false,backgroundThrottling:false}});
+ const w=new BrowserWindow({...windowChromeOptions(),width:1320,height:880,minWidth:WINDOW_MIN_WIDTH,minHeight:560,title:'Pith · Layout check',backgroundColor:process.platform==='darwin'?'#00000000':'#0b0b0d',webPreferences:{preload:${JSON.stringify(preload)},contextIsolation:true,nodeIntegration:false,sandbox:false,backgroundThrottling:false}});
+ installWindowResizeWiring(w);
  ipcMain.on('window:setTheme',(event,theme)=>setWindowTheme(BrowserWindow.fromWebContents(event.sender),theme));
- ipcMain.handle('fixture:window',()=>({bounds:w.getBounds(),content:w.getContentBounds(),buttons:process.platform==='darwin'?w.getWindowButtonPosition():null,fullscreen:w.isFullScreen(),dark:nativeTheme.shouldUseDarkColors,theme:nativeTheme.themeSource}));
+ ipcMain.handle('fixture:window',()=>({bounds:w.getBounds(),content:w.getContentBounds(),minimum:w.getMinimumSize()[0],buttons:process.platform==='darwin'?w.getWindowButtonPosition():null,fullscreen:w.isFullScreen(),dark:nativeTheme.shouldUseDarkColors,theme:nativeTheme.themeSource}));
  ipcMain.handle('fixture:alpha',async(_,rect)=>{
   const image=await w.webContents.capturePage(rect);
   const bytes=image.toBitmap();
@@ -71,7 +75,16 @@ app.whenReady().then(()=>{
   for(let i=3;i<bytes.length;i+=4){min=Math.min(min,bytes[i]);max=Math.max(max,bytes[i])}
   return{min,max,pixels:bytes.length/4};
  });
- ipcMain.handle('fixture:resize',(_,width,height)=>w.setBounds({width,height}));
+ ipcMain.handle('fixture:resize',(_,width,height,edge)=>{
+   const before=w.getBounds();
+   w.setBounds({width,height,...(edge==='left'?{x:before.x+before.width-width}:{})});
+ });
+ ipcMain.handle('fixture:probeResize',(_,width)=>{
+   let held=false;
+   const bounds=w.getBounds();
+   w.emit('will-resize',{preventDefault:()=>{held=true}}, {...bounds,width:width+bounds.width-w.getContentBounds().width}, {edge:'right'});
+   return held;
+ });
  ipcMain.handle('fixture:fullscreen',(_,value)=>w.setFullScreen(value));
  ipcMain.handle('fixture:scenario',(_,value)=>{scenario=value});
  ipcMain.handle('fixture:event',(_,event)=>{
@@ -129,10 +142,12 @@ app.whenReady().then(()=>{
     throw new Error('Timed out: ' + expression + '\n' + JSON.stringify(exceptions) + '\n' + output.slice(-2000))
   }
   const ready = () => waitFor(`document.querySelector('[data-prompt-editor]') && document.querySelector('[data-slot="sidebar-trigger"]')`)
+  const centerOf = selector => evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+  const hover = async selector => send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await centerOf(selector) })
   // A press without the settling pause: page transitions finish in ~220ms, so
   // callers that sample mid-animation need the frame right after release.
   const press = async selector => {
-    const point = await evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+    const point = await centerOf(selector)
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 })
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
   }
@@ -262,10 +277,9 @@ app.whenReady().then(()=>{
   assert.equal(unfolded.expanded, 'true')
   assert.deepEqual(
     await evaluate(`[...document.querySelectorAll('[data-titlebar-overflow] [data-titlebar-action]')].map(button => button.dataset.titlebarAction)`),
-    ['compact', 'reload', 'picture-in-picture', 'rewind'],
+    ['compact', 'reload', 'rewind'],
     'all later actions are in the pocket'
   )
-  assert.equal(await evaluate(`document.querySelector('[data-titlebar-action="picture-in-picture"] svg[data-app-icon]').dataset.appIcon`), 'PictureInPicture2')
   assert.equal(await evaluate(`document.querySelector('[data-titlebar-overflow] [data-titlebar-action="rewind"] svg')?.dataset.appIcon`), 'Rewind', 'the healthy checkpoint entry uses its dedicated glyph')
   assert.notEqual(unfolded.glyph, unfolded.compactGlyph, 'fullscreen and summarize no longer share one glyph')
   assert.equal(unfolded.action.width, 32, 'the revealed button keeps its full size')
@@ -394,6 +408,7 @@ app.whenReady().then(()=>{
     assert.notEqual(seam.sidebarRule, 'rgba(0, 0, 0, 0)', 'the session sidebar draws the fullscreen seam: ' + JSON.stringify(seam))
     return g
   }
+  await checkWorkspacePanels({ evaluate, send, pause, waitFor, click, railToggle, fullAction, screenshot })
   await click(railToggle)
   const docked = await railGeometry()
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-panel="right"]').firstElementChild).borderLeftWidth`), '1px', 'the docked rail draws its own left rule')
@@ -447,7 +462,7 @@ app.whenReady().then(()=>{
   // the other session actions, and copies the session's own ID — not its file
   // path. `navigator.clipboard` refuses an unfocused document, so the write is
   // wrapped in the focus emulation the other CDP checks use.
-  const rowMenuTrigger = '[data-resource-id="/fixture/chat-0"] button[aria-label]'
+  const rowMenuTrigger = '[data-resource-id="/fixture/chat-0"] button[aria-label$="的操作"]'
   const rowMenuPoint = await evaluate(`(()=>{const r=document.querySelector('${rowMenuTrigger}').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...rowMenuPoint })
   await waitFor(`document.querySelector('${rowMenuTrigger}').matches(':hover')`)
@@ -460,7 +475,8 @@ app.whenReady().then(()=>{
   assert.equal(menuRows.at(-1), '删除会话', 'Delete remains the final, destructive action')
   await send('Emulation.setFocusEmulationEnabled', { enabled: true })
   await evaluate(`navigator.clipboard.writeText('__NOT_COPIED__')`)
-  const copyPoint = await evaluate(`(()=>{const b=[...document.querySelectorAll('${rowMenu} button')].find((n) => n.innerText.trim()==='复制会话 ID');const r=b.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+  const copyButtonCenter = () => evaluate(`(()=>{const b=[...document.querySelectorAll('${rowMenu} button')].find((n) => n.innerText.trim()==='复制会话 ID');const r=b.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+  const copyPoint = await copyButtonCenter()
   await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...copyPoint, button: 'left', clickCount: 1 })
   await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...copyPoint, button: 'left', clickCount: 1 })
   await pause(400)
@@ -468,13 +484,93 @@ app.whenReady().then(()=>{
   assert.deepEqual(await evaluate('fixture.opens()'), [], 'a menu action must not select the session it belongs to')
   await waitFor(`!document.querySelector('${rowMenu}')`)
   await send('Emulation.setFocusEmulationEnabled', { enabled: false })
+  const sidebar = 'aside[data-slot="sidebar"]'
+  const sidebarPanel = `${sidebar} > div:last-child`
+  const sidebarPreviewOpen = `!document.querySelector('${sidebar}').inert`
+  const sidebarOpacity = `Number(getComputedStyle(document.querySelector('${sidebarPanel}')).opacity)`
+  const sidebarBounds = () => evaluate(`document.querySelector('${sidebarPanel}').getBoundingClientRect().toJSON()`)
+  const assertPreviewFadesInPlace = async (action, phase) => {
+    await evaluate(`(()=>{
+      const panel = document.querySelector('${sidebarPanel}');
+      const elements = [panel, panel.querySelector('.session-sidebar-heading .truncate'), panel.querySelector('[data-session-row] [data-resource-label] > span')];
+      window.sidebarMotionFrames = new Promise(resolve => {
+        const start = performance.now();
+        const frames = [];
+        const sample = () => {
+          frames.push({opacity: Number(getComputedStyle(panel).opacity), bounds: elements.map(element => {
+            const {x, y, width, height} = element.getBoundingClientRect();
+            return [x, y, width, height];
+          })});
+          if (performance.now() - start < 400) requestAnimationFrame(sample);
+          else resolve(frames);
+        };
+        requestAnimationFrame(sample);
+      });
+    })()`)
+    await action()
+    const frames = await evaluate('window.sidebarMotionFrames')
+    const resting = frames.find(frame => frame.opacity === 1)
+    const fading = frames.filter(frame => frame.opacity > 0 && frame.opacity < 1)
+    assert.ok(resting && fading.length, `the sidebar visibly fades when ${phase}`)
+    for (const frame of fading) {
+      assert.deepEqual(frame.bounds, resting.bounds, `the sidebar and its text stay at rest when ${phase}`)
+    }
+  }
+  await hover(homeButton)
+  const expandedSidebar = await sidebarBounds()
+  assert.equal(await evaluate(`document.querySelector('${sidebar}').getBoundingClientRect().width`), expandedSidebar.width, 'Home hover leaves the docked sidebar in place')
+  await evaluate(`window.sidebarBeforeHover = document.querySelector('.session-sidebar'); void 0`)
   // Real mouse events exercise the controls inside the draggable strip.
   await click('[data-slot="sidebar-trigger"]')
   assert.equal(await evaluate(`document.querySelector('[data-slot="sidebar-trigger"]').getAttribute('aria-expanded')`), 'false')
+  await waitFor(`document.querySelector('${sidebar}').getBoundingClientRect().width === 0`)
   const collapsedChat = await evaluate(`document.querySelector('main').getBoundingClientRect().toJSON()`)
   assert.ok(Math.abs(collapsedChat.left - await navigationEdge()) < 1, 'the chat meets the navigation when sessions collapse')
   assert.ok(Math.abs(collapsedChat.right - await evaluate('innerWidth')) < 1, 'the chat takes the rest of the window')
   await screenshot('collapsed-sidebar')
+
+  await assertPreviewFadesInPlace(() => hover(homeButton), 'opening')
+  await waitFor(`${sidebarPreviewOpen} && ${sidebarOpacity} === 1`)
+  const previewBounds = await sidebarBounds()
+  assert.ok(Math.abs(previewBounds.width - expandedSidebar.width) < 1, 'the floating sidebar follows the fitted docked width')
+  assert.ok(Math.abs(previewBounds.top - expandedSidebar.top) < 12 && Math.abs(previewBounds.bottom - expandedSidebar.bottom) < 12, 'the preview aligns with the session sidebar vertically')
+  assert.ok(previewBounds.left >= await navigationEdge() && previewBounds.left < await navigationEdge() + 12, 'the preview sits immediately beside Home')
+  assert.equal(await evaluate(`document.querySelector('main').getBoundingClientRect().left`), collapsedChat.left, 'hovering does not move the conversation')
+  assert.equal(await evaluate(`document.querySelector('.session-sidebar') === window.sidebarBeforeHover`), true, 'both surfaces use the same mounted session tree')
+  await screenshot('collapsed-sidebar-home-hover')
+
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: previewBounds.left - 2, y: (await centerOf(homeButton)).y })
+  await pause(160)
+  assert.ok(await evaluate(sidebarPreviewOpen), 'the gutter stays connected to Home during a slow pointer crossing')
+
+  await hover(rowMenuTrigger)
+  await click(rowMenuTrigger)
+  await waitFor(`document.querySelector('${rowMenu}')`)
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: previewBounds.right + 40, y: previewBounds.bottom - 20 })
+  await pause(160)
+  assert.ok(await evaluate(sidebarPreviewOpen), 'the row menu keeps the preview open across the pointer gap')
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true })
+  await evaluate(`navigator.clipboard.writeText('__NOT_COPIED__')`)
+  const previewCopyPoint = await copyButtonCenter()
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...previewCopyPoint })
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...previewCopyPoint, button: 'left', clickCount: 1 })
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...previewCopyPoint, button: 'left', clickCount: 1 })
+  await waitFor(`navigator.clipboard.readText().then(text => text === 'chat-0')`)
+  await waitFor(`!(${sidebarPreviewOpen}) && ${sidebarOpacity} === 0`)
+  await send('Emulation.setFocusEmulationEnabled', { enabled: false })
+  await assertPreviewFadesInPlace(() => hover(homeButton), 'reopening')
+  await waitFor(`${sidebarPreviewOpen} && ${sidebarOpacity} === 1`)
+  const nextSession = '[data-resource-id="/fixture/chat-1"]'
+  await hover(nextSession)
+  await click(nextSession)
+  await waitFor(`document.querySelector('${nextSession}').getAttribute('aria-selected') === 'true'`)
+  assert.deepEqual(await evaluate('fixture.opens()'), ['/fixture/chat-1'], 'a conversation opens directly from the floating list')
+  assert.ok(await evaluate(sidebarPreviewOpen), 'the preview stays available while the pointer operates the list')
+  await assertPreviewFadesInPlace(() => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: previewBounds.right + 40, y: previewBounds.bottom - 20 }), 'closing')
+  await waitFor(`!(${sidebarPreviewOpen}) && ${sidebarOpacity} === 0`)
+  assert.equal(await evaluate(`document.querySelector('[data-slot="sidebar-trigger"]').getAttribute('aria-expanded')`), 'false', 'the preview leaves the sidebar collapsed')
+  console.log('PASS: Home hover fades in place, matches the docked list, keeps menus usable, opens a session and releases the overlay on leave')
+
   await send('Runtime.evaluate', { expression: `document.querySelector('[data-prompt-editor]').focus()` })
   await send('Input.insertText', { text: '保留这份草稿 / keep this draft' })
   await click(scheduledButton)
@@ -486,6 +582,14 @@ app.whenReady().then(()=>{
   assert.equal(await activeDestination(), '设置', 'settings can replace scheduled tasks directly')
   assert.equal(await evaluate(`Boolean(document.querySelector('[data-prompt-editor]').closest('[inert]'))`), true, 'the covered conversation cannot receive focus')
   await waitFor(`!document.querySelector('[data-scheduled-tasks-view]')`)
+  await hover(homeButton)
+  await waitFor(`${sidebarPreviewOpen} && ${sidebarOpacity} === 1`)
+  const peekOverSettings = await centerOf(nextSession)
+  assert.equal(await evaluate(`document.elementFromPoint(${peekOverSettings.x},${peekOverSettings.y})?.closest('${nextSession}') !== null`), true, 'the floating list takes pointer input above Settings')
+  assert.equal(await activeDestination(), '设置', 'Home hover leaves the current destination active')
+  assert.equal(await evaluate(`!!document.querySelector('[data-prompt-editor]').closest('[inert]')`), true, 'the chat behind the preview stays inert')
+  await hover(settingsButton)
+  await waitFor(`!(${sidebarPreviewOpen})`)
   assert.ok(await evaluate(`document.querySelector('button[aria-label="返回对话"]').getBoundingClientRect().left>=${process.platform === 'darwin' ? 92 : 12}`))
   await assertTitlebarGlass(true)
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.workspace-window > [data-window-titlebar]')).visibility`), 'hidden', 'the covered title controls do not show through page glass')
@@ -537,14 +641,14 @@ app.whenReady().then(()=>{
   await click('button[aria-label="搜索会话"]')
   await waitFor(`document.querySelector('[aria-modal="true"]')`)
   // The "exclude tools, files and thinking" filter starts checked and uses
-  // a square check-mark box sized to the row's text.
+  // a circular check-mark box sized to the row's text.
   const detailsBox = await evaluate(`(()=>{const dialog=document.querySelector('[aria-modal="true"]');const box=dialog.querySelector('[role="checkbox"]');if(!box)return null;const label=document.querySelector('label[for="'+box.id+'"]');const r=box.getBoundingClientRect();return {switches:dialog.querySelectorAll('[role="switch"]').length,checked:box.getAttribute('aria-checked'),label:label?label.innerText.trim():null,width:r.width,radius:getComputedStyle(box).borderTopLeftRadius}})()`)
   assert.ok(detailsBox, 'the search filter renders a checkbox')
   assert.equal(detailsBox.switches, 0, 'and no switch next to it')
   assert.equal(detailsBox.checked, 'true', 'it starts ON — details are excluded and search covers prose only')
   assert.ok(detailsBox.label?.includes('排除'), `its label reads as an exclusion and is associated: ${JSON.stringify(detailsBox)}`)
   assert.equal(detailsBox.width, 14, `the box is text-sized: ${JSON.stringify(detailsBox)}`)
-  assert.equal(detailsBox.radius, '0px', 'and hard-edged like every other control')
+  assert.ok(parseFloat(detailsBox.radius) >= detailsBox.width / 2, 'the filter has a circular frame')
   await screenshot('search-details')
   await click('[role="checkbox"]')
   assert.equal(await evaluate(`document.querySelector('[role="checkbox"]').getAttribute('aria-checked')`), 'false', 'clicking the box toggles the exclusion off')
@@ -585,6 +689,9 @@ app.whenReady().then(()=>{
   assert.equal(await evaluate(`document.documentElement.scrollWidth<=innerWidth`), true, 'long labels do not overflow the window')
   assert.ok(await evaluate(`document.querySelector('[aria-label="Toggle sidebar"][aria-pressed]').getBoundingClientRect().right<=innerWidth`))
   await screenshot('light-long-title')
+  // Give both docked panels and the minimum chat room for the explicit toggle.
+  await evaluate(`fixture.resize(1100,600)`)
+  await pause(400)
   await click(railToggle)
   assert.equal(await evaluate(`document.querySelector('${fullAction}').getAttribute('aria-label')`), 'Expand sidebar over chat')
   await click(fullAction)
@@ -594,12 +701,14 @@ app.whenReady().then(()=>{
   assert.equal((await railGeometry()).fullscreen, false, 'fullscreen exits under reduced motion too')
   await click(railToggle)
 
-  const turnNav = '[data-pip-source="conversation"] [data-slot="preview-rail-nav"]'
-  const turnPreview = '[data-pip-source="conversation"] [data-slot="preview-rail-card"]'
+  await evaluate(`fixture.resize(800,600)`)
+  await pause(400)
+  const turnNav = '[data-main-chat] [data-slot="preview-rail-nav"]'
+  const turnPreview = '[data-main-chat] [data-slot="preview-rail-card"]'
   const turnNavPosition = () => evaluate(`(()=>{
     const nav=document.querySelector('${turnNav}').getBoundingClientRect();
     const sidebar=document.querySelector('aside[data-slot="sidebar"]').getBoundingClientRect();
-    const column=document.querySelector('[data-pip-source="conversation"] [role="log"]').getBoundingClientRect();
+    const column=document.querySelector('[data-main-chat] [role="log"]').getBoundingClientRect();
     return {left:nav.left,right:nav.right,seam:sidebar.right,bodyLeft:column.left};
   })()`)
   await waitFor(`document.querySelector('${turnNav} button')`)
@@ -621,6 +730,9 @@ app.whenReady().then(()=>{
   const previewGap = await evaluate(`document.querySelector('${turnPreview}').getBoundingClientRect().left - ${collapsedTurnNav.right}`)
   assert(previewGap >= 0 && previewGap < 28, 'the preview stays next to the turn rail after collapse')
   await screenshot('light-turn-navigation-collapsed')
+  await hover(`${navigation} button[aria-label="Home"]`)
+  await waitFor(`${sidebarPreviewOpen} && ${sidebarOpacity} === 1`)
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${sidebarPanel}')).transform`), 'none', 'the hover preview respects the reduced-motion preference')
   await click('[data-slot="sidebar-trigger"]')
 
   await send('Emulation.setEmulatedMedia', { features: [] })

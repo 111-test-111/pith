@@ -15,6 +15,7 @@
  * PI_SIDEBAR_LIST_SCREENSHOT_DIR retains the top/middle/bottom views.
  */
 import assert from 'node:assert/strict'
+import { interfaceIconFamily } from './lib/icon-families.mjs'
 import { spawn } from 'node:child_process'
 import { cp, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -72,7 +73,7 @@ app.whenReady().then(()=>{
    const parent=sessions.find(session=>session.id===id);
    parent.subagents=rosterParent.subagents.slice(0,2).map((agent,i)=>({...agent,path:parent.path+'/child-'+i}));
  }
- let activePath='/fixture/chat-0',contextReads=0;const opened=[],deleted=[],renamed=[],newChats=[],subagentMessages=[],sideQuestions=[],sideAborts=[],modelChanges=[];
+ let activePath='/fixture/chat-0',contextReads=[];const opened=[],deleted=[],renamed=[],newChats=[],subagentMessages=[],sideQuestions=[],sideAborts=[],modelChanges=[];
  let childRun={...rosterParent.subagents[0],sessionId:'child-0',sessionPath:rosterParent.subagents[0].path,runId:'run-live',seq:1,
    profile:'worker',task:'Do the delegated work',runInBackground:true,model:'deepseek/fixture'};
  const model={providerId:'deepseek',providerName:'DeepSeek',id:'fixture',name:'DeepSeek V4.1 Flash',reasoning:true,input:['text'],contextWindow:128000,maxTokens:8192,available:true,costInputPerM:0,costOutputPerM:0};
@@ -111,7 +112,7 @@ app.whenReady().then(()=>{
  ipcMain.handle('files:search',(_,query)=>query==='child-notes.txt'?[{path:${JSON.stringify(childAttachment)},relPath:query,name:query,kind:'text',size:24}]:[]);
  ipcMain.handle('files:document',(_,request)=>({path:request.path,relativePath:'child-notes.txt',gitRoot:null,text:'Child attachment fixture',size:24,truncated:false}));
  ipcMain.handle('files:recordRecent',()=>{});
- ipcMain.handle('pi:contextDetail',()=>{contextReads++;throw Error('unexpected context pane');});
+ ipcMain.handle('pi:contextDetail',(_,path)=>{contextReads.push(path);return {request:null,breakdown:{user:100,assistant:200,toolResults:300,other:400,total:1000}}});
  ipcMain.handle('pi:renameSession',(_,path,name)=>{if(name==='reject rename')throw Error('fixture rename rejected');const session=sessions.find(s=>s.path===path);if(session)session.label=name;renamed.push(path);});
  ipcMain.handle('pi:deleteSession',(_,path)=>{deleted.push(path);const index=sessions.findIndex(s=>s.path===path);if(index>=0)sessions.splice(index,1);return snapshot()});
  ipcMain.handle('pi:models',()=>[model,imageModel]);ipcMain.handle('bash:list',()=>[]);ipcMain.handle('pi:providers',()=>[]);
@@ -127,9 +128,14 @@ app.whenReady().then(()=>{
  });
  ipcMain.handle('pi:sideChatAbort',(_,id)=>{sideAborts.push(id);return {accepted:true}});
  ipcMain.handle('pi:reload',()=>snapshot());ipcMain.handle('pi:compact',()=>snapshot());
- ipcMain.handle('pi:searchSessions',()=>({sessions:[],groups:[],total:0,hasMore:false}));
+ ipcMain.handle('pi:searchSessions',(_,{query})=>{
+   const hits=sessions.filter(s=>s.label.includes(query)).map(s=>({...s,title:{text:s.label,ranges:[]},snippet:null}));
+   return {hits,total:hits.length};
+ });
  ipcMain.handle('fixture:resize',(_,width,height)=>win.setBounds({width,height}));
- ipcMain.handle('fixture:state',()=>({sessions,opened,deleted,renamed,newChats,subagentMessages,contextReads,sideQuestions,sideAborts,modelChanges}));
+ const openedFolders=[];
+ ipcMain.handle('shell:openPath',(_,path)=>{openedFolders.push(path);return ''});
+ ipcMain.handle('fixture:state',()=>({sessions,opened,openedFolders,deleted,renamed,newChats,subagentMessages,contextReads,sideQuestions,sideAborts,modelChanges}));
  ipcMain.handle('fixture:emit',(_,event)=>{
    const session=sessions.find(s=>s.path===event.sessionPath);
    if(session){
@@ -360,6 +366,13 @@ app.whenReady().then(async()=>{
       return panel?{anchorRight:anchor.right,menuLeft:panel.left,menuRight:panel.right,viewportWidth:innerWidth}:null
     })()`)
     assert.ok(geometry, `${label} is open`)
+    await waitFor(`(()=>{
+      const panel=document.querySelector(${JSON.stringify(content)}).closest('[role="dialog"]').getBoundingClientRect();
+      const row=(${trigger}).closest('[role="treeitem"]')?.getBoundingClientRect();
+      const right=row?.right ?? document.querySelector('.sessions-tree [role="treeitem"]').getBoundingClientRect().right;
+      const top=row && Math.max(8,Math.min(row.top,innerHeight-panel.height-8));
+      return Math.abs(panel.left-right-8)<=1 && (!row || Math.abs(panel.top-top)<=1);
+    })()`)
     assert.ok(geometry.menuLeft >= geometry.anchorRight - 1, `${label} opens to the right of its trigger: ${JSON.stringify(geometry)}`)
     assert.ok(geometry.menuLeft - geometry.anchorRight <= 24, `${label} keeps the shared gap from its trigger: ${JSON.stringify(geometry)}`)
     assert.ok(geometry.menuRight <= geometry.viewportWidth + 1, `${label} stays inside the window: ${JSON.stringify(geometry)}`)
@@ -459,6 +472,19 @@ app.whenReady().then(async()=>{
     assert.deepEqual(await visibleRoots(paths), paths.slice(0, 5))
     if (group === tasks) await click(row(tasks))
   }
+
+  // The active chat belongs to piws. Project actions must target the clicked row instead.
+  await menuAction(header, '打开项目文件夹')
+  assert.deepEqual((await evaluate('window.fixture.state()')).openedFolders, ['/workspace/pi-app'])
+  await evaluate(`Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async text=>{window.copiedPath=text}});true`)
+  await menuAction(header, '复制项目路径')
+  assert.equal(await evaluate('window.copiedPath'), '/workspace/pi-app')
+  await evaluate('delete navigator.clipboard.writeText')
+  await menuAction(header, '仅展开此项目')
+  assert.deepEqual(await visibleRoots(folderPaths), folderPaths.slice(0, 5))
+  assert.deepEqual(await visibleRoots(taskPaths), [], 'Tasks stays collapsed')
+  assert.deepEqual(await visibleRoots(fixtures.filter(s => !s.projectless && s.cwd !== '/workspace/pi-app').map(s => s.path)), [])
+  for (const id of projectsBefore) if (id !== header) await click(row(id))
 
   const rosterGeometry = (parent, following) => `(()=>{
     const row=${row(`subagents:${parent}`)};
@@ -589,31 +615,33 @@ app.whenReady().then(async()=>{
   const composerHeight = scope => evaluate(`document.querySelector(${JSON.stringify(scope + ' .composer-surface')}).getBoundingClientRect().height`)
   const checkCompactContext = async scope => {
     const ring = `document.querySelector(${JSON.stringify(scope + ' button[aria-label="上下文用量"]')})`
-    const tooltip = `document.getElementById(${ring}.getAttribute('aria-describedby'))`
+    const popover = `document.getElementById(${ring}.getAttribute('aria-controls'))`
     const checkLines = async () => {
-      await waitFor(`${tooltip}?.querySelector('p')?.textContent.includes('11.8%')`)
-      const lines = await evaluate(`Array.from(${tooltip}.querySelectorAll('p'),p=>{
+      await waitFor(`${popover}?.querySelector('p')?.textContent.includes('11.8%')`)
+      const lines = await evaluate(`Array.from(${popover}.querySelectorAll('p'),p=>{
         const text=p.cloneNode(true);
         text.querySelectorAll('[aria-hidden=true]').forEach(node=>node.remove());
-        return [text.textContent,Math.round(p.offsetHeight/parseFloat(getComputedStyle(p).lineHeight))];
+        return [text.textContent,Math.round(p.offsetHeight/parseFloat(getComputedStyle(p).lineHeight)),p.offsetTop,p.offsetHeight];
       })`)
-      assert.deepEqual(lines, [['已使用 11.8% 上下文', 1], ['~58,880 / 500.0K Token', 1]],
+      assert.ok(lines[1][2] < lines[0][2] + lines[0][3], 'the two metrics share the header row')
+      assert.deepEqual(lines.map(line=>line.slice(0,2)), [['已使用 11.8% 上下文', 1], ['~58,880 / 500.0K Token', 1]],
         'both localized metrics fit on a single line')
     }
     await waitFor(ring)
     const point = await evaluate(`(()=>{const rect=${ring}.getBoundingClientRect();return {x:rect.x+rect.width/2,y:rect.y+rect.height/2}})()`)
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
-    await checkLines()
+    await pause(500)
+    assert.equal(await evaluate(`!!${popover}`), false, 'hover does not open the child meter')
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 800, y: 100 })
-    await waitFor(`!${tooltip}`)
+    await waitFor(`!${popover}`)
     await click(ring)
     await checkLines()
     await click(ring)
-    await waitFor(`!${tooltip}`)
+    await waitFor(`!${popover}`)
   }
   await click(row(parentPath))
-  const normalHeight = await viewportHeight('[data-pip-source=conversation]')
-  const normalComposerHeight = await composerHeight('[data-pip-source=conversation]')
+  const normalHeight = await viewportHeight('[data-main-chat]')
+  const normalComposerHeight = await composerHeight('[data-main-chat]')
   await click(childButton)
   const mainChildEditor = '[data-subagent-composer] [data-main-composer]'
   const mainChildModel = button('选择模型', '[data-subagent-composer]')
@@ -715,7 +743,7 @@ app.whenReady().then(async()=>{
     model: { providerId: 'deepseek', id: 'fixture-vision' },
     images: [{ type: 'image', mimeType: 'image/png', data: childImage }]
   })
-  assert.equal(afterChildSend.contextReads, 0, 'the child ring never opens the context sidebar')
+  assert.deepEqual(afterChildSend.contextReads, [childPath, childPath], 'both child composers read only their own session on click')
   assert.equal(afterChildSend.opened.at(-1), parentPath, 'sending from the rail leaves the parent active')
 
   await click(`document.querySelector('[data-sidebar-tabs] button[aria-label="新建标签页"]')`)
@@ -870,7 +898,7 @@ app.whenReady().then(async()=>{
   }
   const assertTitleStable = async (before) => {
     const after = await evaluate(titleProbe)
-    for (const key of ['x', 'y', 'width', 'height', 'rowHeight', 'boxWidth', 'boxRight']) {
+    for (const key of ['x', 'y', 'width', 'height', 'rowHeight']) {
       assert(Math.abs(after[key]-before[key])<.5, `replacing the date with actions keeps title ${key} stable: ${JSON.stringify({before,after})}`)
     }
   }
@@ -895,6 +923,7 @@ app.whenReady().then(async()=>{
   await hoverTitle()
   await assertTitleStable(restingTitle)
   assert.equal((await evaluate(date0)).visible, false, 'hover replaces the date with the row menu')
+  assert.ok((await evaluate(titleProbe)).boxWidth < restingTitle.boxWidth, 'a short timestamp leaves more room for the title than the two visible actions')
   await waitFor(`(${tooltipProbe})?.visible`)
   const titleTooltip = await evaluate(tooltipProbe)
   assert.equal(titleTooltip.text, originalTitle, 'the tooltip shows the session title')
@@ -932,13 +961,16 @@ app.whenReady().then(async()=>{
   assert.equal(hoveredMenu.bg, 'rgba(0, 0, 0, 0)', 'the menu action paints no frame on hover: ' + JSON.stringify(hoveredMenu))
   assert.ok(await luminance(hoveredMenu.color) < mutedLuminance, 'hovering the menu action only strengthens its glyph: ' + JSON.stringify(hoveredMenu))
   assert.ok(hoveredMenu.right >= 8 && hoveredMenu.right <= 20, 'the menu action stays pinned to the row edge: ' + JSON.stringify(hoveredMenu))
+  const quickArchive = 'button[aria-label="归档会话"]'
   const titleClearOfMenu = `(()=>{const node=${row('/fixture/chat-0')};
-    return node.querySelector('[data-resource-label]').getBoundingClientRect().right<=node.querySelector('button[aria-haspopup="dialog"]').getBoundingClientRect().left+1;
+    const archive=node.querySelector('${quickArchive}').getBoundingClientRect();
+    return node.querySelector('[data-resource-label]').getBoundingClientRect().right<=archive.left+1 && archive.right<=node.querySelector('button[aria-haspopup="dialog"]').getBoundingClientRect().left;
   })()`
   assert(await evaluate(titleClearOfMenu), 'the hovered title ends before the floated menu')
   assert.match((await evaluate(titleProbe)).mask, /linear-gradient/, 'the hovered long title keeps its gradient fade')
   await leaveTitle()
   assert.equal((await evaluate(date0)).visible, true, 'moving the pointer away restores the date')
+  assert.equal((await evaluate(titleProbe)).boxRight, restingTitle.boxRight, 'leaving the row restores the full title area')
   await evaluate(`${row(header)}.focus({preventScroll:true})`)
   await pressKey('ArrowDown', 40)
   await waitFor(`${row('/fixture/chat-0')}.matches(':focus-visible')`)
@@ -964,6 +996,8 @@ app.whenReady().then(async()=>{
   await waitFor(`(${tooltipProbe})?.visible`)
   assert.equal((await evaluate(tooltipProbe)).text, originalTitle, 'row padding opens the same session title tooltip')
   assert.match(await evaluate(`document.querySelector('[data-session-details-tooltip]').textContent`), /2\s*条消息.*\/workspace\/pi-app/, 'message count and project path remain available in the beUI tooltip')
+  // Measure the settled tooltip, not its horizontal entrance animation.
+  await waitFor(`Math.abs(document.querySelector('[data-session-title-tooltip]').closest('[role="tooltip"]').getBoundingClientRect().left - ${row('/fixture/chat-0')}.getBoundingClientRect().right - 8) < 0.5`)
   await assertTitleStable(restingTitle)
   await leaveTitle()
   // Moving between the title and row padding keeps the same bubble open.
@@ -985,6 +1019,15 @@ app.whenReady().then(async()=>{
   const projectPoint=await evaluate(`(()=>{const rect=${row('folder:/workspace/pi-app')}.querySelector('[data-session-group]').getBoundingClientRect();return{x:rect.x+12,y:rect.y+rect.height/2}})()`)
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...projectPoint })
   await waitFor(`document.querySelector('[data-session-group-tooltip]')?.textContent==='/workspace/pi-app'`)
+  await waitFor(`(()=>{
+    const path=document.querySelector('[data-session-group-tooltip]'), tip=path?.closest('[role="tooltip"]');
+    const count=tip?.querySelector('[data-session-group-count]');
+    return count && Number(getComputedStyle(tip).opacity)>.99 &&
+      Math.abs(tip.getBoundingClientRect().top-${row('folder:/workspace/pi-app')}.getBoundingClientRect().top)<=1 &&
+      count.getBoundingClientRect().top>=path.getBoundingClientRect().bottom;
+  })()`)
+  assert.equal(await evaluate(`document.querySelector('[data-session-group-count]').textContent`),
+    `共 ${(await evaluate(projectCount)).text} 条会话`, 'project tooltip counts all sessions, not just the visible page')
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x:900,y:100 })
   await waitFor(`!document.querySelector('[data-session-group-tooltip]')`)
 
@@ -1090,18 +1133,26 @@ app.whenReady().then(async()=>{
   await renameInline(originalTitle)
   await shoot('projects-light', null)
   const sdkBefore = await evaluate('window.fixture.state()')
-  // All organization controls share one options surface, leaving the first
-  // view focused on the session list. Selecting a view persists like sorting.
+  // View, sorting and filtering remain in options; section toggling is a toolbar action.
   assert.equal(await evaluate(`document.querySelector('.session-sidebar input,[role="tablist"]')===null`), true)
   const navigation = await evaluate(`(()=>{
     const nav=document.querySelector('[data-slot="sidebar-menu"]')
     return {present:!!nav,labels:nav?[...nav.querySelectorAll('button')].map(button=>button.textContent.trim()):[]}
   })()`)
   assert.deepEqual(navigation, { present: false, labels: [] }, 'the sidebar list starts directly with sessions, without a navigation row')
-  assert.equal(await evaluate(`(${button('查看归档会话')})===undefined`), true, 'archive is inside options')
+  assert.equal(await evaluate(`(${button('查看归档会话')})===undefined`), true, 'archive management lives in Settings')
+  const searchButton = button('搜索会话')
+  assert(await evaluate(`(()=>{
+    const toggle=document.querySelector('.session-sidebar button:is([aria-label="收起全部分区"],[aria-label="展开全部分区"])')
+    const search=(${searchButton}).getBoundingClientRect(), icon=toggle?.getBoundingClientRect()
+    return toggle?.querySelector('svg') && !toggle.textContent.trim() && icon.width>0 && icon.right<=search.left && Math.abs(icon.y-search.y)<1
+  })()`), 'the icon-only section toggle sits to the left of Search on the same row')
   await click(button('会话视图选项'))
   await menuOpensRight(button('会话视图选项'), '[data-session-options]', 'the session options popover')
   assert.equal(await evaluate(`document.querySelectorAll('[data-session-options] [role="radiogroup"]').length`), 3)
+  for (const label of ['查看归档会话', '收起全部分区', '展开全部分区']) {
+    assert.equal(await evaluate(`Boolean(${button(label, '[data-session-options]')})`), false, `${label} is not a view option`)
+  }
   await radio('分组')
   await waitFor(`(${preferences}).view==='groups'`)
   await radio('项目')
@@ -1160,26 +1211,51 @@ app.whenReady().then(async()=>{
   await scrollTo(0); await shoot('groups-light', null)
 
   const archiveState = await evaluate(preferences)
-  await menuAction('/fixture/chat-0', '归档会话')
+  const beforeArchive = (await evaluate('window.fixture.state()')).opened
+  const archiveAction = await hoverAction('/fixture/chat-0', quickArchive)
+  assert(!archiveAction.covered && archiveAction.opacity > 0, 'hover reveals a clickable archive action')
+  await pointerClick(`${row('/fixture/chat-0')}.querySelector('${quickArchive}')`)
+  assert.deepEqual((await evaluate('window.fixture.state()')).opened, beforeArchive, 'quick archive does not open the session')
   await waitFor(`!${row('/fixture/chat-0')}`)
   assert.deepEqual((await evaluate('window.fixture.state()')).deleted, [], 'archive never invokes deletion')
-  await optionAction('查看归档会话')
-  await waitFor(row('/fixture/chat-0'))
-  assert.deepEqual(await evaluate(sessionIds), ['/fixture/chat-0'])
-  await click(row('/fixture/chat-0'))
-  assert(await evaluate(`(${preferences}).archived.includes('/fixture/chat-0')`), 'opening an archive does not implicitly restore it')
+  // The global history still includes archived sessions, both before and after a query.
+  const archivedTitle = sdkBefore.sessions.find(s => s.path === '/fixture/chat-0').label
+  const searchTitles = `[...document.querySelectorAll('[data-search-results] [data-search-title]')].map(node=>node.textContent)`
+  await click(searchButton)
+  await waitFor(`${searchTitles}.includes(${JSON.stringify(archivedTitle)})`)
+  await type('input[aria-label="搜索会话"]', archivedTitle)
+  await waitFor(`${searchTitles}.length===1 && ${searchTitles}[0]===${JSON.stringify(archivedTitle)}`)
+  assert.equal(await evaluate(`document.querySelector('[data-search-results] [data-search-title]').closest('button').querySelector('svg').dataset.appIcon`), 'MessageSquare', 'search rows use the standalone session icon')
+  await pressKey('Escape', 27)
+  await waitFor(`!document.querySelector('[data-search-results]')`)
+
+  const archiveRow = '[data-archived-session="/fixture/chat-0"]'
+  const archivePaths = `[...document.querySelectorAll('[data-archived-session]')].map(node=>node.dataset.archivedSession)`
+  const openArchive = async (expected = ['/fixture/chat-0']) => {
+    await click(button('设置', 'body'))
+    await click(`[...document.querySelectorAll('[role="tab"]')].find(tab=>tab.textContent.trim()==='归档')`)
+    await waitFor(`${archivePaths}.length===${expected.length}`)
+    assert.deepEqual(await evaluate(archivePaths), expected)
+  }
+  await openArchive()
   await shoot('archive-light', null)
+  const beforeTitleClick = (await evaluate('window.fixture.state()')).opened
+  await click(`document.querySelector('${archiveRow} p')`)
+  assert.deepEqual((await evaluate('window.fixture.state()')).opened, beforeTitleClick, 'archive titles are not navigation buttons')
+  await click(button('打开会话', archiveRow))
+  await waitFor(`(await window.fixture.state()).opened.at(-1)==='/fixture/chat-0' && !(${button('返回对话', 'body')})`)
+  await waitFor(`document.querySelector('.session-sidebar') && !${row('/fixture/chat-0')}`)
+  assert(await evaluate(`(${preferences}).archived.includes('/fixture/chat-0')`), 'opening an archive does not implicitly restore it')
   await send('Page.reload')
   await waitFor(`document.querySelector('.session-sidebar')`)
   await waitFor(`!${row('/fixture/chat-0')}`)
-  await optionAction('查看归档会话')
-  await waitFor(row('/fixture/chat-0'))
-  await menuAction('/fixture/chat-0', '取消归档')
-  await waitFor(`!${row('/fixture/chat-0')}`)
-  assert(await evaluate(`document.querySelector('.session-sidebar').textContent.includes('暂无归档会话')`))
-  await click(button('返回会话列表'))
+  await openArchive()
+  await click(button('取消归档', archiveRow))
+  await waitFor(`!document.querySelector('${archiveRow}') && document.body.innerText.includes('暂无归档会话')`)
+  await click(button('返回对话', 'body'))
   await waitFor(row('/fixture/chat-0'))
   const restored = await evaluate(preferences)
+  assert.deepEqual(restored.archived, archiveState.archived)
   assert.deepEqual(restored.pinned, archiveState.pinned)
   assert.deepEqual(restored.groups, archiveState.groups)
   assert.deepEqual(restored.order, archiveState.order)
@@ -1241,9 +1317,9 @@ app.whenReady().then(async()=>{
   await waitFor(`document.querySelector('[data-session-group="yesterday"]')`)
   assert.equal((await evaluate(date3)).timestamp, fixtures[3].created, 'creation sort displays the created time instead of the modified time')
   await scrollTo(0); await shoot('timeline-light', null)
-  await optionAction('收起全部分区')
+  await click(button('收起全部分区'))
   assert.deepEqual(await evaluate(sessionIds), [], 'collapse all also hides pinned rows')
-  await optionAction('展开全部分区')
+  await click(button('展开全部分区'))
   await waitFor(row('/fixture/chat-0'))
 
   // Delete remains a separate, confirmed SDK/Trash operation from the archive.
@@ -1263,8 +1339,9 @@ app.whenReady().then(async()=>{
   await waitFor(`document.querySelector('${projectDeleteMenu}') && ${projectDeleteItem}`)
   await click(`(${projectDeleteRow}).querySelector('button[aria-label$="的操作"]')`)
   await waitFor(`!document.querySelector('${projectDeleteMenu}')`)
-  await menuAction('/fixture/chat-6', '归档会话')
-  await optionAction('查看归档会话')
+  // Deletion is available on normal rows. Pin this one to verify reference cleanup.
+  await menuAction('/fixture/chat-6', '置顶会话')
+  await waitFor(`(${preferences}).pinned.includes('/fixture/chat-6')`)
   // The delete action confirms inside the open menu: its row becomes Cancel
   // and Delete, same height and an even split, and Cancel restores it in place.
   const deleteMenu = `[data-sidebar-resource-menu="/fixture/chat-6"]`
@@ -1274,11 +1351,11 @@ app.whenReady().then(async()=>{
   await waitFor(`document.querySelector('${deleteMenu}')`)
   await pause(250)
   const deleteItemHeight = await evaluate(`(${deleteItem}).getBoundingClientRect().height`)
-  await mouseClickAt(`(${deleteItem})`, 0.25)
+  await mouseClickAt(`(${deleteItem})`, 0.75)
   await waitFor(`document.querySelector('${deleteMenu} [data-delete-confirm][data-hover="cancel"]')`)
-  const cancelPaint = await evaluate(`(()=>{const row=document.querySelector('${deleteMenu} [data-delete-confirm]');const cancel=row.querySelector('button');return {bg:getComputedStyle(cancel).backgroundColor,deleteBg:getComputedStyle(row.querySelectorAll('button')[1]).backgroundColor}})()`)
+  const cancelPaint = await evaluate(`(()=>{const row=document.querySelector('${deleteMenu} [data-delete-confirm]');const cancel=row.querySelectorAll('button')[1];return {bg:getComputedStyle(cancel).backgroundColor,deleteBg:getComputedStyle(row.querySelectorAll('button')[0]).backgroundColor}})()`)
   await pause(220)
-  const cancelPaintSettled = await evaluate(`getComputedStyle(document.querySelector('${deleteMenu} [data-delete-confirm] button')).backgroundColor`)
+  const cancelPaintSettled = await evaluate(`getComputedStyle(document.querySelectorAll('${deleteMenu} [data-delete-confirm] button')[1]).backgroundColor`)
   assert.equal(cancelPaint.bg, cancelPaintSettled, 'the button under the pointer paints its hover immediately, without a fade')
   assert.equal(cancelPaint.deleteBg, 'rgba(0, 0, 0, 0)', 'only the button under the pointer owns the hover paint')
   const deleteMetrics = await evaluate(`(()=>{const row=document.querySelector('${deleteMenu} [data-delete-confirm]');const buttons=[...row.querySelectorAll('button')];return {height:row.getBoundingClientRect().height,widths:buttons.map(button=>button.getBoundingClientRect().width)}})()`)
@@ -1292,19 +1369,48 @@ app.whenReady().then(async()=>{
   const restoredPaintSettled = await evaluate(`getComputedStyle(${deleteItem}).backgroundColor`)
   assert.equal(restoredPaint, restoredPaintSettled, 'Cancel returns the delete item with its hover painted immediately')
   assert.deepEqual((await evaluate('window.fixture.state()')).deleted, [], 'cancel keeps the session')
-  await mouseClickAt(`(${deleteItem})`, 0.75)
+  await mouseClickAt(`(${deleteItem})`, 0.25)
   await waitFor(`document.querySelector('${deleteMenu} [data-delete-confirm][data-hover="delete"]')`)
-  const deletePaint = await evaluate(`(()=>{const row=document.querySelector('${deleteMenu} [data-delete-confirm]');const buttons=[...row.querySelectorAll('button')];return {bg:getComputedStyle(buttons[1]).backgroundColor,cancelBg:getComputedStyle(buttons[0]).backgroundColor}})()`)
+  const deletePaint = await evaluate(`(()=>{const row=document.querySelector('${deleteMenu} [data-delete-confirm]');const buttons=[...row.querySelectorAll('button')];return {bg:getComputedStyle(buttons[0]).backgroundColor,cancelBg:getComputedStyle(buttons[1]).backgroundColor}})()`)
   await pause(220)
-  const deletePaintSettled = await evaluate(`getComputedStyle(document.querySelectorAll('${deleteMenu} [data-delete-confirm] button')[1]).backgroundColor`)
-  assert.equal(deletePaint.bg, deletePaintSettled, 'the right-hand button paints its hover immediately too')
-  assert.equal(deletePaint.cancelBg, 'rgba(0, 0, 0, 0)', 'the left-hand button stays unlit')
+  const deletePaintSettled = await evaluate(`getComputedStyle(document.querySelectorAll('${deleteMenu} [data-delete-confirm] button')[0]).backgroundColor`)
+  assert.equal(deletePaint.bg, deletePaintSettled, 'the left-hand Delete button paints its hover immediately too')
+  assert.equal(deletePaint.cancelBg, 'rgba(0, 0, 0, 0)', 'the right-hand Cancel button stays unlit')
   await click(button('删除', deleteMenu))
   await waitFor(`!${row('/fixture/chat-6')}`)
   assert.deepEqual((await evaluate('window.fixture.state()')).deleted, ['/fixture/chat-6'])
-  assert(!(await evaluate(preferences)).archived.includes('/fixture/chat-6'), 'deletion cleans up archive references')
+  assert(!(await evaluate(preferences)).pinned.includes('/fixture/chat-6'), 'deletion cleans up pinned references')
+  assert.deepEqual((await evaluate(preferences)).archived, restored.archived, 'deletion does not archive the session')
+
+  await menuAction('/fixture/chat-1', '归档会话')
+  await menuAction('/fixture/chat-2', '归档会话')
+  await openArchive(['/fixture/chat-2', '/fixture/chat-1'])
+  const archiveInput = 'input[aria-label="搜索会话标题或项目路径"]'
+  await type(archiveInput, '  PIWS  ')
+  await waitFor(`${archivePaths}.length===1 && ${archivePaths}[0]==='/fixture/chat-1'`)
+  await click(button('按项目筛选', 'body'))
+  await click(`[...document.querySelectorAll('[role="option"]')].find(node=>node.textContent.trim()==='desktop')`)
+  await waitFor(`${archivePaths}.length===0 && document.body.innerText.includes('没有匹配的会话')`)
+  await type(archiveInput, '工具面板')
+  await waitFor(`${archivePaths}.length===1 && ${archivePaths}[0]==='/fixture/chat-2'`)
+  await type(archiveInput, '')
+  const deleteArchived = button('删除会话', '[data-archived-session="/fixture/chat-2"]')
+  await click(deleteArchived)
+  const archiveConfirmation = `[...document.querySelectorAll('h2')].find(node=>node.textContent.trim()==='删除会话？')`
+  await waitFor(archiveConfirmation)
+  await click(button('取消', 'body'))
+  assert.deepEqual((await evaluate('window.fixture.state()')).deleted, ['/fixture/chat-6'])
+  await waitFor(`!(${archiveConfirmation})`)
+  await click(deleteArchived)
+  await waitFor(archiveConfirmation)
+  await click(button('删除', 'body'))
+  await waitFor(`${archivePaths}.length===1 && ${archivePaths}[0]==='/fixture/chat-1'`)
+  assert.deepEqual((await evaluate('window.fixture.state()')).deleted, ['/fixture/chat-6', '/fixture/chat-2'])
+  assert.deepEqual((await evaluate(preferences)).archived, ['/fixture/chat-1'])
+  await click(button('取消归档', '[data-archived-session="/fixture/chat-1"]'))
+  await click(button('返回对话', 'body'))
+  await waitFor(row('/fixture/chat-1'))
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 100 })
-  await click(button('返回会话列表'))
   await setOption('分组')
   const sessionsBeforeRemove = (await evaluate('window.fixture.state()')).sessions.length
   await menuAction(groupId, '移除分组')
@@ -1395,12 +1501,12 @@ app.whenReady().then(async()=>{
   await waitFor(`(${preferences}).unread.length===0&&!(${unreadDot('/fixture/chat-3')})`)
   await waitFor(`!document.querySelector('button[aria-label="返回对话"]')`)
 
-  // The same component remains readable in the second theme, icon family and locale.
-  await evaluate(`localStorage.setItem('pi-app:ui-style','squircle');localStorage.setItem('pi-app:locale','zh-TW');localStorage.setItem('theme','dark')`)
+  // Check the same component in a second theme and locale.
+  await evaluate(`localStorage.setItem('pi-app:locale','zh-TW');localStorage.setItem('theme','dark')`)
   await send('Page.reload')
   await waitFor(`document.documentElement?.lang==='zh-TW'&&document.querySelector('.session-sidebar')`)
   await click(button('會話檢視選項'))
-  assert(await evaluate(`document.querySelector('button[aria-label="檢視封存會話"] svg')?.dataset.iconFamily==='hugeicons'`), 'archive glyph follows the active interface family')
+  assert(await evaluate(`document.querySelector('.session-sidebar button:is([aria-label="展開全部區段"],[aria-label="收合全部區段"]) svg')?.dataset.iconFamily===${JSON.stringify(interfaceIconFamily())}`), 'section toggle glyph follows the active interface family')
   await shoot('options-dark-squircle', null)
   await click(button('會話檢視選項'))
   await scrollTo(0); await shoot('groups-dark-squircle', null)

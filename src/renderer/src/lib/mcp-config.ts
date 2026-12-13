@@ -1,14 +1,14 @@
 /** Pure helpers for Pi's built-in MCP mcp.json shape. Files are written by main. */
 import type { McpConfigScope, McpExposure } from '../../../shared/types'
-import { MCP_EXPOSURES, MCP_SERVER_NAME, MCP_SERVER_FIELDS, collidingMcpServerNames, isSecureMcpUrl, mcpServerIssues, mcpServerKey, normalizeMcpExposure, type McpServerEntry, type McpConfigDocument } from '../../../shared/mcp'
-export { MCP_EXPOSURES, isMcpOverride, mcpServerKey, parseMcpConfigJson } from '../../../shared/mcp'
+import { MCP_EXPOSURES, MCP_PROTOCOLS, MCP_SERVER_NAME, MCP_SERVER_FIELDS, collidingMcpServerNames, isSecureMcpUrl, mcpDocumentFieldIssue, mcpServerIssues, mcpServerKey, normalizeMcpExposure, type McpServerEntry, type McpConfigDocument } from '../../../shared/mcp'
+export { MCP_EXPOSURES, MCP_PROTOCOLS, isMcpOverride, mcpServerKey, parseMcpConfigJson } from '../../../shared/mcp'
 export type { McpServerEntry, McpConfigDocument } from '../../../shared/mcp'
 
 export type McpTransportKind = 'stdio' | 'http'
 export const MCP_DOCS_URL = 'https://pi.dev/docs/latest/mcp'
 const FORM_OWNED_KEYS = new Set([
   'type', 'description', 'command', 'args', 'env', 'cwd', 'url', 'headers', 'oauth', 'auth',
-  'enabled', 'exposure', 'toolExposure'
+  'enabled', 'exposure', 'toolExposure', 'protocol'
 ])
 
 export interface McpKeyValue {
@@ -21,6 +21,7 @@ export interface McpServerForm {
   description: string
   originalName?: string
   transport: McpTransportKind
+  protocol?: McpServerEntry['protocol']
   command: string
   args: string[]
   env: McpKeyValue[]
@@ -110,6 +111,7 @@ export function serverEntryToForm(name: string, entry: McpServerEntry): McpServe
     description: typeof entry.description === 'string' ? entry.description : '',
     originalName: name,
     transport: inferMcpTransport(entry),
+    protocol: entry.protocol,
     command: typeof entry.command === 'string' ? entry.command : '',
     args: args.length > 0 ? args : [''],
     env: recordToRows(toStringRecord(entry.env)),
@@ -135,6 +137,8 @@ export function serverEntryToForm(name: string, entry: McpServerEntry): McpServe
 export function formToServerEntry(form: McpServerForm): McpServerEntry {
   const entry: McpServerEntry = { ...form.extras }
   for (const key of FORM_OWNED_KEYS) delete entry[key]
+  // Preserve an omitted default and an explicitly selected auto separately.
+  if (form.protocol !== undefined) entry.protocol = form.protocol
   if (form.description.trim()) entry.description = form.description.trim()
   if (form.transport === 'http') {
     if (form.authProvider.trim()) entry.auth = { provider: form.authProvider.trim() }
@@ -234,17 +238,16 @@ export function validateMcpServerForm(form: McpServerForm, existingNames: string
   } else if (!form.command.trim()) {
     issues.push('command')
   }
+  if (form.protocol !== undefined && !MCP_PROTOCOLS.includes(form.protocol)) issues.push('protocol')
   if (form.toolExposure.some((row) => row.key.trim() && !MCP_EXPOSURES.includes(row.value as McpExposure))) issues.push('toolExposure')
   if (Object.keys(form.extras).some((key) => !MCP_SERVER_FIELDS.has(key))) issues.push('legacyField')
   return issues
 }
 
 export function validateMcpConfigDocument(config: McpConfigDocument, scope: McpConfigScope = 'global'): string | null {
-  if (config['mcp-servers'] !== undefined) return 'mcp-servers'
-  for (const key of Object.keys(config)) {
-    if (key !== 'mcpServers' && key !== 'autoEnableCodemode') return key
+  for (const [key, value] of Object.entries(config)) {
+    if (mcpDocumentFieldIssue(key, value)) return key
   }
-  if (config.autoEnableCodemode !== undefined && typeof config.autoEnableCodemode !== 'boolean') return 'autoEnableCodemode'
   const collision = collidingMcpServerNames(Object.keys(config.mcpServers))[0]
   if (collision) return `${collision}.name`
   for (const [name, entry] of Object.entries(config.mcpServers)) {

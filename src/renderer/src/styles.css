@@ -23,6 +23,16 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Buttons and text utilities can override both SVG dimensions. Select the
+ * optical cut from the rendered canvas without measuring each icon in JS. */
+svg[data-optical-size="auto"] {
+  container: pith-icon / inline-size;
+}
+@container pith-icon (width <= 16px) {
+  [data-cut="standard"] { display: none; }
+  [data-cut="compact"] { display: inline; }
+}
+
 /* Transparent photo canvas: a faint alpha grid makes the edge of white and
  * transparent images readable without giving every thumbnail a painted fill. */
 .library-image-gallery {
@@ -46,31 +56,29 @@
 :root {
   --app-titlebar-height: 52px;
   --workspace-navigation-width: 52px;
-  --chat-column-width: 48rem;
+  --chat-column-width: 44rem;
   --chat-gutter: 0.75rem;
   --transcript-divider-gap: 1.5rem;
   --transcript-actions-gap: 0.75rem;
   /* Geometry is independent of color, font size and theme. Both beUI's
    * existing size classes and app-owned semantic classes use this scale.
-   * Experimental square style (pi-app): every scale step is 0 so cards,
-   * buttons and inputs are hard-edged; only --app-radius-full remains a
-   * true circle for rings, dots, switch tracks and ripples. */
-  --app-corner-shape: squircle;
-  --app-radius-detail: 0px;
-  --app-radius-inner: 0px;
-  --app-radius-item: 0px;
+   * Single-icon buttons and ordinary controls share the item radius. */
+  --app-radius-detail: 4px;
+  --app-radius-inner: 10px;
+  --app-radius-item: 14px;
   --app-radius-control: var(--app-radius-item);
   --app-radius-icon: var(--app-radius-item);
-  --app-radius-card: 0px;
-  --app-radius-window: 0px;
-  /* Capsule-by-design surfaces (avatars, chips, badges, pill tabs, selection
-   * marks) take their shape from the UI style: collapsed to a right angle in
-   * the square style, a true capsule in rounded and squircle. Single-icon buttons
-   * take the shared control radius instead. `rounded-full` remains the
-   * always-circular token. */
-  --app-radius-capsule: 0px;
+  --app-radius-card: 20px;
+  --app-radius-window: 28px;
   --app-radius-full: 9999px;
+  --app-radius-capsule: var(--app-radius-full);
   --radius: var(--app-radius-detail);
+
+  /* CenterMorphModal has a 1rem inset and 1rem horizontal padding per side. */
+  --image-preview-width: min(92vw, 72rem, 100vw - 4rem);
+  --image-preview-height: min(78vh, 48rem);
+  --image-preview-header: 4rem;
+  --image-preview-footer: 3.5rem;
 
   /* One elevation family for menus, previews and dialogs. Real borders and
    * focus rings remain separate; no second hairline is hidden in the shadow. */
@@ -111,14 +119,17 @@
   --app-text-ui-2xl: 24px;
   --app-text-content: 14px;
   --app-text-content-small: 12px;
-  --app-text-content-heading: 16px;
   --app-text-code: 12px;
   --app-text-terminal: var(--app-text-code);
   --app-line-ui: 20px;
   --app-line-content: 24px;
   --app-line-content-tight: 20px;
   --app-line-code: 20px;
-
+  /* Round the line once and include both input edges in the shared height.
+   * Borderless pickers still align with their neighbouring text fields. */
+  --app-field-line: round(nearest, 4em / 3, 1px);
+  --app-field-padding-y: 0.5rem;
+  --app-field-height: calc(var(--app-field-line) + 2 * var(--app-field-padding-y) + 2px);
 }
 
 /* Transcript, composer and requests share the conversation's own measure.
@@ -203,15 +214,11 @@
  * Focusing the native editor keeps the same frame, color and geometry. */
 .composer-surface {
   background: var(--composer-background);
-  border: 0;
   box-shadow: none;
   transition: none;
 }
 
-/* Hover and focus fills inside the editor track its own fill: the page-level
- * --muted sits almost on top of a lighter editor in dark mode, where every
- * raised tone is only a few steps apart. Controls never paint --muted as a
- * resting surface here, so the swap stays local to interaction feedback. */
+/* Give hover fills a visible step above the dark editor. */
 .dark .composer-surface {
   --muted: #343434;
 }
@@ -227,6 +234,7 @@
 [data-queue-panel] {
   background: color-mix(in oklab, var(--composer-background) 65%, var(--background));
   border: 1px solid color-mix(in oklab, var(--foreground) 9%, transparent);
+  border-bottom: 0; /* The composer supplies the shared edge. */
   border-start-start-radius: var(--app-radius-card);
   border-start-end-radius: var(--app-radius-card);
 }
@@ -249,7 +257,7 @@
 /* Code theme samples share the app palette but pin their own color mode. */
 :root,
 [data-code-theme-preview='light'] {
-  --background: oklch(0.984 0.003 264);
+  --background: #ffffff;
   --foreground: #000000;
   --card: oklch(1 0 0);
   --card-foreground: #000000;
@@ -301,33 +309,6 @@
   --terminal-selection-background: #2459b8;
   --terminal-selection-foreground: #ffffff;
   --terminal-selection-inactive-background: #59667e;
-}
-
-/* Ordinary circular corners use a tighter scale than superellipses. The
- * window step still covers native window corners in full-window previews.
- * Set the shape explicitly: retaining :root's squircle would only change
- * radii, including in portals and pseudo-elements, not the corner geometry. */
-[data-corners='rounded'] {
-  --app-corner-shape: round;
-  --app-radius-detail: 2px;
-  --app-radius-inner: 4px;
-  --app-radius-item: 8px;
-  --app-radius-card: 12px;
-  --app-radius-window: 28px;
-  --app-radius-capsule: 9999px;
-}
-
-/* Restored continuous-corner style (Superellipse UI). Values recovered from
- * 397f6ed^ — the commit that squared the branch. The block must stay BELOW
- * `:root`: it has the same specificity (0,1,0) and wins on source order alone,
- * exactly like the [data-accent='…'] presets further down. */
-[data-corners='squircle'] {
-  --app-radius-detail: 4px;
-  --app-radius-inner: 10px;
-  --app-radius-item: 14px;
-  --app-radius-card: 20px;
-  --app-radius-window: 28px;
-  --app-radius-capsule: 9999px;
 }
 
 .dark,
@@ -461,10 +442,7 @@
 }
 
 /* Accent presets: indigo (default) / violet / pink / rose / orange / amber /
- * green / emerald / teal / cyan / sky / blue, plus a runtime 'custom' slot fed
- * by the Settings color well (lib/accent.ts writes the four derived values as
- * inline custom properties on <html>; the fallbacks below are the default
- * indigo, so a missing inline value can never blank the tokens).
+ * green / emerald / teal / cyan / sky / blue.
  * Chroma is deliberately kept a notch below the pure hue: these colors fill
  * buttons, badges and links app-wide, and full saturation read as too loud. */
 
@@ -600,17 +578,6 @@
   --ring: oklch(0.72 0.11 235);
 }
 
-[data-accent='custom'] {
-  --primary: var(--custom-primary, oklch(0.52 0.185 275));
-  --primary-foreground: var(--custom-primary-foreground, oklch(0.985 0.002 275));
-  --ring: var(--custom-primary, oklch(0.52 0.185 275));
-}
-.dark[data-accent='custom'] {
-  --primary: var(--custom-primary-dark, oklch(0.685 0.145 275));
-  --primary-foreground: var(--custom-primary-foreground-dark, oklch(0.14 0.02 275));
-  --ring: var(--custom-primary-dark, oklch(0.685 0.145 275));
-}
-
 @theme inline {
   --color-modal-scrim: rgb(0 0 0 / 0.20);
   --color-background: var(--background);
@@ -672,7 +639,7 @@
     /* Pseudo-elements cannot be arguments of :where(); select them outside
      * it so their geometry does not silently fall back to ordinary round. */
     :where(*), :where(*)::before, :where(*)::after {
-      corner-shape: var(--app-corner-shape);
+      corner-shape: squircle;
     }
   }
 }
@@ -701,31 +668,80 @@
   corner-shape: inherit;
 }
 
-/* One straight edge identifies a text field or read-only preview. Its fixed
- * width keeps hover, focus and validation from moving the contents. */
-.app-input-line,
-.app-input-line-multiline {
-  --input-line-color: color-mix(in oklab, var(--foreground) 28%, transparent);
-  --input-line-highlight: var(--ring);
-  background-color: transparent;
-  border: 0 solid var(--input-line-color);
-  border-radius: 0;
-  transition: border-color 150ms ease-out;
+/* Match the preview at reset zoom. Each percentage resolves against its own
+ * axis, so a narrower chat scales both radii without observing layout. */
+[data-preview-width][data-preview-height] {
+  --natural-width: attr(data-preview-width px);
+  --natural-height: attr(data-preview-height px);
+  --preview-fit: min(
+    1,
+    var(--image-preview-width) / var(--natural-width),
+    (var(--image-preview-height) - var(--image-preview-header) - var(--image-preview-footer)) / var(--natural-height)
+  );
+  border-radius:
+    calc(100% * (var(--app-radius-window) / var(--natural-width)) / var(--preview-fit)) /
+    calc(100% * (var(--app-radius-window) / var(--natural-height)) / var(--preview-fit));
 }
-.app-input-line { border-bottom-width: 1px; }
-.app-input-line-multiline { border-left-width: 1px; }
 
-:is(.app-input-line, .app-input-line-multiline):where(
+.app-input-field {
+  border: 1px solid var(--input);
+  background-color: transparent;
+}
+
+/* Single-line inputs and value pickers use the same font-relative box.
+ * The input owns its padding. Flex controls centre icons within that box. */
+.app-single-line,
+.app-picker-trigger {
+  height: auto;
+  min-height: var(--app-field-height);
+  line-height: var(--app-field-line);
+}
+
+:is(.app-input-field, .app-single-line) input {
+  line-height: var(--app-field-line);
+}
+
+.app-picker-trigger {
+  border-width: 0;
+  background-color: var(--muted);
+}
+
+.app-picker-trigger:not(.app-single-line) {
+  padding-block: 0.25em;
+}
+
+.app-picker-trigger:where(:hover, [aria-expanded='true'], [data-state='open']) {
+  background-color: color-mix(in oklab, var(--muted), var(--foreground) 5%);
+}
+
+/* Inline links and the model and permission controls in the composer
+ * sit directly on their surrounding surface. */
+.app-picker-trigger.app-picker-hover-frame,
+.app-picker-trigger.new-session-project-link,
+.composer-surface .app-picker-trigger {
+  background-color: transparent;
+}
+
+.app-picker-trigger.app-picker-hover-frame:hover,
+.composer-surface .app-picker-trigger:hover {
+  background-color: var(--muted);
+}
+
+.app-picker-trigger.new-session-project-link {
+  min-height: 0;
+  padding-block: 0;
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+.app-input-field:where(
   [data-state='error'], [aria-invalid='true'], :has(:is(input, textarea)[aria-invalid='true'])
 ) {
-  --input-line-color: color-mix(in oklab, var(--destructive) 80%, transparent);
-  --input-line-highlight: var(--destructive);
+  border-color: var(--destructive);
 }
 
-:is(.app-input-line, .app-input-line-multiline):not(
-  :disabled, [data-disabled], [aria-disabled='true'], :has(> input:disabled, > textarea:disabled)
-):is(:hover, :focus-within) {
-  --input-line-color: var(--input-line-highlight);
+.app-picker-trigger:where([aria-invalid='true'], :has(input[aria-invalid='true'])) {
+  background-color: color-mix(in oklab, var(--muted), var(--destructive) 10%);
 }
 
 /* Small UI annotations inherit their parent's leading, just like the former
@@ -736,7 +752,6 @@
 @utility text-content { font-size: var(--app-text-content); line-height: var(--app-line-content); }
 @utility text-content-tight { font-size: var(--app-text-content); line-height: var(--app-line-content-tight); }
 @utility text-content-small { font-size: var(--app-text-content-small); }
-@utility text-content-heading { font-size: var(--app-text-content-heading); line-height: var(--app-line-content); }
 @utility text-code { font-size: var(--app-text-code); line-height: var(--app-line-code); }
 @utility text-code-inline { font-size: var(--app-text-code); line-height: normal; }
 @utility text-terminal { font-size: var(--app-text-terminal); }
@@ -774,10 +789,6 @@ body {
   overflow: hidden;
 }
 
-:root[data-pip='true'] body {
-  background: transparent;
-}
-
 /* On macOS the native vibrancy surface shows through the shared glass title
  * row and sidebar. Content regions keep their own opaque backgrounds. Only the
  * translucent preference leaves the page background clear: with it off, the
@@ -797,14 +808,6 @@ html[data-platform='darwin']:not([data-chrome-glass='off']) body {
 }
 .workspace-window:has(> .window-page:not([hidden])) > .window-titlebar {
   visibility: hidden;
-}
-
-[data-pip-drag] {
-  -webkit-app-region: drag;
-  user-select: none;
-}
-[data-pip-drag] button {
-  -webkit-app-region: no-drag;
 }
 
 /* The sidebar's "show more" row is a command, not content: a click must not
@@ -933,7 +936,8 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) :is(.window-titlebar, .w
 }
 .sessions-tree .session-sidebar-leading .session-row-time { order: 2; }
 .sessions-tree [role="treeitem"][aria-level="1"]:not(:first-child, :has([data-section-chevron])),
-.sessions-tree [role="treeitem"]:has([data-session-group="project"]):not([data-resource-id="section:projects"] + *) {
+/* Keep the gap outside the tooltip anchor so it starts at the row top. */
+.sessions-tree .session-project-anchor:not([data-resource-id="section:projects"] + *) {
   margin-block-start: 8px;
 }
 /* Tasks and Projects use the same separation from the preceding content,
@@ -948,8 +952,6 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) :is(.window-titlebar, .w
   display: none;
 }
 .sessions-tree .session-row-time {
-  /* The menu takes this slot on hover without moving or re-truncating titles. */
-  min-inline-size: 1.75rem;
   white-space: nowrap;
 }
 .sessions-tree [role="treeitem"]:has([data-more-row], [data-session-subagents]) {
@@ -990,7 +992,11 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) :is(.window-titlebar, .w
     pointer-events: auto;
   }
   & .session-project-count { visibility: hidden; }
-  &:not([data-touch-actions="true"]) .session-row-time { visibility: hidden; }
+  &:not([data-touch-actions="true"]) .session-row-time {
+    /* Only reserve both buttons and their gap while they replace the timestamp. */
+    visibility: hidden;
+    inline-size: 3.75rem;
+  }
   & [data-session-group] { margin-inline-end: 1.75rem; }
   &:has(.session-group-action) [data-session-group] { margin-inline-end: 3.5rem; }
   & button[aria-haspopup="dialog"] { opacity: 1; }
@@ -1004,7 +1010,7 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) :is(.window-titlebar, .w
   }
 }
 .sessions-tree [data-touch-actions="true"] {
-  & [data-session-row] { margin-inline-end: 1.75rem; }
+  & [data-session-row] { margin-inline-end: 3.75rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   .session-group-action { transition: none; }
@@ -1076,22 +1082,88 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) :is(.window-titlebar, .w
   inherits: true;
   initial-value: 0px;
 }
+[data-markdown] {
+  --markdown-block-gap: calc(0.85 * var(--app-text-content));
+  --markdown-item-gap: calc(0.32 * var(--app-text-content));
+  --markdown-section-gap: calc(1.55 * var(--app-text-content));
+}
 [data-markdown], [data-markdown] :where(p, li, blockquote, th, td, h1, h2, h3, h4, h5, h6, strong, em, a) {
   --markdown-cap-height: 1cap;
 }
+[data-markdown] :where(h1, h2, h3, h4, h5, h6) {
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.4;
+  text-wrap: balance;
+}
+[data-markdown] h1 { font-size: 1.4em; font-weight: var(--font-weight-bold); }
+[data-markdown] h2 { font-size: 1.2em; }
+[data-markdown] h3 { font-size: 1.08em; }
+[data-markdown] :where(h5, h6) { font-size: 0.94em; }
+[data-markdown] h6 { color: var(--muted-foreground); }
+[data-markdown] strong:not(:where(h1, h2, h3, h4, h5, h6, th) *) {
+  font-weight: var(--font-weight-medium);
+}
 [data-markdown] [data-inline-code] {
+  padding: 0.1em 0.35em;
+  border-radius: var(--app-radius-inner);
   background-color: color-mix(in oklab, var(--muted), var(--foreground) 4%);
+  color: var(--foreground);
   /* Scale with the surrounding prose (including headings), while the body
    * still uses the independent code preference. Align the two fonts' cap
    * centres rather than aligning their unequal em boxes at the bottom.
    * Keep native inline fragments so long code can wrap with its sentence. */
+  font-family: var(--app-font-mono);
   font-size: calc(1em * var(--app-text-code) / var(--app-text-content));
   vertical-align: calc((var(--markdown-cap-height) - 1cap) / 2);
+}
+
+[data-markdown] :where(ol, ul) {
+  /* Supply both axes so the message wrappers' raw prose defaults do not add
+   * a second indent or vertical gap inside the shared renderer. */
+  padding-inline: 1.75em 0;
+  margin-block: 0;
+}
+[data-markdown] ol { list-style-type: decimal; }
+[data-markdown] ul { list-style-type: disc; }
+[data-markdown] :where(ol, ul) ul { list-style-type: circle; }
+[data-markdown] :where(ol, ul) :where(ol, ul) ul { list-style-type: square; }
+[data-markdown] li {
+  min-inline-size: 0;
+  margin-block: 0;
+  padding-inline-start: 0.22em;
+}
+[data-markdown] li::marker {
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+[data-markdown] li + li,
+[data-markdown] li > :where(ol, ul),
+[data-markdown] li > :where(p, blockquote, div, ol, ul, [data-math-rendered='display']) + * {
+  margin-block-start: var(--markdown-item-gap);
+}
+[data-markdown] blockquote > * + * {
+  margin-block-start: var(--markdown-block-gap);
+}
+
+/* Parsed blocks are direct siblings before and after a streaming reply settles. */
+[data-markdown] > * + * {
+  margin-block-start: var(--markdown-block-gap);
+}
+[data-markdown] > * + :where(h1, h2, hr),
+[data-markdown] > hr + * {
+  margin-block-start: var(--markdown-section-gap);
+}
+[data-markdown] > * + :where(h3, h4, h5, h6) {
+  margin-block-start: calc(1.15 * var(--app-text-content));
+}
+[data-markdown] > :where(h1, h2, h3, h4, h5, h6) + :where(:not(hr)) {
+  margin-block-start: calc(0.45 * var(--app-text-content));
 }
 
 [data-markdown-table] {
   container-type: inline-size;
   min-inline-size: 0;
+  border-radius: var(--app-radius-item);
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
@@ -1106,6 +1178,7 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) :is(.window-titlebar, .w
   border-spacing: 0;
   font-size: calc(1em - 1px);
   line-height: 1.6;
+  font-variant-numeric: tabular-nums;
 }
 [data-markdown-table] > table :is(th, td) {
   --markdown-cell-padding: clamp(3px, 1.25cqi, 12px);
@@ -1131,30 +1204,35 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) :is(.window-titlebar, .w
 [data-markdown-table] > table th {
   font-weight: 600;
 }
-[data-markdown] hr,
-[data-markdown-table] > table > tbody > tr > td {
+[data-markdown-table] > table > thead {
+  background-color: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+[data-markdown-table] > table > tbody > tr:nth-child(even) {
+  background-color: color-mix(in oklab, var(--foreground) 2.5%, transparent);
+}
+[data-markdown] hr {
   border-block-start: 1px solid var(--border);
 }
-[data-markdown-table] > table > tbody > tr + tr > td {
-  border-block-start-color: color-mix(in oklab, var(--border) 50%, transparent);
-}
 
-[data-markdown-task-checkbox] {
+[data-markdown] .task-list-item {
   position: relative;
-  display: inline-block;
-  margin-inline-end: 0.15em;
-  /* The inline box's baseline is its bottom edge. Center it on the prose cap height. */
-  vertical-align: calc((1cap - 1em) / 2);
+  min-block-size: 1lh;
+  list-style-type: none;
+}
+[data-markdown-task-checkbox] {
+  /* Keep the check in the marker gutter so wrapped tasks align like list items. */
+  position: absolute;
+  inset-inline-start: -1.15em;
+  inset-block-start: calc((1lh - 1em) / 2);
 }
 [data-markdown-task-checkbox] > input {
   appearance: none;
   display: block;
   inline-size: 1em;
   block-size: 1em;
-  border: 1px solid color-mix(in oklab, var(--primary) 70%, var(--muted-foreground));
+  border: 1px solid color-mix(in oklab, var(--muted-foreground) 70%, var(--border));
   border-radius: var(--app-radius-capsule);
   corner-shape: round;
-  background-color: color-mix(in oklab, var(--primary) 6%, transparent);
 }
 [data-markdown-task-checkbox] > input:checked {
   border-color: var(--primary);
@@ -1185,27 +1263,41 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) :is(.window-titlebar, .w
   contain: layout style;
 }
 
-/* Share link decoration across Markdown surfaces, including beUI message wrappers. */
-[data-markdown] a {
+[data-markdown-link] {
+  color: color-mix(in oklab, var(--primary) 82%, var(--foreground));
+  font-weight: inherit;
   text-decoration: none;
 }
+[data-markdown-link]:is(:hover, :focus-visible) {
+  color: color-mix(in oklab, var(--primary) 65%, var(--foreground));
+}
+[data-markdown-link]:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 2px;
+}
 /* Keep decorated links together and preserve the surrounding text baseline. */
-[data-markdown] a:has(> [data-markdown-link-icon]) {
+[data-markdown-link]:has(> [data-markdown-link-icon]) {
   display: inline-block;
   max-inline-size: 100%;
   overflow-inline: clip;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Align the icons to the prose cap height and include the trailing gap in the selection box. */
-[data-markdown-link-icon] > img {
+/* Align inline artwork to the text's cap height and include its trailing gap. */
+[data-markdown-link-icon] > img,
+.transcript-label [data-file-link] > [data-file-icon] {
+  --inline-link-icon-size: 1em;
   display: inline;
   box-sizing: content-box;
-  inline-size: 1em;
-  block-size: 1em;
+  inline-size: var(--inline-link-icon-size);
+  block-size: var(--inline-link-icon-size);
   object-fit: contain;
   padding-inline-end: 0.25em;
-  vertical-align: calc((1cap - 1em) / 2);
+  vertical-align: calc((1cap - var(--inline-link-icon-size)) / 2);
+}
+/* The truncated title trims its line box. Fit the compact artwork to the text. */
+.transcript-label [data-file-link] > [data-file-icon] {
+  --inline-link-icon-size: min(1em, attr(width px, 1em));
 }
 [data-markdown] mark {
   color: inherit;
@@ -1220,34 +1312,44 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) :is(.window-titlebar, .w
   font-size: 0.85em;
 }
 [data-markdown] [data-footnotes] {
-  margin-block-start: 1.25rem;
+  margin-block-start: var(--markdown-section-gap);
   padding-block-start: 0.75rem;
   border-block-start: 1px solid var(--border);
   color: var(--muted-foreground);
   font-size: var(--app-text-content-small);
   line-height: var(--app-line-content-tight);
 }
-[data-markdown] [data-footnotes] li > * + * {
-  margin-block-start: 0.5rem;
-}
 [data-markdown] [data-footnote-backref] {
   white-space: nowrap;
 }
+[data-markdown] :where(blockquote),
 [data-markdown-alert] {
-  --markdown-alert-color: var(--primary);
-  border-color: var(--markdown-alert-color);
+  --markdown-callout-color: var(--muted-foreground);
+  padding: 0.65em 0.9em;
+  border-inline-start: 2px solid color-mix(in oklab, var(--markdown-callout-color) 72%, var(--border));
+  border-start-end-radius: var(--app-radius-item);
+  border-end-end-radius: var(--app-radius-item);
+  background-color: color-mix(in oklab, var(--markdown-callout-color) 8%, transparent);
 }
+[data-markdown-alert='note'] { --markdown-callout-color: var(--color-sky-700); }
+[data-markdown-alert='tip'] { --markdown-callout-color: var(--color-emerald-700); }
+[data-markdown-alert='important'] { --markdown-callout-color: var(--color-violet-700); }
+[data-markdown-alert='warning'] { --markdown-callout-color: var(--color-amber-700); }
+[data-markdown-alert='caution'],
+[data-markdown-alert='error'] { --markdown-callout-color: var(--destructive); }
+.dark [data-markdown-alert='note'] { --markdown-callout-color: var(--color-sky-400); }
+.dark [data-markdown-alert='tip'] { --markdown-callout-color: var(--color-emerald-400); }
+.dark [data-markdown-alert='important'] { --markdown-callout-color: var(--color-violet-400); }
+.dark [data-markdown-alert='warning'] { --markdown-callout-color: var(--color-amber-400); }
 [data-markdown-alert-title] {
-  color: var(--markdown-alert-color);
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  color: color-mix(in oklab, var(--markdown-callout-color) 86%, var(--foreground));
+  font-weight: var(--font-weight-semibold);
 }
-[data-markdown-alert='warning'], [data-markdown-alert='caution'], [data-markdown-alert='error'] {
-  --markdown-alert-color: var(--destructive);
-}
-[data-turn-interruption] > [data-markdown-alert='warning'] {
-  --markdown-alert-color: var(--color-amber-700);
-}
-.dark [data-turn-interruption] > [data-markdown-alert='warning'] {
-  --markdown-alert-color: var(--color-amber-400);
+[data-markdown-alert] > [data-markdown-alert-title] + * {
+  margin-block-start: 0.32em;
 }
 
 /* Each transcript boundary owns one positive margin, with no flex gap to add
@@ -1292,25 +1394,14 @@ html[data-compact-tools='true'] [data-transcript-rows] {
 }
 /* Completion actions use the same spacing inside a reply, after Stop, or as
  * the turn's standalone footer. An actions-only ending takes it at its outer
- * boundary; the first child must not add a second margin. */
-* + [data-message-actions]:not([data-message-actions='overlay']),
+ * boundary; the first child must not add a second margin. A steering bubble's
+ * actions are the same in-flow row, so they need no spacing rule of their own. */
+* + [data-message-actions],
 [data-transcript-rows] > * + [data-transcript-gap-before='actions'] {
   margin-block-start: var(--transcript-actions-gap);
 }
 .transcript-row {
   min-height: var(--transcript-row-height, 2.25rem);
-}
-/* Reserve room for the first bubble's hover actions when two user bubbles
- * touch the same gap. A folded process section can sit between them in the DOM. */
-[data-transcript-rows] > :is(
-  [data-turn-steer] + [data-from='user'],
-  [data-turn-steer] + [hidden] + [data-from='user']
-) {
-  margin-block-start: calc(var(--transcript-roomy-gap) + var(--transcript-actions-gap));
-}
-[data-turn-steer]:has(+ [data-from='user'], + [hidden] + [data-from='user']) > [data-message-actions='overlay'] {
-  /* Padding keeps the hover target connected to the bubble. */
-  padding-block-start: calc(var(--transcript-actions-gap) / 2);
 }
 .transcript-label {
   /* Flex centres the label's visible type area, not its font's asymmetric

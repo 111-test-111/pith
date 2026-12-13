@@ -306,26 +306,22 @@ app.whenReady().then(()=>{
   const bubbleImages = '[data-from="user"] img[alt^="Attachment "]'
   assert.equal(await count(bubbleImages), 2, 'hiding the resize hint preserves both attached images')
   await waitFor(`[...document.querySelectorAll(${JSON.stringify(bubbleImages)})].every(image=>image.naturalWidth>0)`)
-  for (const preset of ['rounded', 'squircle', 'square']) {
-    const thumbnails = await evaluate(`(()=>{
-      document.documentElement.dataset.corners=${JSON.stringify(preset)};
-      return [...document.querySelectorAll(${JSON.stringify(bubbleImages)})].map(image=>{
-        const {left,right,top,bottom,height}=image.getBoundingClientRect();
-        const middleY=(top+bottom)/2;
-        const hit=(x,y)=>document.elementFromPoint(x,y)===image;
-        return {height,middleY,center:hit((left+right)/2,middleY),corners:[
-          hit(left+.5,top+.5),hit(right-.5,top+.5),hit(left+.5,bottom-.5),hit(right-.5,bottom-.5)
-        ]};
-      });
-    })()`)
-    const [tall, short] = thumbnails
-    assert.ok(tall.height > short.height && Math.abs(tall.middleY - short.middleY) < 1,
-      'different-height thumbnails are side by side: ' + JSON.stringify(thumbnails))
-    const square = preset === 'square'
-    for (const thumb of thumbnails) {
-      assert.ok(thumb.center, `${preset}: thumbnail remains clickable`)
-      assert.deepEqual(thumb.corners, [square, square, square, square], `${preset}: all four corners of the ${thumb.height}px thumbnail`)
-    }
+  const thumbnails = await evaluate(`(()=>{
+    return [...document.querySelectorAll(${JSON.stringify(bubbleImages)})].map(image=>{
+      const {left,right,top,bottom,height}=image.getBoundingClientRect();
+      const middleY=(top+bottom)/2;
+      const hit=(x,y)=>document.elementFromPoint(x,y)===image;
+      return {height,middleY,center:hit((left+right)/2,middleY),corners:[
+        hit(left+.5,top+.5),hit(right-.5,top+.5),hit(left+.5,bottom-.5),hit(right-.5,bottom-.5)
+      ]};
+    });
+  })()`)
+  const [tall, short] = thumbnails
+  assert.ok(tall.height > short.height && Math.abs(tall.middleY - short.middleY) < 1,
+    'different-height thumbnails are side by side: ' + JSON.stringify(thumbnails))
+  for (const thumb of thumbnails) {
+    assert.ok(thumb.center, `thumbnail remains clickable`)
+    assert.deepEqual(thumb.corners, Array(4).fill(false), `all four corners of the ${thumb.height}px thumbnail`)
   }
 
   // ---- the edit-message dialog --------------------------------------------

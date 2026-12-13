@@ -1,4 +1,4 @@
-// local patch (pi-app): use the shared Hugeicons icon adapter.
+// local patch (pi-app): use the shared icon adapter.
 "use client";
 // beui.dev/components/motion/date-range-picker
 // local patch (pi-app): calendar, preset and month/year selections use theme
@@ -772,7 +772,8 @@ export function DateRangePickerTrigger({
         disabled={disabled || ctx.disabled}
         aria-label={props["aria-label"] ?? `${ctx.label}: ${summary}`}
         className={cn(
-          "inline-flex h-9 w-fit max-w-full items-center gap-2 rounded-xl border border-border bg-background px-3 text-[13px] font-medium text-foreground transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40",
+          // local patch (pi-app): use the shared fill and text-sized picker height.
+          "app-picker-trigger inline-flex w-fit max-w-full items-center gap-2 rounded-control px-3 text-sm font-medium text-foreground transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-40",
           className,
         )}
       >

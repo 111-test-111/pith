@@ -210,12 +210,11 @@ try {
       return icons.length === 2 && getComputedStyle(icons[0]).opacity === '1' && getComputedStyle(icons[1]).opacity === '0'
     })
     await checkPromptEditor(page, locale)
-    for (const corners of ['square', 'squircle']) for (const dark of [false, true]) for (const compact of [false, true]) {
-      await page.evaluate(({ corners, dark, compact }) => {
-        document.documentElement.dataset.corners = corners;
+    for (const dark of [false, true]) for (const compact of [false, true]) {
+      await page.evaluate(({ dark, compact }) => {
         document.documentElement.classList.toggle('dark', dark);
         window.setDensity(compact);window.setInstant(true)
-      }, { corners, dark, compact })
+      }, { dark, compact })
       const visible = await planAction.evaluate(node => {
         const button = node.getBoundingClientRect()
         const frame = node.closest('form').getBoundingClientRect()
@@ -226,9 +225,9 @@ try {
       })
       assert.equal(visible.inside, true, 'the bottom control stays inside the composer')
       assert.equal(visible.hit, true, 'the bottom control remains reachable')
-      if (process.env.PI_PLAN_SCREENSHOT_DIR) await page.locator('form:has([data-prompt-editor])').screenshot({ path: join(process.env.PI_PLAN_SCREENSHOT_DIR, `plan-control-${locale}-${corners}-${dark ? 'dark' : 'light'}.png`) })
+      if (process.env.PI_PLAN_SCREENSHOT_DIR) await page.locator('form:has([data-prompt-editor])').screenshot({ path: join(process.env.PI_PLAN_SCREENSHOT_DIR, `plan-control-${locale}-${dark ? 'dark' : 'light'}.png`) })
     }
-    await page.evaluate(() => { document.documentElement.dataset.corners = 'square'; document.documentElement.classList.remove('dark'); window.holdMode = true })
+    await page.evaluate(() => { document.documentElement.classList.remove('dark'); window.holdMode = true })
     await planAction.click()
     assert.equal(await planAction.count(), 0, 'exiting plan mode removes the control before IPC resolves')
     assert.equal(await page.evaluate(() => window.plan.mode), 'plan')
@@ -259,11 +258,11 @@ try {
     await editor.fill('/plan ordinary text'); await editor.press('Enter')
     await page.waitForFunction(() => window.sent.length === 1)
     assert.equal(await page.evaluate(() => window.sent[0].text), '/plan ordinary text')
-    for (const corners of ['square', 'squircle']) for (const dark of [false, true]) {
-      await page.evaluate(({ corners, dark }) => { document.documentElement.dataset.corners = corners; document.documentElement.classList.toggle('dark', dark) }, { corners, dark })
+    for (const dark of [false, true]) {
+      await page.evaluate(({ dark }) => { document.documentElement.classList.toggle('dark', dark) }, { dark })
       if (process.env.PI_PLAN_SCREENSHOT_DIR) {
         const { mkdir } = await import('node:fs/promises'); await mkdir(process.env.PI_PLAN_SCREENSHOT_DIR, { recursive: true })
-        await page.screenshot({ path: join(process.env.PI_PLAN_SCREENSHOT_DIR, `${locale}-${corners}-${dark ? 'dark' : 'light'}.png`) })
+        await page.screenshot({ path: join(process.env.PI_PLAN_SCREENSHOT_DIR, `${locale}-${dark ? 'dark' : 'light'}.png`) })
       }
     }
   }
@@ -356,8 +355,8 @@ try {
     const card = page.locator('[data-plan-card="s1"]')
     await card.getByText('Reviewable plan', { exact: true }).waitFor()
     assert.equal(await page.locator('[data-turn-interruption]').count(), 0, 'a successful submission ends at the reviewable plan')
-    for (const corners of ['square', 'squircle']) for (const dark of [false, true]) {
-      await page.evaluate(({ corners, dark }) => { document.documentElement.dataset.corners = corners; document.documentElement.classList.toggle('dark', dark) }, { corners, dark })
+    for (const dark of [false, true]) {
+      await page.evaluate(({ dark }) => { document.documentElement.classList.toggle('dark', dark) }, { dark })
       // Let the real theme transition finish before retaining visual evidence.
       await page.waitForTimeout(250)
       const bounds = await card.boundingBox()
@@ -368,7 +367,7 @@ try {
       assert.deepEqual(await cardSpacing(card), { top: 24, bottom: null }, 'expanded process preserves the plan spacing')
       await fold.click()
       assert.equal(await card.getByRole('button', { name: locale === 'en' ? 'Start execution' : '开始执行', exact: true }).isEnabled(), true)
-      if (process.env.PI_PLAN_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.PI_PLAN_SCREENSHOT_DIR, `card-${locale}-${corners}-${dark ? 'dark' : 'light'}.png`) })
+      if (process.env.PI_PLAN_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.PI_PLAN_SCREENSHOT_DIR, `card-${locale}-${dark ? 'dark' : 'light'}.png`) })
     }
   }
   // Restoring an executed plan keeps one turn and the plan's own card actions.

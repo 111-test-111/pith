@@ -14,7 +14,7 @@ import type {
   BrowserImportResultDTO,
   BrowserImportStatusDTO
 } from '../../../../../shared/types'
-import { SettingsRow } from './SettingsRow'
+import { SettingsList, SettingsRow } from './SettingsRow'
 
 /** Reset two-step confirmation if the second click does not arrive within five seconds. */
 const CLEAR_CONFIRM_TIMEOUT_MS = 5000
@@ -260,199 +260,196 @@ export function BrowserSection() {
   }
 
   return (
-    <div className="space-y-6" data-browser-section>
-      {/* The section heading already supplies the title; start directly with untitled grouped rows. */}
-      <div className="divide-y divide-border/60 rounded-xl border border-border/70 bg-card">
-        <SettingsRow label={t('settings.browserSearchEngine')} description={t('settings.browserSearchEngineHint')}>
-          <span data-browser-search-engine className="contents">
-            <Select value={browserSearchEngine} onValueChange={changeSearchEngine} disabled={savingSearch}>
-              <SelectTrigger aria-label={t('settings.browserSearchEngine')} className="h-8 w-40 rounded-control px-3 text-sm">
-                {t(`browser.searchEngine.${browserSearchEngine}`)}
+    <SettingsList data-browser-section>
+      <SettingsRow label={t('settings.browserSearchEngine')} description={t('settings.browserSearchEngineHint')}>
+        <span data-browser-search-engine className="contents">
+          <Select value={browserSearchEngine} onValueChange={changeSearchEngine} disabled={savingSearch}>
+            <SelectTrigger aria-label={t('settings.browserSearchEngine')} className="w-40">
+              {t(`browser.searchEngine.${browserSearchEngine}`)}
+            </SelectTrigger>
+            <SelectContent portal className="w-40">
+              {BROWSER_SEARCH_ENGINES.map((engine) => (
+                <SelectItem key={engine} value={engine}>{t(`browser.searchEngine.${engine}`)}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </span>
+      </SettingsRow>
+      <SettingsRow
+        label={t('settings.browserAgentTools')}
+        description={t('settings.browserAgentToolsHint')}
+      >
+        <Checkbox
+          mark="square"
+          checked={toolsEnabled}
+          disabled={savingTools}
+          onCheckedChange={toggleTools}
+          aria-label={t('settings.browserAgentTools')}
+        />
+      </SettingsRow>
+      <SettingsRow
+        label={t('settings.browserOpenLinks')}
+        description={t('settings.browserOpenLinksHint')}
+      >
+        <Select value={linkOpenMode} onValueChange={setLinkOpenMode} textClassName="text-sm">
+          <SelectTrigger aria-label={t('settings.browserOpenLinks')} className="w-max min-w-44 whitespace-nowrap">
+            {t(`settings.browserLinkMode.${linkOpenMode}`)}
+          </SelectTrigger>
+          <SelectContent portal>
+            {LINK_OPEN_MODES.map((mode) => (
+              <SelectItem key={mode} value={mode}>{t(`settings.browserLinkMode.${mode}`)}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </SettingsRow>
+      <SettingsRow
+        label={t('settings.browserRestoreTabs')}
+        description={t('settings.browserRestoreTabsHint')}
+      >
+        <Checkbox
+          mark="square"
+          checked={browserRestoreTabs}
+          onCheckedChange={setBrowserRestoreTabs}
+          aria-label={t('settings.browserRestoreTabs')}
+        />
+      </SettingsRow>
+      <SettingsRow
+        label={t('settings.browserKeepAlive')}
+        description={t('settings.browserKeepAliveHint')}
+      >
+        <Checkbox
+          mark="square"
+          checked={browserKeepAlive}
+          onCheckedChange={(value) => setBrowserKeepAlive(value)}
+          aria-label={t('settings.browserKeepAlive')}
+        />
+      </SettingsRow>
+      <SettingsRow label={t('settings.browserImport')} description={t('settings.browserImportHint')}>
+        {sources.length > 0 ? (
+          <span data-browser-import-profile className="contents">
+            <Select value={profileId ?? sources[0].id} onValueChange={setProfileId} disabled={importing} textClassName="text-xs">
+              <SelectTrigger
+                aria-label={t('settings.browserImportProfiles')}
+                className="w-auto max-w-56"
+              >
+                <span className="truncate">
+                  {sources.find((s) => s.id === (profileId ?? sources[0].id))?.label ?? sources[0].label}
+                </span>
               </SelectTrigger>
-              <SelectContent portal className="w-40">
-                {BROWSER_SEARCH_ENGINES.map((engine) => (
-                  <SelectItem key={engine} value={engine}>{t(`browser.searchEngine.${engine}`)}</SelectItem>
+              <SelectContent className="left-auto right-0 w-56">
+                {sources.map((source) => (
+                  <SelectItem key={source.id} value={source.id} className="py-1.5">
+                    <span className="truncate text-foreground">{source.label}</span>
+                  </SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </span>
-        </SettingsRow>
-        <SettingsRow
-          label={t('settings.browserAgentTools')}
-          description={t('settings.browserAgentToolsHint')}
+        ) : null}
+        <Button
+          variant="outline"
+          size="sm"
+          data-browser-import={importing ? 'busy' : 'idle'}
+          disabled={importing || sources.length === 0 || !profileId}
+          onClick={runImport}
         >
-          <Checkbox
-            mark="square"
-            checked={toolsEnabled}
-            disabled={savingTools}
-            onCheckedChange={toggleTools}
-            aria-label={t('settings.browserAgentTools')}
-          />
-        </SettingsRow>
-        <SettingsRow
-          label={t('settings.browserOpenLinks')}
-          description={t('settings.browserOpenLinksHint')}
-        >
-          <Select value={linkOpenMode} onValueChange={setLinkOpenMode} textClassName="text-sm">
-            <SelectTrigger aria-label={t('settings.browserOpenLinks')} className="h-8 w-max min-w-44 whitespace-nowrap rounded-control px-3">
-              {t(`settings.browserLinkMode.${linkOpenMode}`)}
-            </SelectTrigger>
-            <SelectContent portal>
-              {LINK_OPEN_MODES.map((mode) => (
-                <SelectItem key={mode} value={mode}>{t(`settings.browserLinkMode.${mode}`)}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </SettingsRow>
-        <SettingsRow
-          label={t('settings.browserRestoreTabs')}
-          description={t('settings.browserRestoreTabsHint')}
-        >
-          <Checkbox
-            mark="square"
-            checked={browserRestoreTabs}
-            onCheckedChange={setBrowserRestoreTabs}
-            aria-label={t('settings.browserRestoreTabs')}
-          />
-        </SettingsRow>
-        <SettingsRow
-          label={t('settings.browserKeepAlive')}
-          description={t('settings.browserKeepAliveHint')}
-        >
-          <Checkbox
-            mark="square"
-            checked={browserKeepAlive}
-            onCheckedChange={(value) => setBrowserKeepAlive(value)}
-            aria-label={t('settings.browserKeepAlive')}
-          />
-        </SettingsRow>
-        <SettingsRow label={t('settings.browserImport')} description={t('settings.browserImportHint')}>
-          {sources.length > 0 ? (
-            <span data-browser-import-profile className="contents">
-              <Select value={profileId ?? sources[0].id} onValueChange={setProfileId} disabled={importing} textClassName="text-xs">
-                <SelectTrigger
-                  aria-label={t('settings.browserImportProfiles')}
-                  className="h-8 w-auto max-w-56 rounded-control px-3"
-                >
-                  <span className="truncate">
-                    {sources.find((s) => s.id === (profileId ?? sources[0].id))?.label ?? sources[0].label}
-                  </span>
-                </SelectTrigger>
-                <SelectContent className="left-auto right-0 w-56">
-                  {sources.map((source) => (
-                    <SelectItem key={source.id} value={source.id} className="py-1.5">
-                      <span className="truncate text-foreground">{source.label}</span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </span>
-          ) : null}
-          <Button
-            variant="outline"
-            size="sm"
-            data-browser-import={importing ? 'busy' : 'idle'}
-            disabled={importing || sources.length === 0 || !profileId}
-            onClick={runImport}
+          {t('settings.browserImportAction')}
+        </Button>
+      </SettingsRow>
+      {discovery.status === 'blocked' ? (
+        <div className="py-3" data-browser-import-permission>
+          <p className="text-xs leading-ui-tight text-muted-foreground">
+            {t('settings.browserImportBlocked')}
+          </p>
+          {/* Full Disk Access guidance differs by launch: dev/preview uses the repository Electron.app, so grant the launching terminal; installed apps are listed directly. Keep one concise instruction per path. */}
+          <p
+            data-browser-import-fda-guide={discovery.devMode ? 'dev' : 'installed'}
+            className="mt-1.5 text-xs leading-ui-tight text-muted-foreground"
           >
-            {t('settings.browserImportAction')}
-          </Button>
-        </SettingsRow>
-        {discovery.status === 'blocked' ? (
-          <div className="px-4 py-3" data-browser-import-permission>
-            <p className="text-xs leading-ui-tight text-muted-foreground">
-              {t('settings.browserImportBlocked')}
-            </p>
-            {/* Full Disk Access guidance differs by launch: dev/preview uses the repository Electron.app, so grant the launching terminal; installed apps are listed directly. Keep one concise instruction per path. */}
-            <p
-              data-browser-import-fda-guide={discovery.devMode ? 'dev' : 'installed'}
-              className="mt-1.5 text-xs leading-ui-tight text-muted-foreground"
+            {t(
+              discovery.devMode
+                ? 'settings.browserImportFdaDev'
+                : 'settings.browserImportFdaInstalled'
+            )}
+          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void window.pi.browserOpenPrivacySettings()}
             >
-              {t(
-                discovery.devMode
-                  ? 'settings.browserImportFdaDev'
-                  : 'settings.browserImportFdaInstalled'
-              )}
-            </p>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void window.pi.browserOpenPrivacySettings()}
-              >
-                {t('settings.browserOpenPrivacySettings')}
-              </Button>
-            </div>
+              {t('settings.browserOpenPrivacySettings')}
+            </Button>
           </div>
-        ) : null}
-        {discovery.status === 'absent' ? (
-          <p role="status" data-browser-import-status="absent" className="px-4 py-3 text-xs text-muted-foreground">
-            {t('settings.browserImportAbsent')}
-          </p>
-        ) : null}
-        {discovery.status === 'none' ? (
-          <p role="status" data-browser-import-status="none" className="px-4 py-3 text-xs text-muted-foreground">
-            {t('settings.browserImportNone')}
-          </p>
-        ) : null}
-        <SettingsRow
-          label={t('settings.browserClearImport')}
-          description={
-            importStatus.present && importStatus.profileLabel
-              ? t('settings.browserClearImportHintActive', {
-                  profile: importStatus.profileLabel,
-                  count: importStatus.cookieCount
-                })
-              : t('settings.browserClearImportHint')
-          }
+        </div>
+      ) : null}
+      {discovery.status === 'absent' ? (
+        <p role="status" data-browser-import-status="absent" className="pb-3 text-xs text-muted-foreground">
+          {t('settings.browserImportAbsent')}
+        </p>
+      ) : null}
+      {discovery.status === 'none' ? (
+        <p role="status" data-browser-import-status="none" className="pb-3 text-xs text-muted-foreground">
+          {t('settings.browserImportNone')}
+        </p>
+      ) : null}
+      <SettingsRow
+        label={t('settings.browserClearImport')}
+        description={
+          importStatus.present && importStatus.profileLabel
+            ? t('settings.browserClearImportHintActive', {
+                profile: importStatus.profileLabel,
+                count: importStatus.cookieCount
+              })
+            : t('settings.browserClearImportHint')
+        }
+      >
+        <Button
+          variant="destructive"
+          size="sm"
+          data-browser-clear-import={confirmingClearImport ? 'confirm' : 'idle'}
+          disabled={clearingImport || !importStatus.present}
+          className={confirmingClearImport ? 'hover:bg-destructive hover:text-white' : undefined}
+          onClick={clearImported}
         >
-          <Button
-            variant="destructive"
-            size="sm"
-            data-browser-clear-import={confirmingClearImport ? 'confirm' : 'idle'}
-            disabled={clearingImport || !importStatus.present}
-            className={confirmingClearImport ? 'hover:bg-destructive hover:text-white' : undefined}
-            onClick={clearImported}
-          >
-            {confirmingClearImport
-              ? t('settings.browserClearImportConfirm')
-              : t('settings.browserClearImport')}
-          </Button>
-        </SettingsRow>
-        <SettingsRow
-          label={t('settings.browserClearData')}
-          description={t('settings.browserClearDataHint')}
+          {confirmingClearImport
+            ? t('settings.browserClearImportConfirm')
+            : t('settings.browserClearImport')}
+        </Button>
+      </SettingsRow>
+      <SettingsRow
+        label={t('settings.browserClearData')}
+        description={t('settings.browserClearDataHint')}
+      >
+        <Button
+          variant="destructive"
+          size="sm"
+          data-browser-clear={confirmingClear ? 'confirm' : 'idle'}
+          disabled={clearing}
+          className={confirmingClear ? 'hover:bg-destructive hover:text-white' : undefined}
+          onClick={clearData}
         >
-          <Button
-            variant="destructive"
-            size="sm"
-            data-browser-clear={confirmingClear ? 'confirm' : 'idle'}
-            disabled={clearing}
-            className={confirmingClear ? 'hover:bg-destructive hover:text-white' : undefined}
-            onClick={clearData}
-          >
-            {confirmingClear ? t('settings.browserClearDataConfirm') : t('settings.browserClearData')}
-          </Button>
-        </SettingsRow>
-        {clearDone ? (
-          <p
-            role="status"
-            data-browser-clear-status="done"
-            className="px-4 py-3 text-xs text-muted-foreground"
-          >
-            {t('settings.browserClearDataDone')}
-          </p>
-        ) : null}
-        {clearFailed ? (
-          <p
-            role="alert"
-            data-browser-clear-status="failed"
-            className="px-4 py-3 text-xs text-destructive"
-          >
-            {t('settings.browserClearDataFailed')}
-          </p>
-        ) : null}
-      </div>
-    </div>
+          {confirmingClear ? t('settings.browserClearDataConfirm') : t('settings.browserClearData')}
+        </Button>
+      </SettingsRow>
+      {clearDone ? (
+        <p
+          role="status"
+          data-browser-clear-status="done"
+          className="pb-3 text-xs text-muted-foreground"
+        >
+          {t('settings.browserClearDataDone')}
+        </p>
+      ) : null}
+      {clearFailed ? (
+        <p
+          role="alert"
+          data-browser-clear-status="failed"
+          className="pb-3 text-xs text-destructive"
+        >
+          {t('settings.browserClearDataFailed')}
+        </p>
+      ) : null}
+    </SettingsList>
   )
 }

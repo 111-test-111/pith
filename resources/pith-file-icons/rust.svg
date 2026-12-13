@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <style>@media(prefers-color-scheme:dark){:root{--paint-0:#ffac7b;--paint-1:#ffbb92}}</style>
+  <g transform="rotate(0 8 8)">
+    <path d="M7.13 2.43L7.75 .86Q8 .42 8.25 .86L8.87 2.43Z" fill="var(--paint-0,#df6a35)" fill-rule="evenodd"/>
+  </g>
+  <g transform="rotate(22.5 8 8)">
+    <path d="M7.13 2.43L7.75 .86Q8 .42 8.25 .86L8.87 2.43Z" fill="var(--paint-0,#df6a35)" fill-rule="evenodd"/>
+  </g>
+  <g transform="rotate(45 8 8)">
+    <path d="M7.13 2.43L7.75 .86Q8 .42 8.25 .86L8.87 2.43Z" fill="var(--paint-0,#df6a35)" fill-rule="evenodd"/>
+  </g>
+  <g transform="rotate(67.5 8 8)">
+    <path d="M7.13 2.43L7.75 .86Q8 .42 8.25 .86L8.87 2.43Z" fill="var(--paint-0,#df6a35)" fill-rule="evenodd"/>
+  </g>
+  <g transform="rotate(90 8 8)">
+    <path d="M7.13 2.43L7.75 .86Q8 .42 8.25 .86L8.87 2.43Z" fill="var(--paint-0,#df6a35)" fill-rule="evenodd"/>
+  </g>
+  <g transform="rotate(112.5 8 8)">
+    <path d="M7.13 2.43L7.75 .86Q8 .42 8.25 .86L8.87 2.43Z" fill="var(--paint-0,#df6a35)" fill-rule="evenodd"/>
+  </g>
+  <g transform="rotate(135 8 8)">
+    <path d="M7.13 2.43L7.75 .86Q8 .42 8.25 .86L8.87 2.43Z" fill="var(--paint-0,#df6a35)" fill-rule="evenodd"/>
+  </g>
+  <g transform="rotate(157.5 8 8)">
+    <path d="M7.13 2.43L7.75 .86Q8 .42 8.25 .86L8.87 2.43Z" fill="var(--paint-0,#df6a35)" fill-rule="evenodd"/>
+  </g>
+  <g transform="rotate(180 8 8)">
+    <path d="M7.13 2.43L7.75 .86Q8 .42 8.25 .86L8.87 2.43Z" fill="var(--paint-0,#df6a35)" fill-rule="evenodd"/>
+  </g>
+  <g transform="rotate(202.5 8 8)">
+    <path d="M7.13 2.43L7.75 .86Q8 .42 8.25 .86L8.87 2.43Z" fill="var(--paint-0,#df6a35)" fill-rule="evenodd"/>
+  </g>
+  <g transform="rotate(225 8 8)">
+    <path d="M7.13 2.43L7.75 .86Q8 .42 8.25 .86L8.87 2.43Z" fill="var(--paint-0,#df6a35)" fill-rule="evenodd"/>
+  </g>
+  <g transform="rotate(247.5 8 8)">
+    <path d="M7.13 2.43L7.75 .86Q8 .42 8.25 .86L8.87 2.43Z" fill="var(--paint-0,#df6a35)" fill-rule="evenodd"/>
+  </g>
+  <g transform="rotate(270 8 8)">
+    <path d="M7.13 2.43L7.75 .86Q8 .42 8.25 .86L8.87 2.43Z" fill="var(--paint-0,#df6a35)" fill-rule="evenodd"/>
+  </g>
+  <g transform="rotate(292.5 8 8)">
+    <path d="M7.13 2.43L7.75 .86Q8 .42 8.25 .86L8.87 2.43Z" fill="var(--paint-0,#df6a35)" fill-rule="evenodd"/>
+  </g>
+  <g transform="rotate(315 8 8)">
+    <path d="M7.13 2.43L7.75 .86Q8 .42 8.25 .86L8.87 2.43Z" fill="var(--paint-0,#df6a35)" fill-rule="evenodd"/>
+  </g>
+  <g transform="rotate(337.5 8 8)">
+    <path d="M7.13 2.43L7.75 .86Q8 .42 8.25 .86L8.87 2.43Z" fill="var(--paint-0,#df6a35)" fill-rule="evenodd"/>
+  </g>
+  <ellipse cx="8" cy="8" rx="5.66" ry="5.66" stroke="var(--paint-0,#df6a35)" stroke-width="1.39" fill="none"/>
+  <path d="M4.13 5.32H8.93C11.55 5.32 11.48 8.12 9.18 8.12H5.96M5.96 5.32V10.52M4.46 10.61H7.2M8.78 8.22L10.11 10.55H11.71" fill="none" stroke="var(--paint-1,#a74e30)" stroke-width="1.44" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

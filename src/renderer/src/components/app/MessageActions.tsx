@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { Check, Copy, FileCode2 } from '@/lib/icons'
+import { Check, Copy, CopyMarkdown } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
 import { Tooltip } from '@/components/motion/tooltip'
 import { cn } from '@/lib/utils'
@@ -13,28 +13,22 @@ import type { MessageKey } from '@/i18n/locales/en'
  */
 export function MessageActions({
   children,
-  alwaysVisible = false,
-  overlay = false
+  alwaysVisible = false
 }: {
   children: ReactNode
   /** Keep the row visible instead of revealing it on hover — used for the
    * retry/fork fallback row of a turn that never produced a completion row. */
   alwaysVisible?: boolean
-  /** Keeps the action row within the gap below a steering bubble. */
-  overlay?: boolean
 }) {
   return (
     <div
-      data-message-actions={overlay ? 'overlay' : ''}
+      data-message-actions
       data-transcript-gap-before="actions"
       className={cn(
         'flex min-h-7 items-center gap-0.5 px-1 transition-opacity',
-        overlay && 'absolute end-0 top-full z-10 min-h-6 [&_button]:size-6',
         alwaysVisible
           ? 'opacity-100'
-          : overlay
-            ? 'pointer-events-none opacity-0 group-hover/steer:pointer-events-auto group-hover/steer:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100'
-            : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100'
+          : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100'
       )}
     >
       {children}
@@ -92,7 +86,7 @@ export function CopyAction({ text, label = 'chat.messageCopy', copiedLabel = 'ch
 
 /** Copy the reply's raw Markdown source instead of its rendered text. */
 export function CopyMarkdownAction({ text }: { text: string }) {
-  return <CopyAction text={text} label="chat.copyMarkdown" copiedLabel="chat.markdownCopied" icon={<FileCode2 className="size-3.5" />} />
+  return <CopyAction text={text} label="chat.copyMarkdown" copiedLabel="chat.markdownCopied" icon={<CopyMarkdown className="size-3.5" />} />
 }
 
 export { MessageAction }

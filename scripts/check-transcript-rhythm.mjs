@@ -3,6 +3,7 @@
  * output caps, plus commit-frame stability with animations disabled.
  * PI_TRANSCRIPT_SCREENSHOT_DIR retains screenshots. */
 import assert from 'node:assert/strict'
+import { fileIconFamily } from './lib/icon-families.mjs'
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -95,7 +96,6 @@ initFontSizes();initFonts();
 if (params.has('font')) document.documentElement.style.setProperty('--app-font-ui', params.get('font')+', sans-serif');
 const caseName = params.get('case') ?? 'invisible';
 document.documentElement.classList.toggle('dark', params.has('dark'));
-document.documentElement.dataset.corners = params.get('style') ?? 'square';
 // The reported turn had "show reasoning blocks" off, so a round's reasoning is
 // not a row; the third case turns it back on to prove the same rhythm holds
 // when reasoning rows alternate with tool rows.
@@ -706,7 +706,7 @@ window.previewSurfaces = () => {
     panel: fill(dialog),
     viewport: fill(viewport),
     bars: bars.map(fill),
-    // The picture follows the interface style: window-step radius, app corner shape.
+    // The picture uses the window radius.
     image: corner
       ? { radius: corner.borderTopLeftRadius, shape: corner.cornerShape,
           step: getComputedStyle(document.documentElement).getPropertyValue('--app-radius-window').trim() }
@@ -1106,6 +1106,7 @@ app.on('window-all-closed',()=>app.quit());`
     link.click();
     return {
       text: link.textContent,
+      iconFamily: link.querySelector('img[data-file-icon]')?.dataset.fileIconFamily,
       label: row.firstElementChild.textContent,
       underline: style.textDecorationLine.includes('underline'),
       pointer: style.cursor === 'pointer',
@@ -1116,6 +1117,7 @@ app.on('window-all-closed',()=>app.quit());`
   })()`)
   assert.ok(readLink, 'a read row carries a file link in its title')
   assert.equal(readLink.text, 'tool-runs.ts', 'the link is the file basename')
+  assert.equal(readLink.iconFamily, fileIconFamily(readLink.text), 'the read link uses the same file icon pack as the file tree')
   assert.ok(
     readLink.label.startsWith('read · tool-runs.ts — src/renderer/src/lib'),
     `the label text is the one it always was: ${readLink.label}`
@@ -1132,10 +1134,12 @@ app.on('window-all-closed',()=>app.quit());`
     if (!link) return null;
     const before = row.firstElementChild.getAttribute('aria-expanded');
     link.click();
-    return { text: link.textContent, opened: window.__opened, before, after: row.firstElementChild.getAttribute('aria-expanded') };
+    return { text: link.textContent, iconFamily: link.querySelector('img[data-file-icon]')?.dataset.fileIconFamily,
+      opened: window.__opened, before, after: row.firstElementChild.getAttribute('aria-expanded') };
   })()`)
   assert.ok(editLink, 'a FileDiff header carries the same file link')
   assert.equal(editLink.text, 'styles.css', 'the diff header links the file basename')
+  assert.equal(editLink.iconFamily, fileIconFamily(editLink.text), 'the edit link uses the same file icon pack as the file tree')
   assert.equal(editLink.opened, '/ui/src/renderer/src/styles.css', 'the diff link opens the edited file')
   assert.equal(editLink.after, editLink.before, 'the diff row does not toggle either')
   await screenshot('tool-file-links')
@@ -1296,19 +1300,7 @@ app.on('window-all-closed',()=>app.quit());`
   assert.ok(surfaces.image, 'the preview really holds an image')
   assert.equal(surfaces.image.radius, surfaces.image.step, `the picture takes the app's window-step radius: ${surfaces.image.radius} vs ${surfaces.image.step}`)
   assert.equal(surfaces.image.shape, 'superellipse(2)', `the picture carries the app's corner shape: ${surfaces.image.shape}`)
-  // The squircle preset must round the picture for real, and never less than the
-  // macOS window corner (26pt on Tahoe, 20 on the next release, 10 before);
-  // the screenshot is the evidence that the painted corner is a superellipse.
-  const cornerAttribute = await evaluate(`document.documentElement.dataset.corners || ''`)
-  await evaluate(`document.documentElement.dataset.corners = 'squircle'`)
-  await pause(400)
-  const squircleSurfaces = await evaluate('window.previewSurfaces()')
-  assert.equal(squircleSurfaces.image.step, '28px', 'the squircle preset moves the window step')
-  assert.equal(squircleSurfaces.image.radius, '28px', `the squircle style rounds the picture: ${squircleSurfaces.image.radius}`)
-  assert.ok(parseFloat(squircleSurfaces.image.radius) >= 26, `the picture is never less round than the macOS window corner: ${squircleSurfaces.image.radius}`)
-  assert.equal(squircleSurfaces.image.shape, 'superellipse(2)', 'the rounded corner stays a superellipse')
-  await screenshot('image-preview-squircle')
-  await evaluate(cornerAttribute ? `document.documentElement.dataset.corners = ${JSON.stringify(cornerAttribute)}` : `delete document.documentElement.dataset.corners`)
+  assert.equal(surfaces.image.radius, '28px', 'the preview covers native window corners')
   await pause(400)
   await screenshot('image-preview')
   assert.equal(await evaluate(`window.clickDialog('open')`), true, 'the open-file action is clickable')
@@ -1561,14 +1553,12 @@ app.on('window-all-closed',()=>app.quit());`
       assert.equal(ungrouped.items[i].top - ungrouped.items[i - 1].bottom, ungrouped.items[i].roomyBefore ? ROW_GAP : gap, 'ungrouped rows keep the waiting row exception')
     }
   }
-  for (const style of ['square', 'squircle']) {
-    for (const compact of [0, 1]) {
-      await load('?case=groupOpen&instant=1&dark=1&style=' + style + '&compact=' + compact)
-      await pause(250)
-      await assertInstantToggle('Exploration')
-      await assertInstantToggle('Exploration', 1)
-      await screenshot('dark-' + style + '-' + compact)
-    }
+  for (const compact of [0, 1]) {
+    await load('?case=groupOpen&instant=1&dark=1&compact=' + compact)
+    await pause(250)
+    await assertInstantToggle('Exploration')
+    await assertInstantToggle('Exploration', 1)
+    await screenshot('dark-' + compact)
   }
   for (const compact of [0, 1]) {
     await load('?case=boundary&instant=1&compact=' + compact)
@@ -1586,38 +1576,36 @@ app.on('window-all-closed',()=>app.quit());`
     assert.deepEqual(boundaries.rows.slice(1).map(row => row.gap), [24, compact ? 4 : 24, 24, 24],
       'tool rows, messages and user turns share the same spacing rule: ' + JSON.stringify(boundaries))
   }
-  // The turn rule spans the whole chat column in both corner styles. It is
+  // The turn rule spans the whole chat column. It is
   // decoration on the header, so it neither rounds with the button nor adds
   // height to the shared 24px line. Check collapsed and expanded geometry.
-  for (const style of ['square', 'squircle']) {
-    for (const compact of [0, 1]) {
-      await load('?case=visible&settled=1&instant=1&style=' + style + '&compact=' + compact)
-      await pause(250)
-      const divider = await evaluate(`(() => {
-        const header = document.querySelector('[data-turn-process]').parentElement.previousElementSibling;
-        const trigger = header.firstElementChild;
-        const line = getComputedStyle(header, '::after');
-        return { width: header.getBoundingClientRect().width, height: header.getBoundingClientRect().height,
-          columnWidth: header.closest('[data-transcript-rows]').getBoundingClientRect().width,
-          lineWidth: parseFloat(line.width), lineBorder: line.borderBottomWidth, lineRadius: line.borderBottomLeftRadius,
-          lineBottom: line.bottom, triggerBorder: getComputedStyle(trigger).borderBottomWidth };
-      })()`)
-      assert.equal(divider.width, divider.columnWidth, 'fold header spans the chat column')
-      assert.equal(divider.lineWidth, divider.columnWidth, 'divider reaches both column edges')
-      assert.equal(divider.height, ROW_HEIGHT, 'divider adds no row height')
-      assert.equal(divider.lineBorder, '1px', 'divider remains visible')
-      assert.equal(divider.lineRadius, '0px', 'divider is straight in both corner styles')
-      assert.equal(divider.lineBottom, '0px', 'divider sits on the header bottom edge')
-      assert.equal(divider.triggerBorder, '0px', 'rounded button owns no divider')
-      await screenshot('fold-closed-' + style + '-' + compact)
-      await assertInstantToggle('Took')
-      const firstGap = await evaluate(`(() => {
-        const body = document.querySelector('[data-turn-process]');
-        return body.firstElementChild.getBoundingClientRect().top - body.parentElement.previousElementSibling.getBoundingClientRect().bottom;
-      })()`)
-      assert.equal(firstGap, ROW_GAP, 'divider → first process row stays roomy')
-      await screenshot('fold-open-' + style + '-' + compact)
-    }
+  for (const compact of [0, 1]) {
+    await load('?case=visible&settled=1&instant=1&compact=' + compact)
+    await pause(250)
+    const divider = await evaluate(`(() => {
+      const header = document.querySelector('[data-turn-process]').parentElement.previousElementSibling;
+      const trigger = header.firstElementChild;
+      const line = getComputedStyle(header, '::after');
+      return { width: header.getBoundingClientRect().width, height: header.getBoundingClientRect().height,
+        columnWidth: header.closest('[data-transcript-rows]').getBoundingClientRect().width,
+        lineWidth: parseFloat(line.width), lineBorder: line.borderBottomWidth, lineRadius: line.borderBottomLeftRadius,
+        lineBottom: line.bottom, triggerBorder: getComputedStyle(trigger).borderBottomWidth };
+    })()`)
+    assert.equal(divider.width, divider.columnWidth, 'fold header spans the chat column')
+    assert.equal(divider.lineWidth, divider.columnWidth, 'divider reaches both column edges')
+    assert.equal(divider.height, ROW_HEIGHT, 'divider adds no row height')
+    assert.equal(divider.lineBorder, '1px', 'divider remains visible')
+    assert.equal(divider.lineRadius, '0px', 'divider is straight')
+    assert.equal(divider.lineBottom, '0px', 'divider sits on the header bottom edge')
+    assert.equal(divider.triggerBorder, '0px', 'rounded button owns no divider')
+    await screenshot('fold-closed-' + compact)
+    await assertInstantToggle('Took')
+    const firstGap = await evaluate(`(() => {
+      const body = document.querySelector('[data-turn-process]');
+      return body.firstElementChild.getBoundingClientRect().top - body.parentElement.previousElementSibling.getBoundingClientRect().bottom;
+    })()`)
+    assert.equal(firstGap, ROW_GAP, 'divider → first process row stays roomy')
+    await screenshot('fold-open-' + compact)
   }
   // Flipping preferences while a nested row is open preserves its state.
   await load('?case=groupOpen')

@@ -1,5 +1,6 @@
 /** Expanded file-tool behavior in real Chromium, without providers or sessions. */
 import assert from 'node:assert/strict'
+import { fileIconFamily } from './lib/icon-families.mjs'
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -87,7 +88,8 @@ import {FileNavigationProvider} from '/src/lib/file-navigation.tsx';
 import {ImagePreviewProvider} from '/src/components/app/ImagePreview.tsx';
 import {I18nProvider,useI18n} from '/src/i18n/index.tsx';
 import {initReduceMotion} from '/src/lib/reduce-motion.ts';
-import {setUiStyle} from '/src/lib/ui-style.ts';import '/src/styles.css';
+import {setFontSizes} from '/src/lib/typography.ts';
+import '/src/styles.css';
 localStorage.setItem('pi-app:locale','en');localStorage.setItem('pi-app:reduce-motion','on');initReduceMotion();
 window.__errors=[];window.__opened=[];
 window.addEventListener('error',event=>window.__errors.push(String(event.message)));
@@ -105,6 +107,8 @@ const cases={
  ls:make('ls','ls',{path:'/fixture/data'},'.env\\nnotes.md\\nscripts/',{piAppSearchRoot:{path:'/fixture/data',kind:'directory'}}),
  read:make('read','read',{path:'src/value.ts',offset:41,limit:2},'const value = 1;\\n// value\\n\\n[Showing lines 41-42 of 200. Use offset=43 to continue.]',
   {piAppRead:{offset:41,endLine:42,totalLines:200}}),
+ readMarkdown:make('readMarkdown','read',{path:'docs/SKILL.md'},'# Heading',
+  {piAppRead:{offset:1,endLine:1,totalLines:10}}),
  outsideGrep:make('outsideGrep','grep',{path:'../outside',pattern:'value'},'value.ts:10: const value = 1;',
   {piAppSearchRoot:{path:'/outside',kind:'directory'}}),
  outsideRead:make('outsideRead','read',{path:'../outside/value.ts'},'const value = 1;',
@@ -147,7 +151,7 @@ window.show=names=>{
  const view=React.createElement(React.StrictMode,null,React.createElement(I18nProvider,null,React.createElement(ImagePreviewProvider,null,React.createElement(Fixture,{names}))));
  flushSync(()=>root.render(view));
 };
-window.setStyle=setUiStyle;
+window.setToolUiSize=ui=>setFontSizes({ui});
 window.show(['grep','find','ls','read','failed','generic','single']);window.fixtureReady=true;
 </script></body></html>`
   server = await createServer({ configFile: false, root: join(repo, 'src/renderer'), logLevel: 'error', cacheDir: join(temporary, 'vite'),
@@ -283,6 +287,24 @@ app.commandLine.appendSwitch('remote-debugging-port','0');app.whenReady().then((
   assert.equal(await evaluate('document.querySelectorAll("[data-case=malformed] [data-tool-search-line], [data-case=malformed] mark").length'), 0, 'invalid line numbers remain plain output')
   assert.ok(await evaluate('document.querySelector("[data-case=malformed]").textContent.includes("9007199254740992: value")'))
   console.log('PASS: real pi-fff grouped format, multiple files, Git annotations, contexts, smart-case, literal fallback and exact navigation')
+  await evaluate(`window.show(['readMarkdown','edit'])`)
+  await waitFor(`document.querySelectorAll('.transcript-label [data-file-link] img').length === 2 &&
+    [...document.querySelectorAll('.transcript-label [data-file-link] img')].every(img=>img.naturalWidth>0)`, 'file title icons decoded')
+  for (const size of [12, 14, 20]) {
+    await evaluate(`window.setToolUiSize(${size})`)
+    const geometry = await evaluate(`[...document.querySelectorAll('.transcript-label [data-file-link] img')].map(img=>{
+      const icon=img.getBoundingClientRect();
+      const title=img.closest('.transcript-label').getBoundingClientRect();
+      return { top:icon.top-title.top, bottom:title.bottom-icon.bottom,
+        maxSize:Number(img.getAttribute('width')), size:icon.height, path:img.dataset.fileIcon };
+    })`)
+    for (const { top, bottom, maxSize, size: iconSize, path } of geometry) {
+      assert(top >= -0.25 && bottom >= -0.25, `${path} at ${size}px fits inside the title (top ${top}, bottom ${bottom})`)
+      assert(Math.abs(top - bottom) <= 0.5, `${path} at ${size}px is centered on the title`)
+      assert.equal(iconSize, Math.min(size, maxSize), `${path} at ${size}px preserves the compact maximum`)
+    }
+  }
+  await evaluate('window.setToolUiSize(14)')
   await show(['unsupported','zero','legacy','byte','readFailed','html'])
   await waitFor('!!document.querySelector("[data-case=html] [style*=agent-code-light]")', 'HTML syntax')
   await pause(250)
@@ -293,7 +315,8 @@ app.commandLine.appendSwitch('remote-debugging-port','0');app.whenReady().then((
   assert.equal(await evaluate('document.querySelectorAll("[data-case=byte] [data-tool-read-line]").length'), 0, 'byte reads invent no line numbers')
   assert.equal(await evaluate('document.querySelector("[data-case=readFailed] [data-tool-output]")'), null)
   assert.equal(await evaluate('document.querySelector("[data-case=html] code").textContent'), '<img src=x onerror="window.__unsafe=true">')
-  assert.equal(await evaluate('!!window.__unsafe || !!document.querySelector("[data-case=html] img")'), false, 'source HTML is escaped, never executed')
+  assert.equal(await evaluate('document.querySelector("[data-case=html] [data-file-link] img")?.dataset.fileIconFamily'), fileIconFamily('page.html'), 'the read link shows the configured file icon')
+  assert.equal(await evaluate('!!window.__unsafe || !!document.querySelector("[data-case=html] [data-tool-output] img")'), false, 'source HTML is escaped in the output body')
   await show(['pathological'])
   await fileClick('pathological', 'a.ts')
   assert.deepEqual(await lastOpened(), { path: '/fixture/a.ts' }, 'file navigation works while a pathological regex runs in its worker')
@@ -340,26 +363,22 @@ app.commandLine.appendSwitch('remote-debugging-port','0');app.whenReady().then((
   assert.ok(Math.abs(imageRhythm.gap - imageRhythm.margin) <= 0.5, 'the painted text-to-image gap is that same leading: ' + JSON.stringify(imageRhythm))
 
   // A tinted match run is the only interior surface with a fill, so its two
-  // ends follow the frame's own radius token: card-identical in rounded and
-  // squircle, strictly square in the square style.
+  // ends follow the frame's own radius token.
   await evaluate(`window.show(['fff','edit'])`)
   await expand('fff')
   await evaluate(`document.querySelector('[data-case=edit] button[aria-expanded="false"]').click()`)
   await waitFor('document.querySelectorAll("[data-case=fff] [data-tool-match]").length===9 && document.querySelectorAll("[data-case=edit] [data-diff-inline]").length===2', 'grep and detailed diff highlights')
-  for (const style of ['square','rounded','squircle']) {
-    await evaluate(`window.setStyle(${JSON.stringify(style)})`)
-    const matchCorners = await evaluate(`(()=>{const rows=[...document.querySelector('[data-case=fff] [data-tool-search-file]').querySelectorAll('[data-tool-search-line]')];const matches=rows.filter(row=>row.dataset.toolSearchMatch==='true');const frame=getComputedStyle(rows[0].closest('[data-tool-body="framed"]').firstElementChild);const first=getComputedStyle(matches[0]),last=getComputedStyle(matches[matches.length-1]);return{first:[first.borderTopLeftRadius,first.borderTopRightRadius],last:[last.borderBottomLeftRadius,last.borderBottomRightRadius],cardFirst:[frame.borderTopLeftRadius,frame.borderTopRightRadius],cardLast:[frame.borderBottomLeftRadius,frame.borderBottomRightRadius]}})()`)
-    assert.deepEqual(matchCorners.first, matchCorners.cardFirst, `${style}: the first match row shares the card corner`)
-    assert.deepEqual(matchCorners.last, matchCorners.cardLast, `${style}: the last match row shares the card corner`)
-    const markRadii = await evaluate(`(() => {
-      const radius = mark => parseFloat(getComputedStyle(mark).borderTopLeftRadius);
-      return { grep: radius(document.querySelector('[data-case=fff] [data-tool-match]')),
-        diff: Array.from(document.querySelectorAll('[data-case=edit] [data-diff-inline]'), radius),
-        detail: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--app-radius-detail')) };
-    })()`)
-    assert.equal(markRadii.grep, style === 'square' ? 0 : markRadii.detail * 1.5, `${style}: the match highlight keeps a slightly softer themed corner`)
-    assert.deepEqual(markRadii.diff, [markRadii.grep, markRadii.grep], `${style}: added and removed word highlights match grep`)
-  }
+  const matchCorners = await evaluate(`(()=>{const rows=[...document.querySelector('[data-case=fff] [data-tool-search-file]').querySelectorAll('[data-tool-search-line]')];const matches=rows.filter(row=>row.dataset.toolSearchMatch==='true');const frame=getComputedStyle(rows[0].closest('[data-tool-body="framed"]').firstElementChild);const first=getComputedStyle(matches[0]),last=getComputedStyle(matches[matches.length-1]);return{first:[first.borderTopLeftRadius,first.borderTopRightRadius],last:[last.borderBottomLeftRadius,last.borderBottomRightRadius],cardFirst:[frame.borderTopLeftRadius,frame.borderTopRightRadius],cardLast:[frame.borderBottomLeftRadius,frame.borderBottomRightRadius]}})()`)
+  assert.deepEqual(matchCorners.first, matchCorners.cardFirst, `the first match row shares the card corner`)
+  assert.deepEqual(matchCorners.last, matchCorners.cardLast, `the last match row shares the card corner`)
+  const markRadii = await evaluate(`(() => {
+    const radius = mark => parseFloat(getComputedStyle(mark).borderTopLeftRadius);
+    return { grep: radius(document.querySelector('[data-case=fff] [data-tool-match]')),
+      diff: Array.from(document.querySelectorAll('[data-case=edit] [data-diff-inline]'), radius),
+      detail: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--app-radius-detail')) };
+  })()`)
+  assert.equal(markRadii.grep, markRadii.detail * 1.5, `the match highlight keeps a slightly softer themed corner`)
+  assert.deepEqual(markRadii.diff, [markRadii.grep, markRadii.grep], `added and removed word highlights match grep`)
 
   for (const locale of ['en','zh-CN','zh-TW']) {
     await evaluate(`window.setLocale(${JSON.stringify(locale)})`)
@@ -367,26 +386,24 @@ app.commandLine.appendSwitch('remote-debugging-port','0');app.whenReady().then((
     await waitFor('document.querySelectorAll("[data-case=grep] mark").length===4', 'localized worker output')
     const expected = { en: 'No matches found', 'zh-CN': '未找到匹配内容', 'zh-TW': '找不到符合的內容' }[locale]
     assert.ok(await evaluate(`document.querySelector('[data-case=noMatch]').textContent.includes(${JSON.stringify(expected)})`))
-    for (const style of ['square','squircle']) {
-      await evaluate(`window.setStyle(${JSON.stringify(style)})`)
-      for (const dark of [false,true]) {
-        await evaluate(`document.documentElement.classList.toggle('dark',${dark});document.getElementById('fixture').style.width='360px'`)
-        await pause(100)
-        assert.ok(await evaluate('document.getElementById("fixture").scrollWidth<=document.getElementById("fixture").clientWidth+1'), 'narrow output keeps reachable controls and wraps source')
-        const family = style === 'square' ? 'pierre-square' : 'pierre'
-        await waitFor(`[...document.querySelectorAll('[data-file-icon]')].every(image=>image.dataset.fileIconFamily==='${family}' && image.complete && image.naturalWidth>0)`, 'active artwork family')
-        if (process.env.PI_TOOL_RESULTS_SCREENSHOT_DIR) {
-          await mkdir(process.env.PI_TOOL_RESULTS_SCREENSHOT_DIR, { recursive: true })
-          await evaluate('document.getElementById("fixture").style.width="660px";window.scrollTo(0,0)')
-          const shot = await send('Page.captureScreenshot', { format: 'png' })
-          await writeFile(join(process.env.PI_TOOL_RESULTS_SCREENSHOT_DIR, `${locale}-${style}-${dark?'dark':'light'}.png`), Buffer.from(shot.data, 'base64'))
-          await show(['fff','fffCss'])
-          await waitFor('document.querySelectorAll("[data-case=fff] mark").length===9 && document.querySelectorAll("[data-case=fffCss] mark").length===7', 'grouped screenshot marks')
-          const groupedShot = await send('Page.captureScreenshot', { format: 'png' })
-          await writeFile(join(process.env.PI_TOOL_RESULTS_SCREENSHOT_DIR, `${locale}-${style}-${dark?'dark':'light'}-grouped.png`), Buffer.from(groupedShot.data, 'base64'))
-          await show(['grep','find','ls','read','noMatch','noFiles','empty'])
-          await waitFor('document.querySelectorAll("[data-case=grep] mark").length===4', 'restore native screenshot cases')
-        }
+    for (const dark of [false,true]) {
+      await evaluate(`document.documentElement.classList.toggle('dark',${dark});document.getElementById('fixture').style.width='360px'`)
+      await pause(100)
+      assert.ok(await evaluate('document.getElementById("fixture").scrollWidth<=document.getElementById("fixture").clientWidth+1'), 'narrow output keeps reachable controls and wraps source')
+      await waitFor(`[...document.querySelectorAll('[data-file-icon]')].every(image=>image.complete && image.naturalWidth>0)`, 'file artwork decoded')
+      const fileIcons = await evaluate(`[...document.querySelectorAll('[data-file-icon]')].map(image=>[image.dataset.fileIcon,image.dataset.fileIconFamily])`)
+      assert.deepEqual(fileIcons.map(([, family]) => family), fileIcons.map(([path]) => fileIconFamily(path)), 'each file uses its configured artwork')
+      if (process.env.PI_TOOL_RESULTS_SCREENSHOT_DIR) {
+        await mkdir(process.env.PI_TOOL_RESULTS_SCREENSHOT_DIR, { recursive: true })
+        await evaluate('document.getElementById("fixture").style.width="660px";window.scrollTo(0,0)')
+        const shot = await send('Page.captureScreenshot', { format: 'png' })
+        await writeFile(join(process.env.PI_TOOL_RESULTS_SCREENSHOT_DIR, `${locale}-${dark?'dark':'light'}.png`), Buffer.from(shot.data, 'base64'))
+        await show(['fff','fffCss'])
+        await waitFor('document.querySelectorAll("[data-case=fff] mark").length===9 && document.querySelectorAll("[data-case=fffCss] mark").length===7', 'grouped screenshot marks')
+        const groupedShot = await send('Page.captureScreenshot', { format: 'png' })
+        await writeFile(join(process.env.PI_TOOL_RESULTS_SCREENSHOT_DIR, `${locale}-${dark?'dark':'light'}-grouped.png`), Buffer.from(groupedShot.data, 'base64'))
+        await show(['grep','find','ls','read','noMatch','noFiles','empty'])
+        await waitFor('document.querySelectorAll("[data-case=grep] mark").length===4', 'restore native screenshot cases')
       }
     }
   }

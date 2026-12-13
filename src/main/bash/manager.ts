@@ -1,10 +1,11 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { createWriteStream, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, type WriteStream } from 'node:fs'
+import { createWriteStream, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, type WriteStream } from 'node:fs'
 import { join } from 'node:path'
 import { open } from 'node:fs/promises'
 import { once } from 'node:events'
 import { StringDecoder } from 'node:string_decoder'
+import { SHELL_COMMAND_ENV_VAR, type ShellConfig } from '@earendil-works/pi-coding-agent'
 import type { BashTaskDTO, BashTaskOutputDTO, BashTaskLogOutputDTO, BashTaskStatus } from '../../shared/types'
 import { utf8Page } from '../pi/utf8-page'
 import type { CheckoutCoordinator } from '../rewind/coordinator'
@@ -38,18 +39,19 @@ interface Task {
   finishing: boolean
 }
 
-export interface BashLaunch {
+export interface BashLaunch extends ShellConfig {
   canStart?: () => boolean
+  signal?: AbortSignal
   sessionId: string
   sessionPath: string
   toolCallId: string
   command: string
   cwd: string
-  shell: string
-  args: string[]
-  commandTransport?: 'argv' | 'stdin'
+  description?: string
   env: NodeJS.ProcessEnv
   timeout?: number
+  /** Hold the record through the caller's result collection. The caller releases it after start returns. */
+  retainUntilReleased?: boolean
   /** DSH file-sandbox mode for this launch; omitted means unconfined. */
   sandboxMode?: SandboxMode
 }
@@ -87,6 +89,39 @@ export class BashTaskManager {
       } catch { /* Ignore incomplete records; no command is ever replayed. */ }
     }
     this.prune()
+  }
+
+  /** Erase settled history for exact (sessionPath, sessionId) pairs. A cold cleanup must not
+   * initialize a manager: recovery would rewrite and prune unrelated sessions' records. */
+  static deleteHistory(directory: string, owners: ReadonlyMap<string, string>, manager?: BashTaskManager): void {
+    if (!owners.size) return
+    const root = lstatSync(directory, { throwIfNoEntry: false })
+    if (root && !root.isDirectory()) throw new Error('Invalid command history directory')
+    const matches = (dto: BashTaskDTO) => typeof dto.sessionId === 'string' && owners.get(dto.sessionPath) === dto.sessionId
+    const ids = new Set<string>()
+    const otherIds = new Set<string>()
+    for (const { dto } of manager?.tasks.values() ?? []) {
+      if (!matches(dto)) { otherIds.add(dto.id); continue }
+      if (taskIsLive(dto) || manager?.retained.has(dto.id)) throw new Error('Command history is still in use')
+      ids.add(dto.id)
+    }
+    if (root) {
+      for (const file of readdirSync(directory, { withFileTypes: true })) {
+        const id = /^([a-f\d-]{36})\.json(?:\.tmp)?$/.exec(file.name)?.[1]
+        if (!id || !file.isFile()) continue
+        const data = readFileSync(join(directory, file.name), 'utf8')
+        let dto: BashTaskDTO | undefined
+        try { dto = JSON.parse(data)?.task } catch { continue } // A partial record cannot prove ownership.
+        if (dto?.id === id && matches(dto)) ids.add(id)
+        else otherIds.add(id)
+      }
+    }
+    for (const id of ids) {
+      if (otherIds.has(id)) throw new Error('Command history owner mismatch')
+      // Never trust a persisted logPath. Retain the ownership record until the log is gone.
+      for (const suffix of ['log', 'json.tmp', 'json']) rmSync(join(directory, `${id}.${suffix}`), { force: true })
+      manager?.tasks.delete(id)
+    }
   }
 
   list(sessionPath: string): BashTaskDTO[] {
@@ -129,6 +164,7 @@ export class BashTaskManager {
 
   async start(options: BashLaunch): Promise<BashTaskDTO> {
     if (this.closing) throw new Error('Command manager is shutting down')
+    options.signal?.throwIfAborted()
     if ([...this.tasks.values()].filter((task) => taskIsLive(task.dto)).length >= RUNNING_LIMIT) {
       throw new Error(`At most ${RUNNING_LIMIT} commands can run concurrently. Stop or await an existing task.`)
     }
@@ -136,8 +172,11 @@ export class BashTaskManager {
       throw new Error('Invalid command timeout')
     }
     const id = randomUUID()
-    const releaseCheckout = await this.coordinator?.enter(options.cwd, 'process', options.sessionPath)
-    if (this.closing || options.canStart?.() === false) { releaseCheckout?.(); throw new Error('Command cancelled before launch') }
+    const releaseCheckout = await this.coordinator?.enter(options.cwd, 'process', options.sessionPath, options.signal)
+    if (this.closing || options.signal?.aborted || options.canStart?.() === false) {
+      releaseCheckout?.()
+      throw new Error('Command cancelled before launch')
+    }
     if ([...this.tasks.values()].filter(task => taskIsLive(task.dto)).length >= RUNNING_LIMIT) { releaseCheckout?.(); throw new Error('Command concurrency limit reached') }
     // Fail closed before a task record exists: a confined mode with no usable
     // runner must not become a "running" task whose command actually ran on the
@@ -147,9 +186,8 @@ export class BashTaskManager {
     let confined: ReturnType<typeof confineShellArgv> = null
     let argv: string[]
     try {
-      const innerArgv = options.commandTransport === 'stdin'
-        ? [options.shell, ...options.args]
-        : [options.shell, ...options.args, options.command]
+      const innerArgv = [options.shell, ...options.args]
+      if ((options.commandTransport ?? 'argv') === 'argv') innerArgv.push(options.command)
       confined = options.sandboxMode
         ? confineShellArgv(innerArgv, sandboxPolicyFor(options.sandboxMode, options.cwd))
         : null
@@ -160,17 +198,24 @@ export class BashTaskManager {
     }
     // A confined shell still inherits an environment; ambient credentials are
     // not part of what the file policy granted.
-    const env = confined ? scrubbedParentEnv(options.env) : options.env
+    const parentEnv = confined ? scrubbedParentEnv(options.env) : options.env
+    // Git Bash's SDK launcher reads and unsets this variable. Never mutate the
+    // caller's environment (rooms pass process.env) or append a second command.
+    const env = options.commandTransport === 'env'
+      ? { ...parentEnv, [SHELL_COMMAND_ENV_VAR]: options.command }
+      : parentEnv
     let resolve!: () => void
     const task: Task = {
       releaseCheckout,
       dto: { id, sessionId: options.sessionId, sessionPath: options.sessionPath, toolCallId: options.toolCallId,
-        command: options.command, cwd: options.cwd, status: 'running', background: false,
+        command: options.command, ...(options.description ? { description: options.description } : {}),
+        cwd: options.cwd, status: 'running', background: false,
         startedAt: Date.now(), outputChars: 0, logPath: join(this.directory, `${id}.log`),
         logTruncated: false, revision: 0, ...(options.sandboxMode ? { sandboxMode: options.sandboxMode } : {}) },
       tail: '', logBytes: 0, done: new Promise<void>((r) => { resolve = r }), resolve: () => resolve(), finishing: false
     }
     this.tasks.set(id, task)
+    if (options.retainUntilReleased) this.retain(id)
     this.publish(task)
     try {
       const log = createWriteStream(task.dto.logPath, { flags: 'wx', mode: 0o600 })

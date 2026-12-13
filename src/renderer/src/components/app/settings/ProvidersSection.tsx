@@ -172,18 +172,18 @@ export function ProvidersSection() {
 
               <SettingsGroup title={t('settings.providerConnections')} description={t('settings.providerConnectionsHint')}>
                 {configured.length > 0 ? (
-                  <div className="px-4 py-3">
+                  <div className="py-4">
                     <Input value={query} onChange={setQuery} leftIcon={<Search />}
                       placeholder={t('settings.searchProviders')} aria-label={t('settings.searchProviders')} />
                   </div>
                 ) : null}
-                <div className="divide-y divide-border/60 p-1">
+                <div className="divide-y divide-border/70">
                   {shown.map(provider => (
                     <Button
                       key={provider.id}
                       data-provider-connection={provider.id}
                       variant="ghost"
-                      className="h-auto w-full min-w-0 justify-start gap-3 px-3 py-3 text-left"
+                      className="h-auto w-full min-w-0 justify-start gap-3 rounded-none px-0 py-3.5 text-left"
                       aria-label={t('settings.viewProvider', { name: provider.name })}
                       onClick={() => setSelection(provider.id)}
                     >
@@ -228,7 +228,7 @@ export function ProvidersSection() {
                       panelId={'default-model-picker-' + slot.id}
                       textClassName="text-sm"
                       className="w-full min-w-0"
-                      triggerClassName="h-auto min-h-10 w-full border border-border/70 bg-background py-2"
+                      triggerClassName="w-full"
                       disabled={slot.reserved || (slot.id === 'vision' && (loading || visionSaving)) || (slot.id === 'naming' && (loading || namingSaving))}
                       portal
                     />

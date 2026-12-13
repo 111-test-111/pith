@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <style>@media(prefers-color-scheme:dark){:root{--paint-0:#74d3e9;--paint-1:#4fb1cb;--paint-2:#2f596b}}</style>
+  <g transform="translate(0 7.26)">
+    <path fill="var(--paint-0,#218aa7)" d="M1.34 4.5L8 1.32L14.66 4.5L8 7.73Z"/>
+  </g>
+  <g transform="translate(0 3.63)">
+    <path fill="var(--paint-1,#66c5dc)" d="M1.34 4.5L8 1.32L14.66 4.5L8 7.73Z"/>
+  </g>
+  <g transform="translate(0 0)">
+    <path fill="var(--paint-2,#bce7f2)" d="M1.34 4.5L8 1.32L14.66 4.5L8 7.73Z"/>
+  </g>
+</svg>

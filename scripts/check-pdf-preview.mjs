@@ -1,17 +1,19 @@
 /** PDF preview: the range IPC contract, real pdf.js rendering in the file pane,
- * find in selectable PDF text, zoom and the failure paths. Isolated data, no network.
+ * find in selectable text, scanned pages over HTTP and file://, zoom and failures.
+ * Isolated data, no network.
  * Run after building: node scripts/check-pdf-preview.mjs
  * `PI_PDF_SCREENSHOT_DIR` retains the rendered views. */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { copyFile, mkdtemp, mkdir, writeFile, stat, symlink } from 'node:fs/promises'
+import { copyFile, cp, mkdtemp, mkdir, realpath, writeFile, stat, symlink } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
-import { createServer } from 'vite'
+import { build as viteBuild, createServer } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
 import electron from 'electron'
+import { buildCcittScanPdf, ccittScanSignature, readCcittScanSignature } from './fixtures/pdf-preview/ccitt-scan.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const temporary = await mkdtemp(join(tmpdir(), 'pith-pdf-'))
@@ -63,6 +65,7 @@ function buildPdf(pages, searchFixture = false) {
 
 const PAGES = 200
 const docPath = join(project, 'doc.pdf')
+const scanPath = join(project, 'ccitt-scan.pdf')
 const homePdfPath = join(project, 'Assignment 1.pdf')
 const homePdfHref = encodeURI('~/' + relative(homedir(), homePdfPath).replaceAll('\\', '/'))
 let server, child, ws
@@ -76,6 +79,7 @@ try {
   await writeFile(join(project, 'single-page.pdf'), buildPdf(1))
   await writeFile(join(project, 'search.pdf'), buildPdf(3, true))
   await copyFile(join(repo, 'scripts/fixtures/pdf-preview/embedded-gb1.pdf'), join(project, 'embedded-gb1.pdf'))
+  await writeFile(scanPath, buildCcittScanPdf())
   await copyFile(docPath, homePdfPath)
   await writeFile(join(project, 'broken.pdf'), Buffer.from('this is not a pdf at all, not even close', 'latin1'))
   await writeFile(join(project, 'notes.txt'), 'plain text source\n')
@@ -92,7 +96,7 @@ import {BrowserStore} from '/src/lib/browser/store.ts';
 import {localFileTarget} from '/src/lib/file-navigation.tsx';
 import {I18nProvider} from '/src/i18n/index.tsx';
 import {PiStore} from '/src/state/pi-store.ts';import {FileBrowserStore} from '/src/state/file-browser-store.ts';import {DebugStore} from '/src/state/debug-store.ts';
-import en from '/src/i18n/locales/en.ts';import zh from '/src/i18n/locales/zh-CN.ts';
+import en from '/src/i18n/locales/en.ts';import zh from '/src/i18n/locales/zh-CN.ts';import tw from '/src/i18n/locales/zh-TW.ts';
 import '/src/styles.css';
 localStorage.setItem('pi-app:locale','en');
 window.embeddedLinks=[];
@@ -115,7 +119,7 @@ const App=()=>{
       pane:{files,store:pi,debug,browserStore,agentRuns:new Map(),reviewTurnId:null,sideChat:null}})));
 };
 createRoot(document.getElementById('root')).render(React.createElement(React.StrictMode,null,React.createElement(I18nProvider,null,React.createElement(App))));
-window.en=en;window.zh=zh;window.cwd=cwd;
+window.en=en;window.zh=zh;window.tw=tw;window.cwd=cwd;
 window.shown=selector=>Array.from(document.querySelectorAll(selector)).find(node=>!node.closest('[inert]'))??null;
 window.openFile=name=>files.open(cwd,{path:cwd+'/'+name});
 window.openPdfHref=href=>files.open(cwd,localFileTarget(href,cwd));window.files=files;
@@ -385,8 +389,122 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   await assertRailChrome('returning to the PDF tab')
   console.log('PASS: short PDF opening, zoom, fit, links, resize, fullscreen and Markdown tab switches keep rail chrome visible and confine scrolling to the PDF viewport')
 
-  await evaluate(`window.openFile('doc.pdf')`)
+  await evaluate(`files.open(window.cwd, {path: ${JSON.stringify(docPath)}}, undefined, {expandTree: false})`)
   await waitFor(`shown('[data-pdf-scroller] canvas')?.width > 0`, 'multi-page PDF in the rail')
+  const thumbnailToggle = '[data-pdf-thumbnail-toggle]'
+  const thumbnailPanel = '[data-pdf-thumbnails]'
+  const thumbnail = number => `[data-pdf-thumbnail="${number}"]`
+  const pinThumbnails = `${thumbnailPanel} button[aria-label="Pin thumbnails"]`
+  const unpinThumbnails = `${thumbnailPanel} button[aria-label="Unpin thumbnails"]`
+  const centerOf = selector => evaluate(`(() => { const box = shown(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 } })()`)
+  const hover = async selector => send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await centerOf(selector) })
+  const press = async selector => {
+    const point = await centerOf(selector)
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
+  }
+  const thumbnailMode = mode => `shown('[data-file-pdf]').querySelector('[data-pdf-thumbnails]').dataset.pdfThumbnails === '${mode}'`
+  const selectedThumbnail = number => `shown(${JSON.stringify(thumbnail(number))})?.getAttribute('aria-current') === 'page'`
+  const thumbnailShape = () => evaluate(`(() => {
+    const panel = shown('${thumbnailPanel}')
+    const {x, y, width, height} = panel.getBoundingClientRect()
+    const {borderWidth, borderRadius, boxShadow} = getComputedStyle(panel)
+    return {x, y, width, height, borderWidth, borderRadius, boxShadow}
+  })()`)
+  const assertCenteredPage = async (label) => {
+    const gaps = await evaluate(`(() => {
+      const panel = shown('${thumbnailPanel}').getBoundingClientRect()
+      const preview = shown('[data-pdf-body]').getBoundingClientRect()
+      const page = shown('[data-pdf-scroller] .page[data-page-number="' + shown('[data-pdf-page]').textContent + '"]').getBoundingClientRect()
+      return {left: page.left - panel.right, right: preview.right - page.right}
+    })()`)
+    assert.ok(gaps.left > 0 && gaps.right > 0 && Math.abs(gaps.left - gaps.right) <= 1, `${label}: equal page gutters beside the floating panel, got ${JSON.stringify(gaps)}`)
+  }
+
+  await waitFor(`shown('[data-file-pdf]').querySelector('[data-pdf-thumbnail="3"] canvas')?.width > 0`, 'nearby thumbnails warm before opening the panel')
+  assert.ok(await evaluate(`shown('[data-file-pdf-toolbar]').querySelector('button') === shown('${thumbnailToggle}')`), 'the thumbnail control is first in the PDF toolbar')
+  await evaluate(`(() => { window.beforeThumbnails = { viewport: shown('[data-pdf-scroller]'), width: shown('[data-pdf-scroller]').clientWidth, scale: shown('[data-pdf-scale]').textContent } })()`)
+  await hover(thumbnailToggle)
+  await waitFor(thumbnailMode('floating'), 'hover opens thumbnails')
+  await hover(`${thumbnail(2)} canvas`)
+  await pause(250)
+  assert.ok(await evaluate(thumbnailMode('floating')), 'the panel stays open when the pointer crosses the gutter')
+  const thumbnailInk = await evaluate(`(() => {
+    const canvas = shown('[data-pdf-thumbnail="1"] canvas'); const {width, height} = canvas
+    const pixels = canvas.getContext('2d').getImageData(0, 0, width, height).data
+    return { sharp: width >= canvas.getBoundingClientRect().width * 2 - 1, ink: pixels.some((value, i) => i % 4 === 0 && value < 128 && pixels[i + 3] > 128) }
+  })()`)
+  assert.deepEqual(thumbnailInk, { sharp: true, ink: true }, 'the first visible thumbnail contains a high-density rendering of the PDF')
+  assert.ok(await evaluate(`shown('[data-pdf-scroller]').clientWidth === beforeThumbnails.width`), 'floating thumbnails leave the document width alone')
+  assert.ok(await evaluate(`shown('${thumbnailPanel}').querySelectorAll('button').length < 20 && ${selectedThumbnail(1)}`), 'only nearby thumbnails are mounted and the current page is marked')
+  await evaluate(`(() => { window.warmedThumbnail = shown('[data-pdf-thumbnail="1"] canvas') })()`)
+  await shot('pdf-thumbnails-floating')
+  await hover('[data-file-pdf-toolbar] button[aria-label="Fit page"]')
+  await waitFor(thumbnailMode('closed'), 'leaving the trigger and panel closes the hover preview')
+  assert.ok(await evaluate(`shown('[data-file-pdf]').querySelector('${thumbnailPanel}').inert`), 'the closed surface releases focus and input')
+
+  await hover(thumbnailToggle)
+  await waitFor(thumbnailMode('floating'), 'hover shows the temporary preview before clicking')
+  await press(thumbnailToggle)
+  assert.ok(await evaluate(thumbnailMode('floating')), 'the pointer click shows the same floating preview')
+  await hover('[data-file-pdf-toolbar] button[aria-label="Fit page"]')
+  await waitFor(thumbnailMode('closed'), 'clicking the trigger still lets the floating preview close on pointer leave')
+
+  await click(thumbnailToggle)
+  await waitFor(`document.activeElement === shown(${JSON.stringify(pinThumbnails)})`, 'keyboard activation opens the same panel and moves focus inside')
+  assert.ok(await evaluate(`shown('[data-pdf-thumbnail="1"] canvas') === warmedThumbnail`), 'reopening reuses the painted thumbnail')
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape' })
+  await waitFor(`${thumbnailMode('closed')} && document.activeElement === shown('${thumbnailToggle}')`, 'Escape dismisses thumbnails and restores focus')
+  await hover(thumbnailToggle)
+  await waitFor(thumbnailMode('floating'), 'hover reopens thumbnails')
+  await hover(pinThumbnails)
+  const floatingShape = await thumbnailShape()
+  await press(pinThumbnails)
+  await waitFor(`${thumbnailMode('pinned')} && shown('[data-pdf-scale]').textContent !== beforeThumbnails.scale`, 'pin keeps the floating panel open and refits the document')
+  assert.deepEqual(await thumbnailShape(), floatingShape, 'pinning preserves the floating panel position, dimensions and frame')
+  assert.ok(await evaluate(`shown('[data-pdf-scroller]') === beforeThumbnails.viewport && shown('[data-pdf-scroller]').clientWidth < beforeThumbnails.width`), 'pinning changes the available width of the same viewport')
+  await assertCenteredPage('pinned PDF')
+  await hover(thumbnailToggle)
+  await press(thumbnailToggle)
+  await waitFor(`${thumbnailMode('closed')} && shown('[data-pdf-scroller]').clientWidth === beforeThumbnails.width`, 'clicking the toolbar button hides pinned thumbnails and restores the viewport')
+  await hover('[data-file-pdf-toolbar] button[aria-label="Fit page"]')
+  await hover(thumbnailToggle)
+  await waitFor(thumbnailMode('floating'), 'hover can reopen the panel after dismissing it from the toolbar')
+  await hover(pinThumbnails)
+  await press(pinThumbnails)
+  await waitFor(thumbnailMode('pinned'), 'the thumbnails can be pinned again')
+  await click(thumbnail(3))
+  await waitFor(`${selectedThumbnail(3)} && shown('[data-pdf-page]').textContent === '3'`, 'clicking a thumbnail jumps to its page')
+  await click('[data-file-pdf-toolbar] button[aria-label="Next page"]')
+  await waitFor(selectedThumbnail(4), 'page controls update the selected thumbnail')
+  await hover('[data-pdf-scroller]')
+  await shot('pdf-thumbnails-pinned')
+  await evaluate(`shown('[data-pdf-thumbnail-scroll]').focus({preventScroll:true})`)
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'End' })
+  await waitFor(`${selectedThumbnail(PAGES)} && shown('[data-pdf-thumbnail="${PAGES}"] canvas')?.width > 0`, 'keyboard navigation reveals and renders the last thumbnail')
+  assert.ok(await evaluate(`!shown('[data-pdf-thumbnail="1"]')`), 'the beginning of the list is unmounted at the end')
+  await assertRailChrome('pinned PDF navigation')
+  await click('[data-sidebar-tab='+JSON.stringify('file:'+join(project,'notes.md'))+'] [role=tab]')
+  assert.ok(await evaluate(`beforeThumbnails.viewport.closest('[inert]') !== null`), 'the pinned preview releases input while its tab is inactive')
+  await click('[data-sidebar-tab='+JSON.stringify('file:'+docPath)+'] [role=tab]')
+  await waitFor(`${thumbnailMode('pinned')} && ${selectedThumbnail(PAGES)}`, 'returning to the PDF retains the pinned panel and current page')
+
+  await evaluate(`window.showRail({width:260,fullscreen:false})`)
+  await waitFor(`shown('[data-pdf-scroller]').clientWidth < 160 && shown('[data-pdf-scroller] .page').clientWidth < shown('[data-pdf-scroller]').clientWidth`, 'pinned thumbnails and fit stay inside a narrow rail')
+  await assertRailChrome('narrow pinned PDF')
+  await assertCenteredPage('narrow pinned PDF')
+  await evaluate(`window.showRail({width:400,fullscreen:false})`)
+  await click('[data-file-pdf-toolbar] button[aria-label="Zoom in"]')
+  const manualScale = await evaluate(`shown('[data-pdf-scale]').textContent`)
+  await click(unpinThumbnails)
+  await waitFor(`${thumbnailMode('closed')} && shown('[data-pdf-scroller]').clientWidth === beforeThumbnails.width`, 'unpin hides thumbnails and restores the document width')
+  assert.equal(await evaluate(`shown('[data-pdf-scale]').textContent`), manualScale, 'unpinning preserves an explicit zoom level')
+  await click('[data-file-pdf-toolbar] button[aria-label="Fit width"]')
+  await evaluate(`shown('[data-pdf-scroller]').focus({preventScroll:true})`)
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Home' })
+  await waitFor(`shown('[data-pdf-page]').textContent === '1'`, 'return to the first page before testing retention')
+  console.log('PASS: hover and click show temporary thumbnails, pinning preserves the surface and centers the PDF, and either control dismisses a pinned panel')
+
   await click('[data-file-pdf-toolbar] button[aria-label="Next page"]')
   await waitFor(`shown('[data-pdf-page]')?.textContent === '2'`, 'PDF navigates away from the first page')
   await click('[data-file-pdf-toolbar] button[aria-label="Zoom in"]')
@@ -497,11 +615,56 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   await waitFor(`${findCount(1, 1)} && ${selectedMatch}?.textContent === '繁體中文'`, 'find highlights the decoded CJK text')
   console.log('PASS: embedded simplified and traditional Chinese paint on the canvas and stay selectable and searchable')
 
-  const locale = await evaluate(`(()=>{const keys=Object.keys(window.en).filter(k=>k.startsWith('files.pdf.'));return {keys,missing:keys.filter(k=>typeof window.zh[k]!=='string'),translated:keys.filter(k=>window.zh[k]!==window.en[k]).length}})()`)
-  assert.deepEqual(locale.missing, [], 'every PDF string exists in zh-CN')
-  assert.equal(locale.translated, locale.keys.length, 'PDF strings are translated, not copied')
+  const readScan = `(${readCcittScanSignature.toString()})`
+  await evaluate(`files.open(window.cwd, {path: ${JSON.stringify(scanPath)}}, undefined, {expandTree: false})`)
+  const httpScan = `${readScan}(shown('[data-pdf-scroller] .page[data-page-number="1"] canvas'))`
+  await waitFor(`${httpScan} === ${JSON.stringify(ccittScanSignature)}`, 'the CCITT Group 4 bitmap paints in the HTTP PDF preview')
+  console.log('PASS: the HTTP PDF preview paints the scanned bitmap')
+
+  const locale = await evaluate(`(()=>{const keys=Object.keys(window.en).filter(k=>k.startsWith('files.pdf.'));return {keys,untranslated:keys.filter(k=>[window.zh,window.tw].some(dict=>typeof dict[k]!=='string'||dict[k]===window.en[k]))}})()`)
+  assert.deepEqual(locale.untranslated, [], 'PDF strings are translated in zh-CN and zh-TW')
+  console.log(`PASS: ${locale.keys.length} PDF strings in all three locales`)
+
+  // Exercise the packaged origin without booting a second Electron app. Use
+  // the same production engine/IPC and the actual built PDF resource folders.
+  const localRoot = join(temporary, 'local-scan')
+  const localOutput = join(temporary, 'local-scan-built')
+  await mkdir(localRoot)
+  await writeFile(join(localRoot, 'index.html'), `<!doctype html><canvas></canvas><script type="module">
+import {loadPdfEngine, openPdfDocument} from '@/lib/pdf-document'
+window.renderScan = async source => {
+  const pdfjs = await loadPdfEngine()
+  const {size, error} = await window.pi.pdfStat(source)
+  if (error) throw new Error(error)
+  const {task, interrupted} = await openPdfDocument(pdfjs, source, size, new AbortController().signal)
+  try {
+    const doc = await Promise.race([task.promise, interrupted])
+    const page = await doc.getPage(1)
+    const viewport = page.getViewport({scale: 1})
+    const canvas = document.querySelector('canvas')
+    canvas.width = viewport.width
+    canvas.height = viewport.height
+    await Promise.race([page.render({canvas, viewport}).promise, interrupted])
+  } finally {
+    await task.destroy()
+  }
+}
+</script>`)
+  await viteBuild({ configFile: false, root: await realpath(localRoot), base: './', publicDir: false, logLevel: 'error',
+    resolve: { alias: { '@': join(repo, 'src/renderer/src') } }, build: { outDir: localOutput, target: 'esnext' } })
+  for (const dir of ['pdfjs-wasm', 'pdfjs-cmaps', 'pdfjs-standard-fonts', 'pdfjs-iccs']) {
+    await cp(join(repo, 'out/renderer', dir), join(localOutput, dir), { recursive: true })
+  }
+  const navigation = await send('Page.navigate', { url: pathToFileURL(join(localOutput, 'index.html')).href })
+  assert.ok(!navigation.errorText, `file:// scan fixture navigation failed: ${navigation.errorText}`)
+  await waitFor(`location.protocol === 'file:' && window.renderScan`, 'file:// scan fixture ready')
+  const localScan = await evaluate(`(async () => {
+    await window.renderScan(${JSON.stringify({ cwd: project, path: scanPath })});
+    return ${readScan}(document.querySelector('canvas'));
+  })()`)
+  assert.equal(localScan, ccittScanSignature, 'built PDF resources paint the same Group 4 bitmap over file://')
+  console.log('PASS: built pdf.js resources paint the scanned bitmap over file://')
   assert.deepEqual(exceptions, [], 'no renderer exceptions')
-  console.log(`PASS: ${locale.keys.length} PDF strings in both locales; no renderer exceptions`)
   console.log('\npdf preview check passed')
 } finally {
   try { ws?.close() } catch {}

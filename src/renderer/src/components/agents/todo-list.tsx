@@ -3,7 +3,7 @@
 "use client";
 // beui.dev/components/agents/chat-app
 
-// local patch (pi-app): use the shared Hugeicons icon adapter.
+// local patch (pi-app): use the shared icon adapter.
 import { Ban, ChevronDown, CircleCheck, CircleDashed, ListTodo } from "@/lib/icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
@@ -109,7 +109,7 @@ function TodoHeaderIcon({ complete }: { complete: boolean }) {
   );
 }
 
-/** One Hugeicons glyph per settled outcome — the same marks the tool rows draw. */
+/** The task list and tool rows share one adapter glyph per settled outcome. */
 const TODO_GLYPHS = {
   pending: CircleDashed,
   completed: CircleCheck,
@@ -159,7 +159,7 @@ function TodoStatusIcon({
     );
   }
 
-  // local patch (pi-app): a settled row is the icon adapter's own Hugeicons
+  // local patch (pi-app): a settled row is the icon adapter's own
   // artwork — `CircleDashed` while awaiting, `CircleCheck` when done, `Ban` when
   // dropped. The native rings share the 24 box and the waiting arc's 1.5 stroke;
   // `lib/status-ring.tsx` uses these same drawings for tool rows. Only the

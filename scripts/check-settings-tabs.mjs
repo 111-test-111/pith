@@ -51,6 +51,7 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {SettingsPage} from '/src/components/app/settings/SettingsPage.tsx';
 import {initUsageStats} from '/src/lib/usage-stats-store.ts';
+import {applyGeneralSettings} from '/src/lib/general-settings.ts';
 import {JevWorkflowStatus} from '/src/components/app/JevWorkflowStatus.tsx';
 import {I18nProvider, useI18n} from '/src/i18n/index.tsx';
 import en from '/src/i18n/locales/en.ts';
@@ -59,11 +60,8 @@ import zh from '/src/i18n/locales/zh-CN.ts';
 // against the locale dictionaries instead of re-typing the copy.
 window.en = en; window.zh = zh;
 import '/src/styles.css';
-import {setUiStyle} from '/src/lib/ui-style.ts';
 import {DEFAULT_FONT_SIZES, FONT_SIZE_LIMITS, setFontSizes} from '/src/lib/typography.ts';
-window.setUiStyle = setUiStyle;
 window.scaleInterface = large => setFontSizes({ ui: large ? FONT_SIZE_LIMITS.ui.max : DEFAULT_FONT_SIZES.ui });
-document.documentElement.dataset.corners = 'square';
 
 // The whole window.pi surface Settings can reach in this pass, with call
 // counts so the assertions can prove what fired and what did not.
@@ -72,9 +70,12 @@ window.openedPaths = [];
 const count = (name, value) => { window.calls.push(name); return Promise.resolve(value) };
 window.promptFixture = { builtIn: 'Fixture base role, built-in rules and documentation.', append: 'Fixture global instructions.' };
 const appInfo = {
-  version: '9.9.9', checkpointsEnabled: true, startup: 'resume', contextFiles: true,
-  subagentsEnabled: true, subagentMaxConcurrent: 4, bashMaxWaitMs: 10000,
-  sandboxMode: 'workspace-write', sandbox: { support: 'ready', backend: 'seatbelt' },
+  version: '9.9.9', startup: 'new', autoNameSessions: false, composerPredictions: true,
+  contextFiles: true, newChatToolPreset: 'remote', referenceLargeFiles: false, allowMidRunChanges: true,
+  bashMaxWaitMs: 8500, askUserTimeoutSeconds: 75, responseTimeoutSeconds: 135,
+  sandboxMode: 'read-only', sandbox: { mode: 'read-only', support: 'ready', backend: 'seatbelt', enforcement: 'full', unsandboxed: false },
+  debugEnabled: true, officePreviewEnabled: true, checkpointsEnabled: false,
+  subagentsEnabled: true, subagentMaxConcurrent: 4,
   browserConsent: true, browserAgentToolsEnabled: false, browserSearchEngine: 'google',
   agentStoragePaths: ${JSON.stringify(agentStoragePaths)}
 };
@@ -98,8 +99,6 @@ const usage = {
   recordsTruncated: false
 };
 let jev = { mode: 'off', choice: true, score: true, noul: true, keySource: 'missing' };
-let pip = { frameRate: 5, position: 'last', initialScale: 'last', startPinned: true };
-window.pipUpdates = [];
 window.modelConfig = { providers: { openrouter: { modelOverrides: {
   'fixture/alpha': { hidden: true }, 'fixture/beta': { hidden: true }
 } } } };
@@ -114,13 +113,6 @@ window.pi = {
   memoryOrganization: () => count('memoryOrganization', { revision: 0, running: false, lastCompletedAt: null, error: null }),
   onMemoryOrganizationChanged: () => () => {},
   onMemoryChanged: () => () => {},
-  pictureInPicturePreferences: () => count('pictureInPicturePreferences', pip),
-  setPictureInPicturePreferences: (update) => {
-    window.calls.push('setPictureInPicturePreferences');
-    window.pipUpdates.push(update);
-    pip = { ...pip, ...update };
-    return Promise.resolve(pip);
-  },
   jevSettings: () => count('jevSettings', jev),
   updateJevSettings: (update) => {
     if (window.jevUpdateFailure) return count('updateJevSettings', { ok: false, code: 'authentication' });
@@ -131,7 +123,18 @@ window.pi = {
     model:'jev-1.13.0', elapsedMs:120, inputTokens:100, outputTokens:30,
     answers:{category:{type:'choice',choice:'bug'},severity:{type:'score',score:1.9},reproducible:{type:'noul',noul:0.99}}
   }}),
-  appInfo: () => count('appInfo', appInfo),
+  appInfo: async () => {
+    await window.appInfoGate;
+    return count('appInfo', structuredClone(appInfo));
+  },
+  officePreviewEnabled: async () => {
+    await window.appInfoGate;
+    return count('officePreviewEnabled', appInfo.officePreviewEnabled);
+  },
+  setNewChatToolPreset: value => window.presetFailure ? Promise.reject(new Error('fixture failure'))
+    : count('setNewChatToolPreset', appInfo.newChatToolPreset = value),
+  setReferenceLargeFiles: value => window.referenceFailure ? Promise.reject(new Error('fixture failure'))
+    : count('setReferenceLargeFiles', appInfo.referenceLargeFiles = value),
   setStartup: (v) => count('setStartup', v),
   setAutoNameSessions: (v) => {
     if (window.autoNameFailure) return Promise.reject(new Error('fixture naming save failed'));
@@ -154,7 +157,7 @@ window.pi = {
   }),
   createSubagentProfile: (payload) => count('createSubagentProfile', payload),
   setSubagentProfileTools: (filePath, tools) => count('setSubagentProfileTools', tools),
-  setBashMaxWaitMs: (v) => count('setBashMaxWaitMs', v),
+  setBashMaxWaitMs: (v) => count('setBashMaxWaitMs', appInfo.bashMaxWaitMs = v),
   setCheckpointsEnabled: (v) => count('setCheckpointsEnabled', v),
   setSandboxMode: (v) => count('setSandboxMode', v),
   openExternal: () => count('openExternal', undefined),
@@ -285,9 +288,14 @@ function WorkflowFixture(){
 // Match the shell entry: one cache read and a push subscription before any tab mounts.
 initUsageStats();
 initUsageStats();
-createRoot(document.getElementById('root')).render(
-  h(I18nProvider, null, h(LocaleBridge), h(SettingsPage, { open: true, onBack: () => {}, accent: 'violet', onAccentChange: () => {} }), h(WorkflowFixture))
+applyGeneralSettings(appInfo);
+const root = createRoot(document.getElementById('root'));
+window.showSettings = open => root.render(
+  h(I18nProvider, null, h(LocaleBridge), h(SettingsPage, { open, onBack: () => {}, accent: 'violet', onAccentChange: () => {} }), h(WorkflowFixture))
 );
+window.holdAppInfo = () => { window.appInfoGate = new Promise(resolve => { window.releaseAppInfo = resolve; }); };
+window.holdAppInfo();
+window.showSettings(true);
 window.fixtureReady = true;
 </script></body></html>`
 
@@ -393,16 +401,16 @@ app.on('window-all-closed',()=>app.quit());`
     console.log('WAIT STATE', await evaluate('JSON.stringify({dialogs:[...document.querySelectorAll("[role=dialog]")].map(dialog=>({name:dialog.getAttribute("aria-label"),text:dialog.innerText})),saveButton:[...document.querySelectorAll("button")].filter(button=>button.textContent.trim()===window.en["settings.saveModel"]).map(button=>({disabled:button.disabled,inert:!!button.closest("[inert]")})),writes:window.savedModelsConfigs.length,calls:window.calls.slice(-12),exceptions:document.querySelectorAll("[role=alert]").length})'))
     assert.fail(message)
   }
-  const checkFieldLine = async (input, side) => {
+  const checkFieldBorder = async (input, radius) => {
     const state = () => evaluate(`(async () => {
       const field = ${input}.parentElement;
       await Promise.all(field.getAnimations().map(animation => animation.finished));
       const style = getComputedStyle(field);
-      const line = style.getPropertyValue('border-${side}-color');
+      const color = style.borderColor;
       const { width, height } = field.getBoundingClientRect();
       const borders = ['top', 'right', 'bottom', 'left'].map(side => style.getPropertyValue('border-' + side + '-width'));
       const paintsOutline = parseFloat(style.outlineWidth) > 0 && !['none', 'hidden'].includes(style.outlineStyle) && !['transparent', 'rgba(0, 0, 0, 0)'].includes(style.outlineColor);
-      return { line, chrome: { width, height, borders, radius: style.borderRadius, fill: style.backgroundColor, shadow: style.boxShadow, outline: paintsOutline ? style.outline : 'none' } };
+      return { color, chrome: { width, height, borders, radius: style.borderRadius, fill: style.backgroundColor, shadow: style.boxShadow, outline: paintsOutline ? style.outline : 'none' } };
     })()`)
     const moveAway = () => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 })
     const point = await evaluate(`(() => {
@@ -414,24 +422,22 @@ app.on('window-all-closed',()=>app.quit());`
     })()`)
     await moveAway()
     const idle = await state()
-    assert.deepEqual(idle.chrome.borders, side === 'bottom' ? ['0px', '0px', '1px', '0px'] : ['0px', '0px', '0px', '1px'])
-    assert.equal(idle.chrome.radius, '0px')
-    assert.notEqual(idle.line, 'rgba(0, 0, 0, 0)', `the ${side} line is visible at rest`)
+    assert.deepEqual(idle.chrome.borders, Array(4).fill('1px'))
+    assert.equal(idle.chrome.radius, radius)
+    assert.notEqual(idle.color, 'rgba(0, 0, 0, 0)', 'the frame is visible at rest')
     assert.equal(idle.chrome.fill, 'rgba(0, 0, 0, 0)')
     assert.equal(idle.chrome.shadow, 'none')
     assert.equal(idle.chrome.outline, 'none')
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
-    const hovered = await state()
-    assert.notEqual(hovered.line, idle.line, `hover highlights the ${side} line`)
-    assert.deepEqual(hovered.chrome, idle.chrome, 'hover preserves the field geometry and chrome')
-    await moveAway()
-    assert.deepEqual(await state(), idle, `leaving the field restores the ${side} line`)
+    await waitFor(`${input}.parentElement.matches(':hover')`, 'pointer enters the field')
+    assert.deepEqual(await state(), idle, 'hover leaves the field border and geometry unchanged')
     await evaluate(`${input}.focus({ preventScroll: true })`)
-    const focused = await state()
-    assert.notEqual(focused.line, idle.line, `focus highlights the ${side} line`)
-    assert.deepEqual(focused.chrome, idle.chrome, 'focus preserves the field geometry and chrome')
+    assert.ok(await evaluate(`document.activeElement === ${input}`))
+    assert.deepEqual(await state(), idle, 'focus keeps the resting border even with the pointer inside')
+    await moveAway()
+    assert.deepEqual(await state(), idle, 'focus alone leaves the border unchanged')
     await evaluate(`${input}.blur()`)
-    assert.deepEqual(await state(), idle, `blur restores the ${side} line`)
+    assert.deepEqual(await state(), idle, 'blur preserves the frame')
   }
   for (let i = 0; i < 200; i++) {
     if (await evaluate(`!!window.fixtureReady && !!document.querySelector('[role=tablist]')`)) break
@@ -442,6 +448,41 @@ app.on('window-all-closed',()=>app.quit());`
     console.log('MOUNT FAIL vite:', await evaluate(`(()=>{const o=document.querySelector('vite-error-overlay');return o?(o.shadowRoot?.textContent||'').slice(0,400):'none'})()`))
   }
   assert.ok(await evaluate(`!!document.querySelector('[role=tablist]')`), 'fixture mounted')
+
+  const activePanel = `[...document.querySelectorAll('[data-settings-scrollport]')].find(panel => !panel.closest('[hidden]'))`
+  const presetTrigger = `${activePanel}.querySelector('button[aria-haspopup="listbox"][aria-label="' + window.en['settings.toolPreset'] + '"]')`
+  const checkPendingGeneral = async (preset, referenceLargeFiles, waitSeconds) => {
+    await waitFor(`!!document.querySelector('[role=tablist]') && !!${presetTrigger}`, 'General mounted before appInfo resolves')
+    assert.ok(await evaluate(`${presetTrigger}.innerText === window.en['settings.toolPreset.${preset}'] &&
+      ${activePanel}.innerText.includes(window.en['settings.toolPreset.${preset}Desc'])`),
+      `show the ${preset} selection and description while the settings read is pending`)
+    const settings = await evaluate(`(() => {
+      const panel = ${activePanel}
+      const selected = key => [...panel.querySelectorAll('[role=radio][aria-checked=true]')]
+        .some(radio => radio.closest('label').textContent.trim() === window.en[key])
+      const checked = key => panel.querySelector('[role=checkbox][aria-label="' + window.en[key] + '"]')?.getAttribute('aria-checked')
+      const seconds = key => panel.querySelector('input[aria-label="' + window.en[key] + '"]')?.value
+      return {
+        newSession: selected('settings.startupNew'), autoNameSessions: checked('settings.autoNameSessions'),
+        composerPredictions: checked('settings.composerPredictions'), referenceLargeFiles: checked('settings.referenceLargeFiles'),
+        allowMidRunChanges: checked('settings.allowMidRunChanges'), wait: window.waitValue(),
+        ask: seconds('askUser.timeoutSeconds'), response: seconds('settings.responseTimeoutSeconds'),
+        readOnly: selected('sandbox.readOnly'),
+        sandboxReady: panel.querySelector('[data-sandbox-status]')?.textContent === window.en['sandbox.status.ready'].replace('{backend}', 'seatbelt'),
+        debug: checked('debug.settingsEnable'), officePreview: checked('settings.officePreview'), checkpoints: checked('rewind.setting'),
+        paths: [...panel.querySelectorAll('[data-storage-path]')].map(el => el.textContent),
+        version: panel.textContent.includes(window.en['settings.version'].replace('{version}', '9.9.9'))
+      }
+    })()`)
+    assert.deepEqual(settings, {
+      newSession: true, autoNameSessions: 'false', composerPredictions: 'true', referenceLargeFiles: String(referenceLargeFiles),
+      allowMidRunChanges: 'true', wait: waitSeconds, ask: '75', response: '135', readOnly: true, sandboxReady: true,
+      debug: 'true', officePreview: 'true', checkpoints: 'false', paths: Object.values(agentStoragePaths), version: true
+    }, `General shows saved values, not defaults or drafts, before the ${preset} refresh resolves`)
+    await evaluate('window.releaseAppInfo()')
+    await waitFor(`!${presetTrigger}.disabled`, 'tool selection enabled after settings load')
+  }
+  await checkPendingGeneral('remote', false, '8.5')
 
   // 1. Opening Settings mounts only the active section and fires no section
   //    data reads: General populated, the rest empty.
@@ -456,6 +497,36 @@ app.on('window-all-closed',()=>app.quit());`
   assert.equal(await evaluate('window.callsOf("memoryList")'), 0, 'no memory read on open')
   assert.equal(await evaluate('window.callsOf("memoryFileLocation")'), 0, 'no memory path read on open')
   assert.equal(await evaluate('window.callsOf("usageStats")'), 1, 'one cached snapshot read at shell startup, not a Settings read')
+  const groupLayout = await evaluate(`(() => {
+    const group = ${activePanel}.querySelector('section')
+    const heading = group.querySelector('h3').getBoundingClientRect()
+    const rows = [...group.querySelectorAll('[data-settings-row]')]
+    const list = rows[0].parentElement
+    const edges = el => {
+      const style = getComputedStyle(el)
+      return [style.borderLeftWidth, style.borderRightWidth, style.borderBottomWidth].every(width => parseFloat(width) === 0)
+    }
+    return {
+      flush: rows.every(row => Math.abs(row.firstElementChild.getBoundingClientRect().left - heading.left) < 1),
+      open: [group, list, ...rows].every(edges),
+      divided: rows.length > 1 && rows.every(row => parseFloat(getComputedStyle(row).borderTopWidth) > 0)
+    }
+  })()`)
+  assert.deepEqual(groupLayout, { flush: true, open: true, divided: true },
+    'General rows align with the group heading and have only horizontal separators')
+  if (process.env.PI_SETTINGS_SCREENSHOT_DIR) {
+    const dir = process.env.PI_SETTINGS_SCREENSHOT_DIR
+    await mkdir(dir, { recursive: true })
+    await evaluate('window.changeLocale("zh-CN")')
+    for (const theme of ['light', 'dark']) {
+      await evaluate(`document.documentElement.classList.toggle('dark', ${theme === 'dark'})`)
+      await pause(250)
+      const shot = await send('Page.captureScreenshot', { format: 'png' })
+      await writeFile(join(dir, `general-${theme}.png`), Buffer.from(shot.data, 'base64'))
+    }
+    await evaluate('document.documentElement.classList.remove("dark"); window.changeLocale("en")')
+    await pause(150)
+  }
   await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 560, deviceScaleFactor: 1, mobile: false })
   await evaluate('window.scaleInterface(true); new Promise(requestAnimationFrame)')
   const storageRows = await evaluate(`(() => {
@@ -484,27 +555,97 @@ app.on('window-all-closed',()=>app.quit());`
   assert.deepEqual(await evaluate('window.openedPaths'), Object.values(agentStoragePaths), 'each action opens its own configured path')
   await evaluate('window.scaleInterface(false)')
   await send('Emulation.clearDeviceMetricsOverride')
+  // Let Chromium paint the restored viewport before measuring the hover target.
+  await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
   // A worker push may overtake the startup cache reply. Render the newer one
   // on first visit even if the older reply subsequently arrives.
   await evaluate('window.pushUsage(72); window.resolveUsageBootstrap()')
   assert.equal(await evaluate('window.callsOf("providers")'), 0, 'no providers read on open')
-  await checkFieldLine(`document.querySelector('input[aria-label="${WAIT_LABEL}"]')`, 'bottom')
+  const waitInput = `document.querySelector('input[aria-label="${WAIT_LABEL}"]')`
+  await checkFieldBorder(waitInput, '14px')
   await evaluate(`window.openTab('Memory')`)
   await waitFor(`window.callsOf('memoryList') === 1 && window.callsOf('memoryFileLocation') === 1 && !!document.querySelector('[data-memory-settings] code')`, 'Memory reads the library and its path on first activation')
   await evaluate(`window.openTab('General')`)
 
-  // Automatic naming is opt-in by default for existing settings, persists
-  // through its own bridge, and retains the last value after a failed save.
+  // Automatic naming persists through its own bridge and retains the last value after a failed save.
   const namingCheckbox = `document.querySelector('[role="checkbox"][aria-label="' + window.en['settings.autoNameSessions'] + '"]')`
-  assert.equal(await evaluate(`${namingCheckbox}.getAttribute('aria-checked')`), 'true')
+  assert.equal(await evaluate(`${namingCheckbox}.getAttribute('aria-checked')`), 'false')
   await evaluate(`${namingCheckbox}.click()`)
-  await waitFor(`${namingCheckbox}.getAttribute('aria-checked') === 'false' && !${namingCheckbox}.disabled`, 'automatic naming is disabled')
+  await waitFor(`${namingCheckbox}.getAttribute('aria-checked') === 'true' && !${namingCheckbox}.disabled`, 'automatic naming is enabled')
   assert.equal(await evaluate('window.callsOf("setAutoNameSessions")'), 1)
   await evaluate(`window.autoNameFailure = true; ${namingCheckbox}.click()`)
   await waitFor(`document.body.textContent.includes(window.en['settings.autoNameSessionsFailed'])`, 'a failed naming preference save is localized')
-  assert.equal(await evaluate(`${namingCheckbox}.getAttribute('aria-checked')`), 'false')
+  assert.equal(await evaluate(`${namingCheckbox}.getAttribute('aria-checked')`), 'true')
   await evaluate(`window.autoNameFailure = false; ${namingCheckbox}.click()`)
-  await waitFor(`${namingCheckbox}.getAttribute('aria-checked') === 'true' && !${namingCheckbox}.disabled`, 'automatic naming is re-enabled')
+  await waitFor(`${namingCheckbox}.getAttribute('aria-checked') === 'false' && !${namingCheckbox}.disabled`, 'automatic naming is disabled on retry')
+
+  // General owns the attachment preference and all four new-chat presets.
+  // Scope queries to the active panel: inactive sections stay mounted.
+  const fileToggle = `${activePanel}.querySelector('[role="checkbox"][aria-label="' + window.en['settings.referenceLargeFiles'] + '"]')`
+  const checkGeneralRows = async (preset) => {
+    const rows = await evaluate(`(() => {
+      const naming = ${namingCheckbox}
+      const session = naming.closest('section')
+      const right = naming.getBoundingClientRect().right
+      const checkRow = (control, key, hint) => {
+        const title = [...session.querySelectorAll('p')].find(el => el.innerText === window.en[key])
+        const description = title?.nextElementSibling
+        const box = control.getBoundingClientRect()
+        return control.closest('section') === session && control.checkVisibility() && Math.abs(box.right - right) < 1 &&
+          [title, description].every(el => el?.checkVisibility() && el.getBoundingClientRect().right < box.left) &&
+          description.innerText.includes(window.en[hint])
+      }
+      const trigger = ${presetTrigger}
+      return {
+        attachment: checkRow(${fileToggle}, 'settings.referenceLargeFiles', 'settings.referenceLargeFilesDesc'),
+        preset: checkRow(trigger, 'settings.toolPreset', 'settings.toolPreset.${preset}Desc'),
+        selected: trigger.innerText === window.en['settings.toolPreset.${preset}']
+      }
+    })()`)
+    assert.deepEqual(rows, { attachment: true, preset: true, selected: true },
+      'Session rows show the title and current description on the left and controls aligned on the right')
+  }
+  const chooseCoding = async (fail) => {
+    await evaluate(`window.presetFailure = ${fail}; ${presetTrigger}.click()`)
+    const list = `document.getElementById(${presetTrigger}.getAttribute('aria-controls'))`
+    await waitFor(`${list}?.getAttribute('aria-hidden') === 'false' && ${list}.querySelectorAll('[role=option]').length === 4`, 'open the tools dropdown')
+    const options = `[...${list}.querySelectorAll('[role=option]')]`
+    assert.deepEqual(await evaluate(`${options}.map(el => el.innerText)`),
+      await evaluate(`['general', 'coding', 'remote', 'browser'].map(name => window.en['settings.toolPreset.' + name])`))
+    await evaluate(`${options}.find(el => el.innerText === window.en['settings.toolPreset.coding']).click()`)
+    await waitFor(`${presetTrigger}.getAttribute('aria-expanded') === 'false'`, 'close the tools dropdown after selection')
+  }
+  await checkGeneralRows('remote')
+  await chooseCoding(true)
+  await waitFor(`document.body.innerText.includes(window.en['settings.toolPresetFailed'])`, 'tool selection failure')
+  await checkGeneralRows('remote')
+  await chooseCoding(false)
+  await waitFor(`window.callsOf('setNewChatToolPreset') === 1 &&
+    !document.body.innerText.includes(window.en['settings.toolPresetFailed'])`, 'new chat selection persists after retry')
+  await checkGeneralRows('coding')
+
+  await waitFor(`${fileToggle}?.getAttribute("aria-checked") === 'false'`, 'large file references start disabled')
+  await evaluate(`window.referenceFailure=true; ${fileToggle}.click()`)
+  await waitFor(`document.body.innerText.includes(window.en['settings.referenceLargeFilesFailed'])`, 'attachment errors appear next to the setting')
+  assert.equal(await evaluate(`${fileToggle}.getAttribute("aria-checked")`), 'false')
+  await evaluate(`window.referenceFailure=false; ${fileToggle}.click()`)
+  await waitFor(`${fileToggle}.getAttribute("aria-checked") === 'true' && window.callsOf('setReferenceLargeFiles') === 1 &&
+    !document.body.innerText.includes(window.en['settings.referenceLargeFilesFailed'])`, 'saving after a failure clears the error')
+
+  // Closing discards a new draft, but not the last successful save.
+  const saveWait = `[...${waitInput}.closest('section').querySelectorAll('button')].find(button =>
+    !button.disabled && button.textContent.trim() === window.en['bashTask.save'])`
+  await evaluate(`window.typeWait('18.5')`)
+  await waitFor(`!!${saveWait}`, 'editing the wait threshold enables Save')
+  await evaluate(`${saveWait}.click()`)
+  await waitFor(`window.callsOf('setBashMaxWaitMs') === 1 && !${waitInput}.disabled && !${saveWait}`, 'wait threshold saved')
+  await evaluate(`window.typeWait('23.5')`)
+  await waitFor(`window.waitValue() === '23.5' && !!${saveWait}`, 'a new wait draft differs from the saved threshold')
+  await evaluate('window.showSettings(false)')
+  await waitFor(`!document.querySelector('[role=tablist]')`, 'Settings exits and unmounts General')
+  await evaluate('window.holdAppInfo(); window.showSettings(true)')
+  await checkPendingGeneral('coding', true, '18.5')
+  assert.equal(await evaluate('window.callsOf("setBashMaxWaitMs")'), 1, 'closing does not save the new draft')
 
   // 2. A draft held in General survives tab round trips: the deactivated
   //    panel keeps its React state instead of remounting from props.
@@ -535,34 +676,13 @@ app.on('window-all-closed',()=>app.quit());`
   assert.ok(panels[0].hidden && panels[0].inputs >= 2, 'General stays mounted while hidden')
   assert.equal(await evaluate('window.waitValue()'), '12.5', 'opening Notifications preserves the General draft')
 
-  // 4. Picture in picture reads its preferences only on first visit.
-  assert.equal(await evaluate('window.callsOf("pictureInPicturePreferences")'), 0)
-  await evaluate(`window.openTab('Picture in picture')`)
-  panels = await evaluate('window.panels()')
-  assert.ok(panels.some(panel => panel.label === 'Picture in picture' && !panel.hidden && panel.content > 0), 'Picture in picture is a lazily mounted section')
-  assert.equal(await evaluate('window.callsOf("pictureInPicturePreferences")'), 1)
-  assert.equal(await evaluate('window.waitValue()'), '12.5', 'the General draft survives Picture in picture')
-  if (process.env.PI_PIP_SETTINGS_SCREENSHOT_DIR) {
-    await mkdir(process.env.PI_PIP_SETTINGS_SCREENSHOT_DIR, { recursive: true })
-    const shot = await send('Page.captureScreenshot', { format: 'png' })
-    await writeFile(join(process.env.PI_PIP_SETTINGS_SCREENSHOT_DIR, 'picture-in-picture-settings.png'), Buffer.from(shot.data, 'base64'))
-  }
-  const choosePip = async (label, option) => {
-    await evaluate(`document.querySelector('button[aria-label=${JSON.stringify(label)}]').click()`)
-    await pause(120)
-    await evaluate(`[...document.querySelectorAll('[role="listbox"][aria-hidden="false"] [role="option"]')].find(option=>option.textContent.trim()===${JSON.stringify(option)}).click()`)
-    await pause(120)
-  }
-  await choosePip('Maximum frame rate', '10 fps')
-  await choosePip('Opening position', 'Top left')
-  await choosePip('Opening scale', '65%')
-  await evaluate(`document.querySelector('button[role="checkbox"][aria-label="Keep on top when opened"]').click()`)
-  await pause(120)
-  assert.deepEqual(await evaluate('window.pipUpdates'), [
-    { frameRate: 10 }, { position: 'top-left' }, { initialScale: '65' }, { startPinned: false }
-  ], 'every Picture in picture control persists through its bridge setter')
+  assert.ok(await evaluate(`(() => {
+    const rows = [...${activePanel}.querySelectorAll('[data-settings-row]')]
+    const hasRule = el => parseFloat(getComputedStyle(el).borderTopWidth) > 0
+    return rows.length > 1 && !hasRule(rows[0].parentElement) && !hasRule(rows[0]) && rows.slice(1).every(hasRule)
+  })()`), 'untitled settings start without a rule and keep dividers between options')
 
-  // 5. Visiting Tools mounts it once and fetches the catalog once.
+  // 4. Visiting Tools mounts it once and fetches the catalog once.
   await evaluate(`window.openTab('Tools')`)
   panels = await evaluate('window.panels()')
   assert.equal(panels.filter((p) => !p.hidden).length, 1)
@@ -571,7 +691,7 @@ app.on('window-all-closed',()=>app.quit());`
   assert.equal(await evaluate('window.callsOf("toolsCatalog")'), 1, 'catalog fetched on first visit')
   assert.equal(await evaluate('window.waitValue()'), '12.5', 'the hidden General draft is intact')
 
-  // 6. Visiting Subagents mounts it once and fetches the profile list once;
+  // 5. Visiting Subagents mounts it once and fetches the profile list once;
   //    its catalog refresh rides the SAME catalog read Tools started.
   await evaluate(`window.openTab('Subagents')`)
   panels = await evaluate('window.panels()')
@@ -584,7 +704,7 @@ app.on('window-all-closed',()=>app.quit());`
   assert.ok(panels[0].hidden && panels[0].inputs >= 2, 'General stays mounted while hidden')
   assert.equal(await evaluate('window.waitValue()'), '12.5', 'the hidden General draft is intact')
 
-  // 7. Visiting Usage must not refire Tools' or Subagents' mount effects —
+  // 6. Visiting Usage must not refire Tools' or Subagents' mount effects —
   //    the deactivated panels' subtrees are kept, not torn down.
   const requests = `document.querySelector('[data-usage-stat="' + window.en['settings.usage.requests'] + '"]')`
   assert.equal(await evaluate(`window.tab('Usage').click(); new Promise(resolve => requestAnimationFrame(() => resolve(!!${requests})))`), true,
@@ -602,35 +722,42 @@ app.on('window-all-closed',()=>app.quit());`
   assert.equal(await evaluate('window.callsOf("subagentProfiles")'), 1, 'a hidden Subagents panel does not refetch profiles')
   assert.ok(panels.find(panel => panel.label === 'Tools').tools >= 2, 'the hidden Tools list is still mounted')
 
-  // 7b. At the window's minimum width the panel reflows instead of keeping a
+  // 6b. At narrow window widths the panel reflows instead of keeping a
   //     min-content width: the settings column used to stay ~1072px wide (the
   //     `max-w-5xl` content plus its gutters) and spill past the window, which
   //     cut the usage cards and the calendar off at the right edge. The five
   //     record columns also stay exactly equal as the window resizes.
-  await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 800, deviceScaleFactor: 1, mobile: false })
-  await pause(400)
-  const usageLayout = await evaluate(`(()=>{
-    const port=[...document.querySelectorAll('[data-settings-scrollport]')].find(el=>el.offsetParent!==null);
-    const card=port.querySelector('table').closest('section');
-    const columns=[...port.querySelectorAll('table tbody tr:first-child td')].map(td=>Math.round(td.getBoundingClientRect().width));
-    return {viewport:innerWidth, portRight:Math.round(port.getBoundingClientRect().right), portWidth:port.clientWidth, contentWidth:port.scrollWidth, cardRight:Math.round(card.getBoundingClientRect().right), columns};
-  })()`)
-  assert.ok(usageLayout.portRight <= usageLayout.viewport, 'the narrow panel reflows inside the window instead of spilling past it: ' + JSON.stringify(usageLayout))
-  assert.ok(usageLayout.contentWidth <= usageLayout.portWidth, 'and scrolls vertically only: ' + JSON.stringify(usageLayout))
-  assert.ok(usageLayout.cardRight <= usageLayout.viewport, 'the records card stays inside the window: ' + JSON.stringify(usageLayout))
-  assert.equal(usageLayout.columns.length, 5, 'the turns table carries date, provider, model, tokens and cost: ' + JSON.stringify(usageLayout))
-  assert.equal(new Set(usageLayout.columns).size, 1, 'and all five columns are equally wide: ' + JSON.stringify(usageLayout))
+  // This fixture mounts the page inside the content area, after the permanent navigation.
+  for (const width of [900, 560]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false })
+    await pause(400)
+    const usageLayout = await evaluate(`(()=>{
+      const port=[...document.querySelectorAll('[data-settings-scrollport]')].find(el=>el.offsetParent!==null);
+      const card=port.querySelector('table').closest('section');
+      const columns=[...port.querySelectorAll('table tbody tr:first-child td')].map(td=>Math.round(td.getBoundingClientRect().width));
+      const cells = [...port.querySelectorAll('table tbody tr:first-child td')];
+      return {fit: [cells[0],cells[4]].every(cell=>cell.scrollWidth<=cell.clientWidth), viewport:innerWidth, portRight:Math.round(port.getBoundingClientRect().right), portWidth:port.clientWidth, contentWidth:port.scrollWidth, cardRight:Math.round(card.getBoundingClientRect().right), columns};
+    })()`)
+    assert.ok(usageLayout.portRight <= usageLayout.viewport, 'the narrow panel reflows inside the window instead of spilling past it: ' + JSON.stringify(usageLayout))
+    assert.ok(usageLayout.contentWidth <= usageLayout.portWidth, 'and scrolls vertically only: ' + JSON.stringify(usageLayout))
+    assert.ok(usageLayout.cardRight <= usageLayout.viewport, 'the records card stays inside the window: ' + JSON.stringify(usageLayout))
+    assert.equal(usageLayout.columns.length, 5, 'the turns table carries date, provider, model, tokens and cost: ' + JSON.stringify(usageLayout))
+    assert.equal(new Set(usageLayout.columns).size, 1, 'and all five columns are equally wide: ' + JSON.stringify(usageLayout))
+    assert.ok(usageLayout.fit, 'date and cost fit their cells at narrow widths')
+  }
   await send('Emulation.clearDeviceMetricsOverride')
   await pause(300)
 
-  // 8. Returning to Tools reuses the mounted panel; the General draft still
+  // 7. Returning to Tools reuses the mounted panel; the General draft still
   //    survives the second round trip.
   await evaluate(`window.openTab('Tools')`)
   assert.equal(await evaluate('window.callsOf("toolsCatalog")'), 2, 'returning to Tools refetches nothing')
   await evaluate(`window.openTab('General')`)
   assert.equal(await evaluate('window.waitValue()'), '12.5', 'the General draft survives the full round trip')
+  await checkGeneralRows('coding')
+  assert.equal(await evaluate(`${fileToggle}.getAttribute('aria-checked')`), 'true', 'the attachment preference survives tab changes')
 
-  // 9. Never-visited sections stay empty and silent through all of it.
+  // 8. Never-visited sections stay empty and silent through all of it.
   assert.equal(await evaluate('window.callsOf("providers")'), 0, 'Providers never mounted, never read')
   assert.equal(await evaluate('window.callsOf("appendPrompt")'), 0, 'Prompt never mounted, never read')
   assert.equal(await evaluate('window.callsOf("builtInSystemPrompt")'), 0, 'the built-in prompt is lazy too')
@@ -641,11 +768,15 @@ app.on('window-all-closed',()=>app.quit());`
   const builtInPrompt = `document.querySelector('textarea[aria-label="' + window.en['settings.promptBuiltIn'] + '"]')`
   const appendPrompt = `document.querySelector('textarea[aria-label="' + window.en['settings.prompt'] + '"]')`
   await waitFor(`${builtInPrompt}?.value === window.promptFixture.builtIn`, 'the built-in prompt displays the received text')
+  assert.ok(await evaluate(`!${fileToggle} && !${presetTrigger} &&
+    !${activePanel}.innerText.includes(window.en['settings.referenceLargeFiles']) &&
+    !${activePanel}.innerText.includes(window.en['settings.toolPreset'])`), 'Prompt no longer displays attachment or tool preset settings')
   assert.equal(await evaluate(`${builtInPrompt}.readOnly`), true, 'the built-in prompt is read-only')
   assert.equal(await evaluate(`${appendPrompt}.readOnly`), false, 'the global append prompt is editable')
   assert.equal(await evaluate(`${appendPrompt}.value`), await evaluate('window.promptFixture.append'))
   assert(await evaluate(`Boolean(${builtInPrompt}.compareDocumentPosition(${appendPrompt}) & Node.DOCUMENT_POSITION_FOLLOWING)`), 'the built-in preview precedes the append editor')
-  await checkFieldLine(appendPrompt, 'left')
+  await checkFieldBorder(builtInPrompt, '20px')
+  await checkFieldBorder(appendPrompt, '20px')
   await evaluate(`${builtInPrompt}.focus()`)
   await send('Input.insertText', { text: 'An attempted edit.' })
   assert.equal(await evaluate(`${builtInPrompt}.value`), await evaluate('window.promptFixture.builtIn'), 'typing cannot change the built-in text')
@@ -743,7 +874,7 @@ app.on('window-all-closed',()=>app.quit());`
   // Credentials share one group with the connection test, but the key itself
   // still collapses to a single status row: no key field on its own line, and
   // the row's actions sit beside the status text.
-  const jevCredentials = await evaluate(`(() => { const row = [...document.querySelectorAll('[data-jev-settings] .divide-y > *')].find(r => r.textContent.includes(window.en['jev.keyStatus'])); const box = row.getBoundingClientRect(); const buttons = [...row.querySelectorAll('button')].map(b => Math.round(b.getBoundingClientRect().top)); return { buttons, rowTop: Math.round(box.top), rowBottom: Math.round(box.bottom) } })()`)
+  const jevCredentials = await evaluate(`(() => { const row = [...document.querySelectorAll('[data-jev-settings] [data-settings-row]')].find(r => r.textContent.includes(window.en['jev.keyStatus'])); const box = row.getBoundingClientRect(); const buttons = [...row.querySelectorAll('button')].map(b => Math.round(b.getBoundingClientRect().top)); return { buttons, rowTop: Math.round(box.top), rowBottom: Math.round(box.bottom) } })()`)
   console.log('CONTROL jev credentials', JSON.stringify(jevCredentials))
   assert.equal(jevCredentials.buttons.length, 2, `the saved key offers replace and remove (${JSON.stringify(jevCredentials)})`)
   assert(jevCredentials.buttons.every(top => top > jevCredentials.rowTop && top < jevCredentials.rowBottom), `both key actions stay on the status row (${JSON.stringify(jevCredentials)})`)
@@ -1081,7 +1212,7 @@ app.on('window-all-closed',()=>app.quit());`
   await clickProviderText('settings.hideAllModels')
   assert.equal(await evaluate('document.querySelector("[data-provider-model] [role=checkbox]").getAttribute("aria-checked")'), 'false', 'model enable control follows visibility immediately')
   await clickProviderText('settings.unhideAllModels')
-  await evaluate('window.changeLocale("zh-TW"); document.documentElement.classList.add("dark"); window.setUiStyle("squircle")')
+  await evaluate('window.changeLocale("zh-TW"); document.documentElement.classList.add("dark")')
   await pause(200)
   await providerShot('provider-detail-dark-tw')
   await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 560, deviceScaleFactor: 1, mobile: false })
@@ -1139,7 +1270,7 @@ app.on('window-all-closed',()=>app.quit());`
     const style = getComputedStyle((${skillHeading}).closest('[data-markdown]').parentElement);
     return [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth, style.borderRadius];
   })()`)
-  assert.deepEqual(skillEdge, ['0px', '0px', '0px', '1px', '0px'], 'the skills preview shares the straight left line')
+  assert.deepEqual(skillEdge, ['1px', '1px', '1px', '1px', '20px'], 'the skills preview uses the multiline frame in squircle style')
 
   assert.deepEqual(exceptions, [], 'no renderer exceptions')
   console.log('PASS: settings tabs — lazy sections, persistent drafts, stable provider settings and immediate visibility under delayed responses')

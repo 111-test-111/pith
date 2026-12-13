@@ -98,7 +98,7 @@ export function CustomProviderView({
       />
       <form className="space-y-6" onSubmit={event => { event.preventDefault(); void create() }}>
         <SettingsGroup title={t('settings.providerBasicInfo')}>
-          <div data-form-items className="grid gap-5 p-4 md:grid-cols-2">
+          <div data-form-items className="grid gap-5 py-4 md:grid-cols-2">
             <div>
               <Input label={t('settings.providerId')} value={providerId} onChange={value => { setProviderId(value); setError(null) }}
                 placeholder={t('settings.providerIdPlaceholder')} autoFocus disabled={creating}
@@ -114,7 +114,7 @@ export function CustomProviderView({
           </div>
         </SettingsGroup>
         <SettingsGroup title={t('settings.providerCredentials')} description={t('settings.providerCustomCredentialsHint')}>
-          <div className="p-4">
+          <div className="py-4">
             <Input label={t('settings.apiKeyOptional')} value={apiKey} onChange={setApiKey}
               type={showKey ? 'text' : 'password'} autoComplete="off" disabled={creating}
               placeholder={t('settings.providerKeyPlaceholder')} classNames={FORM_INPUT_LABEL}

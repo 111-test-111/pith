@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExt
 import { ChevronLeft, ChevronRight, Diff, MessageIncoming } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/motion/select'
+import { PANE_PICKER_ROW } from '@/lib/input-style'
 import { Tooltip } from '@/components/motion/tooltip'
 import { refreshViewportVisibility, useViewportVisibility } from '@/lib/hooks/use-viewport-visibility'
 import type { DiffLayout } from '@/lib/diff-layout'
@@ -116,7 +117,7 @@ export const ReviewPane = memo(function ReviewPane({ store, focusTurnId, onSelec
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Turn switcher, totals and controls shared by all file bodies. */}
-      <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border px-1.5">
+      <div className="flex min-h-11 shrink-0 items-center gap-1 border-b border-border px-1.5 py-1">
         <Tooltip content={t('review.prevTurn')}>
           <Button
             variant="ghost"
@@ -131,22 +132,23 @@ export const ReviewPane = memo(function ReviewPane({ store, focusTurnId, onSelec
         </Tooltip>
         <Select value={String(turn.id)} onValueChange={value => setSelectedId(Number(value))} open={pickerOpen}
           onOpenChange={open => { setPickerOpen(open); if (open) setPickerOpened(true) }} textClassName="text-xs" className="min-w-0 flex-1">
-          <SelectTrigger aria-label={t('review.selectTurn')} className="h-7 gap-1 rounded-control px-1.5 py-0">
+          <SelectTrigger aria-label={t('review.selectTurn')} className="app-picker-hover-frame gap-1 px-1.5">
             <span className="shrink-0 tabular-nums text-muted-foreground">{t('review.turnCounter', { n: index + 1, total: turns.length })}</span>
             <span className="min-w-0 flex-1 truncate text-left">{turn.prompt}</span>
           </SelectTrigger>
-          {pickerOpened ? <SelectContent portal portalWidth={320}>
-            <FadeScroll className="max-h-[min(50vh,22rem)]">
+          {pickerOpened ? <SelectContent portal className="@container/turns [&>div]:p-1.5">
+            <FadeScroll className="max-h-[min(50vh,22rem)]" contentClassName="pr-0">
               <ul ref={turnOptions} onKeyDown={navigateTurnOptions}>
-                {turns.map((option, number) => <SelectItem key={option.id} value={String(option.id)}>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate">{t('review.noPrompt', { n: number + 1 })}{option.prompt ? ` · ${option.prompt}` : ''}</span>
-                    <span className="mt-0.5 flex items-center gap-2 text-caption text-muted-foreground">
-                      {t('review.fileCount', { count: option.files.length })}
+                {turns.map((option, number) => {
+                  const label = t('review.noPrompt', { n: number + 1 }) + (option.prompt ? ' · ' + option.prompt : '')
+                  return <SelectItem key={option.id} value={String(option.id)} className={PANE_PICKER_ROW}>
+                    <span className="flex min-w-0 flex-1 items-center gap-2" title={label}>
+                      <span className="min-w-0 flex-1 truncate">{label}</span>
+                      <span className="hidden shrink-0 text-caption text-muted-foreground @min-[280px]/turns:inline">{t('review.fileCount', { count: option.files.length })}</span>
                       <ReviewLineCounts stats={sumWrittenFileStats(option.files)} />
                     </span>
-                  </span>
-                </SelectItem>)}
+                  </SelectItem>
+                })}
               </ul>
             </FadeScroll>
           </SelectContent> : null}
@@ -259,6 +261,8 @@ function ReviewFile({
   const { t } = useI18n()
   const { ref, showBody } = useViewportVisibility<HTMLElement>(scrollRootRef, !collapsed)
   const body = useDiffBodyHeight(showBody && !!file.patch, estimateDiffHeight(file.added, file.removed, rowHeight, layout))
+  // Every file entry opens on its changes: unchanged context starts folded, and
+  // the header's fold control unfolds it per file.
   const controls = useDiffControls(file.patch)
   return (
     <section ref={ref}>

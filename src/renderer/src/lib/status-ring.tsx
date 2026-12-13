@@ -5,9 +5,7 @@ import { cn } from './utils'
  * The app's status marks: one small circle per outcome — waiting, done, failed,
  * cancelled.
  *
- * Settled marks use the adapter's active family: Remix Line filled outlines for
- * square interfaces, Hugeicons Stroke Rounded for squircle interfaces. Their
- * own native geometry/weight survives; no row introduces a private settled mark.
+ * Settled marks use the active icon family through the shared adapter.
  *
  * Waiting stays drawn here, because it is the one status that moves: the same
  * r=9 / 1.5px circle as a 3/4 arc (`pathLength` 1 with a 0.75/0.25 dash) that

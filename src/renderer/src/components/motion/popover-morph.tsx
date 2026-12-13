@@ -220,7 +220,9 @@ export interface MorphPopoverContentProps {
   align?: Align;
   /** Gap between trigger and panel, in px. Default 8. */
   sideOffset?: number;
-  /** local patch (pi-app): accept a theme token; defaults to the window radius. */
+  /** local patch (pi-app): follow the trigger as its pane resizes. */
+  matchTriggerWidth?: boolean;
+  /** local patch (pi-app): accept a theme token; defaults to the card radius. */
   radius?: CSSProperties["borderRadius"];
   /** local patch (pi-app): skip the morph entirely — the panel mounts and
    * unmounts at rest, for a preview handing over to another one in the same
@@ -236,7 +238,8 @@ export function MorphPopoverContent({
   side = "bottom",
   align = "end",
   sideOffset = 8,
-  radius = "var(--app-radius-window)",
+  matchTriggerWidth = false,
+  radius = "var(--app-radius-card)",
   instant = false,
   inert = false,
   className,
@@ -315,7 +318,7 @@ export function MorphPopoverContent({
                 inert={inert || undefined}
                 aria-hidden={inert || undefined}
                 aria-labelledby={ctx.triggerId}
-                style={{ borderRadius: radius }}
+                style={{ borderRadius: radius, width: matchTriggerWidth ? layout?.trigger.width : undefined }}
                 className={cn(
                   "overflow-hidden border border-border bg-background shadow-overlay",
                   className,

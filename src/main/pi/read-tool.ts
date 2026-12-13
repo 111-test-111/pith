@@ -1,11 +1,15 @@
 import { access, open, stat, type FileHandle } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { Type } from 'typebox'
-import { createReadToolDefinition, detectSupportedImageMimeTypeFromFile, DEFAULT_MAX_BYTES, type TruncationResult,
+import { createReadToolDefinition, detectSupportedImageMimeTypeFromFile, DEFAULT_MAX_BYTES, truncateHead, type TruncationResult,
   type ToolDefinition } from '@earendil-works/pi-coding-agent'
 import { appToolError, appToolOutputSchema, appToolResult, ToolFailure } from './tool-result'
 import type { ReadRangeDTO } from '../../shared/types'
+import { fileVersion, matchesFileVersion } from './file-version'
 import { utf8Page } from './utf8-page'
+
+const DEFAULT_PAGE_LINES = 240
+const DEFAULT_PAGE_BYTES = 12 * 1024
 
 const dataSchema = Type.Object({
   kind: Type.Union([Type.Literal('text'), Type.Literal('image')]),
@@ -17,22 +21,27 @@ const dataSchema = Type.Object({
   eof: Type.Boolean(), truncated: Type.Boolean()
 })
 
+const appReads = new WeakSet<object>()
+export function isAppReadTool(definition?: object): boolean {
+  return !!definition && appReads.has(definition)
+}
+
 /** Keep SDK path resolution, image decoding and the ordinary text view. Derive
  * completeness from the bytes read, never from the SDK's English notices. */
 export function createAppReadTool(cwd: string): ToolDefinition<any, any, any> {
   const base = createReadToolDefinition(cwd)
   const parameters = Type.Object({
     path: base.parameters.properties.path,
-    offset: Type.Optional(Type.Integer({ minimum: 1, description: '1-based line offset; mutually exclusive with byteOffset.' })),
-    limit: Type.Optional(Type.Integer({ minimum: 1, description: 'Maximum lines in line mode.' })),
-    byteOffset: Type.Optional(Type.Integer({ minimum: 0, description: 'UTF-8 byte cursor; use nextByteOffset for long single lines. Mutually exclusive with offset/limit.' })),
-    maxBytes: Type.Optional(Type.Integer({ minimum: 4, maximum: DEFAULT_MAX_BYTES, description: 'Byte page size, default 51200; used with byteOffset.' })),
-    version: Type.Optional(Type.String({ description: 'Pass the previous page version to reject a file changed during pagination.' }))
+    offset: Type.Optional(Type.Integer({ minimum: 1, description: 'First line, 1-based.' })),
+    limit: Type.Optional(Type.Integer({ minimum: 1, description: 'Line count.' })),
+    byteOffset: Type.Optional(Type.Integer({ minimum: 0, description: 'UTF-8 byte cursor for long lines. Excludes offset/limit.' })),
+    maxBytes: Type.Optional(Type.Integer({ minimum: 4, maximum: DEFAULT_MAX_BYTES, description: 'Byte mode only, default 51200.' })),
+    version: Type.Optional(Type.String({ description: 'Attachment or page version. Mismatch returns FILE_CHANGED.' }))
   })
-  return {
+  const definition = {
     ...base, renderCall: undefined, renderResult: undefined,
     parameters, outputSchema: appToolOutputSchema(dataSchema),
-    description: `${base.description} Scripts receive {ok,isError,data,content}. data.text excludes notices; data.eof and nextOffset/nextByteOffset describe completeness. Oversized single lines use byte pages. Pass data.version on subsequent pages; a changed file returns FILE_CHANGED. Forward image blocks from content with image(block).`,
+    description: `Read text or an image. Locate with narrow grep (limit 20), then offset/limit. Default ${DEFAULT_PAGE_LINES} lines or ${DEFAULT_PAGE_BYTES / 1024} KiB, explicit up to 2000 or 50 KiB. Scripts use data.text without notices, data.eof and nextOffset/nextByteOffset. Preserve version. Forward images via image(block).`,
     async execute(id, args, signal, onUpdate, context) {
       let file: FileHandle | undefined
       try {
@@ -44,11 +53,11 @@ export function createAppReadTool(cwd: string): ToolDefinition<any, any, any> {
           throw new ToolFailure('INVALID_ARGUMENTS', 'maxBytes is outside the supported page size')
         let path = '', version = '', totalBytes = 0, totalLines = 0, startByte = 0
         let selection!: TruncationResult, mime: string | null | undefined, bytePage: Buffer | undefined
+        const implicit = args.limit === undefined && args.byteOffset === undefined
         const start = (args.offset ?? 1) - 1
-        const signature = (s: Awaited<ReturnType<typeof stat>>) => `${s.dev}:${s.ino}:${s.size}:${s.mtimeMs}:${s.ctimeMs}`
         async function readPage(offset: number): Promise<Buffer> {
           if (!Number.isSafeInteger(offset) || offset < 0) throw new ToolFailure('INVALID_BYTE_CURSOR', 'byteOffset is outside the file')
-          const limit = args.maxBytes ?? DEFAULT_MAX_BYTES
+          const limit = args.maxBytes ?? (implicit ? DEFAULT_PAGE_BYTES : DEFAULT_MAX_BYTES)
           // Some regular files (e.g. procfs) report size zero. Count to EOF
           // and retain only this page, without seeking or buffering the file.
           if (totalBytes === 0) {
@@ -68,7 +77,7 @@ export function createAppReadTool(cwd: string): ToolDefinition<any, any, any> {
           while (filled < bytes.length) {
             signal?.throwIfAborted()
             const { bytesRead } = await file!.read(bytes, filled, bytes.length - filled, offset + filled)
-            if (!bytesRead) throw new ToolFailure('FILE_CHANGED', 'File changed while reading; retry from the beginning')
+            if (!bytesRead) throw new ToolFailure('FILE_CHANGED', 'FILE_CHANGED: the file changed while reading.')
             filled += bytesRead
           }
           return utf8Page(bytes, limit)
@@ -84,7 +93,7 @@ export function createAppReadTool(cwd: string): ToolDefinition<any, any, any> {
             const length = size ? Math.min(block.length, size - position) : block.length
             const { bytesRead } = await file!.read(block, 0, length, size ? position : null)
             if (!bytesRead) {
-              if (size) throw new ToolFailure('FILE_CHANGED', 'File changed while reading; retry from the beginning')
+              if (size) throw new ToolFailure('FILE_CHANGED', 'FILE_CHANGED: the file changed while reading.')
               break
             }
             const chunk = block.subarray(0, bytesRead)
@@ -106,9 +115,9 @@ export function createAppReadTool(cwd: string): ToolDefinition<any, any, any> {
             if (signal?.aborted) { await file.close(); file = undefined; throw signal.reason }
             const before = await file.stat()
             if (!before.isFile()) throw new ToolFailure('NOT_A_FILE', 'read requires a regular file')
-            version = signature(before)
+            version = fileVersion(before)
             totalBytes = before.size
-            if (args.version !== undefined && args.version !== version) throw new ToolFailure('FILE_CHANGED', 'File changed since the previous page; restart pagination')
+            if (args.version !== undefined && !matchesFileVersion(before, args.version)) throw new ToolFailure('FILE_CHANGED', 'FILE_CHANGED: the requested version is no longer available. For attachments, confirm the intended version before reading again.')
           },
           detectImageMimeType: async resolved => {
             mime = await detectSupportedImageMimeTypeFromFile(resolved)
@@ -119,8 +128,15 @@ export function createAppReadTool(cwd: string): ToolDefinition<any, any, any> {
           createReadStream: args.byteOffset === undefined ? streamText : undefined,
           onTextSelection: (lines, truncation) => { totalLines = lines; selection = truncation }
         } }).execute(id, { path: args.path, offset: args.offset, limit: args.limit }, signal, onUpdate, context)
+        // Bound the first result before it enters history. Explicit requests
+        // retain Pi's full page size, including byte pagination.
+        if (!mime && implicit && (selection.outputBytes > DEFAULT_PAGE_BYTES || selection.outputLines > DEFAULT_PAGE_LINES)) {
+          const page = truncateHead(selection.content, { maxBytes: DEFAULT_PAGE_BYTES, maxLines: DEFAULT_PAGE_LINES })
+          selection = { ...page, totalLines: selection.totalLines, totalBytes: selection.totalBytes }
+          result.details = { ...result.details, truncation: selection }
+        }
         if (!mime && selection.firstLineExceedsLimit && !bytePage) bytePage = await readPage(startByte)
-        if (signature(await stat(path)) !== version) throw new ToolFailure('FILE_CHANGED', 'File changed while reading; retry from the beginning')
+        if (fileVersion(await stat(path)) !== version) throw new ToolFailure('FILE_CHANGED', 'FILE_CHANGED: the file changed while reading.')
         if (mime) return appToolResult(result, { kind: 'image', mode: 'image', version, totalBytes, nextOffset: null, nextByteOffset: null, eof: true, truncated: false })
         if (bytePage) {
           const byteOffset = args.byteOffset ?? startByte
@@ -128,7 +144,7 @@ export function createAppReadTool(cwd: string): ToolDefinition<any, any, any> {
           const next = byteOffset + bytes.length
           const eof = next === totalBytes
           const text = bytes.toString('utf8')
-          const note = eof ? '' : `\n\n[Partial file. Continue with byteOffset=${next} and version=${version}.]`
+          const note = eof ? '' : `\n\n[Partial file. Continue with byteOffset=${next} and version="${version}".]`
           return appToolResult({ content: [{ type: 'text', text: text + note }], details: result.details }, {
             kind: 'text', mode: 'bytes', text, version, byteOffset, totalBytes, nextOffset: null,
             nextByteOffset: eof ? null : next, eof, truncated: !eof
@@ -141,15 +157,19 @@ export function createAppReadTool(cwd: string): ToolDefinition<any, any, any> {
         const next = start + count + 1
         const eof = next > totalLines
         const range: ReadRangeDTO = { offset: start + 1, endLine: Math.min(next - 1, totalLines), totalLines: totalLines }
-        return appToolResult({ ...result, details: { ...result.details, piAppRead: range } }, { kind: 'text', mode: 'lines', text: truncation.content, version,
+        const content = eof ? result.content : [{ type: 'text' as const, text: truncation.content +
+          `\n\n[Lines ${range.offset}-${range.endLine} of ${totalLines}. Continue with offset=${next} and version="${version}".]` }]
+        return appToolResult({ ...result, content, details: { ...result.details, piAppRead: range } }, { kind: 'text', mode: 'lines', text: truncation.content, version,
           offset: range.offset, totalLines: range.totalLines, totalBytes, nextOffset: eof ? null : next,
           nextByteOffset: null, eof, truncated: !eof })
       } catch (error) {
         if ((file || args.version !== undefined) && (error as NodeJS.ErrnoException)?.code === 'ENOENT')
-          return appToolError(new ToolFailure('FILE_CHANGED', 'File disappeared; retry from the beginning'))
+          return appToolError(new ToolFailure('FILE_CHANGED', 'FILE_CHANGED: the file is no longer available.'))
         return appToolError(error)
       }
       finally { await file?.close() }
     }
   } satisfies ToolDefinition<typeof parameters, any>
+  appReads.add(definition)
+  return definition
 }

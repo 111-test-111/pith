@@ -61,8 +61,12 @@ export async function openPdfDocument(pdfjs: PdfEngine, source: FileBrowserReque
       range,
       rangeChunkSize: CHUNK_BYTES,
       disableAutoFetch: true,
-      // Resolve against the app document for both Vite and packaged file:// windows.
-      cMapUrl: new URL('pdfjs-cmaps/', document.baseURI).href
+      // Use local assets in Vite and packaged file:// windows. Leave worker
+      // fetch detection to PDF.js so file:// uses its renderer XHR fallback.
+      cMapUrl: new URL('pdfjs-cmaps/', document.baseURI).href,
+      standardFontDataUrl: new URL('pdfjs-standard-fonts/', document.baseURI).href,
+      wasmUrl: new URL('pdfjs-wasm/', document.baseURI).href,
+      iccUrl: new URL('pdfjs-iccs/', document.baseURI).href
     })
     return { task, interrupted }
   } catch (error) {

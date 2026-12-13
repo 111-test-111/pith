@@ -63,7 +63,8 @@ const drawings = {
     path('M2 6.5l3 2h6l3-2v3l-3 2H5L2 9.5z') + path('M2 11l3 2h6l3-2v2l-3 2H5L2 13z'),
   svg: rect(5, 5, 10, 10) + path('M1 1h9v3H4v6H1z', .5),
   yml: stroke('M1.5 2.5h7v5h-7zM8 9.5h6.5v5H8zM5 7.5v4H8'),
-  zip: path('M0 2h5l2.5 1.5H14V5H0z', .5) + path('M0 6h14v8H0zM0 9.75v1h1v-1zm1-1v1h1v-1zm1 1v1h1v-1zm1-1v1h1v-1zm1 1v1h1v-1zm1-1v1h1v-1zm1 1v1h1v-1zm1-1v1h1v-1zm1 0v2.5h3.5v-2.5zm1 1v.5h1.5v-.5z'),
+  zip: path('M1 2h5l2 2h7v10H1z', .4) +
+    path('M1 8h3V7h2v1h2V7h2v1h5v1h-3v1h-2V9H8v1H6V9H1z'),
   git: path('M8 1l7 7-7 7-7-7zM5.5 3.5l-1 1L7.5 7v3h-1v2h3v-2h-1V8l1.5 1.5H12V7h-2v.5L8.5 6H9V4H7v.5z'),
   graphql: stroke('M8 2.5l5 3v5l-5 3-5-3v-5zM8 2.5l5 8H3z', 1) +
     [[7, 1], [12, 4.5], [12, 9.5], [7, 13], [2, 9.5], [2, 4.5]].map(([x, y]) => rect(x, y, 2, 2)).join(''),

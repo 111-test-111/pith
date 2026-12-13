@@ -8,13 +8,17 @@ import { useI18n } from '@/i18n'
 import { ComposerActions } from './ComposerActions'
 import { ComposerAttachments } from './ComposerAttachments'
 
-interface ComposerInputProps extends Omit<PromptInputProps, 'className' | 'actions' | 'onAction' | 'onPaste' | 'attachments' | 'inputRef'> {
-  inputRef: RefObject<PromptEditorHandle | null>
+interface ComposerAttachmentIntake {
   images: readonly ComposerImageAttachment[]
   files: readonly ComposerFileAttachment[]
   onAttach: (files: File[], mode: AttachmentIntakeMode, registerUndo?: RegisterAttachmentUndo) => void
   onRemoveImage: (id: string) => void
   onRemoveFile: (id: string) => void
+}
+
+interface ComposerInputProps extends Omit<PromptInputProps, 'className' | 'actions' | 'onAction' | 'onPaste' | 'attachments' | 'inputRef'> {
+  inputRef: RefObject<PromptEditorHandle | null>
+  attachmentIntake?: ComposerAttachmentIntake
   beforeInput?: ReactNode
   actions?: PromptAction[]
   onAction?: (action: string) => void
@@ -26,7 +30,7 @@ interface ComposerInputProps extends Omit<PromptInputProps, 'className' | 'actio
 
 /** The shared app composer surface. Its caller owns the draft and what sending means. */
 export function ComposerInput({
-  inputRef, images, files, onAttach, onRemoveImage, onRemoveFile, beforeInput,
+  inputRef, attachmentIntake, beforeInput,
   actions = [], onAction, onSkillSelect, sessionPath = null, initializing = false, actionsDisabled,
   leadingAction, suggestion, disabled, ...inputProps
 }: ComposerInputProps) {
@@ -34,25 +38,25 @@ export function ComposerInput({
   const [dragOver, setDragOver] = useState(false)
   const imageInput = useRef<HTMLInputElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
-  const dragging = dragOver && !disabled
+  const dragging = Boolean(attachmentIntake) && dragOver && !disabled
 
   return (
     <div className="relative w-full"
-      onDragOver={event => {
+      onDragOver={attachmentIntake ? event => {
         if (!event.dataTransfer.types.includes('Files')) return
         event.preventDefault()
         if (!disabled) setDragOver(true)
-      }}
-      onDragLeave={event => {
+      } : undefined}
+      onDragLeave={attachmentIntake ? event => {
         if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDragOver(false)
-      }}
-      onDrop={event => {
+      } : undefined}
+      onDrop={attachmentIntake ? event => {
         const picked = Array.from(event.dataTransfer.files)
         setDragOver(false)
         if (!picked.length) return
         event.preventDefault()
-        if (!disabled) onAttach(picked, 'mixed')
-      }}>
+        if (!disabled) attachmentIntake.onAttach(picked, 'mixed')
+      } : undefined}>
       <div className={cn('rounded-card', dragging && 'ring-1 ring-primary/60')}>
         {beforeInput}
         <PromptInput
@@ -61,27 +65,28 @@ export function ComposerInput({
           className="composer-surface"
           disabled={disabled}
           suggestion={suggestion && { ...suggestion, accept: () => !dragging && suggestion.accept() }}
-          onPaste={event => {
+          onPaste={attachmentIntake ? event => {
             const picked = Array.from(event.clipboardData.files)
             if (!picked.length) return
             // A clipboard holding files must not also paste their names as text.
             event.preventDefault()
-            if (!disabled) onAttach(picked, 'mixed', inputRef.current?.registerUndo)
-          }}
-          attachments={images.length || files.length ? <ComposerAttachments images={images} files={files}
-            onRemoveImage={onRemoveImage} onRemoveFile={onRemoveFile} /> : undefined}
-          leadingAction={
+            if (!disabled) attachmentIntake.onAttach(picked, 'mixed', inputRef.current?.registerUndo)
+          } : undefined}
+          attachments={attachmentIntake && (attachmentIntake.images.length || attachmentIntake.files.length)
+            ? <ComposerAttachments images={attachmentIntake.images} files={attachmentIntake.files}
+              onRemoveImage={attachmentIntake.onRemoveImage} onRemoveFile={attachmentIntake.onRemoveFile} /> : undefined}
+          leadingAction={attachmentIntake || actions.length ? (
             <span className="flex min-w-0 items-center gap-1">
               <ComposerActions
                 sessionPath={sessionPath}
                 initializing={initializing}
                 disabled={Boolean(disabled || actionsDisabled)}
                 onSkillSelect={onSkillSelect}
-                actions={[
+                actions={attachmentIntake ? [
                   ...actions,
                   { value: 'attach-image', label: t('composer.attachImage'), icon: <ImagePlus /> },
                   { value: 'attach-file', label: t('composer.attachFile'), icon: <LinkSimple /> }
-                ]}
+                ] : actions}
                 onAction={action => {
                   if (action === 'attach-image') imageInput.current?.click()
                   else if (action === 'attach-file') fileInput.current?.click()
@@ -90,7 +95,7 @@ export function ComposerInput({
               />
               {leadingAction}
             </span>
-          }
+          ) : leadingAction}
         />
       </div>
       {dragging ? (
@@ -98,16 +103,18 @@ export function ComposerInput({
           {t('composer.dropImages')}
         </div>
       ) : null}
-      <input ref={imageInput} type="file" accept="image/*" multiple hidden onChange={event => {
-        const picked = Array.from(event.target.files ?? [])
-        event.target.value = ''
-        if (!disabled && picked.length) onAttach(picked, 'images')
-      }} />
-      <input ref={fileInput} type="file" multiple hidden onChange={event => {
-        const picked = Array.from(event.target.files ?? [])
-        event.target.value = ''
-        if (!disabled && picked.length) onAttach(picked, 'files')
-      }} />
+      {attachmentIntake && <>
+        <input ref={imageInput} type="file" accept="image/*" multiple hidden onChange={event => {
+          const picked = Array.from(event.target.files ?? [])
+          event.target.value = ''
+          if (!disabled && picked.length) attachmentIntake.onAttach(picked, 'images')
+        }} />
+        <input ref={fileInput} type="file" multiple hidden onChange={event => {
+          const picked = Array.from(event.target.files ?? [])
+          event.target.value = ''
+          if (!disabled && picked.length) attachmentIntake.onAttach(picked, 'files')
+        }} />
+      </>}
     </div>
   )
 }

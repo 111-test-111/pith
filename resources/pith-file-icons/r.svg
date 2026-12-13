@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <style>@media(prefers-color-scheme:dark){:root{--paint-0:#8e9eaf;--paint-1:#8cc3ff}}</style>
+  <ellipse cx="7.46" cy="7.04" rx="6.16" ry="4.42" stroke="var(--paint-0,#8595ab)" stroke-width="2.03" fill="none"/>
+  <path d="M6.61 5.67H10.82C14.65 5.67 14.49 10.06 12.01 10.64Q12.85 10.77 14.9 14.36H11.99L10.3 11.47Q9.96 10.92 9.06 10.92V14.36H6.61ZM9.06 7.41V9.16H10.47C11.91 9.16 11.81 7.41 10.47 7.41Z" fill="var(--paint-1,#3479bd)" fill-rule="evenodd"/>
+</svg>

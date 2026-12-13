@@ -185,25 +185,11 @@ export function StreamingResponse({
       <div
         aria-live={announce ? "polite" : "off"}
         className={cn(
-          // local patch (pi-app): inline code takes the theme's inner radius.
-          // The vendored descendant utility pinned a literal 0.25rem radius
-          // (Tailwind's bare radius step, not a token), and an ancestor's
-          // descendant utility beats the markdown element's own token class on
-          // specificity, so every inline code box in the transcript stayed
-          // rounded. Kept out of this comment: the literal utility name —
-          // Tailwind's scanner reads comments and would generate it again.
-          // local patch (pi-app): inline and fenced code use fixed type steps.
-          // local patch (pi-app): the raw-fence code rules stay off beUI's own
-          // CodeBlock (its pre is marked `data-code-block-pre`, like the frame
-          // rules beside them). An ancestor's descendant rule is a DIRECT
-          // declaration on that inner code element, so it beat the size the
-          // component declares on its pre and every fenced block in a reply
-          // rendered one step larger than inline code, tool output, diffs and
-          // the file viewer — the transcript's only oversized code. Guarding
-          // it lets the block keep its own fixed step; a raw fence (no
-          // CodeBlock) still gets the app's framing.
+          // local patch (pi-app): CodeBlock owns its paint, insets and type
+          // scale. Style inline code and unstructured fences separately.
+          "[&_code:not(:where([data-code-block-pre]>code))]:rounded-inner [&_code:not(:where([data-code-block-pre]>code))]:bg-muted [&_code:not(:where([data-code-block-pre]>code))]:px-1 [&_code:not(:where([data-code-block-pre]>code))]:py-0.5 [&_code:not(:where([data-code-block-pre]>code))]:font-mono [&_code:not(:where([data-code-block-pre]>code))]:text-code-inline",
           // local patch (pi-app): reply prose uses the full primary text contrast.
-          "text-content text-foreground [&_a]:font-medium [&_a]:underline [&_a]:underline-offset-4 [&_code]:rounded-inner [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-code-inline [&_ol]:my-3 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-5 [&_p+p]:mt-3 [&_pre:not([data-code-block-pre])]:my-3 [&_pre:not([data-code-block-pre])]:overflow-x-auto [&_pre:not([data-code-block-pre])]:rounded-xl [&_pre:not([data-code-block-pre])]:border [&_pre:not([data-code-block-pre])]:border-border [&_pre:not([data-code-block-pre])]:bg-muted/45 [&_pre:not([data-code-block-pre])]:p-3 [&_pre:not([data-code-block-pre])_code]:bg-transparent [&_pre:not([data-code-block-pre])_code]:p-0 [&_pre:not([data-code-block-pre])_code]:rounded-none [&_pre:not([data-code-block-pre])_code]:text-code [&_ul]:my-3 [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5",
+          "text-content text-foreground [&_a]:font-medium [&_a]:underline [&_a]:underline-offset-4 [&_ol]:my-3 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-5 [&_p+p]:mt-3 [&_pre:not([data-code-block-pre])]:my-3 [&_pre:not([data-code-block-pre])]:overflow-x-auto [&_pre:not([data-code-block-pre])]:rounded-xl [&_pre:not([data-code-block-pre])]:border [&_pre:not([data-code-block-pre])]:border-border [&_pre:not([data-code-block-pre])]:bg-muted/45 [&_pre:not([data-code-block-pre])]:p-3 [&_pre:not([data-code-block-pre])_code]:bg-transparent [&_pre:not([data-code-block-pre])_code]:p-0 [&_pre:not([data-code-block-pre])_code]:rounded-none [&_pre:not([data-code-block-pre])_code]:text-code [&_ul]:my-3 [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5",
           contentClassName,
         )}
       >

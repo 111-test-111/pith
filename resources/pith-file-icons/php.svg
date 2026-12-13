@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <style>@media(prefers-color-scheme:dark){:root{--paint-0:#a5b7ff}}</style>
+  <g transform="translate(8 8) scale(1) translate(-8 -8)">
+    <g transform="translate(1.32 0) skewX(-9.4)">
+      <g transform="translate(3.33 8) scale(0.4697 0.77) translate(-3 -4)">
+        <path d="M0 8V0H3.3C6.95 0 6.95 4.7 3.3 4.7H0" fill="none" stroke="var(--paint-0,#5669b8)" stroke-width="2.03" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <g transform="translate(8 8) scale(0.4697 0.77) translate(-3 -4)">
+        <path d="M0 0V8M6 0V8M0 4H6" fill="none" stroke="var(--paint-0,#5669b8)" stroke-width="2.03" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <g transform="translate(12.66 8) scale(0.4697 0.77) translate(-3 -4)">
+        <path d="M0 8V0H3.3C6.95 0 6.95 4.7 3.3 4.7H0" fill="none" stroke="var(--paint-0,#5669b8)" stroke-width="2.03" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+    </g>
+  </g>
+</svg>

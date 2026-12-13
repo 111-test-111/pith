@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <style>@media(prefers-color-scheme:dark){:root{--left:#ec747e;--top:#ffa2a6;--right:#b54e5d;--tape:#c45161;--tab:#782f41}}</style>
+  <path fill="var(--left,#f2878b)" d="M7 1.26Q8 .74 9 1.26L13.75 3.73Q14.75 4.25 14.75 5.29V10.71Q14.75 11.75 13.75 12.27L9 14.74Q8 15.26 7 14.74L2.25 12.27Q1.25 11.75 1.25 10.71V5.29Q1.25 4.25 2.25 3.73Z"/>
+  <path fill="var(--right,#cd4f57)" d="M8 7.76L14.5 4.38Q14.75 4.77 14.75 5.29V10.71Q14.75 11.75 13.75 12.27L9 14.74Q8.5 15 8 15Z"/>
+  <path fill="var(--top,#ffc2c4)" d="M1.5 4.38Q1.75 3.99 2.25 3.73L7 1.26Q8 .74 9 1.26L13.75 3.73Q14.25 3.99 14.5 4.38L8 7.76Z"/>
+  <path fill="var(--tape,#dc6169)" d="M3.25 3.21L5.75 1.91L12.5 5.42L10 6.72Z"/>
+  <path fill="var(--tab,#96333f)" d="M10 6.72L12.5 5.42V7.9Q12.5 8.16 12.25 8.29L10.25 9.33Q10 9.46 10 9.2Z"/>
+</svg>

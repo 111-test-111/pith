@@ -36,7 +36,7 @@ export function AddProviderMenu({
   return (
     <Select value="" open={open} onOpenChange={next => { if (next) setQuery(''); setOpen(next) }}
       onValueChange={value => value === CUSTOM_PROVIDER ? onCustom() : onSelect(value)} textClassName="text-sm">
-      <SelectTrigger aria-label={t('settings.addProvider')} className="border-border/70 bg-card py-1.5">
+      <SelectTrigger aria-label={t('settings.addProvider')}>
         <span className="flex items-center gap-1.5"><Plus className="size-4" />{t('settings.addProvider')}</span>
       </SelectTrigger>
       <SelectContent portal portalAlign="end" portalWidth={320}>

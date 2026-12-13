@@ -25,13 +25,15 @@ const fixture = `<!doctype html><html><body><div id="root"></div><script type="m
 import React from 'react';import {createRoot} from 'react-dom/client';import {flushSync} from 'react-dom';
 import {I18nProvider,useI18n} from '/src/i18n/index.tsx';
 import {SidebarPanel} from '/src/components/app/SidebarPanel.tsx';
+import {setFontSizes} from '/src/lib/typography.ts';
+window.setFontSizes=setFontSizes;
 import {FileBrowserStore} from '/src/state/file-browser-store.ts';
 import '/src/styles.css';
 localStorage.setItem('pi-app:locale','en');
 const DETAIL={sessionId:'fixture',sessionPath:'/ui/session',title:'Context pane fixture session',cwd:'/ui',projectless:false,
  provider:'anthropic',model:'claude-sonnet-4-5',thinkingLevel:'high',createdAt:1781622135000,lastActivity:1781622255000,
  userMessages:1,assistantMessages:19,toolCalls:12,toolResults:12,totalMessages:32,
- tokens:{input:821,output:206,reasoning:503,cacheRead:52224,cacheWrite:0,total:53454},cost:1.2345,
+ tokens:{input:821,output:206,reasoning:53,imageOutput:103,cacheRead:52224,cacheWrite:0,total:53454},cost:1.2345,
  usage:{tokens:53754,contextWindow:200000,percent:26.877,sessionCost:1.2345,cacheHitRate:0.9301,branchRevision:1},
  projectionEstimate:78000,
  categories:[{kind:'system',tokens:3500,items:[{name:'rules',tokens:2016},{name:'tools',tokens:644},{name:'addendum',tokens:489},{name:'docs',tokens:315},{name:'preamble',tokens:26},{name:'cwd',tokens:10}],omittedItems:0},
@@ -43,7 +45,9 @@ const DETAIL={sessionId:'fixture',sessionPath:'/ui/session',title:'Context pane 
  {kind:'toolResults',tokens:20000,items:[{name:'read',tokens:15000},{name:'web_search',tokens:5000}],omittedItems:0},
  {kind:'summaries',tokens:1000,items:[],omittedItems:0},{kind:'requestOnly',tokens:646,items:[],omittedItems:0}],
  breakdown:{user:108,assistant:2000,toolResults:20000,other:31646,total:53754}};
-DETAIL.request={id:'request-fixture',startedAt:1781622245000,provider:'anthropic',model:'fixture-physical-model',payloadCaptured:true,inputTokens:53000,breakdown:DETAIL.breakdown,categories:DETAIL.categories};
+DETAIL.request={id:'request-fixture',startedAt:1781622245000,provider:'anthropic',model:'fixture-physical-model',payloadCaptured:true,inputTokens:53000,prefix:{status:'preserved',matched:17,previous:17},cache:{input:3000,read:49000,write:1000},breakdown:DETAIL.breakdown,categories:DETAIL.categories};
+DETAIL.warming={live:{mode:'idle',state:'scheduled',nextWarmAt:Date.now()+600000,estimatedCost:0.0042,expectedSavings:0.078},calls:2,cost:0.0084,totalFromProvider:true};
+DETAIL.compaction={enabled:true,threshold:183616,keepRecentTokens:20000};
 window.DETAIL=DETAIL;
 window.calls=[];window.promptCalls=[];window.memoryCalls=[];window.failMode=false;
 window.pi={
@@ -158,6 +162,8 @@ try {
     0,
     'statistics paint no rows before the readout arrives'
   )
+  assert.equal(await evaluate(`document.querySelector('[data-context-pane]').innerText.trim()`), 'System prompt', 'the pane starts directly with its first disclosure')
+  assert.equal(await evaluate(`document.querySelectorAll('[data-context-pane] button').length`), 1, 'no separate refresh control')
   assert.equal(await evaluate(`(${promptToggle}).getAttribute('aria-expanded')`), 'false')
   assert.equal(await evaluate('window.promptCalls.length'), 0, 'the collapsed section makes no prompt read')
   assert.equal(await evaluate('window.memoryCalls[0]?.path'), '/ui/session', 'opening the pane checks the selected session for memory')
@@ -197,11 +203,10 @@ try {
     entries:[...body.querySelectorAll('li')].map(li=>[...li.children].map(p=>p.textContent)),
     parsed:!!body.querySelector('pre,code,b'),font:getComputedStyle(first).fontFamily,mono:getComputedStyle(prompt).fontFamily,
     sizes:[first.firstElementChild,first.lastElementChild,${promptBody}].map(n=>getComputedStyle(n).fontSize),
-    stats:stats.textContent,statsPosition:stats.parentElement.nextElementSibling===body.parentElement &&
-      promptStats.parentElement.nextElementSibling===prompt.parentElement && stats.className===promptStats.className &&
-      stats.parentElement.className===promptStats.parentElement.className,
+    stats:stats.textContent,statsPosition:stats.getBoundingClientRect().bottom<=body.getBoundingClientRect().top &&
+      promptStats.getBoundingClientRect().bottom<=prompt.getBoundingClientRect().top,
     whitespace:getComputedStyle(first.lastElementChild).whiteSpace,wrap:getComputedStyle(first.lastElementChild).overflowWrap,
-    bounded:body.scrollHeight>body.clientHeight,chrome:body.parentElement.className===prompt.parentElement.className,
+    bounded:body.scrollHeight>body.clientHeight,
     labelled:body.getAttribute('aria-labelledby')===(${memoryToggle}).id,focusable:body.tabIndex===0}})()`)
   const expectedMemoryText = await evaluate(`window.fixtureMemories.map(m=>[m.title,m.excerpt])`)
   assert.deepEqual(memoryText.entries, expectedMemoryText, 'all titles and excerpts keep backend order, markup literals, and line breaks')
@@ -213,7 +218,7 @@ try {
   assert.equal(memoryText.statsPosition, true, 'the stats row shares the prompt position and style')
   assert.equal(memoryText.whitespace, 'pre-wrap', 'line breaks are rendered and wrapped')
   assert.equal(memoryText.wrap, 'anywhere', 'long unbroken excerpt text can wrap')
-  assert(memoryText.bounded && memoryText.chrome && memoryText.labelled && memoryText.focusable, 'memory uses the prompt’s bounded, labelled, keyboard-scrollable body chrome')
+  assert(memoryText.bounded && memoryText.labelled && memoryText.focusable, 'memory uses the prompt’s bounded, labelled, keyboard-scrollable viewport')
   await evaluate(`window.press(${memorySection}?.querySelector('button[aria-label="Copy"]'))`)
   assert.equal(
     await evaluate('window.copiedPrompt'),
@@ -223,6 +228,20 @@ try {
 
   await evaluate('window.answer()')
   await pause(250)
+
+  // The two interface sizes also cover expanded text when the code preference differs.
+  await evaluate(`window.setFontSizes({code:19})`)
+  const textSizes = () => evaluate(`(() => {
+    const root = document.querySelector('[data-context-pane]')
+    const sizes = new Set()
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    while (walker.nextNode()) {
+      const el = walker.currentNode.parentElement
+      if (walker.currentNode.textContent.trim() && !el.closest('[aria-hidden=true]')) sizes.add(getComputedStyle(el).fontSize)
+    }
+    return [...sizes].sort()
+  })()`)
+  assert.deepEqual(await textSizes(), ['12px', '14px'], 'all pane text uses the two default interface sizes')
 
   // 2. Every displayed field of the DTO reaches the grid, at full precision:
   //    exact grouped counts (never `53.5k`), one decimal on the estimated
@@ -246,7 +265,8 @@ try {
   assert.match(await evaluate(`document.querySelector('[data-context-categories]').textContent`), /read/)
   assert.equal(stats['Input tokens'], '821')
   assert.equal(stats['Output tokens'], '206')
-  assert.equal(stats['Reasoning tokens'], '503')
+  assert.equal(stats['Reasoning tokens'], '53')
+  assert.equal(stats['Image output tokens'], '103')
   assert.equal(stats['Cache hit'], '93.01%', 'the cache rate keeps its second decimal')
   assert.equal(stats['Cached tokens (read / write)'], '52,224 / 0')
   assert.equal(stats['Total cost'], '$1.2345 · Includes estimates', 'the cost is not rounded away')
@@ -260,29 +280,36 @@ try {
   assert.notEqual(stats['Last activity'], '—', 'and so is the last activity')
   const scopes = await evaluate(`(()=>{const labels=scope=>[...document.querySelectorAll('[data-context-section="'+scope+'"] [data-context-stat]')].map(node=>node.dataset.contextStat);return {
     order:[...document.querySelectorAll('[data-context-pane] .context-section')].map(node=>node.dataset.contextSection),
-    current:labels('current'),composition:labels('composition'),request:labels('request'),session:labels('session')}})()`)
-  assert.deepEqual(scopes.order, ['current', 'composition', 'request', 'session'], 'current context and its composition precede independent request/billing scopes')
-  assert.equal(scopes.current.length, 7)
+    current:labels('current'),composition:labels('composition'),request:labels('request'),warming:labels('warming'),session:labels('session')}})()`)
+  assert.deepEqual(scopes.order, ['current', 'composition', 'request', 'warming', 'session'], 'current context and its composition precede independent request/billing scopes')
+  assert.deepEqual(scopes.current.slice(4), ['Provider', 'Model', 'Thinking', 'Compact at'])
+  assert.equal(stats['Compact at'], '183,616', 'the active compaction threshold uses exact token counts')
   assert.deepEqual(scopes.current.slice(0, 4), ['Usage', 'Context tokens', 'Context limit', 'Cache hit'], 'the Current context grid ends on the live cache hit rate')
   assert.equal(await evaluate(`document.querySelector('[data-context-current] [data-context-stat="Cache hit"] [data-context-stat-value]').textContent.trim()`), '93.01%', 'the Current context cache rate keeps its second decimal')
   assert(scopes.current.includes('Context tokens') && !scopes.current.includes('Total tokens'), 'live context never sits among cumulative billing')
   assert.equal(scopes.composition.length, 2)
   assert(!scopes.composition.includes('Reported request input'), 'provider metadata has its own section')
-  assert.equal(scopes.request.length, 6)
-  assert.equal(scopes.session.length, 14)
+  assert.equal(scopes.request.length, 12)
+  assert.equal(stats['Request prefix'], 'Preserved')
+  assert.equal(stats['Matched / previous items'], '17 / 17')
+  assert.equal(stats['Request cache hit'], '92.45%')
+  assert.equal(stats['Warming mode'], 'During runs and idle')
+  assert.equal(stats['Warming status'], 'Scheduled')
+  assert.equal(stats['Recorded refreshes'], '2')
+  assert.match(stats['Warming cost'], /^\$0\.0084/)
+  assert.equal(stats['Estimated refresh cost'], '$0.0042')
+  assert.equal(stats['Expected net savings'], '$0.078')
+  assert.match(await evaluate("document.querySelector('[data-context-compaction]').innerText"), /20,000/)
+  assert.equal(scopes.session.length, 15)
+  assert(scopes.session.includes('Image output tokens'))
   assert(scopes.session.includes('Total tokens') && !scopes.session.includes('Context tokens'))
   assert.equal(await evaluate(`[...document.querySelectorAll('[data-context-category-items]')].every(node=>node.getAttribute('aria-hidden')==='true')`), true, 'category summaries start compact')
   assert.equal(await evaluate(`document.querySelector('[data-context-estimate-notes]').getAttribute('aria-hidden')`), 'true', 'long explanations start folded')
 
-  // Hover chrome in the corner-scale exception set: an expandable category row
-  // is a table line, so its fill stays square even in the rounded/Squircle
-  // styles; the two plain disclosure toggles paint no fill at all and darken
-  // their label plus chevron instead.
-  const cornerStyle = await evaluate(`document.documentElement.dataset.corners ?? ''`)
-  await evaluate(`document.documentElement.dataset.corners='squircle'`)
+  // Category fills span the full row. Plain disclosure toggles darken their content.
   await pause(120)
   const rowHover = await hoverStyles('#rail-wrap [data-context-category="toolSchemas"] button')
-  assert.equal(rowHover.hover.radius, '0px', 'the category row hover fill keeps square corners even in the Squircle style: ' + JSON.stringify(rowHover))
+  assert.equal(rowHover.hover.radius, '0px', 'the category row hover fill keeps square corners: ' + JSON.stringify(rowHover))
   assert.notEqual(rowHover.hover.background, rowHover.rest.background, 'the category row still paints a hover fill: ' + JSON.stringify(rowHover))
   for (const [label, selector] of [
     ['system prompt', '#rail-wrap [data-context-system-prompt] button[aria-expanded]'],
@@ -294,7 +321,6 @@ try {
     assert.notEqual(toggle.hover.color, toggle.rest.color, `the ${label} toggle darkens its label on hover: ` + JSON.stringify(toggle))
     assert.equal(toggle.hover.iconColor, toggle.hover.color, `and its chevron follows the label colour: ` + JSON.stringify(toggle))
   }
-  await evaluate(`document.documentElement.dataset.corners=${JSON.stringify(cornerStyle)}`)
   await pause(120)
 
   // Native keyboard expansion stays in its own column and survives refreshes
@@ -317,57 +343,96 @@ try {
   // CSS-only resizing must preserve the readout and never re-fetch it.
   await evaluate(`window.promptResizeNode=${promptBody};void 0`)
   await evaluate(`window.contextResizeNode=document.querySelector('[data-context-current]');window.contextCategoryNode=document.querySelector('[data-context-categories]');window.contextRequestNode=document.querySelector('[data-context-request]');window.contextExpandedNode=document.querySelector('[data-context-category="toolSchemas"] button');void 0`)
+  // The live measurements determine when both rows fold into pairs.
+  const measureCurrent = async () => {
+    await evaluate(`window.resizeRail(1200)`)
+    await evaluate(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`)
+    return evaluate(`(()=>{
+      const row = document.querySelector('[data-context-current]')
+      const cells = [...row.querySelectorAll('[data-context-stat]')]
+      const range = document.createRange()
+      const widths = cells.map(cell => Math.max(...[...cell.children].map(line => {
+        range.selectNodeContents(line)
+        return range.getBoundingClientRect().width
+      })))
+      return widths.reduce((sum,w)=>sum+w,0)
+    })()`)
+  }
   for (const locale of ['en', 'zh-CN', 'zh-TW']) {
     await evaluate(`window.setLocale(${JSON.stringify(locale)})`)
-    for (const corners of ['square', 'squircle']) {
-      for (const dark of [false, true]) {
-        await evaluate(`document.documentElement.dataset.corners=${JSON.stringify(corners)};document.documentElement.classList.toggle('dark',${dark})`)
-        for (const width of [260, 319, 320, 321, 400, 576, 577, 767, 768, 769, 1151, 1152, 1200]) {
-          await evaluate(`window.resizeRail(${width})`)
-          await evaluate(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`)
-          const geometry = await evaluate(`(()=>{const pane=document.querySelector('[data-context-pane]'),grid=document.querySelector('[data-context-current]'),categories=document.querySelector('[data-context-categories]'),request=document.querySelector('[data-context-request]');
-            const rects=selector=>[...document.querySelectorAll(selector)].map(node=>node.getBoundingClientRect());
-            const columns=boxes=>new Set(boxes.map(box=>Math.round(box.left))).size;
-            const requestBoxes=rects('[data-context-request] > [data-context-stat]'),categoryBoxes=rects('[data-context-category]');return {
-            width:pane.clientWidth,columns:getComputedStyle(grid).gridTemplateColumns.split(' ').length,
-            railFits:pane.getBoundingClientRect().right<=document.querySelector('#rail-wrap [data-panel=right]').getBoundingClientRect().right+1,
-            overflow:pane.scrollWidth>pane.clientWidth+1||[...pane.querySelectorAll('[data-fade-scroll]')].some(node=>node.scrollWidth>node.clientWidth+1),
-            same:grid===window.contextResizeNode,
-            sameDetails:categories===window.contextCategoryNode&&request===window.contextRequestNode,
-            sourceColumns:columns(rects('[data-context-source] > [data-context-stat]')),
-            requestColumns:columns(requestBoxes),requestRows:new Set(requestBoxes.map(box=>Math.round(box.top))).size,
-            configColumns:columns(rects('[data-context-config] > [data-context-stat]')),
-            sessionColumns:columns(rects('[data-context-billing], [data-context-activity]')),
-            categoryColumns:columns(categoryBoxes),categoryCount:categoryBoxes.length,
-            categoryFits:categoryBoxes.every(box=>box.left>=categories.getBoundingClientRect().left-1&&box.right<=categories.getBoundingClientRect().right+1),
-            expanded:document.querySelector('[data-context-category="toolSchemas"] button')===window.contextExpandedNode&&window.contextExpandedNode.getAttribute('aria-expanded')==='true',
-            promptFits:document.querySelector('[data-system-prompt-text]')===window.promptResizeNode&&window.promptResizeNode.scrollWidth<=window.promptResizeNode.clientWidth+1,
-            cells:pane.querySelectorAll('[data-context-stat]').length}})()`)
-          const expected = geometry.width < 320 ? 1 : geometry.width < 768 ? 2 : 4
-          assert.equal(geometry.columns, expected, `context columns at ${width}px`)
-          assert(!geometry.overflow && geometry.railFits && geometry.same, `context fits its rail and keeps its DOM at ${width}px`)
-          assert(geometry.sameDetails && geometry.categoryFits, `request/category DOM and bounds survive ${width}px`)
-          assert.equal(geometry.sourceColumns, geometry.width < 320 ? 1 : 2, `source fields use the available width at ${width}px`)
-          const requestColumns = geometry.width < 320 ? 1 : geometry.width < 768 ? 2 : 3
-          assert.equal(geometry.requestColumns, requestColumns, `request fields stay readable at ${width}px`)
-          assert.equal(geometry.requestRows, 6 / requestColumns, `wide requests occupy two rows at ${width}px`)
-          assert.equal(geometry.configColumns, geometry.width < 320 ? 1 : geometry.width < 576 ? 2 : 3, `configuration fits at ${width}px`)
-          assert.equal(geometry.sessionColumns, geometry.width < 768 ? 1 : 2, `billing and activity share the wide pane at ${width}px`)
-          assert.equal(geometry.categoryColumns, geometry.width < 768 ? 1 : 2, `category details share the wide pane at ${width}px`)
-          assert.equal(geometry.categoryCount, 11, 'all category summaries remain visible')
-          assert(geometry.expanded, 'expanded details survive resize, locale and theme changes')
-          assert(geometry.promptFits, `open prompt wraps and stays mounted at ${width}px`)
-          assert.equal(geometry.cells, 29, 'every current, composition, request and session statistic survives all widths')
+    for (const dark of [false, true]) {
+      await evaluate(`document.documentElement.classList.toggle('dark',${dark})`)
+      const currentWidth = await measureCurrent()
+      for (const width of [260, 300, 319, 320, 321, 340, 360, 400, 480, 576, 577, 767, 768, 769, 1151, 1152, 1200, 1360]) {
+        await evaluate(`window.resizeRail(${width})`)
+        await evaluate(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`)
+        const geometry = await evaluate(`(()=>{const pane=document.querySelector('[data-context-pane]'),grid=document.querySelector('[data-context-current]'),categories=document.querySelector('[data-context-categories]'),request=document.querySelector('[data-context-request]');
+          const rects=selector=>[...document.querySelectorAll(selector)].map(node=>node.getBoundingClientRect());
+          const columns=boxes=>new Set(boxes.map(box=>Math.round(box.left))).size;
+          const requestBoxes=rects('[data-context-request] > [data-context-stat]'),categoryBoxes=rects('[data-context-category]');return {
+          width:pane.clientWidth,available:grid.getBoundingClientRect().width-3*parseFloat(getComputedStyle(grid).columnGap),
+          legendFits:[...pane.querySelectorAll('[data-context-legend] li')].every(item=>{
+            const label=item.children[1],value=item.lastElementChild
+            return label.offsetHeight===value.offsetHeight && item.scrollWidth<=item.clientWidth+1
+          }),
+          current:rects('[data-context-current] [data-context-stat]').map(box=>[box.left,box.top]),
+          separated:[...grid.querySelectorAll('[data-context-stat]')].every((cell,i,cells)=>{
+            const next=cells[i+1]?.getBoundingClientRect(),box=cell.getBoundingClientRect()
+            return !next || next.top>box.top || next.left>box.right
+          }),
+          config:rects('[data-context-config] [data-context-stat]').map(box=>[box.left,box.top]),
+          railFits:pane.getBoundingClientRect().right<=document.querySelector('#rail-wrap [data-panel=right]').getBoundingClientRect().right+1,
+          overflow:pane.scrollWidth>pane.clientWidth+1||[...pane.querySelectorAll('[data-fade-scroll]')].some(node=>node.scrollWidth>node.clientWidth+1),
+          same:grid===window.contextResizeNode,
+          sameDetails:categories===window.contextCategoryNode&&request===window.contextRequestNode,
+          sourceColumns:columns(rects('[data-context-source] > [data-context-stat]')),
+          requestColumns:columns(requestBoxes),requestRows:new Set(requestBoxes.map(box=>Math.round(box.top))).size,
+          sessionColumns:columns(rects('[data-context-billing], [data-context-activity]')),
+          categoryColumns:columns(categoryBoxes),categoryCount:categoryBoxes.length,
+          categoryFits:categoryBoxes.every(box=>box.left>=categories.getBoundingClientRect().left-1&&box.right<=categories.getBoundingClientRect().right+1),
+          expanded:document.querySelector('[data-context-category="toolSchemas"] button')===window.contextExpandedNode&&window.contextExpandedNode.getAttribute('aria-expanded')==='true',
+          fullWidth:[window.promptResizeNode,${memoryBody}.querySelector('li')].every(node=>{
+            const box=node.getBoundingClientRect(),bounds=grid.getBoundingClientRect()
+            return Math.abs(box.left-bounds.left)<1 && Math.abs(box.right-bounds.right)<1 && pane.clientWidth-box.width<=33
+          }),
+          promptFits:document.querySelector('[data-system-prompt-text]')===window.promptResizeNode&&window.promptResizeNode.scrollWidth<=window.promptResizeNode.clientWidth+1,
+          cells:pane.querySelectorAll('[data-context-stat]').length}})()`)
+        assert.ok(geometry.legendFits, `${locale} legend labels stay with their percentages at ${width}px`)
+        assert.ok(geometry.separated, `live measurements do not overlap at ${width}px`)
+        const expectedColumns = geometry.available >= currentWidth ? 4 : 2
+        const starts = cells => cells.map(([left]) => left)
+        assert.deepEqual(starts(geometry.current), starts(geometry.config), `${locale} rows share columns at ${width}px`)
+        for (const cells of [geometry.current, geometry.config]) {
+          assert.equal(new Set(starts(cells)).size, expectedColumns, `${locale} column count at ${width}px (need ${currentWidth}, have ${geometry.available})`)
+          assert.equal(new Set(cells.map(([,top])=>top)).size, 4 / expectedColumns, 'each group folds in pairs')
         }
+        assert(!geometry.overflow && geometry.railFits && geometry.same, `context fits its rail and keeps its DOM at ${width}px`)
+        assert(geometry.sameDetails && geometry.categoryFits, `request/category DOM and bounds survive ${width}px`)
+        assert.equal(geometry.sourceColumns, geometry.width < 320 ? 1 : 2, `source fields use the available width at ${width}px`)
+        const requestColumns = geometry.width < 320 ? 1 : geometry.width < 768 ? 2 : 3
+        assert.equal(geometry.requestColumns, requestColumns, `request fields stay readable at ${width}px`)
+        assert.equal(geometry.requestRows, 12 / requestColumns, `wide requests occupy four rows at ${width}px`)
+        assert.equal(geometry.sessionColumns, geometry.width < 768 ? 1 : 2, `billing and activity share the wide pane at ${width}px`)
+        assert.equal(geometry.categoryColumns, geometry.width < 768 ? 1 : 2, `category details share the wide pane at ${width}px`)
+        assert.equal(geometry.categoryCount, 11, 'all category summaries remain visible')
+        assert(geometry.expanded, 'expanded details survive resize, locale and theme changes')
+        assert(geometry.fullWidth, `both expanded texts use the whole content width at ${width}px`)
+        assert(geometry.promptFits, `open prompt wraps and stays mounted at ${width}px`)
+        assert.equal(geometry.cells, scopes.order.reduce((sum, scope) => sum + scopes[scope].length, 0), 'every current, composition, request and session statistic survives all widths')
       }
     }
   }
-  assert.equal(await evaluate('window.calls.length'), 0, 'resize/style/locale changes do not fetch context')
-  assert.equal(await evaluate('window.promptCalls.length'), 0, 'resize/style/locale changes do not fetch the prompt again')
-  assert.equal(await evaluate('window.memoryCalls.length'), 0, 'resize/style/locale changes do not fetch memory again')
+  await evaluate(`window.resizeRail(260);window.setLocale('en');window.setFontSizes({ui:20})`)
+  await pause(100)
+  assert.deepEqual(await textSizes(), ['17px', '20px'], 'expanded text scales with the interface independently of code')
+  assert.equal(await evaluate(`[...document.querySelectorAll('[data-context-pane] [data-fade-scroll]')].every(node=>node.scrollWidth<=node.clientWidth+1)`), true, 'enlarged interface text fits the narrowest rail')
+  await evaluate(`window.setFontSizes({ui:14,code:12})`)
+  assert.equal(await evaluate('window.calls.length'), 0, 'resize/theme/locale changes do not fetch context')
+  assert.equal(await evaluate('window.promptCalls.length'), 0, 'resize/theme/locale changes do not fetch the prompt again')
+  assert.equal(await evaluate('window.memoryCalls.length'), 0, 'resize/theme/locale changes do not fetch memory again')
   if (screenshots) {
-    for (const [locale, width, dark] of [['en', 1200, false], ['en', 400, false], ['zh-CN', 1200, true], ['zh-TW', 1200, false]]) {
-      await evaluate(`window.setLocale(${JSON.stringify(locale)});document.documentElement.classList.toggle('dark',${dark});document.documentElement.dataset.corners='square';window.resizeRail(${width});document.querySelector('#rail-wrap').style.height='900px';window.contextExpandedNode.click();window.contextExpandedNode.blur()`)
+    for (const [locale, width, dark] of [['en', 1200, false], ['en', 400, false], ['zh-CN', 260, false], ['zh-CN', 320, false], ['zh-CN', 400, false], ['zh-CN', 1200, true], ['zh-TW', 1200, false]]) {
+      await evaluate(`window.setLocale(${JSON.stringify(locale)});document.documentElement.classList.toggle('dark',${dark});window.resizeRail(${width});document.querySelector('#rail-wrap').style.height='900px';window.contextExpandedNode.click();window.contextExpandedNode.blur()`)
       await pause(250)
       const height = await evaluate(`Math.min(2400,document.querySelector('[data-context-pane] [data-fade-scroll]').scrollHeight+80)`)
       await send('Emulation.setDeviceMetricsOverride', { width: 1400, height, deviceScaleFactor: 1, mobile: false })
@@ -376,6 +441,9 @@ try {
       const clip = await evaluate(`(()=>{const box=document.querySelector('[data-context-pane]').getBoundingClientRect();return {x:box.x,y:box.y,width:box.width,height:box.height,scale:1}})()`)
       const capture = await send('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: true })
       await writeFile(join(screenshots, `context-${width}-${locale}.png`), Buffer.from(capture.data, 'base64'))
+      const current = await evaluate(`document.querySelector('[data-context-section="current"]').getBoundingClientRect().toJSON()`)
+      const detail = await send('Page.captureScreenshot', { format: 'png', clip: { ...clip, y:current.y-8, height:current.height+16 }, captureBeyondViewport: true })
+      await writeFile(join(screenshots, `current-${width}-${locale}.png`), Buffer.from(detail.data, 'base64'))
       await evaluate(`window.contextExpandedNode.click()`)
     }
     await send('Emulation.clearDeviceMetricsOverride')
@@ -417,12 +485,34 @@ try {
 
   // 6. It follows the ring: main's 2s readout moving re-reads the pane, so the
   //    numbers here are never a snapshot of a session that has moved on.
+  // The English legend needs more room for System & other than for User.
+  // Reproduce a pane where the full legend fits, but four equal tracks do not.
+  await evaluate(`window.resizeRail(594);window.DETAIL.breakdown={user:1,assistant:6128,toolResults:41014,other:6611,total:53754}`)
   const callsBefore = await evaluate('window.calls.length')
   await evaluate(`window.moveRing({...window.DETAIL.usage,tokens:100000,contextWindow:200000,percent:50,sessionCost:2.5,totalFromProvider:true,cacheHitRate:0.5})`)
   await pause(150)
   assert.equal(await evaluate('window.calls.length'), callsBefore + 1, 'a new ring readout triggers exactly one re-read')
   await evaluate('window.answer()')
   await pause(250)
+  const legend = await evaluate(`(() => {
+    const list = document.querySelector('[data-context-legend]')
+    const values = [...list.children].map(item=>item.lastElementChild.textContent)
+    const rows = new Set([...list.querySelectorAll('span:not([aria-hidden])')].map(span=>span.getBoundingClientRect().top))
+    return {values, rows:rows.size, height:list.offsetHeight, line:list.lastElementChild.lastElementChild.offsetHeight}
+  })()`)
+  assert.deepEqual(legend.values, ['0.0%', '11.4%', '76.3%', '12.3%'])
+  assert.ok(legend.rows === 1 && legend.height === legend.line, 'the four legend entries share one line when their combined widths fit')
+  if (screenshots) {
+    const clip = await evaluate(`(() => {
+      const list=document.querySelector('[data-context-legend]')
+      list.scrollIntoView({block:'center'})
+      const box=list.getBoundingClientRect()
+      return {x:box.x-8,y:box.y-8,width:box.width+16,height:box.height+16,scale:1}
+    })()`)
+    const shot = await send('Page.captureScreenshot', {format:'png',clip})
+    await writeFile(join(screenshots, 'context-legend-en.png'), Buffer.from(shot.data,'base64'))
+  }
+  await evaluate('window.resizeRail(420)')
   assert.equal(await evaluate(`window.stat('Context tokens')`), '~100,000', 'the context size follows the ring')
   assert.equal(await evaluate(`window.stat('Usage')`), '50.0%')
   assert.equal(await evaluate(`window.stat('Cache hit')`), '50.00%')
@@ -437,9 +527,43 @@ try {
   await pause(150)
   assert.equal(await evaluate(`window.contextExpandedNode.getAttribute('aria-expanded')`), 'true', 'polling keeps the open category')
 
+  // Long model identifiers wrap within their shared column.
+  await evaluate(`window.initialModel=window.DETAIL.model`)
+  for (const isStreaming of [true, false]) {
+    await evaluate(`window.DETAIL.model=${isStreaming}?'long-model'.repeat(10):window.initialModel;window.pushShell({isStreaming:${isStreaming}})`)
+    await pause(100)
+    assert.equal(await evaluate('window.calls.length'), 1, 'a turn boundary refreshes statistics even with unchanged usage')
+    await evaluate('window.answer()')
+    await pause(100)
+    const layout = await evaluate(`(() => {
+      const row = document.querySelector('[data-context-config]')
+      const model = row.querySelector('[data-context-stat="Model"] [data-context-stat-value]')
+      return { fits:row.scrollWidth<=row.clientWidth+1, rows:new Set([...row.children].map(n=>n.getBoundingClientRect().top)).size,
+        wrapped:model.offsetHeight > parseFloat(getComputedStyle(model).lineHeight) + 1 }
+    })()`)
+    assert.ok(layout.fits && layout.rows === 1 && layout.wrapped === isStreaming, 'configuration reflows with the model name: '+JSON.stringify(layout))
+  }
+
+  // A policy stop has no receipt or ring change. Recheck around the scheduled
+  // decision and clear the old forecast without rebuilding the transcript.
+  await evaluate(`window.DETAIL.warming.live.nextWarmAt=Date.now()+50;window.moveRing({...window.DETAIL.usage})`)
+  await pause(150)
+  await evaluate('window.answer()')
+  await pause(1400)
+  assert.equal(await evaluate('window.calls.length'), 1, 'one scheduled status refresh')
+  await evaluate(`window.DETAIL.warming.live={mode:'idle',state:'inactive',reason:'extension'}
+    window.DETAIL.compaction.enabled=false
+    window.answer()`)
+  await pause(200)
+  assert.equal(await evaluate(`window.stat('Warming status')`), 'Inactive')
+  assert.equal(await evaluate(`window.stat('Expected net savings')`), null)
+  assert(await evaluate(`document.querySelector('[data-context-section="warming"]').innerText.includes('An extension stopped warming.')`))
+  assert.equal(await evaluate(`window.stat('Compact at')`), 'Off')
+  assert.equal(await evaluate(`!!document.querySelector('[data-context-compaction]')`), false)
+
   // 7. A failed refresh keeps what the user is reading and says so above it.
-  await evaluate('window.failMode=true')
-  await evaluate(`window.press(document.querySelector('#rail-wrap button[aria-label="Refresh context details"]'))`)
+  await evaluate(`window.failMode=true;window.moveRing({...window.DETAIL.usage,revision:'failed-read'})`)
+  await pause(100)
   await evaluate('window.answer()')
   await pause(250)
   assert.equal(await evaluate(`!!document.querySelector('#rail-wrap [data-context-error]')`), true, 'a failed refresh is reported')
@@ -448,7 +572,8 @@ try {
   await evaluate(`window.press(document.querySelector('#rail-wrap [data-context-error] button'))`)
   await evaluate('window.answer()')
   await pause(100)
-  assert.equal(await evaluate('window.memoryCalls.length'), 1, 'pane refresh checks memory even when collapsed')
+  for (let i = 0; i < 60 && !await evaluate('window.memoryCalls.length'); i++) await pause(50)
+  assert.equal(await evaluate('window.memoryCalls.length'), 1, 'a transient memory failure retries even while the session is idle')
   await evaluate('window.memoryCalls.shift().res(window.fixtureMemories)')
   await pause(150)
   assert.equal(await evaluate(`!!document.querySelector('#rail-wrap [data-context-error]')`), false, 'retrying clears the notice')
@@ -459,7 +584,7 @@ try {
   const zh = await evaluate(`document.querySelector('#rail-wrap').textContent`)
   assert.match(zh, /上下文细分/, 'the breakdown heading is translated')
   assert.match(zh, /系统与其他/, 'and so is the residue bucket')
-  assert.match(zh, /整个会话的累计值/, 'and the cumulative note')
+  assert.match(zh, /包含重发、重试和分支/, 'and the cumulative note')
   assert.equal(await evaluate(`window.stat('消息数')`), '32', 'the grid is translated too')
   assert.match(zh, /请求报告输入量/)
   assert.equal(await evaluate(`(${memoryToggle}).textContent.trim()`), '来自记忆')
@@ -486,10 +611,10 @@ try {
   await evaluate(`window.press(${promptToggle});window.press(${memoryToggle})`)
   await pause(100)
   await evaluate(`window.promptCalls.shift().res(window.fixturePrompt)`)
-  await evaluate(`window.press(document.querySelector('#rail-wrap button[aria-label="Refresh context details"]'))`)
+  await evaluate(`window.moveRing({...window.DETAIL.usage,revision:'next-leaf:3'})`)
   await pause(100)
-  assert.equal(await evaluate('window.memoryCalls[0]?.path'), '/ui/session', 'the pane refresh button reloads open memory')
-  await evaluate(`window.answer();window.manualMemory=window.memoryCalls.shift();window.memoryViewport=${memoryBody};
+  assert.equal(await evaluate('window.memoryCalls[0]?.path'), '/ui/session', 'a new request reloads open memory')
+  await evaluate(`window.answer();window.promptCalls.shift().res(window.fixturePrompt);window.earlierMemory=window.memoryCalls.shift();window.memoryViewport=${memoryBody};
     window.memoryViewport.focus({preventScroll:true});window.memoryViewport.scrollTop=80;
     window.memoryScrollTop=window.memoryViewport.scrollTop;window.pushShell({isStreaming:true});
     window.moveRing({...window.DETAIL.usage,revision:'next-leaf:4'})`)
@@ -504,7 +629,7 @@ try {
   assert.equal(await evaluate(`(${memoryBody})===window.memoryViewport`), true, 'a failed live refresh keeps the last successful memory')
   await evaluate(`window.moveRing({...window.DETAIL.usage,revision:'next-leaf:5'})`)
   await pause(100)
-  await evaluate(`window.answer();window.promptCalls.shift().res(window.fixturePrompt);window.memoryCalls.shift().res([{id:'latest',title:'Latest memory',excerpt:'Latest excerpt'}]);window.manualMemory.res(window.fixtureMemories)`)
+  await evaluate(`window.answer();window.promptCalls.shift().res(window.fixturePrompt);window.memoryCalls.shift().res([{id:'latest',title:'Latest memory',excerpt:'Latest excerpt'}]);window.earlierMemory.res(window.fixtureMemories)`)
   await pause(100)
   assert.equal(await evaluate(`${memoryBody}?.querySelector('li p:last-child')?.textContent`), 'Latest excerpt', 'a superseded refresh cannot overwrite the latest memory')
   await evaluate(`window.moveRing({...window.DETAIL.usage,revision:'earlier-leaf:5',branchRevision:2})`)
@@ -517,8 +642,8 @@ try {
   await pause(100)
   await evaluate(`window.staleCall=window.calls.shift();window.stalePrompt=window.promptCalls.shift();window.staleMemory=window.memoryCalls.shift();window.pushShell({sessionPath:'/ui/another'});void 0`)
   await pause(100)
-  const transition = await evaluate(`({shell:window.fixtureShell().sessionPath,pane:document.querySelector('[data-context-pane]').dataset.contextSession,same:document.querySelector('[data-context-category="toolSchemas"] button')===window.contextExpandedNode,oldConnected:window.contextExpandedNode.isConnected,expanded:document.querySelector('[data-context-category="toolSchemas"] button').getAttribute('aria-expanded')})`)
-  assert.equal(transition.expanded, 'false', 'selecting a different session resets its expansions before the next readout arrives: '+JSON.stringify(transition))
+  assert.equal(await evaluate(`window.contextExpandedNode.isConnected`), false, 'switching sessions releases old expansions')
+  assert.equal(await evaluate(`window.stats().length`), 0, 'no previous-session statistics while the next read is pending')
   assert.equal(await evaluate(`(${promptToggle}).getAttribute('aria-expanded')`), 'false', 'the next session starts with the prompt collapsed')
   assert.equal(await evaluate(`Boolean(${promptBody})`), false, 'the previous prompt is removed as soon as the session changes')
   assert.equal(await evaluate('window.promptCalls.length'), 0, 'the newly selected session keeps its prompt lazy')
@@ -528,11 +653,12 @@ try {
   await pause(100)
   assert.equal(await evaluate('window.promptCalls[0]?.path'), '/ui/another')
   await evaluate(`window.promptCalls.shift().res('Current session prompt');window.stalePrompt.res('Stale session prompt');window.memoryCalls.shift().res([{id:'current',title:'Current session memory',excerpt:'Current excerpt'}]);window.staleMemory.res(window.fixtureMemories)`)
-  await evaluate(`window.DETAIL.request=null;window.DETAIL.sessionPath='/ui/another';window.DETAIL.provider='new-provider';window.answer()`)
+  await evaluate(`window.DETAIL.request=null;window.DETAIL.compaction=undefined;window.DETAIL.sessionPath='/ui/another';window.DETAIL.provider='new-provider';window.answer()`)
   await pause(150)
   await evaluate(`window.staleCall.res({...window.DETAIL,provider:'stale-provider'});void 0`)
   await pause(150)
   assert.equal(await evaluate(`window.stat('Provider')`), 'new-provider', 'an older session response cannot overwrite the current readout')
+  assert.equal(await evaluate(`window.stat('Compact at')`), '—', 'unavailable policy keeps its cell without guessing a threshold')
   assert.equal(await evaluate(`window.stat('Composition source')`), 'Session projection')
   assert.equal(await evaluate(`!!document.querySelector('[data-context-request]')`), false, 'older logs show no fabricated request metadata')
   assert.equal(await evaluate(`document.querySelector('[data-context-category="toolSchemas"] button').getAttribute('aria-expanded')`), 'false', 'a different session starts with its own collapsed categories')

@@ -7,6 +7,7 @@ Pierre Computer Company's default/table icons; PDF, W, chart, music and play
 marks and the revised spreadsheet header are Pith additions.
 The Python override adapts the Pierre TypeScript tile with a Pith PY monogram.
 The squircle Sass override is an independently drawn Pith S monogram.
+The archive override redraws the Pierre archive folder with a horizontal zipper.
 The unchanged Pierre palette supplies their light/dark colors.
 
 Distributed under Apache-2.0. See the Pierre LICENSE.txt and NOTICE.txt.

@@ -237,7 +237,7 @@ function ImagePreviewHost({
         initialFocusRef={viewportRef}
         ariaLabel={image?.label || t('imagePreview.dialogLabel')}
         closeButtonLabel={t('imagePreview.close')}
-        className="h-[min(78vh,48rem)] max-w-[min(92vw,72rem)] bg-background/35 backdrop-blur-md"
+        className="h-(--image-preview-height) max-w-(--image-preview-width) bg-background/35 backdrop-blur-md"
       >
         {request && image ? <ImageZoom key={request.id} image={image} viewportRef={viewportRef}
           navigation={index >= 0 && (images.length > 1 || request.group?.loadMore) ? {
@@ -298,9 +298,8 @@ function ImageZoom({ image, viewportRef, navigation }: { image: PreviewImage; vi
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* h-16 centres this row on the modal's own close control (16px inset +
-          32px button = 32px centre), which a h-14 row left 4px above. */}
-      <div className="flex h-16 flex-none items-center gap-3 border-b border-border bg-background px-4 pr-14">
+      {/* Centre the caption on the modal's own close control. */}
+      <div className="flex h-(--image-preview-header) flex-none items-center gap-3 border-b border-border bg-background px-4 pr-14">
         <p className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
           {image.label || t('imagePreview.dialogLabel')}
         </p>
@@ -348,16 +347,7 @@ function ImageZoom({ image, viewportRef, navigation }: { image: PreviewImage; vi
           animate={{ scale: view.scale, x: view.x, y: view.y }}
           // Dragging must track the pointer 1:1; everything else springs.
           transition={dragging || reduce ? { duration: 0 } : ZOOM_SPRING}
-          // The picture itself follows the interface style: `rounded-window` is the
-          // app's top step (0 in the square style, 28px in the squircle style),
-          // chosen so a previewed image is never LESS round than the macOS window
-          // it sits in — that corner is 26pt on Tahoe, 20 on the next release and
-          // 10 before those (a CSS px is a point on macOS, so 28px clears all of
-          // them). The base `corner-shape` rule supplies the shape, so those
-          // corners are a superellipse rather than a circular arc. A replaced
-          // element is clipped by its own radius, so the element box — which the
-          // fit sizing keeps equal to the painted image — is exactly what gets
-          // rounded, at every zoom level.
+          // Clip the fitted image itself so its corners cover native window corners at every zoom level.
           className="max-h-full max-w-full select-none rounded-window object-contain will-change-transform"
         />}
         {failed ? (
@@ -368,7 +358,7 @@ function ImageZoom({ image, viewportRef, navigation }: { image: PreviewImage; vi
         ) : null}
       </div>
 
-      <div className="flex h-14 flex-none items-center justify-end gap-2 border-t border-border bg-background px-4">
+      <div className="flex h-(--image-preview-footer) flex-none items-center justify-end gap-2 border-t border-border bg-background px-4">
         {subtitle ? (
           <p className="mr-auto min-w-0 truncate text-xs tabular-nums text-muted-foreground">
             {subtitle}
@@ -453,6 +443,7 @@ export function PreviewThumb({
   path,
   className,
   imageClassName,
+  matchPreviewCorners,
   onError
 }: {
   src: string
@@ -465,6 +456,8 @@ export function PreviewThumb({
   className?: string
   /** Classes for the `<img>` itself. */
   imageClassName?: string
+  /** Scale the trigger's clip like the fitted preview for uncropped thumbnails. */
+  matchPreviewCorners?: boolean
   /** The bytes could not be decoded — a caller whose image is the row's whole
    * output uses this to fall back to the text that came with it. */
   onError?: () => void
@@ -484,7 +477,18 @@ export function PreviewThumb({
         className
       )}
     >
-      <img src={src} alt={alt ?? ''} onError={onError} className={cn('block', imageClassName)} />
+      <img
+        src={src}
+        alt={alt ?? ''}
+        onLoad={matchPreviewCorners ? ({ currentTarget }) => {
+          const trigger = ref.current
+          if (!trigger || !currentTarget.naturalWidth || !currentTarget.naturalHeight) return
+          trigger.dataset.previewWidth = String(currentTarget.naturalWidth)
+          trigger.dataset.previewHeight = String(currentTarget.naturalHeight)
+        } : undefined}
+        onError={onError}
+        className={cn('block', imageClassName)}
+      />
     </button>
   )
 }

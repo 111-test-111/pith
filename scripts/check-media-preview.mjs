@@ -105,7 +105,7 @@ import {SidebarPanel,fileTabId,filePathForTab} from '/src/components/app/Sidebar
 import {I18nProvider,useI18n} from '/src/i18n/index.tsx';
 import {PiStore} from '/src/state/pi-store.ts';import {FileBrowserStore} from '/src/state/file-browser-store.ts';import {DebugStore} from '/src/state/debug-store.ts';
 import en from '/src/i18n/locales/en.ts';import zh from '/src/i18n/locales/zh-CN.ts';import tw from '/src/i18n/locales/zh-TW.ts';
-import {setUiStyle} from '/src/lib/ui-style.ts';import {setReduceMotion} from '/src/lib/reduce-motion.ts';
+import {setReduceMotion} from '/src/lib/reduce-motion.ts';
 import {mediaUrl as buildMediaUrl} from '/@fs${join(repo, 'src/shared/media.ts')}';
 import '/src/styles.css';
 localStorage.setItem('pi-app:locale','en');
@@ -123,7 +123,7 @@ const App=()=>{
     pane:{files,store:pi,debug,agentRuns:new Map()}}));
 };
 createRoot(document.getElementById('root')).render(React.createElement(React.StrictMode,null,React.createElement(I18nProvider,null,React.createElement(App))));
-window.cwd=cwd;window.files=files;window.en=en;window.zh=zh;window.tw=tw;window.setUiStyle=setUiStyle;window.setReduceMotion=setReduceMotion;
+window.cwd=cwd;window.files=files;window.en=en;window.zh=zh;window.tw=tw;window.setReduceMotion=setReduceMotion;
 window.openFile=name=>files.open(cwd,{path:cwd+'/'+name});
 window.mediaUrl=name=>buildMediaUrl(cwd+'/'+name);
 // Page JS must not be able to read local bytes through the scheme: the response
@@ -305,31 +305,15 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   assert.equal(await evaluate(`document.querySelector('[data-file-media=image] [aria-label="Zoom out"]').disabled`), true, 'the floor disables further zoom-out')
   assert.equal(await evaluate(`document.querySelector('[data-file-media=image] [aria-label="Reset zoom"]').disabled`), false, 'a shrunk image can still reset')
   await shot('image-shrunk')
-  // The picture carries the app's radius step, and the base `corner-shape` rule
-  // turns that radius into a continuous corner: hard-edged in the square style,
-  // a superellipse (never a circular arc) in the squircle style.
   await click('[data-file-media=image] [aria-label="Reset zoom"]')
   await pause(600)
-  const imageCorners = async () => evaluate(`(()=>{const img=document.querySelector('[data-file-media=image] img');const root=getComputedStyle(document.documentElement);return {radius:getComputedStyle(img).borderTopLeftRadius,shape:getComputedStyle(img).cornerShape,step:root.getPropertyValue('--app-radius-window').trim(),corners:document.documentElement.dataset.corners||'(none)'}})()`)
-  const originalCorners = await evaluate(`document.documentElement.dataset.corners || ''`)
-  await evaluate(`document.documentElement.dataset.corners='square'`)
-  await pause(400)
-  const squareImage = await imageCorners()
-  assert.equal(squareImage.step, '0px', 'the square preset collapses the window step')
-  assert.equal(squareImage.radius, '0px', `the square style leaves the picture hard-edged: ${squareImage.radius}`)
-  assert.equal(squareImage.shape, 'superellipse(2)', `the picture carries the app's corner shape: ${squareImage.shape}`)
-  await evaluate(`document.documentElement.dataset.corners='squircle'`)
-  await pause(400)
+  const imageCorners = async () => evaluate(`(()=>{const img=document.querySelector('[data-file-media=image] img');const root=getComputedStyle(document.documentElement);return {radius:getComputedStyle(img).borderTopLeftRadius,shape:getComputedStyle(img).cornerShape,step:root.getPropertyValue('--app-radius-window').trim()}})()`)
   const squircleImage = await imageCorners()
-  assert.equal(squircleImage.step, '28px', 'the squircle preset really moved the window step')
+  assert.equal(squircleImage.step, '28px', 'image previews cover native window corners')
   assert.equal(squircleImage.radius, '28px', `the squircle style rounds the picture: ${squircleImage.radius}`)
   assert.equal(squircleImage.shape, 'superellipse(2)', 'the rounded corner is a superellipse, not a circular arc')
-  // The floor is the point of the choice: macOS window corners are 26pt on Tahoe
-  // (20 on the next release, 10 before those), and a CSS px is a point there.
-  assert.ok(parseFloat(squircleImage.radius) >= 26, `the picture is never less round than the macOS window corner: ${squircleImage.radius}`)
   await shot('image-squircle')
-  await evaluate(originalCorners ? `document.documentElement.dataset.corners=${JSON.stringify(originalCorners)}` : `delete document.documentElement.dataset.corners`)
-  console.log('PASS: image decodes over the scheme, mounts no view tabs, zoom in/reset/shrink-to-50% drive the transform, corners follow the interface style')
+  console.log('PASS: image decodes over the scheme, mounts no view tabs, zoom in/reset/shrink-to-50% drive the transform, corners use the window radius')
 
   // Diagonal swipes pan both axes, including accelerated trackpad momentum.
   await open('large.png')
@@ -448,13 +432,13 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
     assert.equal(await evaluate(`${audioElement}===window.retainedMedia`), true, 'locale changes retain the media element')
     await shot('audio-' + locale)
   }
-  for (const style of ['square', 'squircle']) {
-    await evaluate(`window.setUiStyle(${JSON.stringify(style)});document.documentElement.classList.toggle('dark',${style === 'squircle'});window.setReduceMotion(true)`)
+  for (const theme of ['light', 'dark']) {
+    await evaluate(`document.documentElement.classList.toggle('dark',${theme === 'dark'});window.setReduceMotion(true)`)
     await pause(150)
-    assert.ok(await controlsFit(), 'controls remain reachable in ' + style)
-    await shot('audio-' + style)
+    assert.ok(await controlsFit(), 'controls remain reachable in ' + theme)
+    await shot('audio-' + theme)
   }
-  await evaluate(`window.setUiStyle('square');window.setReduceMotion(false);document.documentElement.classList.remove('dark');const pane=document.querySelector('[data-files-pane]');if(window.originalPaneStyle===null)pane.removeAttribute('style');else pane.setAttribute('style',window.originalPaneStyle)`)
+  await evaluate(`window.setReduceMotion(false);document.documentElement.classList.remove('dark');const pane=document.querySelector('[data-files-pane]');if(window.originalPaneStyle===null)pane.removeAttribute('style');else pane.setAttribute('style',window.originalPaneStyle)`)
   await shot('audio')
   console.log('PASS: audio metadata, real play/pause/replay, pointer and keyboard seeking/volume, mute restoration, speed, recoverable play rejection, responsive controls and live locales/themes')
 

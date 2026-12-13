@@ -35,6 +35,8 @@ try {
   const builtIn = fixture.app.builtInSystemPrompt().text
   await fixture.session.prompt('Reply OK.')
   const baseline = systemText(fixture.requests.at(-1))
+  assert(declaredToolNames(fixture.requests.at(-1)).has('visualize') && baseline.includes('when unrequested'),
+    'the available visualization tool supplies its decision rule to the provider')
   const [preamble, rules, docs] = builtIn.split('\n\n')
   assert.equal(preamble, baseline.split('\n\n', 1)[0], 'Settings uses the SDK opening sent to the model')
   assert.equal(docs, baseline.match(/<docs>[\s\S]*?<\/docs>/)?.[0], 'Settings uses the same document guidance as Pith requests')
@@ -185,6 +187,8 @@ try {
   assert((await resources.app.setSessionMode({ sessionPath: resources.managed.path, mode: 'plan' })).ok)
   await resources.session.prompt('Investigate the fixture in Plan Mode.')
   const plan = systemText(resources.requests.at(-1))
+  assert(!declaredToolNames(resources.requests.at(-1)).has('visualize') && !plan.includes('when unrequested'),
+    'Plan Mode omits both visualization admission and its decision rule')
   assert.equal(resources.app.systemPrompt(resources.managed.path), plan, 'Settled Plan prompt matches the real request')
   assert(plan.includes('Investigate, clarify and design'), 'Plan instructions follow compact formatting')
   assert.deepEqual(skillRows(plan), [['fixture-reader', updatedDescription, readerPath]])

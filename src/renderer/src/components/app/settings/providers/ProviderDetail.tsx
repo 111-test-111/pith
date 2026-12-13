@@ -39,7 +39,7 @@ import { FadeScroll } from '../../FadeScroll'
 import { ModelInputBadges } from '../../ModelInputBadges'
 import { ProviderApiField, ProviderDialog, ProviderNotice } from './ProviderUi'
 import { SettingsHeader } from '../SettingsHeader'
-import { SettingsCard, SettingsGroup, SettingsRow } from '../SettingsRow'
+import { SettingsList, SettingsGroup, SettingsRow } from '../SettingsRow'
 import type { ModelsConfigMutate } from './use-models-config'
 import { ModelEditorDialog, type EditingTarget } from './ModelEditorDialog'
 import { DiscoverDialog } from './DiscoverDialog'
@@ -58,6 +58,7 @@ interface ProviderDetailProps {
 }
 
 interface ModelRow {
+  label?: string
   id: string
   name: string
   contextWindow: number
@@ -210,6 +211,7 @@ export function ProviderDetail({
       return {
         id: model.id,
         name: model.name,
+        label: model.label,
         contextWindow: model.contextWindow,
         reasoning: model.reasoning,
         input: model.input,
@@ -416,7 +418,7 @@ export function ProviderDetail({
   const hiddenModelIds = rows.filter(row => row.source !== 'draft' && row.hidden).map(row => row.id)
   const keyword = query.trim().toLocaleLowerCase()
   const matched = rows.filter(row =>
-    (!keyword || (row.name + ' ' + row.id).toLocaleLowerCase().includes(keyword)) &&
+    (!keyword || [row.name, row.id, row.label].join(' ').toLocaleLowerCase().includes(keyword)) &&
     (filter === 'all' || (filter === 'enabled' ? !row.hidden : row.hidden))
   )
   const shown = [...matched].sort((a, b) => Number(a.hidden) - Number(b.hidden)).slice(0, 300)
@@ -451,7 +453,7 @@ export function ProviderDetail({
 
       <SettingsGroup title={t('settings.providerBasicInfo')} description={t('settings.providerBasicInfoHint')}>
         {config ? (
-          <div data-form-items className="grid gap-5 p-4 md:grid-cols-2">
+          <div data-form-items className="grid gap-5 py-4 md:grid-cols-2">
             <Input
               label={t('settings.displayName')} value={entry?.name ? String(entry.name) : ''}
               onChange={value => setEntryField(value.trim() ? { name: value } : { name: undefined })}
@@ -469,7 +471,7 @@ export function ProviderDetail({
               classNames={{ ...FORM_INPUT_LABEL, root: 'md:col-span-2', input: 'font-mono' }}
             />
           </div>
-        ) : <p className="p-4 text-sm text-muted-foreground">{t('settings.loadingModels')}</p>}
+        ) : <p className="py-4 text-sm text-muted-foreground">{t('settings.loadingModels')}</p>}
       </SettingsGroup>
 
       {showApiKey || hasOauth ? (
@@ -483,7 +485,7 @@ export function ProviderDetail({
             </Button>
           ) : null}
         >
-          <div data-form-items className="space-y-5 p-4">
+          <div data-form-items className="space-y-5 py-4">
             {hasKey && hasOauth ? (
               <div role="group" aria-label={t('settings.signInMethod')}>
                 <p className={FORM_FIELD_HEADING}>{t('settings.signInMethod')}</p>
@@ -520,11 +522,11 @@ export function ProviderDetail({
                   />
                 ) : (
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <p className="min-w-0 text-sm leading-ui text-muted-foreground">{t(provider.authenticated ? 'settings.providerOAuthConnected' : 'settings.oauthSignInDesc')}</p>
+                    <p className="min-w-0 text-sm leading-ui text-muted-foreground">{t(provider.authenticated ? 'settings.providerOAuthConnected' : provider.id === 'google-ai-ultra' ? 'settings.googleUltraHint' : 'settings.oauthSignInDesc')}</p>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Button variant="outline" size="sm" disabled={busyAuth} onClick={() => void startOauth()}>
                         <Globe className="size-3.5" />
-                        {t(provider.authenticated ? 'settings.relogin' : provider.id === 'openai' ? 'settings.signInWithChatGPT' : 'settings.oauthSignIn')}
+                        {t(provider.authenticated ? 'settings.relogin' : provider.id === 'openai' ? 'settings.signInWithChatGPT' : provider.id === 'google-ai-ultra' ? 'settings.signInWithGoogle' : 'settings.oauthSignIn')}
                       </Button>
                       {provider.authenticated ? (
                         <Button variant="destructive" size="sm" disabled={busyAuth} onClick={() => void logout()}>
@@ -560,7 +562,7 @@ export function ProviderDetail({
           </Button>
         </>}
       >
-        <div className="space-y-3 p-4">
+        <div className="space-y-3 py-4">
           <Input value={query} onChange={setQuery} leftIcon={<Search />}
             placeholder={t('settings.searchProviderModels')} aria-label={t('settings.searchProviderModels')} />
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -582,9 +584,9 @@ export function ProviderDetail({
           </div>
         </div>
         {inventoryError ? (
-          <div className="p-4"><ProviderNotice tone="error" action={<Button variant="ghost" size="sm" onClick={() => void loadInventory()}>{t('settings.providerRetry')}</Button>}>{inventoryError}</ProviderNotice></div>
+          <div className="py-4"><ProviderNotice tone="error" action={<Button variant="ghost" size="sm" onClick={() => void loadInventory()}>{t('settings.providerRetry')}</Button>}>{inventoryError}</ProviderNotice></div>
         ) : null}
-        <FadeScroll className="max-h-[26rem] px-4 py-1">
+        <FadeScroll className="max-h-[26rem] px-1 py-1">
           <div className="divide-y divide-border/60">
             {inventory === null ? (
               <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />{t('settings.loadingModels')}</div>
@@ -603,7 +605,7 @@ export function ProviderDetail({
                   aria-label={t('settings.editModelNamed', { name: row.name || row.id || t('settings.modelDraft') })}
                   onClick={() => editRow(row)}>
                   <span className="min-w-0 flex-1">
-                    <span className={'block truncate ' + (row.hidden ? 'text-muted-foreground' : 'text-foreground')}>{row.name || row.id || t('settings.modelDraft')}</span>
+                    <span className={'block truncate ' + (row.hidden ? 'text-muted-foreground' : 'text-foreground')}>{row.name || row.id || t('settings.modelDraft')}{row.label && <span className="ml-2 font-normal text-muted-foreground">{row.label}</span>}</span>
                     {row.name && row.id && row.name !== row.id ? <span className="block truncate font-mono text-xs font-normal text-muted-foreground">{row.id}</span> : null}
                   </span>
                   <span className="flex max-w-[50%] shrink-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-xs font-normal text-muted-foreground">
@@ -633,20 +635,20 @@ export function ProviderDetail({
             ))}
           </div>
         </FadeScroll>
-        <div className="space-y-1 px-4 py-3 text-xs leading-ui-tight text-muted-foreground">
+        <div className="space-y-1 py-3 text-xs leading-ui-tight text-muted-foreground">
           {matched.length > shown.length ? <p>{t('settings.discoverCapped', { shown: shown.length, total: matched.length })}</p> : null}
           <p>{t('settings.providerModelsHint')}</p>
         </div>
       </SettingsGroup>
 
       {config ? (
-        <SettingsCard>
+        <SettingsList leadingDivider>
           <SettingsRow label={t('settings.deleteProvider')} description={t('settings.providerRemoveHint')}>
             <Button variant="destructive" size="sm" onClick={() => { setActionError(null); setConfirmDelete(true) }}>
               <Trash2 className="size-3.5" />{t('common.delete')}
             </Button>
           </SettingsRow>
-        </SettingsCard>
+        </SettingsList>
       ) : null}
 
       <ModelEditorDialog target={editing} providerId={provider.id} entry={entry} mutate={mutate} flush={flush} onClose={() => setEditing(null)} />

@@ -1,3 +1,5 @@
+import type { ToolPreset } from './tool-preset'
+import type { OutputUsage } from './output-usage'
 /**
  * Shared DTO types across the Electron main process (Pi SDK) and the
  * beUI renderer. These mirror the structural shapes of pi-ai messages so
@@ -8,6 +10,7 @@ import type { AskUserRecordDTO, PendingAskUserDTO } from './ask-user'
 import type { GoalSnapshotDTO } from './goal'
 import type { AssistantMessageDiagnosticDTO } from './provider-errors'
 import type { VisionStateDTO, VisionErrorDTO } from './vision'
+import type { VisualizationRef } from './visualization'
 import type { CompactionProcessDTO, CompactionProcessStateDTO, CompactionQueueStateDTO } from './compaction'
 import type { TableFormat } from './table'
 import type { ComposerDraftDTO } from './composer-draft'
@@ -39,74 +42,11 @@ export interface WindowFocusDTO {
   focused: boolean
 }
 
-export const PICTURE_IN_PICTURE_FRAME_RATES = [1, 2, 5, 10, 15] as const
-export const PICTURE_IN_PICTURE_POSITIONS = [
-  'last', 'center', 'top-left', 'top-right', 'bottom-left', 'bottom-right'
-] as const
-export const PICTURE_IN_PICTURE_SCALES = ['last', '35', '50', '65'] as const
-
-export interface PictureInPicturePreferencesDTO {
-  frameRate: (typeof PICTURE_IN_PICTURE_FRAME_RATES)[number]
-  position: (typeof PICTURE_IN_PICTURE_POSITIONS)[number]
-  initialScale: (typeof PICTURE_IN_PICTURE_SCALES)[number]
-  startPinned: boolean
-}
-
-export const DEFAULT_PICTURE_IN_PICTURE_PREFERENCES: PictureInPicturePreferencesDTO = {
-  frameRate: 5,
-  position: 'last',
-  initialScale: 'last',
-  startPinned: true
-}
-
-/** The same validation is used for disk migration and renderer IPC updates. */
-export function normalizePictureInPicturePreferences(
-  input: unknown,
-  fallback: PictureInPicturePreferencesDTO = DEFAULT_PICTURE_IN_PICTURE_PREFERENCES
-): PictureInPicturePreferencesDTO {
-  const value = input && typeof input === 'object' ? input as Record<string, unknown> : {}
-  return {
-    frameRate: PICTURE_IN_PICTURE_FRAME_RATES.includes(value.frameRate as PictureInPicturePreferencesDTO['frameRate'])
-      ? value.frameRate as PictureInPicturePreferencesDTO['frameRate'] : fallback.frameRate,
-    position: PICTURE_IN_PICTURE_POSITIONS.includes(value.position as PictureInPicturePreferencesDTO['position'])
-      ? value.position as PictureInPicturePreferencesDTO['position'] : fallback.position,
-    initialScale: PICTURE_IN_PICTURE_SCALES.includes(value.initialScale as PictureInPicturePreferencesDTO['initialScale'])
-      ? value.initialScale as PictureInPicturePreferencesDTO['initialScale'] : fallback.initialScale,
-    startPinned: typeof value.startPinned === 'boolean' ? value.startPinned : fallback.startPinned
-  }
-}
-
-/** The portion of the full renderer projected into the compact window. */
-export interface PictureInPictureSourceDTO {
-  kind: 'conversation' | 'sidebar'
-  rect: { x: number; y: number; width: number; height: number }
-}
-
-export interface PictureInPictureOpenRequest {
-  sessionPath: string
-  source: PictureInPictureSourceDTO
-}
-
-/** State of the movable picture-in-picture window. */
-export interface PictureInPictureStateDTO {
-  sessionPath: string
-  pinned: boolean
-  frameRate: PictureInPicturePreferencesDTO['frameRate']
-  source: PictureInPictureSourceDTO['kind']
-  canZoomIn: boolean
-  canZoomOut: boolean
-}
-
-export interface PictureInPictureFrameDTO {
-  sequence: number
-  width: number
-  height: number
-  dataUrl: string
-}
-
 export interface TextContent {
   type: 'text'
   text: string
+  /** Opaque provider metadata. Responses can encode a message id and phase. */
+  textSignature?: string
 }
 
 export interface ThinkingContent {
@@ -147,7 +87,7 @@ export interface UserMsg extends CompletedAt {
   timestamp: number
 }
 
-export interface UsageDTO {
+export interface UsageDTO extends OutputUsage {
   input: number
   output: number
   cacheRead: number
@@ -179,6 +119,8 @@ export interface ToolResultMsg extends CompletedAt {
   usage?: UsageDTO
   /** App-owned stamp, attached only after a valid submission is persisted. */
   planSubmission?: PlanSubmissionRef
+  /** Derived from a committed tool result on the selected branch. */
+  visualization?: VisualizationRef
   role: 'toolResult'
   toolCallId: string
   toolName: string
@@ -312,8 +254,16 @@ export interface ModelRefDTO {
   reasoning: boolean
 }
 
-export interface ModelDTO extends ModelRefDTO {
+/** Provider-supplied display metadata. Selection and persistence use provider/id. */
+export interface ModelListMetadata {
+  rank?: number
+  label?: string
+}
+
+export interface ModelDTO extends ModelRefDTO, ModelListMetadata {
   providerName: string
+  /** Room sessions use physical models with an app-configured transport. */
+  availableInRooms?: false
   /** The SDK's per-model supported thinking levels, including opt-in xhigh/max. */
   thinkingLevels?: ThinkingLevel[]
   input: string[]
@@ -407,7 +357,7 @@ export interface ModelsConfigDTO {
  * One composed model row of a provider inventory: registry ∪ models.json
  * carriers with overrides applied, plus the provenance the editor needs.
  */
-export interface ProviderModelDTO {
+export interface ProviderModelDTO extends ModelListMetadata {
   id: string
   name: string
   contextWindow: number
@@ -477,7 +427,7 @@ export type CatalogRecommendationDTO = {
  * model editor's "copy from model". Carries the effective
  * thinkingLevelMap/compat because copies need real values, not provenance.
  */
-export interface ModelConfigSourceDTO {
+export interface ModelConfigSourceDTO extends ModelListMetadata {
   providerId: string
   providerName: string
   id: string
@@ -577,7 +527,7 @@ export interface SessionSearchResultDTO {
 // every session file in the shared ~/.pi/agent/sessions tree.
 // ---------------------------------------------------------------------------
 
-export interface UsageDayPointDTO {
+export interface UsageDayPointDTO extends OutputUsage {
   totalFromProvider?: boolean
   tokens: number
   /** USD; 0 when the provider has no pricing configured. */
@@ -600,7 +550,7 @@ export interface UsageModelSeriesDTO {
 
 /** One conversation turn — everything the model ran between two user
  * messages (or file boundaries), merged across requests and models. */
-export interface UsageTurnRecordDTO {
+export interface UsageTurnRecordDTO extends OutputUsage {
   totalFromProvider?: boolean
   /** Turn start (the user message), epoch ms; falls back to the first request. */
   startTs: number
@@ -685,6 +635,13 @@ export interface ContextCategoryDTO {
 
 /** Statistics of one observed model request, after app/extension transforms
  * and before provider serialization. No prompt or message bodies are carried. */
+export interface RequestPrefixDTO {
+  status: 'baseline' | 'preserved' | 'model' | 'tools' | 'system' | 'settings' | 'messages' | 'unknown'
+  /** Provider input items, never token counts or a claim of a cache hit. */
+  matched: number
+  previous: number
+}
+
 export interface ContextRequestDTO {
   id: string
   startedAt: number
@@ -692,11 +649,32 @@ export interface ContextRequestDTO {
   model: string
   /** True when the provider's final onPayload callback was captured too. */
   payloadCaptured: boolean
+  prefix?: RequestPrefixDTO
+  cache?: { input: number; read: number; write: number }
   /** Reported input + cache read + cache write, excluding generated output.
    * Null while running or when a failed request reported no input usage. */
   inputTokens: number | null
   breakdown: ContextBreakdownDTO
   categories: ContextCategoryDTO[]
+}
+
+export type CacheWarmingReason = 'disabled' | 'waiting' | 'changed' | 'unavailable' | 'unsafe' | 'noCache'
+  | 'noLifetime' | 'settled' | 'expired' | 'extension' | 'uneconomic' | 'missed'
+
+export interface ContextWarmingDTO {
+  /** Missing on disk. The schedule and economics belong to the live SDK only. */
+  live: {
+    mode: 'idle' | 'streaming' | 'off'
+    state: 'scheduled' | 'refreshing' | 'inactive'
+    reason?: CacheWarmingReason
+    nextWarmAt?: number
+    estimatedCost?: number
+    expectedSavings?: number
+  } | null
+  /** A subset of the existing whole-file bill. */
+  calls: number
+  cost: number | null
+  totalFromProvider: boolean
 }
 
 /**
@@ -707,6 +685,8 @@ export interface ContextRequestDTO {
  * are explicit estimates, independent of provider usage and cumulative billing.
  */
 export interface ContextDetailDTO {
+  warming: ContextWarmingDTO
+  compaction?: { enabled: boolean; threshold: number; keepRecentTokens: number }
   totalFromProvider?: boolean
   sessionId: string
   sessionPath: string | null
@@ -735,6 +715,7 @@ export interface ContextDetailDTO {
     output: number
     /** Subset of `output`; null when no provider reported a reasoning split. */
     reasoning: number | null
+    imageOutput: number | null
     cacheRead: number
     cacheWrite: number
     /** Cumulative billed tokens over the whole session, NOT the context size. */
@@ -1302,6 +1283,9 @@ export interface AppInfoDTO {
   folders: string[]
   /** Whether AGENTS.md/CLAUDE.md context files are injected into the prompt. */
   contextFiles: boolean
+  referenceLargeFiles: boolean
+  officePreviewEnabled: boolean
+  newChatToolPreset: ToolPreset
   /** What the next launch opens. */
   startup: StartupSessionMode
   /** Whether subagent delegation is enabled. */
@@ -1356,6 +1340,7 @@ export interface BashTaskDTO {
   sessionPath: string
   toolCallId: string
   command: string
+  description?: string
   cwd: string
   status: BashTaskStatus
   background: boolean

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <style>@media(prefers-color-scheme:dark){:root{--paint-0:#ffad79;--paint-1:#f4774f}}</style>
+  <g transform="translate(8 8) scale(0.94) translate(-8 -8)">
+    <path d="M3.87 9.09C1.6 7.56 1.92 4.88 4.05 3.65L7.39 1.76C10.73 -.04 14.82 3.86 12.55 6.81C12.2 7.28 11.75 7.63 11.11 8.01L7.89 9.89" fill="none" stroke="var(--paint-0,#f27848)" stroke-width="2.16" stroke-linecap="round" stroke-linejoin="round"/>
+    <g transform="rotate(180 8 8)">
+      <path d="M3.87 9.09C1.6 7.56 1.92 4.88 4.05 3.65L7.39 1.76C10.73 -.04 14.82 3.86 12.55 6.81C12.2 7.28 11.75 7.63 11.11 8.01L7.89 9.89" fill="none" stroke="var(--paint-1,#d54e27)" stroke-width="2.16" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+</svg>

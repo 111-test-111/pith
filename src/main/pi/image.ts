@@ -1,12 +1,8 @@
 /**
  * The app's `image` tool: generate and edit images through OpenRouter.
  *
- * The tool is deliberately model-first and protocol-aware. Both OpenRouter
- * protocols are reachable — the native `/api/v1/images` endpoint (registered by
- * `image-protocol.ts` as the `openrouter-native-images` Pi image API) and Pi's
- * own chat/completions image API — and `protocol: "auto"` resolves which one a
- * model actually serves, remembering the answer so the mismatch costs at most
- * one failed request.
+ * Pi handles both OpenRouter protocols through the source provider. Pith
+ * selects controls and keeps file effects inside the session's policy.
  *
  * Bytes land on disk. Every target is resolved through the session's file
  * policy first (`writableTarget`) and the target is validated *before* the
@@ -23,10 +19,8 @@ import { commitImageFile } from './image-files'
 import { MAX_IMAGE_BYTES, validateGeneratedImage } from './image-output'
 import type { SandboxMode } from '../sandbox/types'
 import {
-  ensureOpenRouterNativeImages, IMAGE_PARAMS_METADATA_KEY, isProtocolMismatch, nativeModelFor,
-  imageRouting, imageResponseFetch, IMAGE_REQUEST_TIMEOUT_MS,
-  OPENROUTER_SOURCE_PROVIDER_ID, type ImageGenerationResult, type ImageRequestContent,
-  type ImageRequestParams
+  imageControls, requestImages, IMAGE_REQUEST_TIMEOUT_MS, isProtocolMismatch,
+  type ImageGenerationResult, type ImageRequestContent
 } from './image-protocol'
 import {
   IMAGE_ASPECT_RATIOS, IMAGE_BACKGROUNDS, IMAGE_DATA_COLLECTIONS, IMAGE_MAX_COUNT,
@@ -55,32 +49,32 @@ function stringEnum<T extends string[]>(values: readonly [...T], description?: s
 
 const parameters = Type.Object({
   action: stringEnum(['generate', 'edit'] as const,
-    'Use generate for text-only requests and edit for any reference image.'),
-  prompt: Type.String({ minLength: 1, maxLength: 32000, description: 'Describe the image or changes, including subject, style, lighting and composition.' }),
-  model: Type.Optional(Type.String({ minLength: 1, maxLength: 256, description: `OpenRouter image model slug. Defaults to ${DEFAULT_MODEL}.` })),
+    'Edit for any reference image.'),
+  prompt: Type.String({ minLength: 1, maxLength: 32000, description: 'Image or change, including style and composition.' }),
+  model: Type.Optional(Type.String({ minLength: 1, maxLength: 256, description: `OpenRouter slug, default ${DEFAULT_MODEL}.` })),
   protocol: Type.Optional(stringEnum(['auto', 'native', 'chat'] as const,
-    'auto (default) switches endpoints only on mismatch. Use native for required generation controls or chat for data_collection routing.')),
+    'auto switches on mismatch. native for controls, chat for data_collection.')),
   input_images: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 4096 }), {
     minItems: 1, maxItems: MAX_INPUT_IMAGES,
-    description: 'Local PNG, JPEG, GIF or WebP paths. Required for edit.'
+    description: 'Edit requires local PNG/JPEG/GIF/WebP paths.'
   })),
-  n: Type.Optional(Type.Integer({ minimum: 1, maximum: IMAGE_MAX_COUNT, description: 'Maximum output count, default 1. Single-image models require 1.' })),
+  n: Type.Optional(Type.Integer({ minimum: 1, maximum: IMAGE_MAX_COUNT, description: 'Default 1. Single-image models require 1.' })),
   resolution: Type.Optional(stringEnum(IMAGE_RESOLUTIONS, 'Resolution tier.')),
   aspect_ratio: Type.Optional(stringEnum(IMAGE_ASPECT_RATIOS)),
-  size: Type.Optional(Type.String({ minLength: 2, maxLength: 32, description: 'Model-specific dimensions or tier shorthand.' })),
+  size: Type.Optional(Type.String({ minLength: 2, maxLength: 32, description: 'Dimensions or tier.' })),
   quality: Type.Optional(stringEnum(IMAGE_QUALITIES)),
   output_format: Type.Optional(stringEnum(IMAGE_OUTPUT_FORMATS)),
   background: Type.Optional(stringEnum(IMAGE_BACKGROUNDS)),
-  output_compression: Type.Optional(Type.Integer({ minimum: 0, maximum: 100, description: 'Compression for supported output formats.' })),
-  seed: Type.Optional(Type.Integer({ minimum: 0, description: 'Seed for reproducibility where supported.' })),
-  allow_fallbacks: Type.Optional(Type.Boolean({ description: 'Allow OpenRouter to try another provider.' })),
-  require_parameters: Type.Optional(Type.Boolean({ description: 'Reject chat if it would drop requested generation controls. Native provider filtering is unverified.' })),
-  data_collection: Type.Optional(stringEnum(IMAGE_DATA_COLLECTIONS, 'Chat provider data policy. Native enforcement is unverified.')),
-  only: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 16, description: 'Allowed upstream provider slugs.' })),
-  order: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 16, description: 'Preferred upstream provider order.' })),
-  ignore: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 16, description: 'Excluded upstream provider slugs.' })),
-  output_path: Type.Optional(Type.String({ minLength: 1, maxLength: 4096, description: `File or directory. Use a directory for multiple images. Defaults to a prompt-based name under ${DEFAULT_DIRECTORY}/. Prefer a short subject-based filename.` })),
-  overwrite: Type.Optional(Type.Boolean({ description: 'Replace an existing explicit file. Defaults to false.' }))
+  output_compression: Type.Optional(Type.Integer({ minimum: 0, maximum: 100, description: 'Supported formats only.' })),
+  seed: Type.Optional(Type.Integer({ minimum: 0, description: 'If supported.' })),
+  allow_fallbacks: Type.Optional(Type.Boolean({ description: 'Allow provider fallback.' })),
+  require_parameters: Type.Optional(Type.Boolean({ description: 'Reject dropped chat controls. Native filtering unverified.' })),
+  data_collection: Type.Optional(stringEnum(IMAGE_DATA_COLLECTIONS, 'Chat policy. Native enforcement unverified.')),
+  only: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 16, description: 'Allowed provider slugs.' })),
+  order: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 16, description: 'Preferred providers.' })),
+  ignore: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 16, description: 'Excluded providers.' })),
+  output_path: Type.Optional(Type.String({ minLength: 1, maxLength: 4096, description: `File or directory (required for batches). Defaults under ${DEFAULT_DIRECTORY}/.` })),
+  overwrite: Type.Optional(Type.Boolean({ description: 'Replace explicit file, default false.' }))
 })
 
 export interface ImageToolOptions {
@@ -98,39 +92,8 @@ export interface ImageToolOptions {
   recordGeneration?: (record: ImageGenerationRecord) => void
 }
 
-/**
- * Protocol already proven for a model id. OpenRouter's protocol support is a
- * property of the model, not of this session, so one process-wide map is right;
- * a wrong guess costs one discarded request and then never repeats.
- */
+// Cache the successful route only while the catalog still advertises the same API.
 const proven = new Map<string, ResolvedImageProtocol>()
-
-function protocolParams(args: Record<string, unknown>): ImageRequestParams {
-  const routing = {
-    allowFallbacks: args.allow_fallbacks as boolean | undefined,
-    requireParameters: args.require_parameters as boolean | undefined,
-    dataCollection: args.data_collection as 'deny' | 'allow' | undefined,
-    only: args.only as string[] | undefined,
-    order: args.order as string[] | undefined,
-    ignore: args.ignore as string[] | undefined
-  }
-  const hasRouting = Object.values(routing).some((value) => value !== undefined)
-  const params: ImageRequestParams = {}
-  if (args.n !== undefined) params.n = args.n as number
-  if (args.resolution !== undefined) params.resolution = args.resolution as string
-  if (args.aspect_ratio !== undefined) params.aspectRatio = args.aspect_ratio as string
-  if (args.size !== undefined) params.size = args.size as string
-  if (args.quality !== undefined) params.quality = args.quality as string
-  if (args.output_format !== undefined) params.outputFormat = args.output_format as string
-  if (args.background !== undefined) params.background = args.background as string
-  if (args.output_compression !== undefined) params.outputCompression = args.output_compression as number
-  if (args.seed !== undefined) params.seed = args.seed as number
-  if (hasRouting) params.routing = routing
-  return params
-}
-
-/** Which parameters the chat/completions protocol cannot express. */
-const CHAT_PROTOCOL_UNSUPPORTED = ['n', 'resolution', 'aspect_ratio', 'size', 'quality', 'output_format', 'background', 'output_compression', 'seed']
 
 /** A short fallback; explicit content names remain preferable. */
 function imageName(prompt: string): string {
@@ -251,7 +214,7 @@ async function readInputImages(paths: readonly string[], cwd: string): Promise<I
 
 /** Model ids worth suggesting when the requested one does not resolve. */
 async function suggestions(runtime: ModelRuntime, modelId: string): Promise<string[]> {
-  const available = await runtime.getAvailableOfType('image').catch(() => [])
+  const available = await runtime.getAvailableOfType('image', 'openrouter').catch(() => [])
   const [head, tail] = modelId.split('/')
   const tokens = [tail ?? head, head].filter((token): token is string => Boolean(token)).map((token) => token.toLowerCase())
   const matching = available.filter(model => tokens.some((token) => model.id.toLowerCase().includes(token)))
@@ -271,9 +234,9 @@ export function createImageTool(options: ImageToolOptions) {
     label: 'Generate or edit image',
     promptSnippet: 'Generate or edit images with OpenRouter',
     description: [
-      'Generate or edit images with OpenRouter and save them locally. Resolve relative paths from the session directory.',
-      `Before calling, read and follow the openrouter-image skill at ${JSON.stringify(skillPath)} and its relevant model and parameter references. Resolve references from the skill directory and reuse guidance already in context.`,
-      'Honor the requested model and use its supported controls. Call present for every saved path, including partial successes.'
+      'Generate or edit via OpenRouter. Paths use session cwd.',
+      `First read openrouter-image at ${JSON.stringify(skillPath)} and relevant skill-relative references. Reuse loaded guidance.`,
+      'Honor requested model and supported controls. Call present for every saved path, including partial successes.'
     ].join(' '),
     parameters,
     executionMode: 'sequential',
@@ -299,23 +262,24 @@ export function createImageTool(options: ImageToolOptions) {
         if (options.isPlanRestricted?.()) throw new Error('image-file-effect-refused-in-plan-mode')
       }
       assertAdmitted()
-      await ensureOpenRouterNativeImages(options.runtime)
-      assertAdmitted()
-      const native = nativeModelFor(options.runtime, modelId)
-      const chat = options.runtime.getModelOfType('image', OPENROUTER_SOURCE_PROVIDER_ID, modelId)
-      if (!native && !chat) {
+      const source = options.runtime.getModelOfType('image', 'openrouter', modelId)
+      if (!source) {
         const hints = await suggestions(options.runtime, modelId)
         throw new Error(`No OpenRouter image model named "${modelId}". Available models include: ${hints.join(', ')}`)
       }
       const input: ImageRequestContent[] = [{ type: 'text', text: prompt }, ...await readInputImages(inputPaths, options.cwd)]
-      const params = protocolParams(args as Record<string, unknown>)
-      const count = params.n ?? 1
+      const controls = imageControls(args)
+      const count = args.n ?? 1
       assertAdmitted()
       const plan = await resolveTargets(args as Record<string, unknown>, count, options)
-      const preferred = proven.get(modelId) ?? 'native'
-      const order: ResolvedImageProtocol[] = requested === 'auto'
-        ? [preferred, preferred === 'native' ? 'chat' : 'native'] : [requested]
-      const ignored = CHAT_PROTOCOL_UNSUPPORTED.filter(key => args[key as keyof typeof args] !== undefined && !(key === 'n' && count === 1))
+      const { ignored } = controls
+      const routeKey = JSON.stringify([modelId, source.api])
+      const preferred = ignored.length ? 'native'
+        : proven.get(routeKey) ?? (source.api === 'openrouter-chat-images' ? 'chat' : 'native')
+      let order: ResolvedImageProtocol[]
+      if (requested !== 'auto') order = [requested]
+      else if (controls.nativeTier) order = [args.data_collection === 'deny' ? 'chat' : 'native']
+      else order = [preferred, preferred === 'native' ? 'chat' : 'native']
       const files: GeneratedImageFile[] = []
       const fileHashes: Record<string, string> = {}
       let remembered = false
@@ -331,6 +295,11 @@ export function createImageTool(options: ImageToolOptions) {
       const addUsage = (next: ImageGenerationResult['usage']) => {
         if (!next) return
         if (!usage) { usage = { ...next, cost: { ...next.cost } }; return }
+        // These are subsets of output. Preserve an unknown split across retries.
+        for (const key of ['reasoning', 'imageOutput'] as const) {
+          if ((usage.output && usage[key] === undefined) || (next.output && next[key] === undefined)) delete usage[key]
+          else if (usage[key] !== undefined || next[key] !== undefined) usage[key] = (usage[key] ?? 0) + (next[key] ?? 0)
+        }
         for (const key of ['input', 'output', 'cacheRead', 'cacheWrite', 'totalTokens'] as const) usage[key] += next[key]
         usage.cost.totalFromProvider = usage.cost.totalFromProvider === true && next.cost.totalFromProvider === true
         for (const key of ['input', 'output', 'cacheRead', 'cacheWrite', 'total'] as const) usage.cost[key] += next.cost[key]
@@ -354,32 +323,28 @@ export function createImageTool(options: ImageToolOptions) {
           assertAdmitted()
           requestSignal.throwIfAborted()
           used = protocol
-          const model = protocol === 'native' ? native : chat
-          if (!model) { failures.push(`${protocol}: model is not served on this protocol`); continue }
+          if (protocol === 'chat' && controls.nativeTier) {
+            const privacy = args.data_collection === 'deny' ? ' The data_collection restriction requires chat.' : ''
+            throw new Error(`The ${controls.nativeTier} tier requires the native image endpoint.${privacy} Chat supports 1K, 2K or 4K on compatible models.`)
+          }
           if (protocol === 'chat' && ignored.length && args.require_parameters === true) {
             throw new Error(`The chat protocol cannot apply required parameters: ${ignored.join(', ')}. Use the native protocol or another model.`)
           }
-          let billed: ImageGenerationResult['usage']
-          const provider = imageRouting(params.routing)
-          const attempt = await options.runtime.generateImages(model, { input }, {
-            signal: requestSignal, timeoutMs, maxRetries: 0,
-            ...(protocol === 'native' ? { metadata: { [IMAGE_PARAMS_METADATA_KEY]: params } } : {
-              fetch: imageResponseFetch(value => { if (value) billed = value }),
-              onPayload: payload => ({ ...(payload as Record<string, unknown>), ...(provider ? { provider } : {}) })
-            })
-          })
-          if (billed) attempt.usage = billed
+          const { attempt, status } = await requestImages(options.runtime, source, protocol, input, controls, requestSignal, timeoutMs, assertAdmitted)
           addUsage(attempt.usage)
           requestSignal.throwIfAborted()
           if (attempt.stopReason === 'stop' && attempt.output.some(block => block.type === 'image')) {
             result = attempt
-            if (requested === 'auto') {
-              proven.set(modelId, protocol)
+            if (requested === 'auto' && !ignored.length) {
+              proven.set(routeKey, protocol)
               if (proven.size > 256) proven.delete(proven.keys().next().value!)
             }
             break
           }
           failures.push(failureText(attempt, modelId, protocol))
+          // Rate limits, authentication and server errors can also mention
+          // the endpoint. Their HTTP status rules out a protocol probe.
+          if (status !== undefined && ![200, 400, 404, 422].includes(status)) break
           if (requested !== 'auto' || !isProtocolMismatch(attempt.errorMessage ?? '')) break
         }
         if (!result) throw new Error(`Could not generate with "${modelId}". ${failures.join(' | ')}`)

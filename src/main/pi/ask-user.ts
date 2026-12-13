@@ -207,23 +207,23 @@ const parameters = Type.Object({
     Type.Enum(['blocking', 'async'], {
       type: 'string',
       description:
-        'blocking (default) waits when you need the answer first. async returns a receipt while independent work continues. The outcome arrives later as a message.'
+        'Default blocking waits. async returns a receipt and delivers answers later.'
     })
   ),
   questions: Type.Array(
     Type.Object({
-      question: Type.String({ description: 'The complete question text, self-contained' }),
-      header: Type.Optional(Type.String({ description: 'Short tab label for the question (max 12 chars)' })),
+      question: Type.String({ description: 'Self-contained question.' }),
+      header: Type.Optional(Type.String({ description: 'Tab label, ≤12 characters.' })),
       options: Type.Array(
         Type.Object({
-          label: Type.String({ description: 'Concise display label for the option' }),
-          description: Type.Optional(Type.String({ description: 'One-line explanation shown under the label' }))
+          label: Type.String({ description: 'Option label.' }),
+          description: Type.Optional(Type.String({ description: 'One-line explanation.' }))
         }),
-        { minItems: ASK_USER_MIN_OPTIONS, maxItems: ASK_USER_MAX_OPTIONS, description: '2-4 candidate answers' }
+        { minItems: ASK_USER_MIN_OPTIONS, maxItems: ASK_USER_MAX_OPTIONS, description: 'Answer choices.' }
       ),
-      multiSelect: Type.Optional(Type.Boolean({ description: 'Allow choosing multiple options (checkboxes)' }))
+      multiSelect: Type.Optional(Type.Boolean({ description: 'Allow multiple selections.' }))
     }),
-    { minItems: 1, maxItems: ASK_USER_MAX_QUESTIONS, description: '1-4 questions asked together in one card' }
+    { minItems: 1, maxItems: ASK_USER_MAX_QUESTIONS, description: 'One question card.' }
   )
 })
 
@@ -266,7 +266,7 @@ export function createAskUserTool(deps: AskUserToolDeps): ToolDefinition<typeof 
     label: 'Ask user',
     parameters,
     executionMode: 'sequential',
-    description: 'Ask structured questions when a missing fact or user decision changes your next step. The user can select options or enter a free-form answer. Untouched questions may time out.',
+    description: 'Ask when a missing fact or choice affects the next step. Users can type answers. Untouched questions may expire.',
     promptSnippet: 'Ask the user structured questions.',
     promptGuidelines: [
       'Skip questions you can resolve yourself and confirmations for authorized work. Avoid repeating answered, open or dismissed questions. After dismissal, proceed with stated assumptions.'

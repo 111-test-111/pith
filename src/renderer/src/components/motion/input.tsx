@@ -26,7 +26,7 @@ import {
 } from "react";
 import { cn } from "@/lib/utils";
 // local patch (pi-app): all single-line fields share the sidebar filter style.
-import { SINGLE_LINE_INPUT_PADDING, SINGLE_LINE_INPUT_TEXT } from "@/lib/input-style";
+import { SINGLE_LINE_INPUT_FRAME, SINGLE_LINE_INPUT_PADDING, SINGLE_LINE_INPUT_TEXT } from "@/lib/input-style";
 
 export type InputClassNames = {
   root?: string;
@@ -207,11 +207,10 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
                 : "idle"
         }
         className={cn(
+          // local patch (pi-app): both variants share one frame. Keep padding
+          // outside the textarea so its scrollport clips at a line boundary.
           "relative",
-          // local patch (pi-app): use a bottom line for single-line fields and
-          // a left line for multiline fields. Multiline padding stays outside
-          // the textarea so its scrollport clips at a line boundary.
-          multiline ? "app-input-line-multiline py-3" : "app-input-line",
+          multiline ? "app-input-field rounded-card py-3" : SINGLE_LINE_INPUT_FRAME,
           disabled && "opacity-60",
           classNames?.field,
         )}

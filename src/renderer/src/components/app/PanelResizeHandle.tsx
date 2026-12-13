@@ -11,6 +11,7 @@ interface PanelResizeHandleProps {
   onResize: (delta: number) => void
   onResizeStart?: () => void
   onResizeEnd?: () => void
+  onResizeCancel?: () => void
   /** A press that never resized: the same strip toggles the panel, which is the
    * gesture the vendored rail used to own. */
   onToggle?: () => void
@@ -44,6 +45,7 @@ export function PanelResizeHandle({
   onResize,
   onResizeStart,
   onResizeEnd,
+  onResizeCancel,
   onToggle,
   onActiveChange,
   className,
@@ -58,7 +60,8 @@ export function PanelResizeHandle({
     grow,
     onResize,
     onStart: onResizeStart,
-    onEnd: onResizeEnd
+    onEnd: onResizeEnd,
+    onCancel: onResizeCancel
   })
   const [hovered, setHovered] = useState(false)
   // A drag outlives the hover (the pointer goes wherever it likes), so the

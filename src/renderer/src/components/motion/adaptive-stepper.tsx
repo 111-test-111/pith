@@ -3,7 +3,7 @@
 // beui.dev/components/motion/adaptive-stepper
 
 // local patch (pi-app): glyphs come from the app's icon adapter
-// (lib/icons.tsx), which uses Hugeicons Stroke Rounded in both interface styles.
+// (lib/icons.tsx), which selects the artwork for the configured icon family.
 import { Minus, Plus } from "@/lib/icons";
 import {
   AnimatePresence,

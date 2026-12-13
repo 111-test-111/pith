@@ -35,6 +35,7 @@ import { JEV_TOOL_NAME } from './jev/protocol'
 import { AGENT_STEER_TOOL_NAME, MESSAGE_PARENT_TOOL_NAME, SUBAGENT_TOOL_NAME } from './subagents/protocol'
 import { ASK_USER_TOOL_NAME } from '../../shared/ask-user'
 import { PRESENT_TOOL_NAME } from '../../shared/present'
+import { VISUALIZE_TOOL } from '../../shared/visualization'
 import { IMAGE_TOOL_NAME } from '../../shared/image'
 import { VISION_TOOL_NAME } from '../../shared/vision'
 import { MEMORY_SEARCH_TOOL } from '../../shared/memory'
@@ -137,6 +138,7 @@ const PLAN_APP_TOOLS: ReadonlySet<string> = new Set([
 /** A child may investigate and report, never re-dispatch or submit a parent plan. */
 const CHILD_FORBIDDEN_TOOLS: ReadonlySet<string> = new Set([
   MEMORY_SEARCH_TOOL,
+  VISUALIZE_TOOL,
   'get_goal', 'update_goal',
   SUBAGENT_TOOL_NAME,
   AGENT_STEER_TOOL_NAME,
@@ -154,6 +156,7 @@ const MODEL_ONLY_APP_TOOLS: ReadonlySet<string> = new Set([
   MEMORY_SEARCH_TOOL,
   'update_goal', WAIT_TOOL,
   PRESENT_TOOL_NAME,
+  VISUALIZE_TOOL,
   IMAGE_TOOL_NAME,
   VISION_TOOL_NAME,
   TODO_TOOL_NAME,

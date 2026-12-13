@@ -474,11 +474,10 @@ app.on('window-all-closed',()=>app.quit());`
     return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
   })()`)
   const { color, ...edge } = await promptEdge()
-  assert.deepEqual(edge, { width: ['0px', '0px', '0px', '1px'], radius: '0px', fill: 'rgba(0, 0, 0, 0)' }, 'the preview has only a straight left line')
+  assert.deepEqual(edge, { width: Array(4).fill('1px'), radius: '20px', fill: 'rgba(0, 0, 0, 0)' }, 'the read-only prompt has four edges and continuous corners')
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
-  const { color: hoverColor, ...hoverEdge } = await promptEdge()
-  assert.notEqual(hoverColor, color, 'hover highlights the left line')
-  assert.deepEqual(hoverEdge, edge, 'hover preserves the preview frame geometry')
+  assert.ok(await evaluate(`${promptPreview}.matches(':hover')`), 'pointer enters the read-only preview')
+  assert.deepEqual(await promptEdge(), { color, ...edge }, 'hover preserves the read-only preview border and geometry')
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 })
 
   // Switching to explicit starts from everything; Reset returns to the saved state.

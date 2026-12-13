@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <style>@media(prefers-color-scheme:dark){:root{--paint-0:#d8a53c;--paint-1:#ffd477}}</style>
+  <rect x="1.37" y="1.37" width="3.94" height="3.94" rx="0.79" fill="var(--paint-0,#f1bb50)"/>
+  <rect x="6.03" y="1.37" width="3.94" height="3.94" rx="0.79" fill="var(--paint-0,#f1bb50)"/>
+  <rect x="10.690000000000001" y="1.37" width="3.94" height="3.94" rx="0.79" fill="var(--paint-0,#f1bb50)"/>
+  <rect x="6.03" y="6.03" width="3.94" height="3.94" rx="0.79" fill="var(--paint-0,#f1bb50)"/>
+  <rect x="10.690000000000001" y="6.03" width="3.94" height="3.94" rx="0.79" fill="var(--paint-0,#f1bb50)"/>
+  <rect x="1.37" y="10.690000000000001" width="3.94" height="3.94" rx="0.79" fill="var(--paint-1,#b47a0d)"/>
+  <rect x="6.03" y="10.690000000000001" width="3.94" height="3.94" rx="0.79" fill="var(--paint-1,#b47a0d)"/>
+  <rect x="10.690000000000001" y="10.690000000000001" width="3.94" height="3.94" rx="0.79" fill="var(--paint-1,#b47a0d)"/>
+</svg>

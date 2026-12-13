@@ -159,11 +159,10 @@ export function EditMessageDialog({
           onSubmit={submit}
           submitDisabled={pendingAttachments || resending}
           actionsDisabled={resending}
-          images={images}
-          files={files}
-          onAttach={attachFiles}
-          onRemoveImage={id => setAttachments(current => ({ ...current, images: current.images.filter(entry => entry.id !== id) }))}
-          onRemoveFile={removeFile}
+          attachmentIntake={{
+            images, files, onAttach: attachFiles, onRemoveFile: removeFile,
+            onRemoveImage: id => setAttachments(current => ({ ...current, images: current.images.filter(entry => entry.id !== id) }))
+          }}
           beforeSubmit={
             <Button type="button" variant="ghost" size="icon" className="shrink-0" aria-label={t('common.cancel')}
               disabled={resending} onClick={cancel}>

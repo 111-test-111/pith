@@ -26,7 +26,8 @@ import {
 } from '@/components/agents/message'
 import { ToolResult, ToolResultOutput } from '@/components/agents/tool-result'
 import { StreamingResponse } from '@/components/agents/streaming-response'
-import { Markdown, MarkdownAlert } from '@/lib/markdown'
+import { Markdown, MarkdownAlert, type MarkdownVisualizations } from '@/lib/markdown'
+import { stripVisualizationReferences } from '@/lib/remark-visualizations'
 import { SummaryRow } from './SummaryRow'
 import { useFileNavigation } from '@/lib/file-navigation'
 import { ACTIVITY_BODY_INDENT, TRANSCRIPT_ROW, TRANSCRIPT_ROW_WIDTH } from '@/lib/transcript-rhythm'
@@ -200,7 +201,7 @@ export const UserItem = memo(function UserItem({
   const files = attachedFiles ?? parsedFiles
   const fileNavigation = useFileNavigation()
   const actions = showActions ? (
-    <MessageActions alwaysVisible={actionsAlwaysVisible} overlay={steer}>
+    <MessageActions alwaysVisible={actionsAlwaysVisible}>
       {text ? <CopyAction text={text} /> : null}
       {onRewind ? <MessageAction label={t('rewind.title')} onClick={() => onRewind(message)}><Rewind className="size-3.5" /></MessageAction> : null}
       {onEdit ? (
@@ -220,11 +221,11 @@ export const UserItem = memo(function UserItem({
       data-memory-user={message.sessionEntryId}
       tabIndex={message.sessionEntryId || railId ? -1 : undefined}
       data-turn-steer={steer || undefined}
-      className={cn(spaced && 'mt-4', steer && 'group/steer relative')}
+      className={cn(spaced && 'mt-4')}
     >
       <MessageContent data-transcript-rows>
         {/* A pale wash of the theme's accent, not a gray: `tint` is
-            `bg-primary/10`, which blends the ACTIVE accent token over whatever
+            `bg-primary/14`, which blends the ACTIVE accent token over whatever
             is behind it — and because `--primary` carries a light/dark pair
             (plus the accent presets and the runtime custom slot), the wash
             stays a light theme colour in both modes while `text-foreground`
@@ -257,8 +258,9 @@ export const UserItem = memo(function UserItem({
                       key={index}
                       src={`data:${image.mimeType};base64,${image.data}`}
                       alt={t('imagePreview.attachment', { index: index + 1 })}
-                      className="max-w-64 rounded-item"
-                      imageClassName="max-h-44 w-auto max-w-full object-cover"
+                      matchPreviewCorners
+                      className="max-w-[clamp(16rem,50%-0.25rem,18rem)] only:max-w-72 rounded-item"
+                      imageClassName="max-h-48 w-auto max-w-full object-contain"
                     />
                   ))}
                 </div>
@@ -267,9 +269,8 @@ export const UserItem = memo(function UserItem({
             </UserBubbleBody>
           </MessageBubbleContent>
         </MessageBubble>
-        {!steer ? actions : null}
+        {actions}
       </MessageContent>
-      {steer ? actions : null}
     </Message>
   )
 })
@@ -389,6 +390,8 @@ interface ToolContext {
   toolResults: Map<string, ToolResultMsg>
   toolRuns: Record<string, ToolRun>
 }
+const SUPPRESS_VISUALIZATION_MARKERS: MarkdownVisualizations = { references: [], interactive: false }
+
 interface AssistantPartsProps extends ToolContext {
   message: AssistantMsg
   streaming: boolean
@@ -425,6 +428,8 @@ interface AssistantPartsProps extends ToolContext {
   blocksTo?: number
   /** The turn renders this submission between its process sections. */
   visiblePlanId?: string
+  visualizationBlock?: number
+  visualizations?: MarkdownVisualizations
 }
 
 /** One assistant model round (thinking + tool calls + text) inside a merged group. */
@@ -445,6 +450,8 @@ const AssistantParts = memo(function AssistantParts({
   blocksFrom,
   blocksTo,
   visiblePlanId,
+  visualizationBlock,
+  visualizations,
   toolResults,
   toolRuns,
 }: AssistantPartsProps) {
@@ -572,6 +579,7 @@ const AssistantParts = memo(function AssistantParts({
         // the paint always agree about whether a row exists.
         if (!textRendersRow(text)) return null
         const isFinalBlock = index === blocks.length - 1
+        const copyText = streaming ? text : stripVisualizationReferences(text)
         return (
           <MessageBubble
             key={`text-${index}`}
@@ -588,13 +596,13 @@ const AssistantParts = memo(function AssistantParts({
             <MessageBubbleContent>
               <StreamingResponse
                 status={streaming ? 'streaming' : 'complete'}
-                copyText={text}
+                copyText={copyText}
                 showActions={!streaming && showActions && isFinalBlock}
                 footer={!streaming && showActions && isFinalBlock ? footer : undefined}
                 actions={
                   !streaming && index === blocks.length - 1 && showActions ? (
                     <>
-                      <CopyMarkdownAction text={text} />
+                      <CopyMarkdownAction text={copyText} />
                       {retryForkActions}
                     </>
                   ) : undefined
@@ -606,7 +614,7 @@ const AssistantParts = memo(function AssistantParts({
                 actionsClassName={actionsAlwaysVisible ? undefined : ACTIONS_HOVER}
                 meta={showActions ? formatTime(turnTimestamp) : undefined}
               >
-                <Markdown streaming={streaming}>{text}</Markdown>
+                <Markdown streaming={streaming} visualizations={index === visualizationBlock ? visualizations : SUPPRESS_VISUALIZATION_MARKERS}>{text}</Markdown>
               </StreamingResponse>
             </MessageBubbleContent>
           </MessageBubble>
@@ -688,7 +696,9 @@ function assistantPartsPropsEqual(prev: AssistantPartsProps, next: AssistantPart
     prev.messageIndex !== next.messageIndex ||
     prev.blocksFrom !== next.blocksFrom ||
     prev.blocksTo !== next.blocksTo ||
-    prev.visiblePlanId !== next.visiblePlanId
+    prev.visiblePlanId !== next.visiblePlanId ||
+    prev.visualizationBlock !== next.visualizationBlock ||
+    prev.visualizations !== next.visualizations
   ) {
     return false
   }
@@ -837,14 +847,19 @@ function planBoundary(
   return undefined
 }
 
-function replyBoundary(messages: AssistantMsg[], incomplete: boolean, firstRound: number): TurnBoundary {
+function replyBoundary(messages: AssistantMsg[], incomplete: boolean, firstRound: number, requireFinalPhase = false): TurnBoundary {
   if (incomplete) return { round: messages.length, block: 0 }
   for (let round = messages.length - 1; round >= firstRound; round--) {
     const blocks = groupContent(messages[round].content)
+    let unmarked: TurnBoundary | undefined
     for (let block = blocks.length - 1; block >= 0; block--) {
       const candidate = blocks[block]
-      if (candidate.kind === 'text' && textBlockRenders(candidate)) return { round, block }
+      if (requireFinalPhase && candidate.kind === 'tool') break
+      if (candidate.kind !== 'text' || !textBlockRenders(candidate)) continue
+      if (candidate.phase === 'final_answer') return { round, block }
+      if (!requireFinalPhase && candidate.phase === undefined) unmarked ??= { round, block }
     }
+    if (unmarked) return unmarked
   }
   return { round: messages.length, block: 0 }
 }
@@ -1111,9 +1126,30 @@ export const AssistantGroup = memo(function AssistantGroup({
         </RowReveal>
       : <CustomItem key={key} message={message} />
   }
+  const visualizations = useMemo<MarkdownVisualizations>(() => {
+    if (!live && incomplete) return SUPPRESS_VISUALIZATION_MARKERS
+    const refs = new Map<string, NonNullable<ToolResultMsg['visualization']>>()
+    for (const message of messages) for (const part of message.content) {
+      if (part.type !== 'toolCall') continue
+      const view = toolResults.get(part.id)?.visualization
+      // A committed, anchored view can render as the reply streams. Legacy
+      // receipts without anchors still belong at the end of a settled answer.
+      if (view && (!live || view.inline)) refs.set(view.entryId, view)
+    }
+    return refs.size ? { references: [...refs.values()], interactive: true } : SUPPRESS_VISUALIZATION_MARKERS
+  }, [live, messages, toolResults, incomplete])
+  const latestRound = messages.length - 1
+  const inReply = latestRound >= Math.max(afterSteer, executionStart) && (live || lastRound?.stopReason === 'stop')
+  // An unmarked streamed text block may still lead to tools or a continuation.
+  // Only the provider's final-answer phase can admit a live visualization.
+  const visualizationReply = inReply && visualizations.references.length
+    ? replyBoundary(messages, false, latestRound, live)
+    : undefined
+
   const renderRound = (message: AssistantMsg, index: number, folded: boolean, blocksFrom?: number, blocksTo?: number) => {
     const final = !folded && showTurnActions && index === messages.length - 1
     const visiblePlanId = plan?.round === index ? plan.ref.submissionEntryId : undefined
+    const viewBlock = !folded && index === visualizationReply?.round ? visualizationReply.block : undefined
     return (
       <AssistantParts
         key={`${message.timestamp}-${index}-${folded ? 'process' : 'reply'}${visiblePlanId ? `-${blocksFrom ?? 0}` : ''}`}
@@ -1122,6 +1158,8 @@ export const AssistantGroup = memo(function AssistantGroup({
         blocksFrom={blocksFrom}
         blocksTo={blocksTo}
         visiblePlanId={visiblePlanId}
+        visualizationBlock={viewBlock}
+        visualizations={viewBlock === undefined ? undefined : visualizations}
         toolPlan={folded ? foldedToolPlan : tailToolPlan}
         streaming={!folded && index === streamingIndex}
         showActions={final}

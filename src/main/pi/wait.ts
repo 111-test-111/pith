@@ -13,8 +13,8 @@ import { readOwnedSubagentResult, type SubagentParentState } from './subagents/r
 import { waitTargetSchema } from './wait-target.ts'
 
 const parameters = Type.Object({
-  targets: Type.Array(waitTargetSchema, { minItems: 1, maxItems: 32, description: 'Pass the waitTarget from each background receipt. For kind "bash", taskId is the command id. For kind "subagent", runId is the run id returned by agent.' }),
-  mode: Type.Optional(Type.Union([Type.Literal('any'), Type.Literal('all')], { description: '"any" (default) returns when a result is ready. "all" waits for every selected result.' }))
+  targets: Type.Array(waitTargetSchema, { minItems: 1, maxItems: 32, description: 'Copy each background receipt’s waitTarget.' }),
+  mode: Type.Optional(Type.Union([Type.Literal('any'), Type.Literal('all')], { description: 'Return on first result (default) or all.' }))
 }, { additionalProperties: false })
 
 function modelWaitResult(result: WaitResult, limit: number) {
@@ -68,7 +68,7 @@ function confirmedWaitResults(message: Pick<ToolResultMsg, 'isError' | 'details'
 export function createWaitTool(owner: () => SessionWait, admitted: () => boolean): ToolDefinition<typeof parameters> {
   return {
     name: WAIT_TOOL, label: WAIT_TOOL, parameters, exposure: 'model-only', executionMode: 'sequential',
-    description: 'Wait in this run for selected background bash commands or subagent runs. Returns their final status and output or report. User steering or a child message interrupts the wait so you can respond. Jobs keep running.',
+    description: 'Wait for background commands or agents in this run. Steering or child messages interrupt without stopping jobs.',
     promptSnippet: 'Collect background results needed for the current request.',
     promptGuidelines: ['Continue independent work while background jobs run. Before your final answer, call wait for every pending result the request depends on. Use mode="all" when you need several results together. Use the results to answer the whole request.'],
     async execute(callId, args, signal) {

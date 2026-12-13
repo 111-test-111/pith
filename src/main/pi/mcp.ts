@@ -11,7 +11,7 @@ import type {
   McpToolDTO
 } from '../../shared/types'
 
-import { MCP_SERVER_NAME, isMcpOverride, isSecureMcpUrl, collidingMcpServerNames, mcpServerIssues, mcpServerKey, normalizeMcpExposure, parseMcpConfigJson, type McpServerEntry, type McpConfigDocument } from '../../shared/mcp'
+import { MCP_SERVER_NAME, isMcpOverride, isSecureMcpUrl, collidingMcpServerNames, mcpDocumentFieldIssue, mcpServerIssues, mcpServerKey, normalizeMcpExposure, parseMcpConfigJson, type McpServerEntry, type McpConfigDocument } from '../../shared/mcp'
 export { parseMcpConfigJson }
 export type { McpServerEntry, McpConfigDocument } from '../../shared/mcp'
 
@@ -54,13 +54,10 @@ export function readMcpConfigFile(
 function documentIssues(config: McpConfigDocument, scope: 'global' | 'project', global?: McpConfigDocument): McpConfigIssueDTO[] {
   const issues: McpConfigIssueDTO[] = []
   if (config['mcp-servers'] !== undefined) issues.push({ scope, code: 'legacyAlias', field: 'mcp-servers' })
-  if (config.autoEnableCodemode !== undefined && typeof config.autoEnableCodemode !== 'boolean') {
-    issues.push({ scope, code: 'invalidField', field: 'autoEnableCodemode' })
-  }
-  for (const field of Object.keys(config)) {
-    if (field !== 'mcpServers' && field !== 'autoEnableCodemode' && field !== 'mcp-servers') {
-      issues.push({ scope, code: 'legacyField', field })
-    }
+  for (const [field, value] of Object.entries(config)) {
+    if (field === 'mcp-servers') continue
+    const code = mcpDocumentFieldIssue(field, value)
+    if (code) issues.push({ scope, code, field })
   }
   for (const [name, value] of Object.entries(config.mcpServers)) {
     if (scope === 'project' && isRecord(value) && isMcpOverride(value) && !Object.hasOwn(global?.mcpServers ?? {}, name))

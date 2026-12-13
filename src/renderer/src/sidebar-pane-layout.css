@@ -1,7 +1,7 @@
 /* Shared right-rail layout. Query the pane, never the window or fullscreen
  * flag: docked resizing and fullscreen use the same content and breakpoints.
  * 36rem: compact controls can share a row; 48rem: navigation + inspector.
- * Reading surfaces keep the transcript's 48rem measure; data uses 72rem.
+ * Prose previews use 48rem. Structured data uses 72rem.
  * Canvas panes (source, diff, terminal, browser, media) keep their full width. */
 .sidebar-pane-container {
   container-type: inline-size;
@@ -85,12 +85,46 @@
 /* Context scopes stay distinct as the pane widens. The category columns are
  * independent lists, so opening a long tool list does not space out its peer. */
 .context-section {
-  margin-top: 1.25rem;
+  margin-top: 1rem;
+}
+
+.context-section .pane-stat-grid {
+  gap: 0.75rem 1rem;
+}
+
+/* Both rows share column starts, including when they fold into pairs. */
+.context-current-grid {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: 0.75rem;
+}
+
+/* Let the model ID wrap at its separators before splitting short names. */
+@container sidebar-pane (width < 24rem) {
+  .context-current-grid {
+    grid-template-columns: auto minmax(min-content, 1fr) auto auto;
+    column-gap: 0.5rem;
+  }
+}
+
+.context-current-grid[data-compact] {
+  grid-template-columns: repeat(2, auto);
+}
+
+.context-current-grid > div {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  gap: inherit;
+}
+
+.context-current-grid [data-context-current] [data-context-stat] {
+  width: max-content;
 }
 
 .context-section + .context-section {
   border-top: 1px solid var(--border);
-  padding-top: 1.25rem;
+  padding-top: 1rem;
 }
 
 .context-category-grid,
@@ -229,8 +263,6 @@
 
 @container sidebar-pane (min-width: 20rem) {
   .pane-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .pane-stat-grid.context-primary-grid,
-  .pane-stat-grid.context-config-grid,
   .pane-stat-grid.context-session-grid,
   .pane-stat-grid.context-source-grid,
   .pane-stat-grid.context-request-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -239,7 +271,6 @@
 
 @container sidebar-pane (min-width: 36rem) {
   .pane-stat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .pane-stat-grid.context-config-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .trajectory-source { width: 12rem; }
   .trajectory-search { flex: 1; width: auto; }
   .trajectory-filters { width: 100%; }
@@ -247,7 +278,6 @@
 
 @container sidebar-pane (min-width: 48rem) {
   .pane-stat-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .pane-stat-grid.context-primary-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .pane-stat-grid.context-request-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .context-category-grid,
   .context-session-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }

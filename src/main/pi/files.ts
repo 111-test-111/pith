@@ -1,6 +1,7 @@
-import { readFile, readdir, stat } from 'node:fs/promises'
+import { open, readFile, readdir, stat } from 'node:fs/promises'
 import { extname, join, relative, basename, dirname } from 'node:path'
 import type { FileHitDTO, FileKind, FilePreviewDTO } from '../../shared/types'
+import { fileVersion } from './file-version'
 import { resolveFilePath } from '../file-path'
 
 const IMAGE_EXTENSIONS = new Set([
@@ -9,7 +10,7 @@ const IMAGE_EXTENSIONS = new Set([
 
 const TEXT_EXTENSIONS = new Set([
   '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.cts', '.mts', '.json', '.jsonc',
-  '.md', '.mdx', '.txt', '.css', '.scss', '.sass', '.less', '.html', '.htm',
+  '.md', '.mdx', '.txt', '.log', '.css', '.scss', '.sass', '.less', '.html', '.htm',
   '.py', '.rb', '.go', '.rs', '.java', '.kt', '.swift', '.c', '.h', '.cpp', '.hpp',
   '.cs', '.php', '.sh', '.bash', '.zsh', '.fish', '.yaml', '.yml', '.toml', '.xml',
   '.csv', '.tsv', '.sql', '.graphql', '.gql', '.env', '.lock', '.gitignore',
@@ -167,13 +168,17 @@ const MIME_BY_EXT: Record<string, string> = {
   '.svg': 'image/svg+xml'
 }
 
-export async function readAttachment(index: FileIndex, path: string, mode?: 'metadata'): Promise<FilePreviewDTO> {
+export async function readAttachment(index: FileIndex, path: string, mode?: 'metadata' | 'reference'):
+  Promise<FilePreviewDTO & { version?: string }> {
   const abs = index.resolve(path)
   const kind = fileKindOf(abs)
   const info = await stat(abs)
   const relPath = relative(index.resolve('.'), abs)
+  if (!info.isFile()) throw new Error(`Not a file: ${path}`)
+  if (mode === 'reference' && kind === 'text' && info.size > 32 * 1024) {
+    return { path: abs, relPath, kind, size: info.size, version: fileVersion(info), truncated: false }
+  }
   if (mode === 'metadata') {
-    if (!info.isFile()) throw new Error(`Not a file: ${path}`)
     return { path: abs, relPath, kind, size: info.size, truncated: false }
   }
 
@@ -192,11 +197,19 @@ export async function readAttachment(index: FileIndex, path: string, mode?: 'met
   }
 
   if (kind === 'text') {
-    const handle = await readFile(abs, { encoding: null }).catch(() => null)
-    if (!handle) throw new Error(`Cannot read file: ${path}`)
-    const truncated = handle.byteLength > MAX_TEXT_BYTES
-    const slice = truncated ? handle.subarray(0, MAX_TEXT_BYTES) : handle
-    const text = slice.toString('utf8')
+    const handle = await open(abs, 'r')
+    const bytes = Buffer.allocUnsafe(MAX_TEXT_BYTES + 1)
+    let length = 0
+    try {
+      while (length < bytes.length) {
+        const { bytesRead } = await handle.read(bytes, length, bytes.length - length)
+        if (!bytesRead) break
+        length += bytesRead
+      }
+    } finally { await handle.close() }
+    const truncated = length > MAX_TEXT_BYTES
+    const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(
+      bytes.subarray(0, Math.min(length, MAX_TEXT_BYTES)), { stream: truncated })
     return {
       path: abs,
       relPath,

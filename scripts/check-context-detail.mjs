@@ -41,7 +41,7 @@ try {
     packages: 'external',
     outfile: bundle
   })
-  const { buildBreakdown, buildContextDetail, cacheHitRate, contextComposition, reasoningTokens, statsFromEntries } = await import(bundle)
+  const { buildBreakdown, buildContextDetail, cacheHitRate, contextComposition, reportedOutput, statsFromEntries } = await import(bundle)
   const { getCurrentSystemMessage } = await import('@earendil-works/pi-ai')
 
   const user = (text) => ({ role: 'user', content: text })
@@ -118,10 +118,10 @@ try {
     { type: 'usage', usage: { reasoning: 5 } },
     { type: 'custom', data: { anything: true } }
   ]
-  assert.equal(reasoningTokens(entries), 325, 'reasoning sums message, summary and standalone usage')
-  assert.equal(reasoningTokens([{ type: 'message', message: { role: 'assistant' } }]), null, 'no split reported reads as unknown')
+  assert.equal(reportedOutput(entries).reasoning, 325, 'reasoning sums message, summary and standalone usage')
+  assert.equal(reportedOutput([{ type: 'message', message: { role: 'assistant' } }]).reasoning, undefined, 'no split reported reads as unknown')
   assert.equal(
-    reasoningTokens([{ type: 'message', message: assistant('a', { usage: { reasoning: 0 } }) }]),
+    reportedOutput([{ type: 'message', message: assistant('a', { usage: { reasoning: 0 } }) }]).reasoning,
     0,
     'a reported zero is a number, not "unknown"'
   )
@@ -172,10 +172,10 @@ try {
         id: 't1',
         parentId: 'a1',
         timestamp: stamp(),
-        message: { role: 'toolResult', toolCallId: 'c1', toolName: 'read', content: 'ok', timestamp: Date.now(), usage: usage(1000, 5, 800, 0, 3, 0.02) }
+        message: { role: 'toolResult', toolCallId: 'c1', toolName: 'read', content: 'ok', timestamp: Date.now(), usage: { ...usage(1000, 5, 800, 0, 3, 0.02), imageOutput: 2 } }
       },
       { type: 'compaction', id: 'k1', parentId: 't1', timestamp: stamp(), summary: 'sum', firstKeptEntryId: 't1', tokensBefore: 5000, usage: usage(300, 400, 20, 5, 250, 0.25), systemMessage: patches[0] },
-      { type: 'usage', id: 'g1', parentId: 'k1', timestamp: stamp(), kind: 'fixture', provider: 'fixture', model: 'fixture-model', usage: usage(40, 80, 0, 0, 11, 0.1) },
+      { type: 'usage', id: 'g1', parentId: 'k1', timestamp: stamp(), kind: 'cache_warm', provider: 'fixture', model: 'fixture-model', usage: { ...usage(40, 80, 0, 0, 11, 0.1), imageOutput: 32 } },
       { type: 'message', id: 'u2', parentId: 'g1', timestamp: stamp(), message: { role: 'user', timestamp: Date.now(), content: 'again' } },
       { type: 'thinking_level_change', id: 'x1', parentId: 'u2', timestamp: stamp(), thinkingLevel: 'high' }
     ].map((line) => JSON.stringify(line)).join('\n') + '\n'
@@ -209,7 +209,7 @@ try {
   assert.deepEqual(mine.tokens, sdkStats.tokens, 'cumulative tokens match the SDK, summary and standalone usage included')
   assert.equal(mine.cost, sdkStats.cost, 'cost matches the SDK')
   assert.equal(
-    reasoningTokens(fileEntries),
+    reportedOutput(fileEntries).reasoning,
     120 + 3 + 250 + 11,
     'reasoning counts the assistant round, tool result, compaction and standalone usage'
   )
@@ -237,9 +237,14 @@ try {
   const detail = buildContextDetail(detailInput)
   const billed = { cost: { total: 0, totalFromProvider: true } }
   const free = { type: 'usage', usage: billed }
+  const warm = { ...free, kind: 'cache_warm' }
+  assert.deepEqual(buildContextDetail({ ...detailInput, entries: [free, warm] }).warming,
+    { live: null, calls: 1, cost: 0, totalFromProvider: true }, 'reported free warms count independently')
+  assert.equal(buildContextDetail({ ...detailInput, entries: [warm, { ...warm, usage: {} }] }).warming.cost, null,
+    'missing pricing must never be reported as a free refresh')
   assert.equal(buildContextDetail({ ...detailInput, entries: [free], stats: statsFromEntries([free]) }).totalFromProvider, true)
   assert.equal(statsFromEntries([free, { type: 'compaction', usage: { cost: { total: 0.5 } } }]).totalFromProvider, false)
-  assert.equal(mine.totalFromProvider, sdkStats.totalFromProvider)
+  assert.equal(mine.totalFromProvider, false, 'the app derives provenance from billed entries')
   assert.equal(detail.totalFromProvider, false)
   assert.equal(detail.totalMessages, sdkStats.totalMessages, 'the DTO carries the stats verbatim')
   assert.equal(detail.userMessages, sdkStats.userMessages)
@@ -249,6 +254,9 @@ try {
   assert.equal(detail.tokens.input, sdkStats.tokens.input)
   assert.equal(detail.cost, sdkStats.cost)
   assert.equal(detail.tokens.reasoning, 384)
+  assert.equal(detail.tokens.imageOutput, 34)
+  assert.equal(detail.tokens.output, sdkStats.tokens.output, 'image and reasoning splits do not inflate output')
+  assert.deepEqual(reportedOutput([{type:'usage',usage:{reasoning:-1,imageOutput:0}}]),{imageOutput:0})
   assert.equal(detail.breakdown.total, buildBreakdown(contextMessages).total, 'composition has its own estimate total')
   assert.notEqual(detail.breakdown.total, detail.usage.tokens, 'provider residual is not attributed to system content')
   assert.equal(
@@ -265,6 +273,8 @@ try {
   assert(canonical.some(m => m.role === 'compactionSummary') && canonical.some(m => m.role === 'custom') && canonical.some(m => m.role === 'branchSummary'))
   assert(canonical.some(m => m.role === 'user' && m.content === 'z'), 'context edit is applied to the projection')
   assert.deepEqual(cold.breakdown, buildBreakdown(canonical), 'cold detail includes checkpoints, summaries, custom messages and context edits')
+  assert.deepEqual(cold.warming, { live: null, calls: 1, cost: 0.1, totalFromProvider: false }, 'disk warming receipts carry no live forecasts')
+  assert.equal(cold.compaction, undefined)
   assert.equal(cold.request, null, 'older logs never pretend their saved history was a captured request')
   assert.equal(cold.provider, 'selected-provider')
   assert.equal(cold.model, 'selected-model')
@@ -274,6 +284,21 @@ try {
   // Exercise the post-compaction fallback with a single live SDK stats sample.
   const liveSession = fixture.session
   const liveManager = liveSession.sessionManager
+  const sampleDetail = () => fixture.app.contextDetail(fixture.managed.path)
+  assert.equal((await sampleDetail()).usage.totalFromProvider, false, 'an empty session has no provider bill')
+  const providerUsage = usage(7, 1, 0, 0, 0, 0)
+  providerUsage.cost.totalFromProvider = true
+  liveManager.appendUsage('fixture', 'fixture', 'model', providerUsage)
+  const reported = await sampleDetail()
+  assert.equal(reported.totalFromProvider, true, 'a reported zero is still a provider bill')
+  assert.equal(reported.usage.totalFromProvider, true, 'the composer agrees with the pane')
+  const reportedLeaf = liveManager.getLeafId()
+  liveManager.appendUsage('fixture', 'fixture', 'model', usage(3, 2, 0, 0, 0, 0))
+  liveManager.branch(reportedLeaf)
+  const mixed = await sampleDetail()
+  assert.equal(mixed.usage.totalFromProvider, false, 'an estimate on another branch invalidates the cached source')
+  assert.equal(mixed.totalFromProvider, false)
+  assert.equal(mixed.tokens.total, liveSession.getSessionStats().tokens.total)
   const liveProjection = liveManager.buildSessionProjection()
   const statsSample = {
     ...liveSession.getSessionStats(),

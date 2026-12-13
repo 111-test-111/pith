@@ -11,6 +11,23 @@
  * same selector lists when pdfjs-dist is upgraded.
  */
 
+[data-pdf-body] {
+  --pdf-thumbnail-inset: 0.5rem;
+  --pdf-thumbnail-width: min(168px, 50%);
+}
+
+[data-pdf-thumbnails] {
+  inset-block: var(--pdf-thumbnail-inset);
+  inset-inline-start: var(--pdf-thumbnail-inset);
+  inline-size: var(--pdf-thumbnail-width);
+}
+
+/* Start the page area at the floating panel's trailing edge so PDF.js centers
+ * each fitted page between that edge and the edge of the preview. */
+[data-pdf-thumbnails='pinned'] + [data-pdf-page-area] {
+  margin-inline-start: calc(var(--pdf-thumbnail-inset) + var(--pdf-thumbnail-width));
+}
+
 /* App overrides. pdf.js defines these layout variables on :root; scoping them
  * to the viewer keeps pdf.js names out of the app's global namespace. */
 .pdfViewer {

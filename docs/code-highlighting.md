@@ -8,7 +8,7 @@ interface. Restoring defaults selects the original GitHub high-contrast pair.
 
 `lib/code-themes.ts` owns the catalog, defaults, validation and cache identity.
 `lib/code-theme-settings.ts` persists this renderer appearance preference in
-localStorage alongside fonts and interface style, publishes live changes, and
+localStorage alongside fonts, publishes live changes, and
 receives storage updates in auxiliary windows. Unknown themes and themes in the
 wrong light/dark slot fall back independently to the defaults at startup.
 
@@ -26,8 +26,7 @@ Streaming blocks and large or intentionally plain previews retain their existing
 highlighting limits. Code surfaces keep their
 app-owned backgrounds, frames and diff addition/deletion colors; inline code
 and terminal ANSI colors keep their separate rendering rules. Inline code takes
-the interface's inner corner step, so its highlight box reads as a rounded box
-in the superellipse style and collapses to a hard edge in the square style.
+the interface's inner corner radius.
 
 The `code-themes` UI suite checks button selection, both preview modes, actual rendered colors
 across main-thread and worker surfaces, rapid switches, window synchronization,

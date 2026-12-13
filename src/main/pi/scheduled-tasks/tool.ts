@@ -56,26 +56,26 @@ function stringEnum<T extends string[]>(values: readonly [...T], description?: s
 const scheduleSchema = Type.Union([
   Type.Object({
     type: Type.Literal('once'),
-    at: Type.String({ description: 'Future ISO 8601 timestamp with Z or numeric UTC offset.' })
+    at: Type.String({ description: 'Future ISO 8601 with UTC offset or Z.' })
   }),
   Type.Object({
     type: Type.Literal('interval'),
-    minutes: Type.Integer({ minimum: 1, description: 'Elapsed minutes between runs.' })
+    minutes: Type.Integer({ minimum: 1, description: 'Elapsed interval.' })
   }),
   Type.Object({
     type: Type.Literal('daily'),
-    time: Type.String({ pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', description: 'Local time in 24-hour HH:mm.' }),
-    timeZone: Type.String({ description: 'IANA time zone, e.g. Asia/Shanghai.' })
+    time: Type.String({ pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', description: 'Local HH:mm.' }),
+    timeZone: Type.String({ description: 'IANA time zone.' })
   }),
   Type.Object({
     type: Type.Literal('weekly'),
-    time: Type.String({ pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', description: 'Local time in 24-hour HH:mm.' }),
-    timeZone: Type.String({ description: 'IANA time zone, e.g. Asia/Shanghai.' }),
+    time: Type.String({ pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', description: 'Local HH:mm.' }),
+    timeZone: Type.String({ description: 'IANA time zone.' }),
     weekdays: Type.Array(Type.Integer({ minimum: 0, maximum: 6 }), {
       minItems: 1,
       maxItems: 7,
       uniqueItems: true,
-      description: 'Sunday (0) through Saturday (6).'
+      description: '0 Sunday to 6 Saturday.'
     })
   })
 ], { description: 'Required on create.' })
@@ -84,13 +84,13 @@ const targetSchema = Type.Union([
   Type.Object({
     type: Type.Literal('existing_session'),
     sessionId: Type.Optional(
-      Type.String({ description: 'Defaults to this conversation ID.' })
+      Type.String({ description: 'Default current conversation.' })
     )
   }),
   Type.Object({
     type: Type.Literal('new_session'),
     cwd: Type.Optional(
-      Type.String({ description: 'Absolute project path. Defaults to this conversation’s working directory.' })
+      Type.String({ description: 'Absolute project path. Defaults to current directory.' })
     ),
     environment: Type.Optional(
       stringEnum(['local'] as const, 'Defaults to local.')
@@ -135,23 +135,23 @@ function inheritedExecutionOptions(target: ScheduledTaskInput['target'], input: 
 
 const parameters = Type.Object({
   action: stringEnum(['list', 'get', 'create', 'update', 'delete', 'run', 'pause', 'resume', 'cancel'] as const),
-  id: Type.Optional(Type.String({ description: 'Task ID from list/get/create. Required except for list, create and cancel.' })),
+  id: Type.Optional(Type.String({ description: 'Required except list, create, cancel.' })),
   revision: Type.Optional(
-    Type.Integer({ minimum: 1, description: 'Current task revision from list/get. Required for update, delete, pause and resume.' })
+    Type.Integer({ minimum: 1, description: 'Latest list/get revision for update, delete, pause, resume.' })
   ),
-  runId: Type.Optional(Type.String({ description: 'Run ID required for cancel.' })),
-  name: Type.Optional(Type.String({ description: 'Short user-visible name, required on create.' })),
-  prompt: Type.Optional(Type.String({ description: 'Self-contained user-visible instructions for each run, with context and expected output. Required on create.' })),
+  runId: Type.Optional(Type.String({ description: 'Required for cancel.' })),
+  name: Type.Optional(Type.String({ description: 'User-visible. Required on create.' })),
+  prompt: Type.Optional(Type.String({ description: 'Self-contained instructions and expected output. Required on create.' })),
   target: Type.Optional(targetSchema),
   schedule: Type.Optional(scheduleSchema),
   model: Type.Optional(
-    Type.Object({ provider: Type.String(), modelId: Type.String() }, { description: 'Model override for new_session. Otherwise uses runtime defaults.' })
+    Type.Object({ provider: Type.String(), modelId: Type.String() }, { description: 'new_session override.' })
   ),
   thinkingLevel: Type.Optional(stringEnum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const)),
   permissionMode: Type.Optional(
-    stringEnum(SANDBOX_MODES, 'Defaults to this conversation’s mode on create and cannot exceed it.')
+    stringEnum(SANDBOX_MODES, 'Defaults to current mode. Cannot exceed it.')
   ),
-  status: Type.Optional(stringEnum(['active', 'paused'] as const, 'Defaults to active on create.'))
+  status: Type.Optional(stringEnum(['active', 'paused'] as const, 'Default active.'))
 })
 
 export function createScheduledTaskTool(options: ScheduledTaskToolOptions): ToolDefinition<typeof parameters> {
@@ -161,11 +161,10 @@ export function createScheduledTaskTool(options: ScheduledTaskToolOptions): Tool
     parameters,
     executionMode: 'sequential',
     description: [
-      'Create local schedules only when the user explicitly requests future or recurring execution. Use chat or todo_write for immediate work.',
-      'Check list/get for matches before creating or editing. Update matching tasks in place with only changed fields. pause/resume keep the definition. run queues a manual run and returns before completion.',
-      'On create, target defaults to this conversation. existing_session is limited to this conversation and inherits its model, thinking, tools and permissions. Use new_session when the user asks for independent work or a separate chat per run. Only new_session accepts model, thinkingLevel and permissionMode. Normal authorization and tool limits apply.',
-      'Resolve relative times from schedulingContext.now (list/get) and the user’s time zone. Monitors report only meaningful changes or required action unless periodic reports are requested.',
-      'After creating, confirm the schedule in the user’s time zone and explain that Pith must be running and the computer awake. Closing a chat window is fine. Restart catches up at most one overdue run. Runs incur normal model usage. Find new scheduled chats in Scheduled Tasks.'
+      'Schedule only explicit future or recurring requests. Use list/get to check matches, revision and schedulingContext.now. Update changed fields in place. run queues asynchronously.',
+      'Default existing_session inherits this chat only. Only independent new_session accepts model, thinkingLevel or permissionMode. Respect permissions.',
+      'Use the user’s time zone. Report meaningful changes or required action unless periodic reports requested.',
+      'Confirm local time, normal model charges and that Pith must run with computer awake. Restart catches up once. See Scheduled Tasks for new chats.'
     ].join(' '),
     promptSnippet: 'Manage local reminders, follow-ups and recurring tasks',
     async execute(_toolCallId, params, signal) {

@@ -1,5 +1,6 @@
 /** Real beUI rows/settings in isolated Electron; no model calls or user data. */
 import assert from 'node:assert/strict'
+import { fileIconFamily, interfaceIconFamily } from './lib/icon-families.mjs'
 import { spawn } from 'node:child_process'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -387,7 +388,7 @@ try {
     {runId:'run-b',sessionId:'child-b',sessionPath:'/ui/children/b.jsonl',parentSessionPath:'/ui/session',profile:'explore',model:'gpt-mini',description:'Summarize module B',task:'Summarize module B',status:'running',runInBackground:true,createdAt:'2025-01-01T00:00:05.000Z',tokens:300,toolUses:1},
     {runId:'run-c',sessionId:'child-c',sessionPath:'/ui/children/c.jsonl',parentSessionPath:'/ui/session',profile:'explore',model:'gpt-mini',description:'Summarize module C',task:'Summarize module C',status:'interrupted',runInBackground:true,createdAt:'2025-01-01T00:00:05.000Z',completedAt:'2025-01-01T00:00:07.000Z'}])`)
   await pause(250)
-  assert.equal(await evaluate(`document.querySelector('[data-task-trigger=agents] svg[data-app-icon="Subagent"]')?.dataset.iconFamily`), 'remix', 'the Subagents task trigger uses the library glyph in the default square style')
+  assert.equal(await evaluate(`document.querySelector('[data-task-trigger=agents] svg[data-app-icon="Subagent"]')?.dataset.iconFamily`), interfaceIconFamily(), 'the Subagents task trigger uses the library glyph from the configured family')
   await evaluate(`document.querySelector('[data-task-trigger=agents]').click()`)
   await pause(300)
   const agentRhythm = await evaluate(rhythm)
@@ -626,7 +627,7 @@ try {
   assert.match(await evaluate(`document.querySelector('#original').innerText`), /build 中文😀/)
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('#original .overflow-auto')).scrollbarWidth`), 'none')
   const reads = await evaluate('window.outputReads')
-  await pause(1150)
+  for (let i = 0; i < 30 && await evaluate('window.outputReads') === reads; i++) await pause(100)
   assert(await evaluate('window.outputReads') > reads, 'open running task polls incrementally')
   await evaluate('window.setLocale("zh-CN")')
   await pause(200)
@@ -847,6 +848,7 @@ try {
   await openRowMenu('#turn-fixture [data-assistant-group]')
   assert.deepEqual(await menuItems(), [
     { label: 'Copy reply', disabled: false },
+    { label: 'Remember', disabled: false },
     { label: 'Retry response', disabled: false },
     { label: 'Fork from here', disabled: false }
   ], 'an assistant row opens the reply menu')
@@ -1094,7 +1096,7 @@ try {
   assert.equal(expanded.open, 'true', 'the trigger expands the row')
   assert.equal(expanded.hasBody, true, 'expanding mounts the summary itself')
 
-  // The trailing file sections render as two bulleted lists of file links, and
+  // The trailing file sections render as two lists of file links, and
   // the quoted copy inside the fence is none of their business.
   const files = await evaluate(`(() => {
     const row = document.querySelector(${JSON.stringify(summaryRows('compaction', 'success'))});
@@ -1106,7 +1108,8 @@ try {
       labels: groups.map((group) => group.querySelector('p').textContent),
       links: links.map((link) => link.textContent),
       hrefs: [...row.querySelectorAll('ul li')].length,
-      bullet: list ? getComputedStyle(list).listStyleType : null,
+      listRole: list?.getAttribute('role'),
+      iconFamilies: links.map(link=>link.querySelector('img[data-file-icon]')?.dataset.fileIconFamily),
       underline: style ? style.textDecorationLine : null,
       colour: style ? style.color : null,
       quoted: row.textContent.includes('src/quoted.ts')
@@ -1115,7 +1118,8 @@ try {
   assert.deepEqual(files.labels, ['Files read', 'Files modified'], `the sections are labelled in the UI language: ${JSON.stringify(files.labels)}`)
   assert.deepEqual(files.links, ['src/a.ts', '/tmp/shot.png', 'AGENTS.md'], `read then modified, in the summary's order: ${JSON.stringify(files.links)}`)
   assert.equal(files.hrefs, 3)
-  assert.equal(files.bullet, 'disc', `the sections are unordered lists: ${files.bullet}`)
+  assert.equal(files.listRole, 'list', 'the file groups retain list semantics')
+  assert.deepEqual(files.iconFamilies, files.links.map(path => fileIconFamily(path)), 'the file links use the active artwork for each path')
   assert.equal(files.underline, 'none', `a file action has no resting underline: ${files.underline}`)
   assert.notEqual(files.colour, 'rgb(0, 0, 0)', 'the link wears the theme colour')
   assert.ok(files.quoted, 'the fenced quote of the same tags is still rendered as code')
@@ -1216,10 +1220,11 @@ try {
     if (!process.env.PI_BASH_SCREENSHOT_DIR) return
     await writeFile(join(process.env.PI_BASH_SCREENSHOT_DIR, name + '.png'), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'))
   })
+  // The closed model picker keeps an inert provider status mounted.
   await evaluate('window.startStartupFixture()')
   await evaluate(`window.setLocale('en')`)
   await pause(100)
-  assert.equal(await evaluate(`document.querySelector('#startup-fixture [role="status"]').getAttribute('aria-label')`), 'Preparing session tools…')
+  assert.equal(await evaluate(`document.querySelector('#startup-fixture [role="status"]:not([inert] *)').getAttribute('aria-label')`), 'Preparing session tools…')
   assert.equal(await evaluate(`!document.querySelector('#startup-fixture [data-prompt-editor]').isContentEditable`), false, 'startup keeps draft editing available')
   await evaluate(`document.querySelector('#startup-fixture [data-prompt-editor]').focus()`)
   await send('Input.insertText', { text:'preserve my draft' })
@@ -1230,10 +1235,10 @@ try {
   assert.equal(await evaluate(`document.querySelector('#startup-fixture [data-prompt-editor]').textContent`), 'preserve my draft')
   await evaluate(`window.setLocale('zh-CN')`)
   await pause(100)
-  assert.equal(await evaluate(`document.querySelector('#startup-fixture [role="status"]').getAttribute('aria-label')`), '正在准备会话工具…')
+  assert.equal(await evaluate(`document.querySelector('#startup-fixture [role="status"]:not([inert] *)').getAttribute('aria-label')`), '正在准备会话工具…')
   await evaluate(`window.startupStore.dispatch({type:'session_initialized',sessionPath:'/ui/startup',eventSequence:1,model:null,thinkingLevel:'off',availableThinkingLevels:['off']})`)
   await pause(100)
-  assert.equal(await evaluate(`document.querySelector('#startup-fixture [role="status"]')`), null)
+  assert.equal(await evaluate(`document.querySelector('#startup-fixture [role="status"]:not([inert] *)')`), null)
   assert.equal(await evaluate(`document.querySelector('#startup-fixture button[type="submit"]').disabled`), false)
   await send('Input.dispatchKeyEvent', {type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
   await send('Input.dispatchKeyEvent', {type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
@@ -1302,11 +1307,11 @@ try {
       joins: getComputedStyle(queue).borderBottomLeftRadius==='0px' && getComputedStyle(input).borderTopLeftRadius==='0px',
       corners: getComputedStyle(queue).borderTopLeftRadius===getComputedStyle(input).borderBottomLeftRadius};
   })()`)
-  for (const [theme, corners] of [['light','square'],['light','rounded'],['dark','squircle']]) {
-    await evaluate(`document.documentElement.classList.toggle('dark',${theme==='dark'});document.documentElement.dataset.corners='${corners}'`)
+  for (const theme of ['light', 'dark']) {
+    await evaluate(`document.documentElement.classList.toggle('dark',${theme==='dark'})`)
     const geometry = await queueGeometry()
-    assert.deepEqual(geometry, {gap:0,aligned:true,open:'false',inert:true,bodyHeight:0,preview:'current steer',joins:true,corners:true}, 'collapsed queue joins the composer in ' + corners)
-    if (process.env.PI_BASH_SCREENSHOT_DIR) await writeFile(join(process.env.PI_BASH_SCREENSHOT_DIR, `queue-${theme}-${corners}-collapsed.png`), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'))
+    assert.deepEqual(geometry, {gap:0,aligned:true,open:'false',inert:true,bodyHeight:0,preview:'current steer',joins:true,corners:true}, 'collapsed queue joins the composer in ' + theme)
+    if (process.env.PI_BASH_SCREENSHOT_DIR) await writeFile(join(process.env.PI_BASH_SCREENSHOT_DIR, `queue-${theme}-collapsed.png`), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'))
   }
   await clickSelector(queueToggle); await pause(260)
   const expandedQueue = await queueGeometry()

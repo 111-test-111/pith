@@ -45,6 +45,14 @@ export default defineConfig({
     cacheDir: resolve('node_modules/.vite-pith-renderer'),
     plugins: [react(), tailwindcss()],
     worker: { format: 'es' },
+    build: {
+      rollupOptions: {
+        input: {
+          index: resolve('src/renderer/index.html'),
+          visualization: resolve('src/renderer/visualization.html')
+        }
+      }
+    },
     resolve: {
       alias: {
         '@': resolve('src/renderer/src')

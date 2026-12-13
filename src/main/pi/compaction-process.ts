@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { tuneCompaction } from './compaction-policy'
 import type { AgentSession, AgentSessionEvent, InlineExtension, SessionBeforeCompactEvent, SessionCompactEvent, SessionManager } from '@earendil-works/pi-coding-agent'
 import type { CompactionProcessDTO, CompactionProcessStateDTO, CompactionRequestDTO } from '../../shared/compaction'
 
@@ -30,10 +31,18 @@ function validProcess(process: CompactionProcessDTO): boolean {
 /** Use the SDK's actual preparation, rather than reimplementing its cut-point
  * algorithm. This observer never returns a replacement or cancellation. */
 export function createCompactionProcessExtension(observer: {
+  session(): AgentSession | undefined
   prepared(event: SessionBeforeCompactEvent): void
   applied(event: SessionCompactEvent): void
 }): InlineExtension {
   return { name: 'pi-app-compaction-process', hidden: true, factory: pi => {
+    // Pi rebuilds effective settings on reload and when saving preferences.
+    // Set only absent model defaults, before Pi tests its own threshold.
+    const tune = () => tuneCompaction(observer.session())
+    pi.on('session_start', tune)
+    pi.on('model_select', tune)
+    // Pi checks the last assistant before before_agent_start. Input runs earlier.
+    pi.on('input', tune)
     pi.on('session_before_compact', event => { observer.prepared(event) })
     pi.on('session_compact', event => { observer.applied(event) })
   } }

@@ -23,7 +23,7 @@ export function FileData({ tab, store, generation }: { tab: FileTab; store: File
   return <div data-file-data={metadata.value.format} className="flex min-h-0 flex-1 flex-col">
     <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-2 border-b border-border/40 px-2 py-1">
       {metadata.value.tables.length > 1 ? <Select {...tablePopup} value={table.id} onValueChange={dataTable => store.setPreviewState(tab.path, { dataTable })} textClassName="text-caption" className="min-w-0 max-w-56 flex-1">
-        <SelectTrigger aria-label={t('files.data.table')} className="h-7"><SelectValue /></SelectTrigger>
+        <SelectTrigger aria-label={t('files.data.table')}><SelectValue /></SelectTrigger>
         <SelectContent portal>{metadata.value.tables.map(item => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent>
       </Select> : <span className="min-w-0 truncate text-caption text-muted-foreground">{table.name}</span>}
       <Tabs value={schema ? 'schema' : 'rows'} variant="underline" onValueChange={value => store.setPreviewState(tab.path, { dataView: value as 'rows' | 'schema' })} className="ms-auto shrink-0">

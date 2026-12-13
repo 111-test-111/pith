@@ -6,7 +6,8 @@ import { join } from 'node:path'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const outputs = [
   'out', 'dist', '.vite', '.test-results', 'node_modules/.vite', 'node_modules/.vite-temp',
-  'src/renderer/public/file-icons', 'src/renderer/public/pdfjs-cmaps'
+  'src/renderer/public/file-icons', 'src/renderer/public/pdfjs-cmaps',
+  'src/renderer/public/pdfjs-iccs', 'src/renderer/public/pdfjs-standard-fonts', 'src/renderer/public/pdfjs-wasm'
 ]
 for (const entry of await readdir(root)) {
   if (entry.endsWith('.tsbuildinfo')) outputs.push(entry)

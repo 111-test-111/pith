@@ -11,21 +11,21 @@ import { bashWaitTargetSchema, pendingWaitHint } from './wait-target.ts'
 export const APP_BASH_TOOL_NAMES = ['bash', 'bash_task'] as const
 
 const bashParameters = Type.Object({
-  command: Type.String({ description: 'Shell command to run directly. Use mode="background" to return immediately; do not prepend sleep to delay execution or force background promotion. Keep the shell process in the foreground instead of using &, nohup, disown or daemonizing.' }),
-  mode: Type.Optional(Type.Union([Type.Literal('blocking'), Type.Literal('background')], { description: 'Default blocking: wait up to the app threshold. Background: return a task ID immediately after spawning.' })),
-  waitMs: Type.Optional(Type.Number({ minimum: 0, maximum: 60_000, description: 'Maximum initial wait in milliseconds. Clamped to the app maximum; 0 returns immediately. Does not terminate the command.' })),
-  timeout: Type.Optional(Type.Number({ exclusiveMinimum: 0, maximum: 2_147_483.647, description: 'Optional TOTAL runtime limit in seconds, including time in background. Kills the process tree when reached. Omit for a long-lived server.' })),
-  goalCheck: Type.Optional(Type.String({ minLength: 1, maxLength: 80, description: 'Stable label for a check required by the current Goal. Reuse it if an equivalent command replaces the check. Omit for an exploratory command.' })),
+  command: Type.String({ description: 'Run directly in foreground. Use background mode instead of sleep, &, nohup, disown or daemonizing.' }),
+  mode: Type.Optional(Type.Union([Type.Literal('blocking'), Type.Literal('background')], { description: 'Default blocking.' })),
+  waitMs: Type.Optional(Type.Number({ minimum: 0, maximum: 60_000, description: 'Initial wait, capped by app. Zero returns immediately without stopping.' })),
+  timeout: Type.Optional(Type.Number({ exclusiveMinimum: 0, maximum: 2_147_483.647, description: 'Total seconds including background. Expiry kills the tree. Omit for servers.' })),
+  goalCheck: Type.Optional(Type.String({ minLength: 1, maxLength: 80, description: 'Required Goal check label. Reuse on retries, omit for exploration.' })),
   ...SANDBOX_ESCALATION_PROPERTIES
 })
 
 const taskParameters = Type.Object({
   action: Type.Union([Type.Literal('list'), Type.Literal('status'), Type.Literal('output'), Type.Literal('log'), Type.Literal('stop')]),
-  taskId: Type.Optional(Type.String({ description: 'Required except for list. Only tasks belonging to this session are accessible.' })),
-  cursor: Type.Optional(Type.Integer({ minimum: 0, description: 'Output cursor returned by an earlier output call. Omit for recent output.' })),
-  maxChars: Type.Optional(Type.Integer({ minimum: 1, maximum: 65_536, description: 'Maximum returned output characters, default 16384. Older output may have left the bounded tail; truncated reports that gap.' })),
-  byteOffset: Type.Optional(Type.Integer({ minimum: 0, description: 'log only: UTF-8 byte cursor, default 0. Use nextByteOffset, never the tail cursor.' })),
-  maxBytes: Type.Optional(Type.Integer({ minimum: 4, maximum: 65_536, description: 'log only: maximum bytes per page, default 16384.' }))
+  taskId: Type.Optional(Type.String({ description: 'Required except for list. This session only.' })),
+  cursor: Type.Optional(Type.Integer({ minimum: 0, description: 'Prior output cursor. Omit for recent tail.' })),
+  maxChars: Type.Optional(Type.Integer({ minimum: 1, maximum: 65_536, description: 'Tail characters, default 16384.' })),
+  byteOffset: Type.Optional(Type.Integer({ minimum: 0, description: 'Log only. Start at 0, follow nextByteOffset.' })),
+  maxBytes: Type.Optional(Type.Integer({ minimum: 4, maximum: 65_536, description: 'Log bytes, default 16384.' }))
 })
 
 const taskSchema = Type.Object({
@@ -93,7 +93,7 @@ export function createManagedBashTools(options: {
   return [withSandboxEscalation({
     name: 'bash', label: 'bash', parameters: bashParameters,
     outputSchema: appToolOutputSchema(outputSchema),
-    description: 'Execute a managed bash command. Blocking mode (default) waits up to the app threshold and returns recent stdout/stderr, status and exit code if available. Background mode returns a task ID immediately while the same command keeps running.',
+    description: 'Run managed bash. Blocking waits up to the app threshold for output and status. Background returns an ID immediately while the same command keeps running.',
     promptSnippet: 'Run shell commands in blocking or background mode.',
     promptGuidelines: BASH_GUIDELINES,
     executionMode: 'sequential',
@@ -165,7 +165,14 @@ export function createManagedBashTools(options: {
         const output = tasks.output(sessionPath, task.id)
         const sandbox = current.denied ? sandboxNotice(mode, restricted) : undefined
         const hints = { ...pendingHint(current), ...(sandbox ? { sandbox } : {}) }
-        const content = [{ type: 'text' as const, text: JSON.stringify({ ...current, output: output.output, cursor: output.cursor, truncated: output.truncated, ...hints }) }]
+        // Keep the full typed tail for codemode. Direct successful receipts
+        // point to retained logs without replaying a potentially costly command.
+        const visible = current.status === 'succeeded' && output.output.length > 4096
+          ? tasks.output(sessionPath, task.id, undefined, 4096) : output
+        const content = [{ type: 'text' as const, text: JSON.stringify({ ...current, output: visible.output,
+          cursor: visible.cursor, truncated: visible.truncated, ...hints,
+          ...(visible.truncated ? { startCursor: visible.startCursor,
+            earlierOutput: 'Use bash_task action=log with this taskId and byteOffset=0 for the retained prefix.' } : {}) }) }]
         update()
         const failed = !taskIsLive(current) && current.status !== 'succeeded'
         return appToolResult({ content, details: details(current) }, { ...output, ...hints },
@@ -181,7 +188,7 @@ export function createManagedBashTools(options: {
   } satisfies ToolDefinition<typeof bashParameters>, sandboxAccess), {
     name: 'bash_task', label: 'bash_task', parameters: taskParameters,
     outputSchema: appToolOutputSchema(Type.Union([Type.Object({ tasks: Type.Array(taskSchema) }), outputSchema, logSchema])),
-    description: 'Manage this session\'s bash tasks: list, status, output, log, or stop. output reads a bounded tail using a UTF-16 cursor; truncated means a gap before startCursor. log pages the persisted prefix (up to 8 MiB) with byteOffset/nextByteOffset in UTF-8 bytes; truncated means some output was not retained. eof means the task ended and this page reaches the retained end, not necessarily the complete command output. Neither read waits for completion. stop terminates the process tree.',
+    description: 'Manage local tasks. output reads a bounded tail (UTF-16 cursor), log the retained prefix (8 MiB, UTF-8 byteOffset). truncated signals missing data. eof means task and retained page end. Reads never wait. stop kills the tree.',
     promptSnippet: 'List, inspect output/progress, or terminate this session\'s background shell tasks.',
     executionMode: 'sequential',
     async execute(_id, args) {

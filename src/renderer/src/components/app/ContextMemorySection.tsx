@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react'
 import { useI18n } from '@/i18n'
 import type { MemoryExcerpt } from '../../../../shared/memory'
-import { ContextDisclosure, ContextDisclosurePreview } from './ContextDisclosure'
+import { ContextDisclosure } from './ContextDisclosure'
 import { CopyAction } from './MessageActions'
 
-export function ContextMemorySection({ sessionPath, revision, branchRevision, refresh }: {
+export function ContextMemorySection({ sessionPath, revision, branchRevision }: {
   sessionPath?: string
   revision?: string
   branchRevision?: number
-  refresh: number
 }) {
   const { t, locale } = useI18n()
   const [open, setOpen] = useState(false)
@@ -18,13 +17,24 @@ export function ContextMemorySection({ sessionPath, revision, branchRevision, re
   // this branch has a disclosure at all. Expanding does not make another read.
   useEffect(() => {
     let active = true
-    void window.pi.contextMemories(sessionPath).then(memories => {
-      if (!active) return
-      setReadout({ branchRevision, memories })
-      if (!memories.length) setOpen(false)
-    }, () => { /* Keep the last successful read; Refresh can retry. */ })
-    return () => { active = false }
-  }, [sessionPath, revision, branchRevision, refresh])
+    // Identical usage updates are deduplicated. Retry a transient failure
+    // once even if this branch stays idle, keeping the last good excerpts.
+    let timer: number | undefined
+    const read = () => {
+      void window.pi.contextMemories(sessionPath).then(memories => {
+        if (!active) return
+        setReadout({ branchRevision, memories })
+        if (!memories.length) setOpen(false)
+      }, () => {
+        if (active && timer === undefined) timer = window.setTimeout(read, 2000)
+      })
+    }
+    read()
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [sessionPath, revision, branchRevision])
 
   // Keep the disclosure mounted while the selected branch grows. A branch
   // change can invalidate the previous captures before the next read finishes.
@@ -33,24 +43,22 @@ export function ContextMemorySection({ sessionPath, revision, branchRevision, re
   const stats = open ? t(memories.length === 1 ? 'contextMemory.statsOne' : 'contextMemory.stats', {
     count: memories.length.toLocaleString(locale),
     chars: memories.reduce((total, { title, excerpt }) => total + title.length + excerpt.length, 0).toLocaleString(locale)
-  }) : ''
-  const copyText = memories.map(({ title, excerpt }) => `${title}\n\n${excerpt}`).join('\n\n')
+  }) : undefined
+  const copyText = open ? memories.map(({ title, excerpt }) => `${title}\n\n${excerpt}`).join('\n\n') : ''
 
   return (
-    <ContextDisclosure kind="memory" title={t('contextMemory.title')} open={open} onToggle={() => setOpen(value => !value)}>
-      {toggleId => open ? (
-        <ContextDisclosurePreview toggleId={toggleId} className="font-sans" stats={stats}
-          action={<CopyAction text={copyText} label="contextMemory.copy" copiedLabel="contextMemory.copied" />}>
-          <ul className="space-y-3">
-            {memories.map(memory => (
-              <li key={memory.id} className="select-text whitespace-pre-wrap wrap-anywhere">
-                <p className="font-medium">{memory.title}</p>
-                <p className="mt-0.5">{memory.excerpt}</p>
-              </li>
-            ))}
-          </ul>
-        </ContextDisclosurePreview>
-      ) : null}
+    <ContextDisclosure kind="memory" title={t('contextMemory.title')} open={open} onToggle={() => setOpen(value => !value)}
+      stats={stats} action={open && <CopyAction text={copyText} label="contextMemory.copy" copiedLabel="contextMemory.copied" />}>
+      {open && (
+        <ul className="space-y-3">
+          {memories.map(memory => (
+            <li key={memory.id} className="select-text whitespace-pre-wrap wrap-anywhere">
+              <p className="font-medium">{memory.title}</p>
+              <p className="mt-0.5">{memory.excerpt}</p>
+            </li>
+          ))}
+        </ul>
+      )}
     </ContextDisclosure>
   )
 }

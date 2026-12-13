@@ -1,8 +1,8 @@
 // App-owned artwork for meanings the icon packs do not draw. Everywhere else
 // the adapter binds a real pack export; this file exists only for the gaps.
-// Square-side drawings keep the Remix family's filled-outline contract: one
-// 24-grid, `fill: currentColor`, no stroke. Squircle-side stroke drawings use
-// the native 24-grid and weight; filled artwork retains its upstream canvas.
+// Remix drawings keep the family's filled-outline contract: one
+// 24-grid, `fill: currentColor`, no stroke. Rounded artwork here belongs to
+// the legacy pack and keeps its original geometry.
 import type { ReactElement, SVGProps } from 'react'
 import { UI_ICON_STROKE } from './icon-metrics'
 
@@ -58,9 +58,7 @@ export function restoreSquareArtwork(badge?: ReactElement): AppArtworkComponent 
   }
 }
 
-/** Diff: a plus above a minus — the same change mark the squircle style's
- * Hugeicons `DiffIcon` draws, redrawn as filled bars so the square style keeps
- * its filled-outline family. Bars are 2 units thick, matching Remix Line's
+/** Diff: a plus above a minus, drawn as filled bars. Bars are 2 units thick, matching Remix Line's
  * drawn weight (its inner rules are 2-unit rects). Used by `Diff` and `FileDiff`. */
 export function DiffArtwork({ size = 24, color, ...props }: AppArtworkProps) {
   return (
@@ -118,7 +116,7 @@ export function SquareDotArtwork({ size = 24, color, ...props }: AppArtworkProps
 }
 
 /** MCP: the plug mark shared by the settings tab and the empty server roster.
- * Redrawn on the square family's 24 grid by scaling the supplied 32-grid path
+ * Redrawn on the Remix 24 grid by scaling the supplied 32-grid path
  * uniformly. The path is filled; a 0.2-unit stroke on that 32 grid adds the
  * 0.15-unit outline weight that matches Remix Line's 2-unit rules at 24px. */
 export function McpSquareArtwork({ size = 24, color, ...props }: AppArtworkProps) {
@@ -142,8 +140,8 @@ export function McpSquareArtwork({ size = 24, color, ...props }: AppArtworkProps
   )
 }
 
-/** Pin: Phosphor's PushPin, the mark a pinned session, a pinned picture-in-
- * picture window and the always-on-top titlebar control share. Path data is
+/** Legacy pin: Phosphor's PushPin, shared by pinned sessions and windows.
+ * Path data is
  * vendored verbatim from `@phosphor-icons/react` 2.1.10 (MIT, see
  * public/licenses/phosphor-icons.txt) on its native 256 grid: filled geometry,
  * no stroke, and no rescaling that would redraw the shipped shape. */

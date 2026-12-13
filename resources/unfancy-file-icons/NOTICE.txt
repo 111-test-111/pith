@@ -1,0 +1,5 @@
+Unfancy file icons (Lucide) by alexesprit
+Source: https://github.com/alexesprit/vscode-unfancy-file-icons/tree/906c780ee0e0a3671535bddf1576cdcac2f91b3d
+Version: 4.2.0
+Associations and light/dark colors are adapted from the upstream theme under MIT.
+Original SVGs from lucide-static 0.563.0 are vendored unchanged under ISC and Feather MIT.

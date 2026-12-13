@@ -31,9 +31,9 @@ export const SubagentCompletionRow = memo(function SubagentCompletionRow({ run }
         collapseOnComplete={false}>
         {open ? (
           <div className="space-y-2">
-            {run.error ? <p className="whitespace-pre-wrap break-words text-xs text-destructive">{run.error}</p> : null}
+            {run.error ? <p className="whitespace-pre-wrap break-words text-code text-destructive">{run.error}</p> : null}
             {run.writtenFiles?.length ? (
-              <div className="space-y-1 text-xs">
+              <div className="space-y-1 text-code">
                 {run.writtenFiles.map((file) => (
                   <div key={file.filePath} className="flex items-center gap-1.5 text-muted-foreground">
                     <FileDiff aria-hidden="true" className="size-3.5 shrink-0" />
@@ -48,7 +48,7 @@ export const SubagentCompletionRow = memo(function SubagentCompletionRow({ run }
                 ))}
               </div>
             ) : null}
-            {run.result ? <p className="whitespace-pre-wrap break-words text-xs">{run.result}</p> : null}
+            {run.result ? <p className="whitespace-pre-wrap break-words text-code">{run.result}</p> : null}
           </div>
         ) : null}
       </ToolResult>
@@ -98,7 +98,7 @@ export const SubagentMessageRow = memo(function SubagentMessageRow({ details }: 
         ].filter(Boolean).join(' · ')}
         collapseOnComplete={false}>
         {open ? (
-          <p className="whitespace-pre-wrap break-words text-xs">{details.message}</p>
+          <p className="whitespace-pre-wrap break-words text-code">{details.message}</p>
         ) : null}
       </ToolResult>
     </div>
@@ -173,9 +173,9 @@ function SubagentRow({ run, onOpenSession }: {
         collapseOnComplete={false}>
         {open ? (
           <div className="space-y-2">
-            {run.status === 'interrupted' ? <p className="text-xs text-muted-foreground">{t('subagent.interrupted')}</p> : null}
+            {run.status === 'interrupted' ? <p className="text-code text-muted-foreground">{t('subagent.interrupted')}</p> : null}
             {run.writtenFiles?.length ? (
-              <div className="space-y-1 text-xs">
+              <div className="space-y-1 text-code">
                 {run.writtenFiles.map((file) => (
                   <div key={file.filePath} className="flex items-center gap-1.5 text-muted-foreground">
                     <FileDiff aria-hidden="true" className="size-3.5 shrink-0" />
@@ -190,9 +190,9 @@ function SubagentRow({ run, onOpenSession }: {
                 ))}
               </div>
             ) : null}
-            {run.error ? <p className="whitespace-pre-wrap break-words text-xs text-destructive">{run.error}</p> : null}
-            {run.result ? <p className="whitespace-pre-wrap break-words text-xs">{run.result}</p> : null}
-            {live && !hasContent ? <p className="text-xs text-muted-foreground">{t('subagent.running')}</p> : null}
+            {run.error ? <p className="whitespace-pre-wrap break-words text-code text-destructive">{run.error}</p> : null}
+            {run.result ? <p className="whitespace-pre-wrap break-words text-code">{run.result}</p> : null}
+            {live && !hasContent ? <p className="text-code text-muted-foreground">{t('subagent.running')}</p> : null}
           </div>
         ) : null}
       </ToolResult>

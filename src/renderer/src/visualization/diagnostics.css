@@ -1,0 +1,35 @@
+.visualization-diagnostics-plot {
+  min-width: 18rem;
+}
+
+.visualization-diagnostics-plot[data-diagnostics-layout='timing'] {
+  min-width: 23rem;
+}
+
+.visualization-diagnostics-bar {
+  fill: color-mix(in oklab, currentColor 24%, var(--background));
+  stroke: color-mix(in oklab, currentColor 62%, var(--border));
+  stroke-width: 1px;
+  rx: var(--app-radius-detail);
+}
+
+.visualization-chart-mark[data-active] .visualization-diagnostics-bar {
+  fill: color-mix(in oklab, currentColor 42%, var(--background));
+  stroke: currentColor;
+}
+
+.visualization-chart-mark[data-keyboard-focus]:focus .visualization-diagnostics-bar {
+  stroke: var(--ring);
+  stroke-width: 2px;
+}
+
+.visualization-diagnostics-source-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  line-height: 1.55;
+}
+
+.visualization-diagnostics-source-row[aria-current='location'] {
+  background: color-mix(in oklab, var(--primary) 13%, var(--background));
+}

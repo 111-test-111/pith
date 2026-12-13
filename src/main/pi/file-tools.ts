@@ -177,9 +177,27 @@ export function createSandboxFileTools(options: SandboxFileToolOptions): ToolDef
   // the SDK's own definition, so the runtime shape is the SDK's. The schema
   // cannot be expressed in `ToolDefinition` because it is *widened* with the
   // escalation properties, and the SDK's parameter schema is invariant.
+  const { path, edits } = editBase.parameters.properties
   const edit = {
     ...editBase,
-    parameters: Type.Object({ ...editBase.parameters.properties, ...SANDBOX_ESCALATION_PROPERTIES }),
+    description: 'Replace exact text in one file. Match each oldText once against the original. Merge overlapping edits and avoid large unchanged spans.',
+    parameters: Type.Object({
+      ...editBase.parameters.properties,
+      path: { ...path, description: 'Relative or absolute path.' },
+      edits: {
+        ...edits,
+        description: 'Non-overlapping replacements.',
+        items: {
+          ...edits.items,
+          properties: {
+            ...edits.items.properties,
+            oldText: { ...edits.items.properties.oldText, description: 'Unique original text.' },
+            newText: { ...edits.items.properties.newText, description: 'Replacement.' }
+          }
+        }
+      },
+      ...SANDBOX_ESCALATION_PROPERTIES
+    }),
     executionMode: 'sequential' as const,
     async execute(toolCallId: string, params: unknown, signal?: AbortSignal, onUpdate?: unknown, context?: unknown) {
       const input = params as EscalationInput
@@ -206,6 +224,7 @@ export function createSandboxFileTools(options: SandboxFileToolOptions): ToolDef
   // and only the schema is widened, so the assertion cannot hide a shape drift.
   const write = {
     ...writeBase,
+    description: 'Create or overwrite a file, creating parent directories as needed.',
     parameters: Type.Object({ ...writeBase.parameters.properties, ...SANDBOX_ESCALATION_PROPERTIES }),
     executionMode: 'sequential' as const,
     async execute(toolCallId: string, params: unknown, signal?: AbortSignal, onUpdate?: unknown, context?: unknown) {

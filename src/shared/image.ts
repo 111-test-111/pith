@@ -6,16 +6,16 @@
  *
  * - `native` — `POST /api/v1/images`, the documented image endpoint. Accepts
  *   the full parameter set (resolution, aspect ratio, quality, output format,
- *   background, multiple images, reference images). Registered as the
- *   `openrouter-native-images` Pi image API.
- * - `chat` — Pi's own `openrouter-images` API, which drives models that emit
+ *   background, multiple images, reference images). Uses Pi's
+ *   `openrouter-images` API with additional payload fields.
+ * - `chat` — Pi's `openrouter-chat-images` API, which drives models that emit
  *   images as chat/completions content (`openai/gpt-5-image`,
  *   `google/gemini-3-pro-image`). Models that only serve `/api/v1/images`
  *   (`openai/gpt-image-*`) reject this protocol with a 404, and models that
  *   only serve chat reject the native one.
  *
- * `protocol: "auto"` resolves the pair by trying native first and remembering
- * the answer per model, so the mismatch costs at most one failed request.
+ * `protocol: "auto"` uses the catalog protocol or a proven fallback.
+ * Native-only controls take priority over the catalog preference.
  */
 export const IMAGE_TOOL_NAME = 'image'
 export const IMAGE_TOOL_KIND = 'pi-app-image'

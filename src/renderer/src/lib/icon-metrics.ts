@@ -4,7 +4,7 @@
  * sidebar draw it, so the two surfaces keep the same optical size.
  */
 export const UI_ICON_SIZE = { compact: 16, normal: 18, primary: 20 } as const
-/** Hugeicons centerline weight; Remix Line's filled outlines encode their own. */
+/** Centerline weight for compact marks and the legacy Hugeicons artwork. */
 export const UI_ICON_STROKE = 1.5
 
 /** Both file artwork styles retain these shared surface sizes. */

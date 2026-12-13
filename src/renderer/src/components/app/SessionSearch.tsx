@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft, ChevronRight, Folder, Info, LoaderCircle, MessageMultiple, MessageSquare, Search, SearchX, X } from '@/lib/icons'
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft, ChevronRight, Folder, Info, LoaderCircle, MessageSquare, Search, SearchX, X } from '@/lib/icons'
 import { Input } from '@/components/motion/input'
 import { Button } from '@/components/motion/button'
 import { AgentDisclosure } from '@/components/agents/agent-disclosure'
@@ -9,6 +9,7 @@ import { Tooltip } from '@/components/motion/tooltip'
 import { LabelTooltip } from './LabelTooltip'
 import { useI18n } from '@/i18n'
 import { basename } from '@/lib/format'
+import { sidebarGroupPage } from '@/lib/session-sidebar'
 import { cn } from '@/lib/utils'
 import { useOverflowFade } from '@/lib/hooks/use-overflow-fade'
 import type { SearchTextDTO, SessionSearchHitDTO, SessionSearchResultDTO, SessionSearchSort, SessionSummaryDTO } from '../../../../shared/types'
@@ -35,27 +36,30 @@ function SessionTitle({ value }: { value: SearchTextDTO }) {
   const { t } = useI18n()
   const { viewportRef, textRef } = useOverflowFade()
   return (
-    <span ref={viewportRef} data-search-title className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-sm text-foreground data-[overflow]:[mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent)]">
+    <span ref={viewportRef} data-search-title className="min-w-0 overflow-hidden whitespace-nowrap text-sm text-foreground data-[overflow]:[mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent)]">
       <span ref={textRef} className="inline-block w-max align-top">{value.text ? <Highlight value={value} /> : t('workspace.newChat')}</span>
     </span>
   )
 }
 
-function SearchFolderGroup({ cwd, projectless, open, onToggle, count, children }: {
+function SearchFolderGroup({ cwd, projectless, open, onToggle, items, showCount, children }: {
   cwd: string
   projectless: boolean
   open: boolean
   onToggle: () => void
-  count?: number
-  children: ReactNode
+  items: SessionSearchHitDTO[]
+  showCount: boolean
+  children: (hit: SessionSearchHitDTO) => ReactNode
 }) {
   const { t } = useI18n()
   const contentId = useId()
+  const [pages, setPages] = useState(1)
+  const { sessions: visible, hasMore } = sidebarGroupPage({ sessions: items }, pages, null)
   const name = projectless ? t('workspace.projectlessSessions') : basename(cwd)
   return (
     <section aria-label={projectless ? name : cwd} data-search-folder={projectless ? 'projectless' : cwd}>
       <h3 className="sticky top-0 z-10 bg-background">
-        <Button variant="ghost" onClick={onToggle}
+        <Button variant="ghost" onClick={() => { setPages(1); onToggle() }}
           aria-expanded={open} aria-controls={contentId}
           aria-label={t(open ? 'sessionSearch.collapseGroup' : 'sessionSearch.expandGroup', { name: projectless ? name : cwd })}
           className="h-10 w-full min-w-0 justify-start gap-2 rounded-lg px-2 text-left focus-visible:ring-inset">
@@ -63,11 +67,18 @@ function SearchFolderGroup({ cwd, projectless, open, onToggle, count, children }
           {projectless ? <MessageSquare aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" /> : <Folder aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}
           <span className="max-w-[45%] shrink-0 truncate text-sm font-semibold text-foreground">{name}</span>
           <span className="min-w-0 truncate text-caption font-normal text-muted-foreground/70">{projectless ? null : cwd}</span>
-          {count !== undefined ? <span className="ml-auto shrink-0 text-caption font-normal tabular-nums text-muted-foreground/70">{count}</span> : null}
+          {showCount ? <span className="ml-auto shrink-0 text-caption font-normal tabular-nums text-muted-foreground/70">{items.length}</span> : null}
         </Button>
       </h3>
       <AgentDisclosure id={contentId} open={open} className={cn('ml-8 border-l border-border/60 pl-3', !open && 'hidden')}>
-        {children}
+        {open ? visible.map(children) : null}
+        {open && hasMore ? (
+          <button type="button" data-search-more
+            className="block min-h-[calc(var(--app-line-ui)+4px)] w-full cursor-pointer bg-transparent pl-8 text-left text-xs font-normal text-muted-foreground hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+            onClick={() => setPages((current) => current + 1)}>
+            {t('workspace.showMore')}
+          </button>
+        ) : null}
       </AgentDisclosure>
     </section>
   )
@@ -159,6 +170,14 @@ export function SessionSearch({ sessions, activePath, runningPaths, onOpen, open
   const allSessions = useMemo<SessionSearchHitDTO[]>(() => !isOpen || active ? [] : [...sessions]
     .sort((a, b) => (sort === 'oldest' ? a.modified.localeCompare(b.modified) : b.modified.localeCompare(a.modified)) || a.cwd.localeCompare(b.cwd) || a.path.localeCompare(b.path))
     .map((session) => ({ ...session, title: { text: session.label ?? '', ranges: [] }, snippet: null })), [sessions, sort, isOpen, active])
+  // Indexed hits omit the child sessions, so use the same summaries as the sidebar.
+  const subagentCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    if (isOpen) for (const session of sessions) {
+      if (session.subagents?.length) counts.set(session.path, session.subagents.length)
+    }
+    return counts
+  }, [isOpen, sessions])
   const hits = active ? value?.hits ?? [] : allSessions
   const groups = useMemo(() => groupHits(hits), [hits])
   const firstVisibleHit = hits.find((hit) => !collapsedFolders.has(hit.cwd))
@@ -419,10 +438,11 @@ export function SessionSearch({ sessions, activePath, runningPaths, onOpen, open
               </div>
             ) : null}
             {groups.map(({ cwd, items, projectless }) => (
-              <SearchFolderGroup key={cwd} cwd={cwd} projectless={projectless} open={!collapsedFolders.has(cwd)}
-                onToggle={() => toggleFolder(cwd)} count={active ? undefined : items.length}>
-                {!collapsedFolders.has(cwd) ? items.map((hit) => {
+              <SearchFolderGroup key={`${key}:${cwd}`} cwd={cwd} projectless={projectless} open={!collapsedFolders.has(cwd)}
+                onToggle={() => toggleFolder(cwd)} items={items} showCount={!active}>
+                {(hit) => {
                   const current = activePath === hit.path
+                  const count = subagentCounts.get(hit.path)
                   const pending = openingPath === hit.path
                   const date = new Date(hit.modified)
                   // The focus ring is inset: the first row of each group is flush
@@ -436,11 +456,18 @@ export function SessionSearch({ sessions, activePath, runningPaths, onOpen, open
                       className={cn('group h-auto min-h-9 w-full items-start justify-start gap-2 rounded-lg px-2 py-2 text-left font-normal focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset [content-visibility:auto] [contain-intrinsic-size:auto_20px]', active && '[contain-intrinsic-size:auto_62px]', current && 'bg-primary/5')}
                     >
                       <span className={cn('mt-0.5 grid size-4 shrink-0 place-items-center text-muted-foreground/70', current && 'text-primary')}>
-                        {pending || runningPaths.has(hit.path) ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <MessageMultiple aria-hidden="true" className="size-3.5" />}
+                        {pending || runningPaths.has(hit.path) ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" /> : <MessageSquare aria-hidden="true" className="size-3.5" />}
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-2">
-                          <SessionTitle value={hit.title} />
+                          <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                            <SessionTitle value={hit.title} />
+                            {count ? (
+                              <span data-search-subagents className="shrink-0 whitespace-nowrap rounded-capsule bg-muted px-1.5 py-0.5 text-micro font-medium tabular-nums text-muted-foreground">
+                                {t(count === 1 ? 'sessionSidebar.oneSubagent' : 'sessionSidebar.subagentCount', { count })}
+                              </span>
+                            ) : null}
+                          </span>
                           {current ? <span className="shrink-0 text-micro font-medium text-primary">{t('sessionSearch.current')}</span> : null}
                           {active && Number.isFinite(date.getTime()) ? <time className="hidden shrink-0 text-caption tabular-nums text-muted-foreground/70 sm:block" dateTime={hit.modified}>{dateFormat.format(date)}</time> : null}
                         </span>
@@ -448,7 +475,7 @@ export function SessionSearch({ sessions, activePath, runningPaths, onOpen, open
                       </span>
                     </Button>
                   )
-                }) : null}
+                }}
               </SearchFolderGroup>
             ))}
           </div>

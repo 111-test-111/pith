@@ -10,6 +10,7 @@ import {
   useMemo,
   useState,
   type ComponentPropsWithRef,
+  type KeyboardEvent,
   type ReactNode,
 } from "react";
 import { EASE_OUT } from "@/lib/ease";
@@ -22,6 +23,7 @@ type Ctx = {
   setValue: (v: string) => void;
   layoutId: string;
   variant: Variant;
+  keyboardNavigation: boolean;
 };
 
 const TabsCtx = createContext<Ctx | null>(null);
@@ -46,6 +48,7 @@ export function Tabs({
   value,
   onValueChange,
   variant = "pill",
+  keyboardNavigation = false,
   children,
   className,
 }: {
@@ -53,6 +56,8 @@ export function Tabs({
   value?: string;
   onValueChange?: (v: string) => void;
   variant?: Variant;
+  /** local patch (pi-app): enable roving focus when each trigger has a TabsContent panel. */
+  keyboardNavigation?: boolean;
   children: ReactNode;
   className?: string;
 }) {
@@ -69,8 +74,8 @@ export function Tabs({
     [controlled, onValueChange],
   );
   const contextValue = useMemo(
-    () => ({ value: current, setValue, layoutId, variant }),
-    [current, layoutId, setValue, variant],
+    () => ({ value: current, setValue, layoutId, variant, keyboardNavigation }),
+    [current, layoutId, setValue, variant, keyboardNavigation],
   );
   return (
     <MotionConfig transition={reduce ? { duration: 0 } : transition}>
@@ -102,13 +107,35 @@ const listClasses: Record<Variant, string> = {
   segment: "inline-flex items-center gap-0 rounded-lg bg-card p-0.5",
 };
 
-export function TabsList({ children, className }: { children: ReactNode; className?: string }) {
-  const { variant } = useTabs();
+export function TabsList({ children, className, ariaLabel }: { children: ReactNode; className?: string; ariaLabel?: string }) {
+  const { variant, keyboardNavigation } = useTabs();
+  // local patch (pi-app): complete the horizontal tab pattern for paired panels.
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.altKey || event.ctrlKey || event.metaKey ||
+        !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)')];
+    const current = tabs.indexOf(event.target as HTMLButtonElement);
+    if (current < 0) return;
+    const direction = event.key === "ArrowLeft" ? -1 : 1;
+    const nextIndex = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
+      : (current + direction + tabs.length) % tabs.length;
+    const next = tabs[nextIndex];
+    event.preventDefault();
+    if (nextIndex === current) return;
+    next.focus({ preventScroll: true });
+    next.click();
+  }
   return (
-    <div role="tablist" className={cn(listClasses[variant], className)}>
+    <div role="tablist" aria-label={ariaLabel} onKeyDown={keyboardNavigation ? onKeyDown : undefined}
+      className={cn(listClasses[variant], className)}>
       {children}
     </div>
   );
+}
+
+// local patch (pi-app): model-supplied tab values may contain spaces or Unicode.
+function tabPairId(layoutId: string, value: string) {
+  return `${layoutId}-${encodeURIComponent(JSON.stringify(value))}`;
 }
 
 export function TabsTrigger({
@@ -123,8 +150,10 @@ export function TabsTrigger({
   className?: string;
   indicatorClassName?: string;
 } & Omit<ComponentPropsWithRef<"button">, "value" | "children" | "className" | "onClick" | "type" | "role" | "aria-selected">) {
-  const { value: current, setValue, layoutId, variant } = useTabs();
+  const { value: current, setValue, layoutId, variant, keyboardNavigation } = useTabs();
   const active = current === value;
+  const pairId = keyboardNavigation ? tabPairId(layoutId, value) : undefined;
+  const keyboardProps = pairId ? { id: `${pairId}-tab`, "aria-controls": `${pairId}-panel`, tabIndex: active ? 0 : -1 } : undefined;
   // local patch (pi-app): a tab's fill takes the scale's radius, so no tab
   // paints a hard-edged rectangle in the squircle style. The pill nav (the
   // Settings list, one row per section) takes the control step like the rows
@@ -137,6 +166,7 @@ export function TabsTrigger({
       <button
         // local patch (pi-app): preserve trigger labels, state and data hooks when composing app tabs.
         {...buttonProps}
+        {...keyboardProps}
         type="button"
         role="tab"
         aria-selected={active}
@@ -198,6 +228,7 @@ export function TabsTrigger({
       ) : null}
       <button
         {...buttonProps}
+        {...keyboardProps}
         type="button"
         role="tab"
         aria-selected={active}
@@ -219,9 +250,10 @@ export function TabsTrigger({
 }
 
 export function TabsContent({ value, children, className }: { value: string; children: ReactNode; className?: string }) {
-  const { value: current } = useTabs();
+  const { value: current, layoutId, keyboardNavigation } = useTabs();
   const reduce = useReducedMotion();
   const active = current === value;
+  const pairId = keyboardNavigation ? tabPairId(layoutId, value) : undefined;
   // Inactive panels stay mounted but hidden, so their content (e.g. source
   // code) is present in the server-rendered HTML for crawlers and assistive
   // tech, instead of being dropped from the DOM.
@@ -239,6 +271,10 @@ export function TabsContent({ value, children, className }: { value: string; chi
   return (
     <motion.div
       hidden={!active}
+      id={pairId ? `${pairId}-panel` : undefined}
+      role={pairId ? "tabpanel" : undefined}
+      aria-labelledby={pairId ? `${pairId}-tab` : undefined}
+      tabIndex={pairId ? 0 : undefined}
       initial={{ opacity: 0, y: reduce ? 0 : 4 }}
       animate={active ? { opacity: 1, y: 0 } : { opacity: 0, y: reduce ? 0 : 4 }}
       transition={{ duration: 0.18, ease: EASE_OUT }}

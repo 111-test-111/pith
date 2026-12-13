@@ -33,7 +33,7 @@ export function ProviderApiField({ value, options, onChange, disabled }: {
     <div className="min-w-0">
       <p className={FORM_FIELD_HEADING}>{label}</p>
       <Select value={value} onValueChange={onChange} disabled={disabled} open={open} onOpenChange={setOpen} textClassName="text-sm">
-        <SelectTrigger aria-label={label} className="py-1.5">
+        <SelectTrigger aria-label={label}>
           <span className="truncate font-mono">{value}</span>
         </SelectTrigger>
         <SelectContent portal portalWidth={320}>

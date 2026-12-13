@@ -177,7 +177,7 @@ app.whenReady().then(()=>{
     await send('Input.insertText', { text: 'Keep this goal draft.' })
     const before = await evaluate(`(()=>{
       const editor=document.querySelector('[data-prompt-editor]');
-      window.goalLandingRefs={editor,form:editor.closest('form'),project:document.querySelector('${TRIGGER}'),shader:document.querySelector('[data-shader-backdrop]')};
+      window.goalLandingRefs={editor,form:editor.closest('form'),project:document.querySelector('${TRIGGER}')};
       return {rect:window.goalLandingRefs.form.getBoundingClientRect().toJSON(),placeholder:editor.getAttribute('aria-placeholder'),title:document.querySelector('[data-window-titlebar]').innerText};
     })()`)
     await click('[data-composer-actions-trigger]')
@@ -187,11 +187,11 @@ app.whenReady().then(()=>{
     await waitFor(`document.querySelector('[data-goal-mode-control]')`)
     const selected = await evaluate(`(()=>{
       const refs=window.goalLandingRefs,editor=document.querySelector('[data-prompt-editor]');
-      return {editorSame:editor===refs.editor,formSame:editor.closest('form')===refs.form,projectSame:document.querySelector('${TRIGGER}')===refs.project,shaderSame:document.querySelector('[data-shader-backdrop]')===refs.shader,
+      return {editorSame:editor===refs.editor,formSame:editor.closest('form')===refs.form,projectSame:document.querySelector('${TRIGGER}')===refs.project,
         rect:editor.closest('form').getBoundingClientRect().toJSON(),placeholder:editor.getAttribute('aria-placeholder'),text:editor.innerText,title:document.querySelector('[data-window-titlebar]').innerText,
         label:document.querySelector('[data-goal-mode-control]').innerText.trim(),transcript:Boolean(document.querySelector('[data-transcript-rows]')),tasks:Boolean(document.querySelector('[data-session-tasks]')),focused:document.activeElement===editor};
     })()`)
-    for (const key of ['editorSame','formSame','projectSame','shaderSame','focused']) assert.equal(selected[key],true, `Goal selection preserves ${key} on ${name}`)
+    for (const key of ['editorSame','formSame','projectSame','focused']) assert.equal(selected[key],true, `Goal selection preserves ${key} on ${name}`)
     for (const key of ['x','y','width','height']) assert.ok(Math.abs(selected.rect[key]-before.rect[key])<=1, `Goal selection preserves composer ${key} on ${name}: ${JSON.stringify({before:before.rect,after:selected.rect})}`)
     assert.equal(selected.label,'目标')
     assert.equal(selected.text,'Keep this goal draft.')
@@ -215,8 +215,9 @@ app.whenReady().then(()=>{
 
   await checkGoalSelection('project')
 
-  // The landing page shows the active project in a real control, not a label.
+  // The active project is an inline control in the landing question.
   assert.equal(await triggerText(), 'pi-app')
+  assert.equal(await evaluate(`document.querySelector('${TRIGGER}').closest('[role="heading"]').textContent`), 'pi-app — 我们要构建什么？')
   assert.equal(await evaluate(`document.querySelector('${TRIGGER}').getAttribute('aria-expanded')`), 'false')
   assert.equal(await panelOpen(), false)
   const projectDraft = 'Keep this draft in pi-app.'
@@ -226,6 +227,8 @@ app.whenReady().then(()=>{
   assert.equal(await panelOpen(), true)
   const options = await evaluate(`[...${projectList}.querySelectorAll('[role="option"]')].map(n=>n.innerText.replace(/\\n/g,' | '))`)
   assert.deepEqual(options, ['不使用项目', '新建项目…', 'pi-app | /workspace/pi-app', 'piws | /workspace/piws'])
+  const projectIcons = await evaluate(`[...${projectList}.querySelectorAll('[role="option"]')].slice(0, 2).map(row => row.querySelector('[data-app-icon]')?.dataset.appIcon)`)
+  assert.deepEqual(projectIcons, ['FolderX', 'FolderPlus'], 'the no-project and new-project actions use distinct folder icons')
   assert.ok(await evaluate(`${projectList}.getBoundingClientRect().height > 60`))
   await screenshot('panel-open-dark')
 
@@ -257,7 +260,8 @@ app.whenReady().then(()=>{
   // "No project" goes to the internal workspace, which stays out of the UI.
   await click(TRIGGER)
   await clickOption('不使用项目')
-  await waitFor(`document.querySelector('${TRIGGER}').innerText.includes('不使用项目')`)
+  await waitFor(`document.querySelector('${TRIGGER}').innerText.includes('无项目')`)
+  assert.equal(await evaluate(`document.querySelector('${TRIGGER}').closest('[role="heading"]').textContent`), '无项目 — 我们要构建什么？')
   assert.deepEqual(await evaluate('fixture.calls()'), ['/workspace/piws', null])
   assert.equal(await evaluate(`/internal|private-workspace/.test(document.body.innerText)`), false)
   assert.equal(await evaluate(`Boolean(document.querySelector('[data-window-titlebar] [data-window-interactive]'))`), false)
@@ -296,24 +300,7 @@ app.whenReady().then(()=>{
   assert.match(await evaluate(`document.querySelector('${projectRow}').closest('[role=treeitem]').innerText`), /new-project/)
   await screenshot('new-project')
 
-  // The landing wears the shader backdrop: present, behind the content,
-  // pointer-transparent, and actually animating. Sample above the landing
-  // controls so centered effects (such as a sphere) are included, without
-  // capturing the composer's caret or controls.
-  assert.equal(await evaluate(`Boolean(document.querySelector('[data-shader-backdrop][aria-hidden="true"]'))`), true, 'the landing shader backdrop is mounted and hidden from assistive tech')
-  assert.equal(await evaluate(`document.querySelectorAll('[data-shader-backdrop] canvas').length > 0`), true, 'the shader canvas renders')
-  const shaderShot = async () => {
-    const clip = await evaluate(`(()=>{const b=document.querySelector('[data-shader-backdrop]').getBoundingClientRect();return{x:Math.round(b.x+b.width/2-140),y:Math.round(b.y+b.height*0.25),width:280,height:120,scale:1}})()`)
-    return (await send('Page.captureScreenshot', { format: 'png', clip })).data
-  }
-  const shaderHit = await evaluate(`(()=>{const b=document.querySelector('[data-shader-backdrop]').getBoundingClientRect();const el=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);return el?.closest('[data-shader-backdrop]')?'backdrop':'content'})()`)
-  assert.equal(shaderHit, 'content', 'the backdrop is pointer-transparent and sits behind the landing content')
-  const shaderInfo = await evaluate(`(()=>{const b=document.querySelector('[data-shader-backdrop]');const c=b.querySelector('canvas');return{colors:b.getAttribute('data-shader-colors'),canvas:c?[c.width,c.height]:null}})()`)
-  assert.equal(new Set(shaderInfo.colors.split(' ')).size >= 2, true, 'the palette resolves to distinct theme colors: ' + shaderInfo.colors)
-  assert.ok(shaderInfo.canvas && shaderInfo.canvas[0] > 0, 'the shader canvas is sized')
-  const shaderFrameA = await shaderShot()
-  await pause(700)
-  assert.notEqual(await shaderShot(), shaderFrameA, 'the shader animates when motion is allowed')
+  assert.equal(await evaluate(`document.querySelector('[data-shader-backdrop]') === null`), true, 'new sessions have no shader backdrop')
 
   // The landing also previews attached content inside the editor. Its tooltip
   // identifies the full path when the picker supplies a workspace label.
@@ -378,16 +365,6 @@ app.whenReady().then(()=>{
   assert.equal(await evaluate(rowTitle), namedTitle, 'a delayed listing cannot replace the automatic title')
   assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(sidebarRow)}).length`), 1, 'the index and preview share one row')
 
-  // Reduced motion (and touch) keep the shader still.
-  await pause(900)
-  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
-  // The preference is read at mount, so reload instead of relying on a change event.
-  await send('Page.reload'); await pause(500); await ready()
-  assert.equal(await evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches`), true, 'the emulated preference is active')
-  const shaderFrameRestA = await shaderShot()
-  await pause(700)
-  assert.equal(await shaderShot(), shaderFrameRestA, 'reduced motion freezes the shader')
-  await send('Emulation.setEmulatedMedia', { features: [] })
   await send('Page.reload'); await pause(500); await ready()
   assert.equal(await evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches`), false, 'the emulated preference is cleared')
 

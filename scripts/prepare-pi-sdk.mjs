@@ -5,23 +5,25 @@ import { findPackageJSON } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const mcpSignInDeclaration = (pinTarget) => `import type { McpOAuthCredentialStore, McpSignInPrompt } from "./oauth.ts";
-export type McpSignInHandler = (name: string, prompt: McpSignInPrompt, signal: AbortSignal${pinTarget ? ', expectedTarget?: { sourcePath: string; url: string }' : ''}) =>
+const SDK_VERSION = '1.10.0'
+
+const mcpSignInDeclaration = `import type { McpOAuthCredentialStore, McpSignInPrompt } from "./oauth.ts";
+export type McpSignInHandler = (name: string, prompt: McpSignInPrompt, signal: AbortSignal, expectedTarget?: { sourcePath: string; url: string }) =>
     Promise<"connected" | "cancelled" | "unavailable" | "failed" | "reconnect-failed">;`
 
-const mcpSessionStart = (pinTarget) => `            servers = [...loaded.servers.map((entry) => ({ entry })), ...registered.servers];
+const mcpSessionStart = `            servers = [...loaded.servers.map((entry) => ({ entry })), ...registered.servers];
             // local patch (pi-app): use the selected runtime's own challenge, auth store and transport.
-            options.onSignInHandler?.((name, prompt, cancel${pinTarget ? ', expectedTarget' : ''}) => track((async () => {
+            options.onSignInHandler?.((name, prompt, cancel, expectedTarget) => track((async () => {
                 const signInSignal = AbortSignal.any([signal, cancel]);
                 const server = findServer(name);
                 if (signInSignal.aborted)
                     return "cancelled";
                 if (!server || server.entry.scope === "extension" || !isEnabled(server))
                     return "unavailable";
-${pinTarget ? `                if (expectedTarget && (server.entry.source !== expectedTarget.sourcePath ||
+                if (expectedTarget && (server.entry.source !== expectedTarget.sourcePath ||
                     server.entry.config.url !== expectedTarget.url))
                     return "unavailable";
-` : ''}                await waitForServers([server], signInSignal);
+                await waitForServers([server], signInSignal);
                 if (signInSignal.aborted)
                     return "cancelled";
                 if (!usesOAuth(server))
@@ -42,6 +44,14 @@ const restoreQueuedInput = `    // local patch (pi-app): queue surgery restores 
     restoreQueuedInput(behavior, text, images) {
         return behavior === "steer" ? this._queueSteer(text, images) : this._queueFollowUp(text, images);
     }`
+
+// Only installations prepared by earlier Pith builds of Pi 1.10 carry these
+// additions. Restore upstream totals in place when present. Drop at the next pin.
+const retired = [
+  ['dist/core/usage-totals.js', '    totals.totalFromProvider = totals.totalFromProvider !== false && usage.cost.totalFromProvider === true; // local patch (pi-app): fold provenance with the billed entries.\n'],
+  ['dist/core/agent-session.js', '            totalFromProvider: usageTotals.totalFromProvider === true,\n'],
+  ['dist/core/agent-session.d.ts', 'export interface SessionStats {\n    totalFromProvider: boolean;\n', 'export interface SessionStats {\n']
+]
 
 const patches = [
   ['dist/index.js',
@@ -97,10 +107,9 @@ function restoreSystemMessages(current, visible, returned) {
     compactAtBoundary(customInstructions?: string): Promise<CompactionResult>;`],
   ['dist/core/agent-session.js',
     '    async _queueSteer(text, images) {',
-    `${restoreQueuedInput}\n    _queueSteer(text, images, pithComposerPredictionProse) {`,
-    `${restoreQueuedInput}\n    _queueSteer(text, images) {`],
+    `${restoreQueuedInput}\n    _queueSteer(text, images, pithComposerPredictionProse) {`],
   ['dist/core/agent-session.js', '    async _queueFollowUp(text, images) {',
-    '    _queueFollowUp(text, images, pithComposerPredictionProse) {', '    _queueFollowUp(text, images) {'],
+    '    _queueFollowUp(text, images, pithComposerPredictionProse) {'],
   ['dist/core/agent-session.d.ts', '    private _queueSteer;',
     '    restoreQueuedInput(behavior: "steer" | "followUp", text: string, images?: ImageContent[]): void;\n    private _queueSteer;'],
   ['dist/core/agent-session.d.ts', 'export interface PromptOptions {',
@@ -112,28 +121,31 @@ function restoreSystemMessages(current, visible, returned) {
         if (expandPromptTemplates) {
             expandedText = this._expandSkillCommand(expandedText);
             expandedText = expandPromptTemplate(expandedText, [...this.promptTemplates]);
-        }`,
+        }
+        return { text: expandedText, images: currentImages };`,
     `        const skillExpandedText = expandPromptTemplates ? this._expandSkillCommand(currentText) : currentText;
         const expandedText = expandPromptTemplates ? expandPromptTemplate(skillExpandedText, [...this.promptTemplates]) : skillExpandedText;
         // local patch (pi-app): only a known skill wrapper may change the composer text.
         const pithComposerPredictionProse = options?.trackComposerPredictionProse === true &&
-            currentText === text && expandedText === skillExpandedText;`],
+            currentText === text && expandedText === skillExpandedText;
+        return { text: expandedText, images: currentImages, pithComposerPredictionProse };`],
+  // A run can start during either input hooks or auth. Preserve the SDK's check at both boundaries.
+  ...[16, 12].map(indent => ['dist/core/agent-session.js',
+    `\n${' '.repeat(indent)}await this._queuePrompt(prepared.text, prepared.images, options);`,
+    `\n${' '.repeat(indent)}await this._queuePrompt(prepared, options);`]),
   ['dist/core/agent-session.js',
-    `                await this._queueFollowUp(expandedText, currentImages);
-            }
-            else {
-                await this._queueSteer(expandedText, currentImages);`,
-    `                await this._queueFollowUp(expandedText, currentImages, pithComposerPredictionProse);
-            }
-            else {
-                await this._queueSteer(expandedText, currentImages, pithComposerPredictionProse);`],
+    '    async _queuePrompt(text, images, options) {',
+    '    async _queuePrompt({ text, images, pithComposerPredictionProse }, options) {'],
+  ...['FollowUp', 'Steer'].map(kind => ['dist/core/agent-session.js',
+    `            await this._queue${kind}(text, images);`,
+    `            await this._queue${kind}(text, images, pithComposerPredictionProse);`]),
   ['dist/core/agent-session.js',
-    '        return { messageType: "user", prompt: expandedText, images: currentImages };',
-    `        const trigger = { messageType: "user", prompt: expandedText, images: currentImages };
-        // The internal marker is not part of the before_agent_start event's trigger spread.
-        if (pithComposerPredictionProse)
+    '        await this._startRun({ messageType: "user", prompt: prepared.text, images: prepared.images }, () => preflightResult?.("started"));',
+    `        const trigger = { messageType: "user", prompt: prepared.text, images: prepared.images };
+        // Keep the internal marker out of before_agent_start's trigger spread.
+        if (prepared.pithComposerPredictionProse)
             Object.defineProperty(trigger, "pithComposerPredictionProse", { value: true });
-        return trigger;`],
+        await this._startRun(trigger, () => preflightResult?.("started"));`],
   ['dist/core/agent-session.js', 'import { readFileSync } from "node:fs";',
     `import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";`],
@@ -222,7 +234,7 @@ function composerProseDigest(message) {
     }[]) => void;`],
   ['dist/extensions/mcp/index.d.ts',
     'import type { McpOAuthCredentialStore } from "./oauth.ts";',
-    mcpSignInDeclaration(true), mcpSignInDeclaration(false)],
+    mcpSignInDeclaration],
   ['dist/extensions/mcp/index.d.ts',
     '    /** Defaults to reading `mcp.json` from the agent directory and the trusted project. */',
     `    /** local patch (pi-app): the bound native MCP runtime accepts desktop sign-in. */
@@ -252,7 +264,7 @@ export { loadMcpRuntime } from "./extensions/mcp/runtime.lazy.ts";`],
             onAuthorized?.(); // local patch (pi-app): distinguish authorization from reconnection.`],
   ['dist/extensions/mcp/index.js',
     '            servers = [...loaded.servers.map((entry) => ({ entry })), ...registered.servers];\n            emitChange();',
-    mcpSessionStart(true), mcpSessionStart(false)],
+    mcpSessionStart],
   ['dist/extensions/mcp/index.js',
     '        pi.on("session_shutdown", async () => {\n            session.abort();',
     `        pi.on("session_shutdown", async () => {
@@ -277,12 +289,6 @@ export { loadMcpRuntime } from "./extensions/mcp/runtime.lazy.ts";`],
   ['dist/extensions/mcp/resources.d.ts',
     '    servers: () => readonly McpResourceServer[];',
     '    servers: () => readonly McpResourceServer[];\n    /** local patch (pi-app): diagnostic for an inaccessible resource server. */\n    unavailableReason?: (name: string) => string;'],
-  ['dist/core/usage-totals.js', '    totals.cost += usage.cost.total;',
-    '    totals.cost += usage.cost.total;\n    totals.totalFromProvider = totals.totalFromProvider !== false && usage.cost.totalFromProvider === true; // local patch (pi-app): fold provenance with the billed entries.'],
-  ['dist/core/agent-session.js', '            cost: usageTotals.cost,',
-    '            cost: usageTotals.cost,\n            totalFromProvider: usageTotals.totalFromProvider === true,'],
-  ['dist/core/agent-session.d.ts', 'export interface SessionStats {',
-    'export interface SessionStats {\n    totalFromProvider: boolean;'],
   ['dist/core/sdk.js',
     'getBranchSelection(sessionManager.getBranch(), (provider, modelId) => modelRuntime.getModel(provider, modelId));',
     'getBranchSelection(sessionManager.getBranch(), (provider, modelId) => modelRuntime.getModel(provider === "azure-openai-responses" ? "azure" : provider, modelId));'],
@@ -297,10 +303,11 @@ export { loadMcpRuntime } from "./extensions/mcp/runtime.lazy.ts";`],
   ['dist/core/remote-catalog-provider.js', 'import { VERSION } from "../config.js";',
     'import { createHash } from "node:crypto"; // local patch (pi-app): scope the personalized cache.\nimport { VERSION } from "../config.js";'],
   ['dist/core/remote-catalog-provider.js',
-    '            const restored = (context.stored?.models ?? []).filter((model) => model.provider === provider.id);',
+    '            const restored = migrateOpenRouterChatImageApi((context.stored?.models ?? []).filter((model) => model.provider === provider.id));',
     `            const secret = context.credential?.type === "oauth" ? context.credential.access : context.credential?.key;
             const scope = secret ? createHash("sha256").update(JSON.stringify([context.baseUrl ?? "", secret])).digest("hex") : undefined;
-            const restored = scope && scope === context.stored?.accountScope ? context.stored.models.filter((model) => model.provider === provider.id) : [];`],
+            const saved = scope && scope === context.stored?.accountScope ? context.stored.models : [];
+            const restored = migrateOpenRouterChatImageApi(saved.filter((model) => model.provider === provider.id));`],
   ['dist/core/remote-catalog-provider.js', 'persist: { models: personalized, checkedAt: Date.now() }',
     'persist: { models: personalized, checkedAt: Date.now(), accountScope: scope }']
 ]
@@ -308,39 +315,65 @@ export { loadMcpRuntime } from "./extensions/mcp/runtime.lazy.ts";`],
 // The raw exception must be captured before each provider reduces it to errorMessage.
 const providerErrorAdapters = [
   'anthropic-messages', 'openai-completions', 'openai-responses', 'openai-codex-responses',
-  'azure-openai-responses', 'google-generative-ai', 'google-vertex', 'mistral-conversations',
+  'azure-openai-responses', 'google-generative-ai', 'google-vertex', 'google-interactions', 'mistral-conversations',
   'bedrock-converse-stream', 'system-one-shared'
 ]
 
+const responsesTextStart = `        if (item.type === "message") {
+            applyMessagePhaseStopReason(item);
+            const block = { type: "text", text: "" };`
+const responsesPhasedTextStart = `${responsesTextStart}
+            // local patch (pi-app): expose the provider's explicit phase from text_start,
+            // so only final-answer text can host a live visualization. The terminal
+            // event still writes the authoritative signature.
+            if (typeof item.id === "string" && (item.phase === "commentary" || item.phase === "final_answer"))
+                block.textSignature = encodeTextSignatureV1(item.id, item.phase);`
+const responsesTextEnd = '                slot.block.textSignature = encodeTextSignatureV1(item.id, item.phase ?? undefined);'
+const responsesPhasedTextEnd = `                // local patch (pi-app): preserve an explicit early phase when done omits it.
+                slot.block.textSignature = encodeTextSignatureV1(item.id, item.phase ?? parseTextSignature(slot.block.textSignature)?.phase);`
+
 export async function preparePiSdk(root = dirname(dirname(fileURLToPath(import.meta.resolve('@earendil-works/pi-coding-agent'))))) {
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
-  if (manifest.version !== '1.6.0') throw new Error(`Review pi-app SDK patches before using Pi ${manifest.version}; expected 1.6.0`)
+  if (manifest.version !== SDK_VERSION) throw new Error(`Review pi-app SDK patches before using Pi ${manifest.version}; expected ${SDK_VERSION}`)
+  // Stage every target before writing. A duplicate anchor is ambiguous even
+  // when one copy is already patched. Replacement text is always literal.
+  const sources = new Map()
   const changes = new Map()
-  for (const [relative, before, after, previousPatch] of patches) {
-    const path = join(root, relative), source = changes.get(path) ?? await readFile(path, 'utf8')
-    if (source.includes(after)) continue
-    // A local patch can evolve while the upstream package stays pinned.
-    const anchor = previousPatch && source.includes(previousPatch) ? previousPatch : before
-    if (source.split(anchor).length !== 2) throw new Error(`Pi SDK patch drift: ${relative}; refusing to modify the package`)
-    changes.set(path, source.replace(anchor, after))
+  async function read(path) {
+    if (!sources.has(path)) sources.set(path, await readFile(path, 'utf8'))
+    return changes.get(path) ?? sources.get(path)
   }
+  async function patch(base, relative, before, after) {
+    const path = join(base, relative)
+    const source = await read(path)
+    const applied = source.includes(after)
+    const anchor = applied ? after : before
+    const rest = source.replace(anchor, '')
+    if (rest === source || rest.includes(before) || rest.includes(after)) {
+      throw new Error(`Pi SDK patch drift: ${relative}; refusing to modify the package`)
+    }
+    if (!applied) changes.set(path, source.replace(before, () => after))
+  }
+  for (const [relative, addition, original = ''] of retired) {
+    const path = join(root, relative)
+    const source = await read(path)
+    if (source.includes(addition)) changes.set(path, source.replace(addition, original))
+  }
+  for (const [relative, before, after] of patches) await patch(root, relative, before, after)
   const aiRoot = dirname(findPackageJSON('@earendil-works/pi-ai', pathToFileURL(join(root, 'package.json')).href))
   const aiManifest = JSON.parse(await readFile(join(aiRoot, 'package.json'), 'utf8'))
-  if (aiManifest.version !== '1.6.0') throw new Error(`Review pi-app provider error patches before using pi-ai ${aiManifest.version}; expected 1.6.0`)
+  if (aiManifest.version !== SDK_VERSION) throw new Error(`Review pi-app provider patches before using pi-ai ${aiManifest.version}; expected ${SDK_VERSION}`)
+  const responsesRelative = 'dist/api/openai-responses-shared.js'
+  await patch(aiRoot, responsesRelative, responsesTextStart, responsesPhasedTextStart)
+  await patch(aiRoot, responsesRelative, responsesTextEnd, responsesPhasedTextEnd)
+  const importLine = 'import { appendProviderErrorDiagnostic } from "../utils/pi-app-provider-errors.js";\n'
   for (const adapter of providerErrorAdapters) {
     const relative = `dist/api/${adapter}.js`, path = join(aiRoot, relative)
-    const original = await readFile(path, 'utf8')
     const before = `output.stopReason = ${adapter === 'bedrock-converse-stream' ? 'options.signal' : 'options?.signal'}?.aborted ? "aborted" : "error";`
     const indent = adapter === 'system-one-shared' ? '        ' : '            '
-    const after = `${before}\n${indent}appendProviderErrorDiagnostic(output, error); // local patch (pi-app): retain raw cause before stringification.`
-    let source = original
-    if (!source.includes(after)) {
-      if (source.split(before).length !== 2) throw new Error(`Pi SDK patch drift: pi-ai/${relative}; refusing to modify the package`)
-      source = source.replace(before, after)
-    }
-    const importLine = 'import { appendProviderErrorDiagnostic } from "../utils/pi-app-provider-errors.js";\n'
-    if (!source.startsWith(importLine)) source = importLine + source
-    if (source !== original) changes.set(path, source)
+    await patch(aiRoot, relative, before, `${before}\n${indent}appendProviderErrorDiagnostic(output, error); // local patch (pi-app): retain raw cause before stringification.`)
+    const source = await read(path)
+    if (!source.startsWith(importLine)) changes.set(path, importLine + source)
   }
   const helperPath = join(aiRoot, 'dist/utils/pi-app-provider-errors.js')
   const helper = await readFile(new URL('../src/main/pi/provider-errors.mjs', import.meta.url), 'utf8')
@@ -354,5 +387,5 @@ export async function preparePiSdk(root = dirname(dirname(fileURLToPath(import.m
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const count = await preparePiSdk()
-  if (count) console.log(`Applied Pi 1.6.0 compatibility patches (${count} files)`)
+  if (count) console.log(`Applied Pi ${SDK_VERSION} compatibility patches (${count} files)`)
 }

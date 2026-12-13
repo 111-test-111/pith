@@ -231,6 +231,10 @@ app.whenReady().then(()=>{
   await evaluate('terminal().clearSelection()')
   console.log('PASS: terminal context menu — copy, paste over terminal:* IPC, clear, select all, focus return')
 
+  // Leave room for both this 150px docked drag and the subsequent 96px
+  // compositor sweep. Crossing the chat floor would expand the rail instead.
+  await click('[data-slot="sidebar-trigger"]')
+  await waitFor(`document.querySelector('aside[data-slot="sidebar"]').offsetWidth === 0`, 'room for the docked terminal resize')
   const oldCols=await evaluate('terminal().cols')
   const originalFont=await evaluate('terminal().options.fontFamily')
   await evaluate(`document.documentElement.style.setProperty('--app-font-mono','"Courier New", monospace')`)
@@ -240,6 +244,7 @@ app.whenReady().then(()=>{
   for(let step=1;step<=10;step++){await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:handle.x-step*15,y:handle.y,button:'left',buttons:1});await pause(16)}
   await send('Input.dispatchMouseEvent',{type:'mouseReleased',x:handle.x-150,y:handle.y,button:'left',clickCount:1})
   await waitFor(`terminal().cols > ${oldCols}`,'fit resize')
+  assert.equal(await evaluate('!!document.querySelector("[data-panel-fullscreen]")'), false, 'terminal resize stays docked')
   await input('printf "__SIZE__"; stty size\r')
   const dimensions=await evaluate('({rows:terminal().rows,cols:terminal().cols})')
   await waitFor(`buffer().includes(${JSON.stringify('__SIZE__'+dimensions.rows+' '+dimensions.cols)})`,'PTY resize')

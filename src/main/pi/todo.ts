@@ -56,16 +56,16 @@ export class TodoState {
 }
 
 const parameters = Type.Object({ todos: Type.Array(Type.Object({
-  id: Type.Optional(Type.String({ minLength: 1, maxLength: 80, description: 'Preserve the ID returned for existing tasks, including when renaming or reordering. Omit for new tasks.' })),
-  content: Type.String({ minLength: 1, maxLength: 1000, description: 'Concise, self-contained task description.' }),
+  id: Type.Optional(Type.String({ minLength: 1, maxLength: 80, description: 'Keep returned IDs through renames and moves. Omit for new tasks.' })),
+  content: Type.String({ minLength: 1, maxLength: 1000, description: 'Self-contained task.' }),
   status: Type.Union(['pending', 'in_progress', 'completed', 'cancelled'].map((status) => Type.Literal(status))),
-  activeForm: Type.Optional(Type.String({ maxLength: 1000, description: 'Short present-progressive description, e.g. Running tests.' }))
-}), { maxItems: TODO_MAX_ITEMS, description: 'The entire updated list; an empty list clears active tracking while the previous list remains available for UI review.' }) })
+  activeForm: Type.Optional(Type.String({ maxLength: 1000, description: 'Present progressive, e.g. Running tests.' }))
+}), { maxItems: TODO_MAX_ITEMS, description: 'Empty clears active tracking.' }) })
 
 export function createTodoTool(state: TodoState, canStart: () => boolean): ToolDefinition<typeof parameters> {
   return {
     name: TODO_TOOL_NAME, label: 'Todo', parameters, executionMode: 'sequential',
-    description: 'Maintain a structured task list for this conversation. Each call replaces the entire list. Use for complex multi-step work or explicit task tracking; skip trivial tasks. Preserve returned IDs across updates.',
+    description: 'Replace the entire task list for complex work or requested tracking.',
     promptSnippet: 'Track multi-step work with a persistent, structured task list.',
     promptGuidelines: [
       'Use todo_write for 3+ steps or requested tracking. Replace the full list, preserving IDs and completed/cancelled items; update only when scope/status changes, including before the final reply.',

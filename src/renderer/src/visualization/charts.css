@@ -1,0 +1,87 @@
+.visualization-chart {
+  --viz-series-0: var(--pith-viz-accent, var(--primary));
+  --viz-series-1: var(--pith-viz-cyan);
+  --viz-series-2: var(--pith-viz-amber);
+  --viz-series-3: var(--pith-viz-red);
+  --viz-series-4: var(--pith-viz-green);
+  --viz-series-5: var(--pith-viz-violet);
+  --viz-series-6: var(--pith-viz-blue);
+  --viz-series-7: color-mix(in oklab, var(--pith-viz-red), var(--pith-viz-violet));
+  --viz-series-8: color-mix(in oklab, var(--pith-viz-amber), var(--pith-viz-green));
+  --viz-series-9: color-mix(in oklab, var(--pith-viz-cyan), var(--pith-viz-blue));
+}
+
+.visualization-chart-mark {
+  outline: none;
+}
+
+.visualization-chart-mark[data-active] > [data-visualization-mark] {
+  stroke: var(--foreground);
+  stroke-width: 1.5px;
+}
+
+.visualization-chart-mark[data-keyboard-focus]:focus > [data-visualization-mark] {
+  stroke: var(--ring);
+  stroke-width: 3px;
+}
+
+.visualization-chart-tooltip {
+  overflow-wrap: anywhere;
+}
+
+.visualization-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.125rem;
+}
+
+.visualization-chart-legend li {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.visualization-chart-legend[data-legend-layout='slices'] {
+  justify-content: center;
+}
+
+.visualization-chart-legend[data-legend-layout='slice-column'] {
+  display: grid;
+  gap: 0.625rem;
+}
+
+.visualization-chart-legend[data-legend-layout='slice-column'] li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) fit-content(60%);
+  column-gap: 0.625rem;
+}
+
+.visualization-chart-legend[data-legend-layout='slice-column'] li > :last-child {
+  text-align: right;
+}
+
+.visualization-pie-body {
+  display: grid;
+  min-width: 0;
+  justify-items: center;
+  gap: 1rem;
+}
+
+.visualization-pie-side {
+  grid-template-columns: minmax(0, 222px) minmax(0, 1fr);
+  align-items: center;
+  justify-items: stretch;
+  column-gap: 1.5rem;
+}
+
+.visualization-heatmap-ramp {
+  background: linear-gradient(to right in oklab, color-mix(in oklab, var(--primary) 12%, var(--muted)), var(--primary));
+}
+
+.visualization-sankey-label {
+  paint-order: stroke;
+  stroke: var(--background);
+  stroke-linejoin: round;
+  stroke-width: 3px;
+}

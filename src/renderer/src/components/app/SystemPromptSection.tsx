@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/motion/button'
 import { useI18n } from '@/i18n'
 import { formatSystemPromptForDisplay } from '@/lib/system-prompt-format'
-import { ContextDisclosure, ContextDisclosurePreview } from './ContextDisclosure'
+import { ContextDisclosure } from './ContextDisclosure'
 import { CopyAction } from './MessageActions'
 
 export function SystemPromptSection({ sessionPath, revision }: {
@@ -32,8 +32,10 @@ export function SystemPromptSection({ sessionPath, revision }: {
   }
 
   return (
-    <ContextDisclosure kind="system-prompt" title={t('systemPrompt.title')} open={open} onToggle={toggle}>
-      {toggleId => result === 'error' ? (
+    <ContextDisclosure kind="system-prompt" title={t('systemPrompt.title')} open={open} onToggle={toggle}
+      stats={text === null ? undefined : t('systemPrompt.stats', { chars: text.length.toLocaleString(locale), lines: lines.toLocaleString(locale) })}
+      action={text !== null && <CopyAction text={text} label="systemPrompt.copy" copiedLabel="systemPrompt.copied" />}>
+      {result === 'error' ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span role="alert" className="text-xs text-destructive">{t('systemPrompt.loadFailed')}</span>
           <Button variant="ghost" size="sm" onClick={() => { setResult(null); setAttempt(value => value + 1) }}>
@@ -41,13 +43,9 @@ export function SystemPromptSection({ sessionPath, revision }: {
           </Button>
         </div>
       ) : text === null ? (
-        open ? <p role="status" className="text-xs text-muted-foreground">{t('systemPrompt.loading')}</p> : null
+        <p role="status" className="text-xs text-muted-foreground">{t('systemPrompt.loading')}</p>
       ) : (
-        <ContextDisclosurePreview toggleId={toggleId} className="font-mono"
-          stats={t('systemPrompt.stats', { chars: text.length.toLocaleString(locale), lines: lines.toLocaleString(locale) })}
-          action={<CopyAction text={text} label="systemPrompt.copy" copiedLabel="systemPrompt.copied" />}>
-          <pre data-system-prompt-text className="select-text whitespace-pre-wrap wrap-anywhere">{text}</pre>
-        </ContextDisclosurePreview>
+        <pre data-system-prompt-text className="select-text whitespace-pre-wrap wrap-anywhere">{text}</pre>
       )}
     </ContextDisclosure>
   )

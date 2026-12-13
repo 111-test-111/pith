@@ -193,7 +193,7 @@ export const ReviewDiffBody = memo(function ReviewDiffBody({ patch, displayPath,
   const widths = virtual && !wrap ? diffLineWidths(parsed) : undefined
   const start = Math.min(range.start, rowCount), end = Math.min(range.end, rowCount)
   const visible = useMemo(() => virtual ? diffRowsInWindow(rows, wrapped, start, end) : rows, [rows, virtual, wrapped, start, end])
-  return <div ref={ref} data-review-diff data-review-lines={lineCount} className="relative overflow-x-auto" aria-labelledby={labelId}>
+  return <div ref={ref} data-review-diff data-review-lines={lineCount} className="relative mx-1 overflow-x-auto" aria-labelledby={labelId}>
     <span id={labelId} className="sr-only">{displayPath ? t('rewind.diffLabel', { path: displayPath }) : t('diff.changes')}</span>
     {wrap && virtual ? <DiffWrapRuler ruler={ruler} layout={layout} gutter={gutterWidth} /> : null}
     <div className="font-mono text-code" style={virtual ? {

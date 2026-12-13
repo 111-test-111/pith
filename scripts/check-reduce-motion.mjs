@@ -83,7 +83,7 @@ function Probe() {
 
 function body(kind) {
   if (kind === 'settings') {
-    return h(AppearanceSection, { accent: 'indigo', onAccentChange: function () {}, uiStyle: 'square', onUiStyleChange: function () {} });
+    return h(AppearanceSection, { accent: 'indigo', onAccentChange: function () {} });
   }
   if (kind === 'shader') {
     return h('div', { style: { position: 'relative', width: 320, height: 200 } }, h(ShaderBackdrop));

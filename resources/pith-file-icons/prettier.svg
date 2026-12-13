@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <style>@media(prefers-color-scheme:dark){:root{--paint-0:#78d6ee;--paint-1:#f9cc66;--paint-2:#f795c6;--paint-3:#6bd6a8;--paint-4:#c0a6ff;--paint-5:#8e9eaf}}</style>
+  <path d="M1.48 2.05H2" fill="none" stroke="var(--paint-0,#168eae)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M3.6799999999999997 2.05H5" fill="none" stroke="var(--paint-1,#d99328)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M6.68 2.05H7" fill="none" stroke="var(--paint-2,#c84b89)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M8.68 2.05H11" fill="none" stroke="var(--paint-3,#28966d)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M12.68 2.05H13" fill="none" stroke="var(--paint-4,#7755bf)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M1.48 4.41H5" fill="none" stroke="var(--paint-1,#d99328)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M6.68 4.41H11" fill="none" stroke="var(--paint-2,#c84b89)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M12.68 4.41H14" fill="none" stroke="var(--paint-3,#28966d)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M1.48 6.77H2" fill="none" stroke="var(--paint-2,#c84b89)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M3.6799999999999997 6.77H7" fill="none" stroke="var(--paint-3,#28966d)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M8.68 6.77H10" fill="none" stroke="var(--paint-4,#7755bf)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M11.68 6.77H13" fill="none" stroke="var(--paint-5,#8595ab)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M1.48 9.129999999999999H4" fill="none" stroke="var(--paint-3,#28966d)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M5.68 9.129999999999999H8" fill="none" stroke="var(--paint-4,#7755bf)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M9.68 9.129999999999999H13" fill="none" stroke="var(--paint-5,#8595ab)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M1.48 11.489999999999998H2" fill="none" stroke="var(--paint-4,#7755bf)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M3.6799999999999997 11.489999999999998H8" fill="none" stroke="var(--paint-5,#8595ab)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M9.68 11.489999999999998H14" fill="none" stroke="var(--paint-0,#168eae)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M1.48 13.849999999999998H6" fill="none" stroke="var(--paint-5,#8595ab)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M7.68 13.849999999999998H12" fill="none" stroke="var(--paint-0,#168eae)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

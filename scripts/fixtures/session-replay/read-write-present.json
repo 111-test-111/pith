@@ -51,6 +51,7 @@
               "role": "system",
               "sections": {
                 "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                 "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
               },
               "timestamp": 0,
@@ -109,7 +110,7 @@
                   }
                 },
                 {
-                  "description": "Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.",
+                  "description": "Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.",
                   "name": "present",
                   "parameters": {
                     "properties": {
@@ -117,12 +118,12 @@
                         "items": {
                           "properties": {
                             "description": {
-                              "description": "Brief description of the final deliverable.",
+                              "description": "Brief file summary.",
                               "maxLength": 1000,
                               "type": "string"
                             },
                             "path": {
-                              "description": "Existing regular file. Relative paths use the session working directory.",
+                              "description": "Existing regular file, absolute or workspace-relative.",
                               "maxLength": 4096,
                               "minLength": 1,
                               "type": "string"
@@ -159,6 +160,15 @@
           ]
         },
         "options": {
+          "identity": {
+            "attribution": {
+              "categories": [
+                "cli-agent"
+              ],
+              "name": "pi",
+              "url": "https://pi.dev"
+            }
+          },
           "maxRetryDelayMs": 60000,
           "sessionId": "{{session}}",
           "toolExecution": "parallel",
@@ -195,6 +205,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0,
@@ -253,7 +264,7 @@
                     }
                   },
                   {
-                    "description": "Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.",
+                    "description": "Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.",
                     "name": "present",
                     "parameters": {
                       "properties": {
@@ -261,12 +272,12 @@
                           "items": {
                             "properties": {
                               "description": {
-                                "description": "Brief description of the final deliverable.",
+                                "description": "Brief file summary.",
                                 "maxLength": 1000,
                                 "type": "string"
                               },
                               "path": {
-                                "description": "Existing regular file. Relative paths use the session working directory.",
+                                "description": "Existing regular file, absolute or workspace-relative.",
                                 "maxLength": 4096,
                                 "minLength": 1,
                                 "type": "string"
@@ -311,6 +322,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0,
@@ -369,7 +381,7 @@
                     }
                   },
                   {
-                    "description": "Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.",
+                    "description": "Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.",
                     "name": "present",
                     "parameters": {
                       "properties": {
@@ -377,12 +389,12 @@
                           "items": {
                             "properties": {
                               "description": {
-                                "description": "Brief description of the final deliverable.",
+                                "description": "Brief file summary.",
                                 "maxLength": 1000,
                                 "type": "string"
                               },
                               "path": {
-                                "description": "Existing regular file. Relative paths use the session working directory.",
+                                "description": "Existing regular file, absolute or workspace-relative.",
                                 "maxLength": 4096,
                                 "minLength": 1,
                                 "type": "string"
@@ -744,6 +756,7 @@
               "role": "system",
               "sections": {
                 "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                 "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
               },
               "timestamp": 0,
@@ -802,7 +815,7 @@
                   }
                 },
                 {
-                  "description": "Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.",
+                  "description": "Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.",
                   "name": "present",
                   "parameters": {
                     "properties": {
@@ -810,12 +823,12 @@
                         "items": {
                           "properties": {
                             "description": {
-                              "description": "Brief description of the final deliverable.",
+                              "description": "Brief file summary.",
                               "maxLength": 1000,
                               "type": "string"
                             },
                             "path": {
-                              "description": "Existing regular file. Relative paths use the session working directory.",
+                              "description": "Existing regular file, absolute or workspace-relative.",
                               "maxLength": 4096,
                               "minLength": 1,
                               "type": "string"
@@ -898,6 +911,15 @@
           ]
         },
         "options": {
+          "identity": {
+            "attribution": {
+              "categories": [
+                "cli-agent"
+              ],
+              "name": "pi",
+              "url": "https://pi.dev"
+            }
+          },
           "maxRetryDelayMs": 60000,
           "sessionId": "{{session}}",
           "toolExecution": "parallel",
@@ -934,6 +956,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0,
@@ -992,7 +1015,7 @@
                     }
                   },
                   {
-                    "description": "Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.",
+                    "description": "Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.",
                     "name": "present",
                     "parameters": {
                       "properties": {
@@ -1000,12 +1023,12 @@
                           "items": {
                             "properties": {
                               "description": {
-                                "description": "Brief description of the final deliverable.",
+                                "description": "Brief file summary.",
                                 "maxLength": 1000,
                                 "type": "string"
                               },
                               "path": {
-                                "description": "Existing regular file. Relative paths use the session working directory.",
+                                "description": "Existing regular file, absolute or workspace-relative.",
                                 "maxLength": 4096,
                                 "minLength": 1,
                                 "type": "string"
@@ -1096,6 +1119,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0,
@@ -1154,7 +1178,7 @@
                     }
                   },
                   {
-                    "description": "Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.",
+                    "description": "Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.",
                     "name": "present",
                     "parameters": {
                       "properties": {
@@ -1162,12 +1186,12 @@
                           "items": {
                             "properties": {
                               "description": {
-                                "description": "Brief description of the final deliverable.",
+                                "description": "Brief file summary.",
                                 "maxLength": 1000,
                                 "type": "string"
                               },
                               "path": {
-                                "description": "Existing regular file. Relative paths use the session working directory.",
+                                "description": "Existing regular file, absolute or workspace-relative.",
                                 "maxLength": 4096,
                                 "minLength": 1,
                                 "type": "string"
@@ -1581,6 +1605,7 @@
               "role": "system",
               "sections": {
                 "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                 "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
               },
               "timestamp": 0,
@@ -1639,7 +1664,7 @@
                   }
                 },
                 {
-                  "description": "Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.",
+                  "description": "Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.",
                   "name": "present",
                   "parameters": {
                     "properties": {
@@ -1647,12 +1672,12 @@
                         "items": {
                           "properties": {
                             "description": {
-                              "description": "Brief description of the final deliverable.",
+                              "description": "Brief file summary.",
                               "maxLength": 1000,
                               "type": "string"
                             },
                             "path": {
-                              "description": "Existing regular file. Relative paths use the session working directory.",
+                              "description": "Existing regular file, absolute or workspace-relative.",
                               "maxLength": 4096,
                               "minLength": 1,
                               "type": "string"
@@ -1782,6 +1807,15 @@
           ]
         },
         "options": {
+          "identity": {
+            "attribution": {
+              "categories": [
+                "cli-agent"
+              ],
+              "name": "pi",
+              "url": "https://pi.dev"
+            }
+          },
           "maxRetryDelayMs": 60000,
           "sessionId": "{{session}}",
           "toolExecution": "parallel",
@@ -1818,6 +1852,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0,
@@ -1876,7 +1911,7 @@
                     }
                   },
                   {
-                    "description": "Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.",
+                    "description": "Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.",
                     "name": "present",
                     "parameters": {
                       "properties": {
@@ -1884,12 +1919,12 @@
                           "items": {
                             "properties": {
                               "description": {
-                                "description": "Brief description of the final deliverable.",
+                                "description": "Brief file summary.",
                                 "maxLength": 1000,
                                 "type": "string"
                               },
                               "path": {
-                                "description": "Existing regular file. Relative paths use the session working directory.",
+                                "description": "Existing regular file, absolute or workspace-relative.",
                                 "maxLength": 4096,
                                 "minLength": 1,
                                 "type": "string"
@@ -2027,6 +2062,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0,
@@ -2085,7 +2121,7 @@
                     }
                   },
                   {
-                    "description": "Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.",
+                    "description": "Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.",
                     "name": "present",
                     "parameters": {
                       "properties": {
@@ -2093,12 +2129,12 @@
                           "items": {
                             "properties": {
                               "description": {
-                                "description": "Brief description of the final deliverable.",
+                                "description": "Brief file summary.",
                                 "maxLength": 1000,
                                 "type": "string"
                               },
                               "path": {
-                                "description": "Existing regular file. Relative paths use the session working directory.",
+                                "description": "Existing regular file, absolute or workspace-relative.",
                                 "maxLength": 4096,
                                 "minLength": 1,
                                 "type": "string"
@@ -2583,6 +2619,7 @@
               "role": "system",
               "sections": {
                 "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                 "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
               },
               "timestamp": 0,
@@ -2641,7 +2678,7 @@
                   }
                 },
                 {
-                  "description": "Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.",
+                  "description": "Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.",
                   "name": "present",
                   "parameters": {
                     "properties": {
@@ -2649,12 +2686,12 @@
                         "items": {
                           "properties": {
                             "description": {
-                              "description": "Brief description of the final deliverable.",
+                              "description": "Brief file summary.",
                               "maxLength": 1000,
                               "type": "string"
                             },
                             "path": {
-                              "description": "Existing regular file. Relative paths use the session working directory.",
+                              "description": "Existing regular file, absolute or workspace-relative.",
                               "maxLength": 4096,
                               "minLength": 1,
                               "type": "string"
@@ -2845,6 +2882,15 @@
           ]
         },
         "options": {
+          "identity": {
+            "attribution": {
+              "categories": [
+                "cli-agent"
+              ],
+              "name": "pi",
+              "url": "https://pi.dev"
+            }
+          },
           "maxRetryDelayMs": 60000,
           "sessionId": "{{session}}",
           "toolExecution": "parallel",
@@ -2881,6 +2927,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0,
@@ -2939,7 +2986,7 @@
                     }
                   },
                   {
-                    "description": "Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.",
+                    "description": "Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.",
                     "name": "present",
                     "parameters": {
                       "properties": {
@@ -2947,12 +2994,12 @@
                           "items": {
                             "properties": {
                               "description": {
-                                "description": "Brief description of the final deliverable.",
+                                "description": "Brief file summary.",
                                 "maxLength": 1000,
                                 "type": "string"
                               },
                               "path": {
-                                "description": "Existing regular file. Relative paths use the session working directory.",
+                                "description": "Existing regular file, absolute or workspace-relative.",
                                 "maxLength": 4096,
                                 "minLength": 1,
                                 "type": "string"
@@ -3151,6 +3198,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0,
@@ -3209,7 +3257,7 @@
                     }
                   },
                   {
-                    "description": "Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.",
+                    "description": "Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.",
                     "name": "present",
                     "parameters": {
                       "properties": {
@@ -3217,12 +3265,12 @@
                           "items": {
                             "properties": {
                               "description": {
-                                "description": "Brief description of the final deliverable.",
+                                "description": "Brief file summary.",
                                 "maxLength": 1000,
                                 "type": "string"
                               },
                               "path": {
-                                "description": "Existing regular file. Relative paths use the session working directory.",
+                                "description": "Existing regular file, absolute or workspace-relative.",
                                 "maxLength": 4096,
                                 "minLength": 1,
                                 "type": "string"
@@ -3689,6 +3737,7 @@
         "role": "system",
         "sections": {
           "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+          "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
           "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
         },
         "timestamp": 0,
@@ -3747,7 +3796,7 @@
             }
           },
           {
-            "description": "Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.",
+            "description": "Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.",
             "name": "present",
             "parameters": {
               "properties": {
@@ -3755,12 +3804,12 @@
                   "items": {
                     "properties": {
                       "description": {
-                        "description": "Brief description of the final deliverable.",
+                        "description": "Brief file summary.",
                         "maxLength": 1000,
                         "type": "string"
                       },
                       "path": {
-                        "description": "Existing regular file. Relative paths use the session working directory.",
+                        "description": "Existing regular file, absolute or workspace-relative.",
                         "maxLength": 4096,
                         "minLength": 1,
                         "type": "string"
@@ -3995,7 +4044,8 @@
               "text": "Revenue: 42\n成本：17\n",
               "type": "text"
             }
-          ]
+          ],
+          "structuredContent": "Revenue: 42\n成本：17\n"
         },
         "toolCallId": "{{pith:tool:1}}",
         "toolName": "read",
@@ -4186,6 +4236,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0,
@@ -4244,7 +4295,7 @@
                     }
                   },
                   {
-                    "description": "Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.",
+                    "description": "Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.",
                     "name": "present",
                     "parameters": {
                       "properties": {
@@ -4252,12 +4303,12 @@
                           "items": {
                             "properties": {
                               "description": {
-                                "description": "Brief description of the final deliverable.",
+                                "description": "Brief file summary.",
                                 "maxLength": 1000,
                                 "type": "string"
                               },
                               "path": {
-                                "description": "Existing regular file. Relative paths use the session working directory.",
+                                "description": "Existing regular file, absolute or workspace-relative.",
                                 "maxLength": 4096,
                                 "minLength": 1,
                                 "type": "string"
@@ -4341,6 +4392,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0,
@@ -4399,7 +4451,7 @@
                     }
                   },
                   {
-                    "description": "Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.",
+                    "description": "Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.",
                     "name": "present",
                     "parameters": {
                       "properties": {
@@ -4407,12 +4459,12 @@
                           "items": {
                             "properties": {
                               "description": {
-                                "description": "Brief description of the final deliverable.",
+                                "description": "Brief file summary.",
                                 "maxLength": 1000,
                                 "type": "string"
                               },
                               "path": {
-                                "description": "Existing regular file. Relative paths use the session working directory.",
+                                "description": "Existing regular file, absolute or workspace-relative.",
                                 "maxLength": 4096,
                                 "minLength": 1,
                                 "type": "string"
@@ -4507,6 +4559,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0,
@@ -4565,7 +4618,7 @@
                     }
                   },
                   {
-                    "description": "Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.",
+                    "description": "Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.",
                     "name": "present",
                     "parameters": {
                       "properties": {
@@ -4573,12 +4626,12 @@
                           "items": {
                             "properties": {
                               "description": {
-                                "description": "Brief description of the final deliverable.",
+                                "description": "Brief file summary.",
                                 "maxLength": 1000,
                                 "type": "string"
                               },
                               "path": {
-                                "description": "Existing regular file. Relative paths use the session working directory.",
+                                "description": "Existing regular file, absolute or workspace-relative.",
                                 "maxLength": 4096,
                                 "minLength": 1,
                                 "type": "string"
@@ -4709,6 +4762,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0,
@@ -4767,7 +4821,7 @@
                     }
                   },
                   {
-                    "description": "Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.",
+                    "description": "Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.",
                     "name": "present",
                     "parameters": {
                       "properties": {
@@ -4775,12 +4829,12 @@
                           "items": {
                             "properties": {
                               "description": {
-                                "description": "Brief description of the final deliverable.",
+                                "description": "Brief file summary.",
                                 "maxLength": 1000,
                                 "type": "string"
                               },
                               "path": {
-                                "description": "Existing regular file. Relative paths use the session working directory.",
+                                "description": "Existing regular file, absolute or workspace-relative.",
                                 "maxLength": 4096,
                                 "minLength": 1,
                                 "type": "string"
@@ -4922,6 +4976,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0,
@@ -4980,7 +5035,7 @@
                     }
                   },
                   {
-                    "description": "Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.",
+                    "description": "Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.",
                     "name": "present",
                     "parameters": {
                       "properties": {
@@ -4988,12 +5043,12 @@
                           "items": {
                             "properties": {
                               "description": {
-                                "description": "Brief description of the final deliverable.",
+                                "description": "Brief file summary.",
                                 "maxLength": 1000,
                                 "type": "string"
                               },
                               "path": {
-                                "description": "Existing regular file. Relative paths use the session working directory.",
+                                "description": "Existing regular file, absolute or workspace-relative.",
                                 "maxLength": 4096,
                                 "minLength": 1,
                                 "type": "string"
@@ -5175,6 +5230,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0,
@@ -5233,7 +5289,7 @@
                     }
                   },
                   {
-                    "description": "Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.",
+                    "description": "Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.",
                     "name": "present",
                     "parameters": {
                       "properties": {
@@ -5241,12 +5297,12 @@
                           "items": {
                             "properties": {
                               "description": {
-                                "description": "Brief description of the final deliverable.",
+                                "description": "Brief file summary.",
                                 "maxLength": 1000,
                                 "type": "string"
                               },
                               "path": {
-                                "description": "Existing regular file. Relative paths use the session working directory.",
+                                "description": "Existing regular file, absolute or workspace-relative.",
                                 "maxLength": 4096,
                                 "minLength": 1,
                                 "type": "string"
@@ -5449,6 +5505,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0,
@@ -5507,7 +5564,7 @@
                     }
                   },
                   {
-                    "description": "Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.",
+                    "description": "Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.",
                     "name": "present",
                     "parameters": {
                       "properties": {
@@ -5515,12 +5572,12 @@
                           "items": {
                             "properties": {
                               "description": {
-                                "description": "Brief description of the final deliverable.",
+                                "description": "Brief file summary.",
                                 "maxLength": 1000,
                                 "type": "string"
                               },
                               "path": {
-                                "description": "Existing regular file. Relative paths use the session working directory.",
+                                "description": "Existing regular file, absolute or workspace-relative.",
                                 "maxLength": 4096,
                                 "minLength": 1,
                                 "type": "string"
@@ -5754,6 +5811,7 @@
                 "role": "system",
                 "sections": {
                   "cwd": "<cwd>\n{{pith:workspace}}\n</cwd>",
+                  "model": "<model>\nYou are powered by the model Offline replay (id: offline-replay, provider: pith-replay).\n</model>",
                   "preamble": "You are an offline regression fixture. Follow the user instruction and use only the supplied tools."
                 },
                 "timestamp": 0,
@@ -5812,7 +5870,7 @@
                     }
                   },
                   {
-                    "description": "Declare existing files as final deliverables for the user, especially generated documents, spreadsheets, slides, images or reports. You MUST present every successfully saved generated image, including committed files from a partially failed image call; split batches across calls when needed. For other deliverables, usually present the 1–2 most important files after checking them. This also works for files created with bash. The user opens the current source files; their contents are not copied or versioned. A parent must present child-created files itself. Prefer a normal final response when no separate file is needed.",
+                    "description": "Link verified deliverables as live files, including child outputs. Present ALL saved generated images even on partial failure, splitting batches if needed. Otherwise prefer 1–2 key files or just reply.",
                     "name": "present",
                     "parameters": {
                       "properties": {
@@ -5820,12 +5878,12 @@
                           "items": {
                             "properties": {
                               "description": {
-                                "description": "Brief description of the final deliverable.",
+                                "description": "Brief file summary.",
                                 "maxLength": 1000,
                                 "type": "string"
                               },
                               "path": {
-                                "description": "Existing regular file. Relative paths use the session working directory.",
+                                "description": "Existing regular file, absolute or workspace-relative.",
                                 "maxLength": 4096,
                                 "minLength": 1,
                                 "type": "string"

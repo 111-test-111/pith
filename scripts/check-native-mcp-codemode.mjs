@@ -83,7 +83,7 @@ for await (const line of lines) {
       await writeFile(mcpPath, JSON.stringify({
         mcpServers: {
           'fixture-server': { command: process.execPath, args: [serverPath, pidPath, gatePath], description: 'Offline fixture server' },
-          [longServer]: { command: process.execPath, args: [serverPath, pidPath, gatePath], description: 'Long server identifier fixture' }
+          [longServer]: { command: process.execPath, args: [serverPath, pidPath, gatePath + '-long'], description: 'Long server identifier fixture' }
         }
       }))
     }
@@ -92,11 +92,40 @@ for await (const line of lines) {
   await fixture.managed.lifecyclePromise
   let providerStarted
   const started = new Promise(resolve => { providerStarted = resolve })
-  fixture.setRespond(() => { providerStarted(); return [{ type: 'text', text: 'Ready' }] })
+  const first = fixture.requests.length + 1
+  fixture.setRespond(index => {
+    providerStarted()
+    if (index === first) return [{ type: 'toolCall', name: 'codemode', id: 'pending-search', arguments: {
+      description: 'Search while the servers are starting',
+      code: 'return await api({query:"Echo fixture text"})'
+    } }]
+    if (index === first + 1) return [{ type: 'toolCall', name: 'codemode', id: 'pending-call', arguments: {
+      description: 'Call only the first server',
+      code: 'await api("mcp__fixture_server__echo"); return await tools.mcp__fixture_server__echo({text:"early"})'
+    } }]
+    return [{ type: 'text', text: 'Ready' }]
+  })
   const firstPrompt = fixture.session.prompt('Start while MCP is still connecting')
   await Promise.race([started, new Promise((_, reject) => setTimeout(() => reject(new Error('default MCP blocked the first provider request')), 3000))])
-  await writeFile(gatePath, 'ready')
-  await firstPrompt
+  try {
+    await waitFor(() => fixture.session.messages.some(m => m.role === 'toolResult' && m.toolCallId === 'pending-search'),
+      'an unscoped search must return before deferred servers finish startup')
+    const search = fixture.session.messages.find(m => m.role === 'toolResult' && m.toolCallId === 'pending-search')
+    assert(!search.isError && JSON.stringify(search.content).includes('fixture_server'), JSON.stringify(search.content))
+    await waitFor(() => fixture.session.messages.some(m => m.role === 'assistant' && m.content.some(part => part.id === 'pending-call')),
+      'the provider requested a tool from a connecting namespace')
+    await writeFile(gatePath, 'ready')
+    await waitFor(() => fixture.session.messages.some(m => m.role === 'toolResult' && m.toolCallId === 'pending-call'),
+      'a named call must not wait for an unrelated server')
+    const call = fixture.session.messages.find(m => m.role === 'toolResult' && m.toolCallId === 'pending-call')
+    assert(!call.isError && JSON.stringify(call.content).includes('fixture:early'), JSON.stringify(call.content))
+  } finally {
+    await Promise.all([writeFile(gatePath, 'ready'), writeFile(gatePath + '-long', 'ready')])
+    await firstPrompt
+  }
+  // ALL_TOOLS is a snapshot at script start. Check its complete roster only after registration.
+  await waitFor(() => fixture.session.getAllTools().filter(t => t.name.startsWith('mcp__')).length === 6,
+    'both fixture servers registered')
   const next = fixture.requests.length + 1
   fixture.setRespond((index) => index === next
     ? [{ type: 'toolCall', id: 'native-codemode-1', name: 'codemode', arguments: {
@@ -268,7 +297,7 @@ text(result.content[0].text)`
   await directPrompt
   assert(direct.session.getActiveToolNames().includes(mcpTool.name), 'direct tools are present in the first loadout')
 
-  console.log('PASS: Pi 1.0 background/direct startup, normalized names and collisions, namespace discovery, deferred reload/Plan restoration, opt-out and model-only boundaries')
+  console.log('PASS: pending namespace discovery and calls, background/direct startup, normalized names and collisions, namespace discovery, deferred reload/Plan restoration, opt-out and model-only boundaries')
 } finally {
   let serverPid
   if (pidPath) {

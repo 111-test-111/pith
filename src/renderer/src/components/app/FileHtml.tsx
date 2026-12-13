@@ -10,7 +10,7 @@ import { HTML_PREVIEW_PARTITION, isHtmlPreviewUrl } from '../../../../shared/htm
 
 /** No document text enters the shell DOM. The complete file loads as a normal
  * website in a sandboxed guest, with its own nonpersistent browser session. */
-export function FileHtml({ tab, refresh, onFind }: { tab: FileTab; refresh: number; onFind: () => void }) {
+export function FileHtml({ tab, manualRefresh, onFind }: { tab: FileTab; manualRefresh: number; onFind: () => void }) {
   const { t } = useI18n()
   const [preview, setPreview] = useState<HtmlPreviewDTO | null>(null)
   useEffect(() => {
@@ -20,7 +20,7 @@ export function FileHtml({ tab, refresh, onFind }: { tab: FileTab; refresh: numb
       .then(value => { if (!cancelled) setPreview(value) })
       .catch(() => { if (!cancelled) setPreview({ error: 'unreadable' }) })
     return () => { cancelled = true }
-  }, [tab.cwd, tab.path, refresh])
+  }, [tab.cwd, tab.path, manualRefresh])
   if (!preview || preview.error) return <div data-file-html role="status" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-5 text-center text-xs text-muted-foreground">
     {!preview ? <LoaderCircle aria-hidden className="size-5 motion-safe:animate-spin" /> : <FileText aria-hidden className="size-5" />}
     {!preview ? t('files.loading') : t(`files.error.${preview.error ?? 'unreadable'}`)}

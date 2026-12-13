@@ -56,7 +56,7 @@ export const TimeZoneField = memo(function TimeZoneField({
       />
       <MorphPopover open={open} onOpenChange={setOpen}>
         <MorphPopoverTrigger>
-          <Button variant="ghost" size="icon" className="size-9 shrink-0" aria-label={t('scheduledTasks.editor.timeZone')}>
+          <Button variant="ghost" size="icon" className="size-[var(--app-field-height)] shrink-0 text-sm" aria-label={t('scheduledTasks.editor.timeZone')}>
             <ChevronDown aria-hidden="true" className="size-4" />
           </Button>
         </MorphPopoverTrigger>

@@ -167,8 +167,7 @@ export function MessageAvatar({
       data-slot="message-avatar"
       aria-hidden={placeholder || undefined}
       className={cn(
-        // local patch (pi-app): capsule-by-design avatar, so the shape token
-        // follows the UI style (see --app-radius-capsule in styles.css).
+        // local patch (pi-app): capsule-by-design avatar.
         "grid size-7 shrink-0 place-items-center overflow-hidden rounded-capsule bg-muted text-xs font-medium text-muted-foreground [&_img]:size-full [&_img]:object-cover [&_svg]:size-3.5",
         placeholder && "invisible",
         className,

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <style>@media(prefers-color-scheme:dark){:root{--paint-0:#43507a;--paint-1:#a5b7ff;--paint-2:#adbcf8}}</style>
+  <rect x="1" y="2" width="14" height="12" rx="2.55" fill="var(--paint-0,#cfdafa)"/>
+  <g transform="translate(8 8) scale(0.85) translate(-8 -8)">
+    <path fill="var(--paint-1,#5669b8)" d="M6.15 5.8Q6.15 4.8 7 5.25L10.8 7.45Q11.64 8 10.8 8.55L7 10.75Q6.15 11.2 6.15 10.2Z"/>
+  </g>
+  <rect x="3.1900000000000004" y="4.41" width="1.56" height="1.66" rx="0.42" fill="var(--paint-2,#7486cc)"/>
+  <rect x="3.1900000000000004" y="7.17" width="1.56" height="1.66" rx="0.42" fill="var(--paint-2,#7486cc)"/>
+  <rect x="3.1900000000000004" y="9.93" width="1.56" height="1.66" rx="0.42" fill="var(--paint-2,#7486cc)"/>
+  <rect x="11.25" y="4.41" width="1.56" height="1.66" rx="0.42" fill="var(--paint-2,#7486cc)"/>
+  <rect x="11.25" y="7.17" width="1.56" height="1.66" rx="0.42" fill="var(--paint-2,#7486cc)"/>
+  <rect x="11.25" y="9.93" width="1.56" height="1.66" rx="0.42" fill="var(--paint-2,#7486cc)"/>
+</svg>

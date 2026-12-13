@@ -261,7 +261,11 @@ try {
     assert.equal(page.truncated, count < sorted.length, id)
     assert.deepEqual(page.matches.map(item => item.id), sorted.slice(offset, offset + count), id)
   }
-  assert.deepEqual(automaticMemories(bounded), [], 'listing a range does not mix automatic recall into the requested entries')
+  assert.equal(automaticMemories(bounded)[0].id, updated.id)
+  for (let i = boundedCall; i < requests.length; i++) {
+    const prior = requests[i - 1].messages
+    assert.deepEqual(requests[i].messages.slice(0, prior.length), prior, 'paging appends to the previous request prefix')
+  }
   const listedCaptures = await contextMemories()
   for (const id of sorted) assert.equal(listedCaptures.filter(note => note.id === id).length, 1, 'capture each paged entry just once')
 
@@ -305,8 +309,39 @@ try {
   ] : [{ type: 'text', text: 'Checked' }])
   const results = (await ask('请分别查看两条记录。')).messages.filter(message => ['memory-search-first', 'memory-search-second'].includes(message.toolCallId))
   assert.equal(results.length, 2)
-  assert.match(results.find(message => message.toolCallId === 'memory-search-first').content[0].text, /STABLE_MEMORY_FIXTURE_214/)
+  const firstMatch = JSON.parse(results.find(message => message.toolCallId === 'memory-search-first').content[0].text)
+  assert.deepEqual(firstMatch.matches, [])
+  assert.deepEqual(firstMatch.alreadyShown, [updated.id])
+  assert.equal(textOf(requests.at(-1)).split('STABLE_MEMORY_FIXTURE_214').length - 1, 1, 'one copy at the original anchor')
   assert.match(results.find(message => message.toolCallId === 'memory-search-second').content[0].text, /SECOND_MEMORY_FIXTURE/)
+  const repeat = requests.length + 1
+  fixture.setRespond(n => n === repeat || n === repeat + 1
+    ? [{ type: 'toolCall', name: tool, id: 'repeated-' + n, arguments: { query: '依赖清理', limit: 1 } }]
+    : [{ type: 'text', text: 'Checked' }])
+  const repeated = await ask('再次确认另一条记录。')
+  const previous = requests[repeat].messages
+  assert.deepEqual(repeated.messages.slice(0, previous.length), previous, 'a repeated match stays at its first tool call')
+  const duplicate = repeated.messages.find(m => m.toolCallId === 'repeated-' + (repeat + 1))
+  assert.deepEqual(JSON.parse(duplicate.content[0].text).alreadyShown, [second.value.id])
+  assert.equal(textOf(repeated).split('SECOND_MEMORY_FIXTURE').length - 1, 1)
+  const timed = requests.length + 1
+  const select = app.memory.select.bind(app.memory)
+  let failOnce = true
+  app.memory.select = (query, refs, total) => {
+    if (refs.length && failOnce) { failOnce = false; return Promise.reject(new Error('fixture lookup timeout')) }
+    return select(query, refs, total)
+  }
+  try {
+    fixture.setRespond(n => n === timed || n === timed + 1
+      ? [{ type: 'toolCall', name: tool, id: 'timeout-' + n, arguments: { query: '依赖清理', limit: 1 } }]
+      : [{ type: 'text', text: 'Checked' }])
+    const retry = await ask('请重试这次查询。')
+    const afterTimeout = requests[timed].messages
+    assert.deepEqual(afterTimeout.slice(0, requests[timed - 1].messages.length), requests[timed - 1].messages)
+    assert.deepEqual(retry.messages.slice(0, afterTimeout.length), afterTimeout)
+    assert.match(afterTimeout.find(m => m.toolCallId === 'timeout-' + timed).content[0].text, /Retry the lookup/)
+    assert.match(retry.messages.find(m => m.toolCallId === 'timeout-' + (timed + 1)).content[0].text, /SECOND_MEMORY_FIXTURE/)
+  } finally { app.memory.select = select }
   assert.equal((await app.memoryForget(second.value)).ok, true)
   fixture.setRespond(() => [{ type: 'text', text: 'Checked' }])
 
