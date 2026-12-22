@@ -46,6 +46,10 @@ contextBridge.exposeInMainWorld('fixture',{resize:(w,h)=>ipcRenderer.invoke('fix
 import {app,BrowserWindow,ipcMain} from 'electron';
 import {windowChromeOptions,setWindowTheme} from ${JSON.stringify(join(repo, 'src/main/window-chrome.ts'))};
 app.setPath('userData',${JSON.stringify(join(temporary, 'profile'))});
+// Repeated navigation can stall all animation frames with Electron's
+// backgroundThrottling override. Keep normal frame scheduling and avoid
+// backgrounding this visible fixture when another window overlaps it.
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('remote-debugging-port','0');
 app.whenReady().then(()=>{
  const model={providerId:'deepseek',providerName:'DeepSeek',id:'fixture',name:'DeepSeek V4.1 Flash',reasoning:true,input:['text','image'],contextWindow:128000,maxTokens:8192,available:true,costInputPerM:0,costOutputPerM:0};
@@ -87,7 +91,7 @@ app.whenReady().then(()=>{
    w.webContents.send('pi:event',{type:'sandbox_escalation',sessionId:'fixture',sessionPath:'/fixture/new',requests:[]});
    return true;
  });
- const w=new BrowserWindow({...windowChromeOptions(),width:1320,height:880,minWidth:760,minHeight:560,title:'Pith composer pickers check',backgroundColor:'#0b0b0d',webPreferences:{preload:${JSON.stringify(preload)},contextIsolation:true,nodeIntegration:false,sandbox:false,backgroundThrottling:false}});
+ const w=new BrowserWindow({...windowChromeOptions(),width:1320,height:880,minWidth:760,minHeight:560,title:'Pith composer pickers check',backgroundColor:'#0b0b0d',webPreferences:{preload:${JSON.stringify(preload)},contextIsolation:true,nodeIntegration:false,sandbox:false}});
  ipcMain.on('window:setTheme',(event,theme)=>setWindowTheme(BrowserWindow.fromWebContents(event.sender),theme));
  w.loadFile(${JSON.stringify(join(repo, 'out/renderer/index.html'))});
 });app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' },
@@ -243,8 +247,13 @@ app.whenReady().then(()=>{
   for (const [name, trigger, width, align] of [['model', MODEL, 416, 'left'], ['sandbox', SANDBOX, 288, 'right']]) {
     const closedHeight = await evaluate(`(${trigger}).getBoundingClientRect().height`)
     await click(trigger)
-    await waitFor(`document.getElementById(${trigger}.getAttribute('aria-controls')).getAttribute('aria-hidden') === 'false'`)
-    await pause(500)
+    // getBoundingClientRect includes the entrance scale. Measure at rest.
+    await waitFor(`(() => {
+      const panel = document.getElementById(${trigger}.getAttribute('aria-controls'))
+      if (panel?.getAttribute('aria-hidden') !== 'false') return false
+      const style = getComputedStyle(panel)
+      return style.opacity === '1' && (style.transform === 'none' || new DOMMatrixReadOnly(style.transform).isIdentity)
+    })()`)
     const measured = await facts(trigger)
     assert.equal(await evaluate(`(${trigger}).getBoundingClientRect().height`), closedHeight, `${name}: opening the menu preserves the frame height`)
     if (align === 'left') assert.ok(Math.abs(measured.dx) <= 1, `${name}: the panel starts on the trigger's left edge (${show(measured)})`)
@@ -539,7 +548,7 @@ app.whenReady().then(()=>{
   const openSettings = async () => {
     await evaluate(`[...document.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Settings').click()`)
     await waitFor(`Boolean(${midRunSwitch})`)
-    await pause(400)
+    await waitFor(`document.querySelector('.window-page[data-shortcut-passthrough="openSettings"]:not([inert])')?.style.opacity === '1'`)
   }
   const closeSettings = async () => {
     await evaluate(`document.querySelector('button[aria-label="Back to chat"]').click()`)
@@ -587,7 +596,7 @@ app.whenReady().then(()=>{
   await waitFor(`Boolean(document.querySelector('[data-sandbox-mode-option="read-only"]'))`)
   await pause(400)
   const modeGlyphs = await evaluate(`(()=>Object.fromEntries([...document.querySelectorAll('[data-sandbox-mode-option]')].map(node=>[node.dataset.sandboxModeOption,node.querySelector('svg')?.dataset.appIcon])))()`)
-  assert.deepEqual(modeGlyphs, { 'read-only': 'Hand', 'workspace-write': 'UserEdit', 'danger-full-access': 'AlertTriangle' },
+  assert.deepEqual(modeGlyphs, { 'read-only': 'Hand', 'workspace-write': 'UserEdit', 'danger-full-access': 'FullAccess' },
     'each permission keeps its own glyph — hands off, may write, unconfined: ' + show(modeGlyphs))
   await click(`document.querySelector('[data-sandbox-mode-option="read-only"]')`)
   await waitFor(`(${SANDBOX}).textContent.includes('Read only')`)

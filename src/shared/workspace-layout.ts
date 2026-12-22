@@ -1,9 +1,7 @@
-/** The navigation strip stays outside the three resizable workspace columns. */
-export const WORKSPACE_NAV_WIDTH = 52
 export const CHAT_MIN = 560
 export const LEFT_PANEL_MIN = 180
 export const RIGHT_PANEL_MIN = 260
-export const WINDOW_MIN_WIDTH = WORKSPACE_NAV_WIDTH + CHAT_MIN
+export const WINDOW_MIN_WIDTH = CHAT_MIN
 export const PANEL_SNAP_DISTANCE = 24
 
 export type PanelSide = 'left' | 'right'

@@ -13,6 +13,10 @@ export function useSessionSidebarPreview(enabled: boolean, interacting: boolean,
   const gesture = useHoverGesture()
 
   const cancelClose = useCallback(() => window.clearTimeout(closeTimer.current), [])
+  const close = useCallback(() => {
+    hovering.current = false
+    setPreviewOpen(false)
+  }, [])
   const scheduleClose = useCallback(() => {
     cancelClose()
     if (!open || interacting || hovering.current) return
@@ -22,9 +26,9 @@ export function useSessionSidebarPreview(enabled: boolean, interacting: boolean,
       if (panelRef.current?.matches(':hover') || triggerRef.current?.matches(':hover')) return
       const focused = document.activeElement
       if (focused?.matches(':focus-visible') && panelRef.current?.contains(focused)) return
-      setPreviewOpen(false)
+      close()
     }, LEAVE_DELAY)
-  }, [cancelClose, interacting, open, panelRef])
+  }, [cancelClose, close, interacting, open, panelRef])
 
   useLayoutEffect(() => {
     scheduleClose()
@@ -43,12 +47,11 @@ export function useSessionSidebarPreview(enabled: boolean, interacting: boolean,
       if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented || hasShortcutLayer(document)) return
       event.preventDefault()
       if (panelRef.current?.contains(document.activeElement)) triggerRef.current?.focus({ preventScroll: true })
-      hovering.current = false
-      setPreviewOpen(false)
+      close()
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [interacting, open, panelRef])
+  }, [close, interacting, open, panelRef])
 
   const enter = (event: PointerEvent<HTMLElement>) => {
     if (!gesture.enter(event)) return false
@@ -66,7 +69,8 @@ export function useSessionSidebarPreview(enabled: boolean, interacting: boolean,
     open,
     previewOpen: enabled ? previewOpen : undefined,
     triggerRef,
-    enterHome: (event: PointerEvent<HTMLButtonElement>) => { if (enter(event)) setPreviewOpen(true) },
+    close,
+    enterTrigger: (event: PointerEvent<HTMLButtonElement>) => { if (enter(event)) setPreviewOpen(true) },
     enterPanel: enter,
     leave,
     scheduleClose

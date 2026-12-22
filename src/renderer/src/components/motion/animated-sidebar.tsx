@@ -1,4 +1,4 @@
-// local patch (pi-app): shared scalable typography for UI annotations.
+// local patch (pi-app): use regular labels and scalable UI annotations.
 // local patch (pi-app): keep UI frames and focus rings in this component at 1px.
 "use client";
 
@@ -43,8 +43,8 @@ type SidebarSide = "left" | "right";
 type SidebarVariant = "sidebar" | "floating" | "inset";
 type SidebarCollapsible = "offcanvas" | "icon" | "none";
 
-// local patch (pi-app): switch to the sheet when the navigation, minimum
-// session list and minimum conversation no longer fit together.
+// local patch (pi-app): switch to the sheet when the session list and
+// conversation no longer fit together at their minimum widths.
 const MOBILE_QUERY = `(width < ${WINDOW_MIN_WIDTH + LEFT_PANEL_MIN}px)`;
 const SIDEBAR_KEYBOARD_SHORTCUT = "b";
 
@@ -145,7 +145,7 @@ function getServerMobileSnapshot() {
   return false;
 }
 
-// local patch (pi-app): the Home hover trigger follows the same breakpoint.
+// local patch (pi-app): the sidebar preview trigger follows the same breakpoint.
 export function useIsSidebarMobile() {
   return useSyncExternalStore(
     subscribeToMobileQuery,
@@ -509,19 +509,14 @@ export interface AnimatedSidebarProps
   collapsible?: SidebarCollapsible;
   ariaLabel?: string;
   panelClassName?: string;
-  // local patch (pi-app): an optional decorative layer painted behind the
-  // panel — the glass sidebar renders its accent wash here, and the panel's
-  // translucent, backdrop-blurred surface shows it through. Rendered inside
-  // the desktop aside only: the mobile sheet stays an opaque overlay.
-  backdrop?: ReactNode;
   // local patch (pi-app): a panel edge is being dragged to resize the sidebar,
   // and the width must follow the pointer exactly. The morph spring would
   // otherwise trail the cursor by a frame or two and keep springing after the
   // release. Set for EITHER panel's drag — the pair gives way to each other,
   // and both widths are written straight to the DOM for as long as one runs.
   resizing?: boolean;
-  // local patch (pi-app): keep the offcanvas width at zero while showing the
-  // same panel as a floating surface. False retains the panel for its exit.
+  // local patch (pi-app): float the same panel without changing the split
+  // underneath it. False retains the panel for its exit.
   previewOpen?: boolean;
 }
 
@@ -535,8 +530,6 @@ export const AnimatedSidebar = forwardRef<HTMLElement, AnimatedSidebarProps>(
       children,
       className,
       panelClassName,
-      // local patch (pi-app): see AnimatedSidebarProps.backdrop.
-      backdrop,
       style,
       // local patch (pi-app): see AnimatedSidebarProps.resizing.
       resizing = false,
@@ -548,8 +541,10 @@ export const AnimatedSidebar = forwardRef<HTMLElement, AnimatedSidebarProps>(
     const context = useAnimatedSidebar();
     const collapsed = collapsible !== "none" && !context.open;
     const offcanvas = collapsed && collapsible === "offcanvas";
+    // local patch (pi-app): preview and dock share the same resting x.
+    // Docking only needs to grow the space reserved by the outer aside.
     const preview = offcanvas && previewOpen !== undefined;
-    const previewMotion = useOverlayMotion("right", false, "fade");
+    const previewMotion = useOverlayMotion("right", false, "sidebar");
     const previewTarget = previewMotion.variants[previewOpen ? "open" : "closed"];
     const width = offcanvas
       ? "0px"
@@ -594,10 +589,6 @@ export const AnimatedSidebar = forwardRef<HTMLElement, AnimatedSidebarProps>(
           className,
         )}
       >
-        {/* local patch (pi-app): the decorative backdrop slot — a positioned
-            sibling that paints before the panel, so a translucent panel
-            surface (with backdrop-filter) frosts whatever is rendered here. */}
-        {backdrop}
         <motion.div
           initial={false}
           animate={preview ? {
@@ -606,7 +597,7 @@ export const AnimatedSidebar = forwardRef<HTMLElement, AnimatedSidebarProps>(
             transition: { ...previewTarget.transition, x: { duration: 0 } },
           } : {
             opacity: offcanvas ? 0 : 1,
-            x: offcanvas ? (side === "left" ? "-100%" : "100%") : "0%",
+            x: offcanvas ? (side === "left" ? "-100%" : "100%") : 0,
             scale: 1,
           }}
           style={preview ? previewMotion.style : undefined}
@@ -843,7 +834,7 @@ export const AnimatedSidebarGroupLabel = forwardRef<
       aria-hidden={collapsed}
       data-slot="sidebar-group-label"
       className={cn(
-        "mb-1 h-7 overflow-hidden px-2 text-micro font-medium uppercase tracking-[0.14em] text-muted-foreground transition-opacity",
+        "mb-1 h-7 overflow-hidden px-2 text-micro font-normal uppercase tracking-[0.14em] text-muted-foreground transition-opacity",
         collapsed ? "opacity-0" : "opacity-100",
         className,
       )}
@@ -1178,7 +1169,7 @@ export function AnimatedSidebarMenuButton({
   );
 
   const interactiveClassName = cn(
-    "relative flex min-h-9 w-full min-w-0 items-center gap-2.5 overflow-hidden rounded-xl px-3 text-left text-sm font-medium outline-none",
+    "relative flex min-h-9 w-full min-w-0 items-center gap-2.5 overflow-hidden rounded-xl px-3 text-left text-sm font-normal outline-none",
     // local patch (pi-app): SharedLayoutBg owns the hover fill; this row changes text only.
     "text-muted-foreground transition-colors hover:text-foreground",
     "focus-visible:bg-muted/70 focus-visible:ring-1 focus-visible:ring-ring",

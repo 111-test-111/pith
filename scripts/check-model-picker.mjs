@@ -291,6 +291,7 @@ try {
   await evaluate(`${MENU}.querySelector('[data-thinking-option="max"]').click()`)
   await waitFor(`${PANEL}.getAttribute('aria-hidden')==='true' && ${MODEL}.textContent.includes('Max')`)
 
+  assert.equal(await evaluate("window.levelChanges.at(-1)"), 'max')
   assert.deepEqual(exceptions, [], 'no uncaught renderer exceptions')
   console.log('PASS: model picker — provider rail, independent scrolling, typography, viewport fitting and SDK thinking levels')
 } finally {

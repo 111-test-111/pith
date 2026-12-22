@@ -151,7 +151,7 @@ export function BotsSection({ active }: { active: boolean }) {
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                  <span className="min-w-0 break-words text-sm font-medium text-foreground">{displayName}</span>
+                  <span className="min-w-0 break-words text-sm text-foreground">{displayName}</span>
                   <span className="text-xs text-muted-foreground">@{bot.handle}</span>
                 </div>
                 {description ? <p className="mt-0.5 truncate text-xs text-muted-foreground" title={description}>{description}</p> : null}
@@ -188,48 +188,70 @@ function SharedRoleTemplate({ template, onSaved, onConflict }: {
 }) {
   const { t } = useI18n()
   const [draft, setDraft] = useState<RoomsCatalog['template'] | null>(null)
-  const [saving, setSaving] = useState(false)
   const [error, setError] = useState<RoomError | null>(null)
-  const stale = draft !== null && draft.revision !== template.revision
-  const dirty = draft !== null && draft.text !== template.text
+  const pending = useRef<RoomsCatalog['template'] | null>(null)
+  const timer = useRef<number | undefined>(undefined)
+  const writing = useRef(false)
+  const [saving, setSaving] = useState(false)
+  const stale = !saving && draft !== null && draft.revision !== template.revision
   const formError = stale ? 'conflict' : error
-  const reset = () => {
-    setDraft(null)
-    setError(null)
-  }
-  const save = async () => {
-    if (!draft || !dirty || stale || saving) return
+
+  const save = useCallback(async () => {
+    window.clearTimeout(timer.current)
+    timer.current = undefined
+    const next = pending.current
+    if (!next || writing.current) return
+    writing.current = true
     setSaving(true)
     setError(null)
     try {
-      const result = await window.pi.roomsSetTemplate({ text: draft.text, expectedRevision: draft.revision })
-      if (result.ok) {
-        onSaved({ ...draft, revision: draft.revision + 1 })
-        reset()
-      } else {
+      const result = await window.pi.roomsSetTemplate({ text: next.text, expectedRevision: next.revision })
+      if (!result.ok) {
         setError(result.code)
         if (result.code === 'conflict') onConflict()
+        return
       }
+      // Edits made during the write must use the newly committed revision.
+      const saved = { ...next, revision: next.revision + 1 }
+      pending.current = pending.current?.text === saved.text ? null : { ...saved, text: pending.current!.text }
+      setDraft(pending.current)
+      onSaved(saved)
     } catch {
       setError('storage')
+      return
     } finally {
+      writing.current = false
       setSaving(false)
     }
-  }
+    if (pending.current && timer.current === undefined) void save()
+  }, [onSaved, onConflict])
 
-  return <SettingsGroup title={t('bots.template')} description={t('bots.templateHint')}>
-    <div className="space-y-3 py-4">
-      <Input multiline rows={4} value={draft?.text ?? template.text} maxLength={ROOM_LIMITS.prompt} disabled={saving}
+  const flush = useRef(save)
+  useEffect(() => { flush.current = save }, [save])
+  useEffect(() => () => {
+    if (timer.current !== undefined) void flush.current()
+  }, [])
+
+  return <SettingsGroup divided={false} title={t('bots.template')} description={t('bots.templateHint')}>
+    <div className="space-y-3" onBlur={() => { if (timer.current !== undefined) void save() }}>
+      <Input multiline rows={4} value={draft?.text ?? template.text} maxLength={ROOM_LIMITS.prompt}
         aria-label={t('bots.template')} placeholder={t('bots.templatePlaceholder')} classNames={{ input: 'text-sm' }}
         onChange={text => {
-          setDraft(current => text === template.text ? null : { text, revision: current?.revision ?? template.revision })
+          window.clearTimeout(timer.current)
+          pending.current = !writing.current && text === template.text ? null : { text, revision: pending.current?.revision ?? template.revision }
+          setDraft(pending.current)
           setError(null)
+          timer.current = pending.current && !stale ? window.setTimeout(save, 500) : undefined
         }} />
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        {formError ? <p role="alert" className="mr-auto text-xs text-destructive">{t(ERROR_KEYS[formError])}</p> : null}
-        {dirty || stale ? <Button variant="ghost" size="sm" disabled={saving} onClick={reset}>{t('bots.loadSaved')}</Button> : null}
-        <Button size="sm" disabled={!dirty || stale || saving} onClick={() => void save()}>{t(saving ? 'common.saving' : 'common.save')}</Button>
-      </div>
+      {formError ? <div className="flex flex-wrap items-center justify-end gap-2">
+        <p role="alert" className="mr-auto text-xs text-destructive">{t(ERROR_KEYS[formError])}</p>
+        <Button variant="ghost" size="sm" onClick={() => {
+          pending.current = null
+          setDraft(null)
+          setError(null)
+        }}>{t('bots.loadSaved')}</Button>
+        {formError !== 'conflict' ? <Button size="sm" onClick={() => void save()}>{t('rooms.retry')}</Button> : null}
+      </div> : null}
     </div>
   </SettingsGroup>
 }

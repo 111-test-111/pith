@@ -17,13 +17,12 @@ import type { MemoryExcerpt, MemoryFileLocation, MemoryList, MemoryListRequest, 
   MemoryRef, MemoryResult, MemorySaveRequest, MemorySourceLocation } from '../shared/memory'
 import type { WebsiteFaviconPage } from '../shared/website-favicon'
 import type { SshEvent, SshOutputDTO, SshOutputRequest, SshPanelRequest, SshPanelResult, SshSessionDTO } from '../shared/ssh'
-import type { GitBranch, GitChange, GitCommitDetails, GitCommitFile, GitDiff, GitDiffRequest, GitDiscardPreview, GitGraph, GitGraphRequest, GitHistory, GitHistoryRequest, GitMutation, GitMutationReceipt, GitRepository, GitResult, GitWorkspaceRequest } from '../shared/git'
+import type { GitBranch, GitChange, GitCommitDetails, GitCommitFile, GitDiff, GitDiffRequest, GitDiscardPreview, GitGraph, GitGraphRequest, GitHistory, GitHistoryRequest, GitMutation, GitMutationReceipt, GitRepository, GitResult, GitSummary, GitWorkspaceRequest } from '../shared/git'
 import type { AskUserAnswer } from '../shared/ask-user'
 import type { ResourceResult, ResourceRuntimeDTO, ResourceStorageDTO } from '../shared/resources'
 import type { BinaryPreviewRequest, PreviewResult } from '../shared/file-preview'
 import type { OfficePreviewRequest, OfficePreviewResult } from '../shared/office-preview'
 import type { TexPreviewRequest, TexPreviewUpdate } from '../shared/tex-preview'
-import type { JevSettingsDTO, JevSettingsUpdate, JevActionResult, JevEvaluationDTO, JevTraceDTO, JevTracePageDTO } from '../shared/types'
 import type {
   BrowserDownloadInfo,
   BrowserFindRequest,
@@ -73,6 +72,7 @@ import type {
   DiscoveredModelDTO,
   DockUnreadCountDTO,
   FileHitDTO,
+  FilePathKind,
   FilePreviewDTO,
   AttachmentPreviewDTO,
   FileBrowserRequest,
@@ -110,6 +110,7 @@ import type {
   RecalledItemDTO,
   ResendPayload,
   ContinuePayload,
+  InitSnapshotDTO,
   SessionSnapshotDTO,
   SessionSearchRequest,
   SessionSearchResultDTO,
@@ -160,6 +161,7 @@ const api = {
   roomsPickDirectory: (): Promise<{ path: string } | { cancelled: true }> => ipcRenderer.invoke('rooms:pickDirectory'),
   onRoomsEvent: (listener: (event: RoomsEvent) => void) => subscribe('rooms:event', listener),
   gitStatus: (request: GitWorkspaceRequest): Promise<GitResult<GitRepository>> => ipcRenderer.invoke('git:status', request),
+  gitSummary: (request: GitWorkspaceRequest): Promise<GitResult<GitSummary>> => ipcRenderer.invoke('git:summary', request),
   gitTreeStatus: (request: GitWorkspaceRequest): Promise<GitResult<GitChange[]>> => ipcRenderer.invoke('git:treeStatus', request),
   gitDiff: (request: GitDiffRequest): Promise<GitResult<GitDiff>> => ipcRenderer.invoke('git:diff', request),
   gitBranches: (request: GitWorkspaceRequest): Promise<GitResult<GitBranch[]>> => ipcRenderer.invoke('git:branches', request),
@@ -218,16 +220,11 @@ const api = {
     ipcRenderer.invoke('app:setBrowserSearchEngine', engine),
   onBrowserSearchEngineChanged: (cb: (engine: BrowserSearchEngine) => void) =>
     subscribe('browser:searchEngineChanged', cb),
-  jevSettings: (): Promise<JevSettingsDTO> => ipcRenderer.invoke('jev:settings'),
-  updateJevSettings: (update: JevSettingsUpdate): Promise<JevActionResult<JevSettingsDTO>> => ipcRenderer.invoke('jev:updateSettings', update),
-  testJev: (): Promise<JevActionResult<JevEvaluationDTO>> => ipcRenderer.invoke('jev:test'),
   trajectoryPage: (query: TrajectoryQuery): Promise<TrajectoryPage> => ipcRenderer.invoke('trajectory:page', query),
   trajectoryDetail: (path: string, id: string): Promise<TrajectoryDetail> => ipcRenderer.invoke('trajectory:detail', path, id),
   trajectoryNode: (request: TrajectoryNodeRequest): Promise<TrajectoryNodePage> => ipcRenderer.invoke('trajectory:node', request),
   exportTrajectory: (path: string, id: string): Promise<FileActionResultDTO> => ipcRenderer.invoke('trajectory:export', path, id),
   onTrajectoryChanged: (listener: (value: { sessionPath: string }) => void) => subscribe('pi:trajectory', listener),
-  jevTraces: (path: string, cursor?: string): Promise<JevTracePageDTO> => ipcRenderer.invoke('jev:traces', path, cursor),
-  jevTrace: (path: string, id: string): Promise<JevTraceDTO | null> => ipcRenderer.invoke('jev:trace', path, id),
   setStartup: (mode: StartupSessionMode): Promise<StartupSessionMode> =>
     ipcRenderer.invoke('app:setStartup', mode),
   setWindowTheme: (theme: WindowTheme): void => ipcRenderer.send('window:setTheme', theme),
@@ -367,8 +364,10 @@ const api = {
   pickDirectory: (): Promise<{ cwd: string } | { cancelled: true }> =>
     ipcRenderer.invoke('app:pickDirectory'),
 
-  init: (cwd?: string): Promise<SessionSnapshotDTO> => ipcRenderer.invoke('pi:init', cwd),
-  newSession: (cwd?: string): Promise<SessionSnapshotDTO> => ipcRenderer.invoke('pi:newSession', cwd),
+  init: (cwd?: string, includeSidebar = false): Promise<InitSnapshotDTO> =>
+    ipcRenderer.invoke('pi:init', cwd, includeSidebar),
+  newSession: (cwd?: string, afterProjectRemoval = false): Promise<SessionSnapshotDTO> =>
+    ipcRenderer.invoke('pi:newSession', cwd, afterProjectRemoval),
   openSession: (path: string, cwd?: string): Promise<SessionSnapshotDTO> =>
     ipcRenderer.invoke('pi:openSession', path, cwd),
   listSessions: (): Promise<SessionSummaryDTO[]> => ipcRenderer.invoke('pi:listSessions'),
@@ -394,11 +393,11 @@ const api = {
   memorySource: (ref: MemoryRef): Promise<MemorySourceLocation | null> => ipcRenderer.invoke('memory:source', ref),
   setMemoryEnabled: (enabled: boolean): Promise<boolean> => ipcRenderer.invoke('memory:setEnabled', enabled),
   onMemoryChanged: (listener: () => void) => subscribe('memory:changed', listener),
-  deleteSession: (path: string): Promise<SessionSnapshotDTO | null> =>
+  deleteSession: (path: string): Promise<void> =>
     ipcRenderer.invoke('pi:deleteSession', path),
   renameSession: (path: string, name: string): Promise<void> =>
     ipcRenderer.invoke('pi:renameSession', path, name),
-  deleteFolder: (cwd: string): Promise<SessionSnapshotDTO | null> =>
+  deleteFolder: (cwd: string): Promise<void> =>
     ipcRenderer.invoke('pi:deleteFolder', cwd),
   prompt: (payload: PromptPayload): Promise<PromptAdmissionDTO> =>
     ipcRenderer.invoke('pi:prompt', payload),
@@ -504,6 +503,7 @@ const api = {
   searchFiles: (query: string): Promise<FileHitDTO[]> =>
     ipcRenderer.invoke('files:search', query),
   resolveFilePath: (request: FileBrowserRequest): Promise<string> => ipcRenderer.invoke('files:resolvePath', request),
+  filePathKind: (request: FileBrowserRequest): Promise<FilePathKind> => ipcRenderer.invoke('files:pathKind', request),
   listRecentFiles: (cwd: string): Promise<string[]> => ipcRenderer.invoke('files:listRecent', cwd),
   recordRecentFile: (request: FileBrowserRequest): Promise<void> => ipcRenderer.invoke('files:recordRecent', request),
   clearRecentFiles: (cwd: string): Promise<void> => ipcRenderer.invoke('files:clearRecent', cwd),

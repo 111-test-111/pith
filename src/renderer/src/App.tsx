@@ -9,7 +9,7 @@ import { PiStore } from './state/pi-store'
 import { useNotificationSoundEvents, useScheduledTaskCompletionCue } from './lib/notification-sounds'
 import { I18nProvider, useI18n } from './i18n'
 import { applyAccent, useAccent } from './lib/accent'
-import type { SessionSnapshotDTO } from '../../shared/types'
+import type { StartupSidebarDTO } from '../../shared/types'
 import { applyGeneralSettings } from './lib/general-settings'
 
 function AppInner() {
@@ -29,6 +29,7 @@ function AppInner() {
   }, [theme, resolvedTheme])
   const store = useMemo(() => new PiStore(), [])
   const [booted, setBooted] = useState(false)
+  const [startupSidebar, setStartupSidebar] = useState<StartupSidebarDTO>()
   const [hasCwd, setHasCwd] = useState(false)
   const [initError, setInitError] = useState<string | null>(null)
   const [accent, setAccent] = useAccent()
@@ -48,9 +49,10 @@ function AppInner() {
       try {
         const info = await window.pi.appInfo()
         if (cancelled) return
-        const snapshot: SessionSnapshotDTO = await window.pi.init(info.cwd ?? undefined)
+        const snapshot = await window.pi.init(info.cwd ?? undefined, true)
         if (cancelled) return
         applyGeneralSettings(info)
+        setStartupSidebar(snapshot.sidebar ?? { sessions: [], folders: info.folders })
         store.applySnapshot(snapshot)
         setHasCwd(true)
       } catch (error) {
@@ -105,6 +107,7 @@ function AppInner() {
     <ImagePreviewProvider>
       <Workspace
         store={store}
+        startupSidebar={startupSidebar}
         accent={accent}
         onAccentChange={setAccent}
       />

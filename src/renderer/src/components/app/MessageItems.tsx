@@ -15,7 +15,7 @@ import {
   useState,
   type ReactNode
 } from 'react'
-import { ArrowRight, Brain, ChevronDown, GitFork, Pencil, RefreshCw, Rewind } from '@/lib/icons'
+import { ArrowRight, ChevronDown, GitFork, Lightbulb, Pencil, RefreshCw, Rewind } from '@/lib/icons'
 import { AgentActivity } from '@/components/agents/agent-activity'
 import { AgentDisclosure } from '@/components/agents/agent-disclosure'
 import {
@@ -252,7 +252,7 @@ export const UserItem = memo(function UserItem({
               ) : null}
               {images.length ? (
                 <ImagePreviewGroup>
-                <div className="mt-2 flex flex-wrap items-center gap-2">
+                <div className="mt-2 flex flex-wrap items-center gap-2 first:mt-0">
                   {images.map((image, index) => (
                     <PreviewThumb
                       key={index}
@@ -508,8 +508,8 @@ const AssistantParts = memo(function AssistantParts({
                   // Same leading-icon shape as a tool row, so the Reasoning row
                   // scans like the tool calls under it.
                   <span className="inline-flex items-center gap-2">
-                    <Brain aria-hidden="true" className="size-4 shrink-0" />
-                    <span className="transcript-label">{t('chat.reasoning')}</span>
+                    <Lightbulb aria-hidden="true" className="-mx-px size-[18px] shrink-0 text-muted-foreground" />
+                    <span className="transcript-label font-normal text-foreground">{t('chat.reasoning')}</span>
                   </span>
                 }
                 defaultOpen={false}

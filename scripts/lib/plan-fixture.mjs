@@ -38,6 +38,7 @@ export async function createPlanFixture({ respond: initialRespond, providerStrea
   if (!reuseBundle) await build({
     stdin: {
       contents: `export { PiManager } from './src/main/pi/manager';
+export { applyModelAvailability } from './src/main/pi/model-availability';
 export { loadSettings } from './src/main/settings';
 export { __setBrowserServiceForTests } from './src/main/browser/service';
 export { debugAdapterSpec } from './src/main/debug/adapters';
@@ -45,7 +46,6 @@ export { PlanStorage } from './src/main/pi/plan-storage';
 export { GoalStorage } from './src/main/pi/goals/storage';
 export { GoalInputStorage } from './src/main/pi/goals/input';
 export { GoalAccounting } from './src/main/pi/goals/accounting';
-export { JevService } from './src/main/pi/jev/service';
 export * from './src/main/pi/plan-protocol';
 export { PiStore } from './src/renderer/src/state/pi-store';
 export { SessionManager, ModelRuntime, SettingsManager, setPlanFixtureStream, registerPlanFixtureExtensionFactories } from '@earendil-works/pi-coding-agent';`,
@@ -116,6 +116,7 @@ export async function createAgentSessionFromServices(options){
     PiStore,
     SessionManager,
     ModelRuntime,
+    applyModelAvailability,
     setPlanFixtureStream,
     registerPlanFixtureExtensionFactories,
     debugAdapterSpec
@@ -204,6 +205,7 @@ export async function createAgentSessionFromServices(options){
     },
     imageSkillPath ? { image: typeof imageSkillPath === 'function' ? imageSkillPath(agentDir) : imageSkillPath } : undefined
   )
+  applyModelAvailability(runtime)
   app.runtime = async () => runtime
   // Auxiliary naming has its own integration suite and synthetic provider.
   // Other fixtures must never make an unmocked model request after settling.

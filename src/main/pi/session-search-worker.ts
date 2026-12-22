@@ -2,7 +2,7 @@ import { parentPort, workerData } from 'node:worker_threads'
 import { SessionSearchIndex } from './session-search-index'
 import type { SessionSearchRequest } from '../../shared/types'
 
-const index = await SessionSearchIndex.open(workerData.sessionsDir, workerData.databasePath)
+const index = await SessionSearchIndex.open(workerData.sessionsDir, workerData.databasePath, workerData.workspaces)
 type Job = { id: number; request?: SessionSearchRequest }
 const pending: Job[] = []
 let running = false

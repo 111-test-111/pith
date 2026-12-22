@@ -25,7 +25,7 @@ window.store=new PiStore();const snapshot=(path=saved?.path??'/fixture.jsonl')=>
 window.store.applySnapshot(snapshot());
 window.pi={searchFiles:async()=>[],queueAction:async()=>{},listBashTasks:async()=>[],onBashTask:()=>()=>{},goalAction:async request=>{
 window.calls.push(request);if(window.hold)await new Promise(resolve=>window.release=resolve);if(window.reject)return {ok:false,code:'stale'};
-const now=Date.now();if(request.action==='create')window.goal={version:2,criteriaRevision:1,criteria:[{id:'c1',revision:1,text:request.acceptance,proof:null,state:'pending'}],evidenceResults:[],evidenceOmitted:0,evidenceBlocked:false,id:'g'+now,objective:request.objective,acceptance:request.acceptance,limits:request.limits,status:'active',reason:null,evidence:null,createdAt:now,updatedAt:now,autoRuns:0,tokens:0,waiting:false,executing:false,accountingAvailable:true};
+const now=Date.now();if(request.action==='create')window.goal={version:2,criteriaRevision:1,criteria:(request.criteria??[{text:request.acceptance}]).map((c,i)=>({id:'c'+(i+1),revision:1,text:c.text,proof:null,state:'pending'})),evidenceResults:[],evidenceOmitted:0,evidenceBlocked:false,id:'g'+now,objective:request.objective,acceptance:request.acceptance,limits:request.limits,status:'active',reason:null,evidence:null,createdAt:now,updatedAt:now,autoRuns:0,tokens:0,waiting:false,executing:false,accountingAvailable:true};
 if(request.action==='pause')window.goal={...window.goal,status:'paused',reason:'user',executing:false};
 if(request.action==='resume')window.goal={...window.goal,status:'active',reason:null};
 if(request.action==='cancel')window.goal={...window.goal,status:'cancelled',reason:'user'};
@@ -42,7 +42,7 @@ function App(){const state=React.useSyncExternalStore(window.store.subscribe,win
 return h(I18nProvider,null,h(BashTasksProvider,{sessionPath:state.sessionPath},h('div',{style:{display:'flex',flexDirection:'column',height:'100vh',padding:'30px 0',margin:'0 auto',maxWidth:'760px'}},
 h(SessionTasks,{key:state.sessionPath,sessionPath:state.sessionPath,todos:{items:[{id:'t1',content:'Existing task',status:'pending'}]},subagents:[],busy:state.goal?.executing===true,goal:state.goal,goalSeq:state.goalSeq,goalAvailable:true,goalRestricted:restricted,goalUI:state.goalUI,onGoalEnd:()=>window.store.endGoalMode(state.sessionPath),onGoalState:(sessionPath,goal,goalSeq)=>window.store.dispatch({type:'goal_update',sessionPath,goal,goalSeq})}),
 h('div',{'data-transcript':true,style:{flex:1,minHeight:0,background:'var(--background)'}},'Transcript stays in place'),
-h(Composer,{models:[],model:null,thinkingLevel:'off',availableThinkingLevels:['off'],busy:state.goal?.executing===true,sessionPath:state.sessionPath,sessionDraft:window.store.composerDraftFor(state.sessionPath),goalEnabled:state.goalUI.enabled,goalPending:state.goalUI.pending,goalError:state.goalUI.error,onGoalModeChange:enabled=>enabled?window.store.openGoalMode(state.sessionPath):window.store.endGoalMode(state.sessionPath),queued:{steering:[],followUp:[]},onSend:payload=>state.goalUI.enabled&&goalCanBeReplaced(state.goal)?window.store.startGoal(payload):window.sent.push(payload),onQueue:()=>{},onRecallQueue:async()=>[],onModelChange:()=>{},onThinkingLevelChange:()=>{}}))))}
+h(Composer,{models:[],model:null,thinkingLevel:'off',availableThinkingLevels:['off'],busy:state.goal?.executing===true,sessionPath:state.sessionPath,sessionDraft:window.store.composerDraftFor(state.sessionPath),goalEnabled:state.goalUI.enabled,goalSetup:state.goalUI.setup,onGoalSetup:state.goalUI.submitted?undefined:setup=>window.store.configureGoal(state.sessionPath,setup),goalPending:state.goalUI.pending,goalError:state.goalUI.error,onGoalModeChange:enabled=>enabled?window.store.openGoalMode(state.sessionPath):window.store.endGoalMode(state.sessionPath),queued:{steering:[],followUp:[]},onSend:payload=>state.goalUI.enabled&&goalCanBeReplaced(state.goal)?window.store.startGoal(payload):window.sent.push(payload),onQueue:()=>{},onRecallQueue:async()=>[],onModelChange:()=>{},onThinkingLevelChange:()=>{}}))))}
 createRoot(document.getElementById('root')).render(h(App));
 </script></body></html>`
 let server, app
@@ -185,7 +185,8 @@ try {
     assert.equal(await panel.locator('label, [role="status"]').count(), 0, 'the editor title and status prose stay out of the Goal panel')
     assert.equal(await save.isVisible() && await save.isDisabled(), true, 'Save stays visible and disabled for an unchanged objective')
     assert.equal(await panel.locator(hiddenDetails).count(), 0, 'the Goal panel shows no acceptance or usage controls')
-    assert.equal(await panel.getByRole('button').count(), 3, 'the active goal keeps Save, Pause and End together inside the body')
+    assert.equal(await panel.getByRole('button').count(), 4, 'the compact view keeps Save, Pause, End and the criteria disclosure')
+    assert.equal(await panel.locator('[data-goal-criteria]').count(), 0)
     if (locale === 'en') {
       const measureEditor = () => objective.evaluate(editor => {
         const frame = editor.parentElement
@@ -238,7 +239,7 @@ try {
     await page.locator('[data-goal-action="pause"]').click()
     await page.locator('[data-goal-status="paused"]').waitFor()
     const resume = page.locator('[data-goal-action="resume"]')
-    await page.evaluate(() => window.publish({ accountingAvailable: false, reason: 'accounting', billing: { parentTokens: 20, subagentTokens: 30, jevTokens: 10, unresolved: 1 } }))
+    await page.evaluate(() => window.publish({ accountingAvailable: false, reason: 'accounting', billing: { parentTokens: 20, subagentTokens: 30, unresolved: 1 } }))
     await waitForUsage(2, unavailable)
     assert.equal(await resume.isDisabled(), true, 'unknown accounting blocks Resume while showing confirmed runs')
     await page.evaluate(() => window.publish({ billing: undefined, autoRuns: 0 }))
@@ -497,8 +498,36 @@ try {
     const state = window.store.getState()
     return { messages: state.messages.length, awaiting: state.awaitingRun, status: state.goal.status }
   }), { messages: 0, awaiting: false, status: 'paused' }, 'a recovery snapshot settles unaccepted Goal input without an extra event')
+  for (const locale of ['en','zh-CN','zh-TW']) {
+    await page.evaluate(() => sessionStorage.clear())
+    await page.goto(url + '?locale=' + locale)
+    await page.waitForFunction(() => window.store !== undefined)
+    await page.evaluate(() => window.store.openGoalMode('/fixture.jsonl'))
+    await page.locator('[data-goal-setup-trigger]').click()
+    const setup = page.locator('[data-goal-setup]')
+    await setup.getByRole('textbox').fill('Apply blue style\nBlock clicks')
+    const editor = page.locator('[data-main-composer]')
+    await editor.fill('Make the button safe')
+    await editor.press('Enter')
+    await page.locator('[data-task-trigger="goal"]').click()
+    const created = await page.evaluate(() => window.calls.find(c => c.action === 'create'))
+    assert.deepEqual(created.criteria, [{ text:'Apply blue style' },{ text:'Block clicks' }])
+    await page.evaluate(() => window.publish({ status:'paused',reason:'evidence',criteria:window.goal.criteria.map((c,i)=>({...c,state:i?'stale':'verified',
+      proof:{sources:[{id:'test-id'}]}})) }))
+    await page.locator('[data-goal-action="details"]').click()
+    await page.locator('[data-goal-outcome="stale"]').waitFor()
+    assert.equal(await page.locator('[data-goal-outcome="verified"]').count(),1)
+    assert.match(await page.locator('[data-goal-criteria]').textContent(),/test-id/)
+    await capture('criteria-'+locale+'.png')
+    assert.equal(await page.evaluate(() => window.calls.filter(c=>c.action==='resume').length),0)
+    await page.locator('[data-goal-action="editCriteria"]').click()
+    await page.locator('[data-goal-panel] textarea').last().fill('Check disabled state')
+    await page.locator('[data-goal-action="saveCriteria"]').click()
+    await page.waitForFunction(() => window.goal.criteria[1].text === 'Check disabled state')
+    assert.equal(await page.evaluate(() => window.goal.status),'paused')
+  }
   assert.deepEqual(errors, [])
-  console.log('PASS goals-ui: bottom-only selection, immediate and reconciled input, rejected draft isolation, editable objective-only panel, completion and End, native Resume gates, Plan and Escape in all locales')
+  console.log('PASS goals-ui: bottom-only selection, immediate and reconciled input, rejected draft isolation, local criteria and evidence, recovery, completion and End, native Resume gates, Plan and Escape in all locales')
 } finally {
   await app?.close(); await server?.close(); await rm(temporary, { recursive: true, force: true })
 }

@@ -2,5 +2,5 @@
   <style>@media(prefers-color-scheme:dark){:root{--paint-0:#f9cc66;--paint-1:#785630;--paint-2:#ffda79}}</style>
   <path d="M5.19 8.91L3.29 14.94L8 13.03L12.71 14.94L10.81 8.91Z" fill="var(--paint-0,#d99328)" fill-rule="evenodd"/>
   <circle cx="8" cy="6.12" r="5.33" fill="var(--paint-1,#ffdb85)"/>
-  <path d="M5.81 6L7.41 7.77L10.57 4.57" fill="none" stroke="var(--paint-2,#9e650e)" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M5.81 6L7.41 7.77L10.57 4.57" fill="none" stroke="var(--paint-2,#9e650e)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

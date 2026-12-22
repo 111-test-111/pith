@@ -1,6 +1,8 @@
 export const SIDEBAR_TAB_KINDS = ['review', 'context', 'terminal', 'browser', 'files', 'chat', 'debug', 'trajectory', 'git'] as const
 export type SidebarTabKind = typeof SIDEBAR_TAB_KINDS[number]
 export type SidebarTabId = SidebarTabKind | `file:${string}` | `agent:${string}` | `scheduled:${string}`
+/** The main conversation participates in fullscreen navigation only. */
+export type WorkspaceTabId = SidebarTabId | 'session'
 
 export const fileTabId = (path: string): SidebarTabId => `file:${path}`
 export const filePathForTab = (id: SidebarTabId | null): string | null => id?.startsWith('file:') ? id.slice(5) : null

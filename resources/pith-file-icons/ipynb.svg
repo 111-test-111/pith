@@ -2,9 +2,9 @@
   <style>@media(prefers-color-scheme:dark){:root{--c0:#ff9c54;--c4:#69442c;--c9:#adb5d6;--c10:#ffb059}}</style>
   <rect x="2.54" y="1" width="11.92" height="14" rx="2.33" fill="var(--c4,#ffdfb6)"/>
   <path fill="var(--c0,#ef7b2f)" d="M4.62 1Q2.54 1 2.54 3.37V12.63Q2.54 15 4.62 15Z"/>
-  <rect x="1.63" y="3.44" width="3" height="1.48" rx="0.74" fill="var(--c9,#687495)"/>
-  <rect x="1.63" y="7.27" width="3" height="1.48" rx="0.74" fill="var(--c9,#687495)"/>
-  <rect x="1.63" y="11.02" width="3" height="1.48" rx="0.74" fill="var(--c9,#687495)"/>
-  <path d="M6.66 5.03L9.36 7.75L6.66 10.36M10.21 10.49H12.48" fill="none" stroke="var(--c10,#bb5022)" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="1.63" y="3.597" width="3" height="1.167" rx="0.5835" fill="var(--c9,#687495)"/>
+  <rect x="1.63" y="7.427" width="3" height="1.167" rx="0.5835" fill="var(--c9,#687495)"/>
+  <rect x="1.63" y="11.177" width="3" height="1.167" rx="0.5835" fill="var(--c9,#687495)"/>
+  <path d="M6.66 5.03L9.36 7.75L6.66 10.36M10.21 10.49H12.48" fill="none" stroke="var(--c10,#bb5022)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
   <path fill="var(--c0,#ef7b2f)" d="M10.76 1H13.08V4.05Q13.08 4.67 12.59 4.37L11.92 3.93L11.26 4.37Q10.76 4.67 10.76 4.05Z"/>
 </svg>

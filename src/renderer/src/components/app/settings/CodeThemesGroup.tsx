@@ -42,7 +42,7 @@ export function CodeThemesGroup() {
       })}
       <div className="py-3.5">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <p className="text-sm font-medium text-foreground">{t('settings.codeThemePreview')}</p>
+          <p className="text-sm text-foreground">{t('settings.codeThemePreview')}</p>
           <Button variant="ghost" size="sm" disabled={isDefault} onClick={() => setThemes(DEFAULT_CODE_THEMES)} data-code-theme-reset className="h-7 text-xs">
             {t('settings.codeThemeReset')}
           </Button>
@@ -50,7 +50,7 @@ export function CodeThemesGroup() {
         <div className="grid grid-cols-2 gap-3">
           {(['light', 'dark'] as const).map(mode => (
             <figure key={mode} data-code-theme-preview={mode} className="min-w-0 rounded-xl border border-border bg-background p-3 text-foreground">
-              <figcaption className="mb-2 text-xs font-medium text-muted-foreground">{t(mode === 'light' ? 'settings.light' : 'settings.dark')}</figcaption>
+              <figcaption className="mb-2 text-xs text-muted-foreground">{t(mode === 'light' ? 'settings.light' : 'settings.dark')}</figcaption>
               <AgentCode code={sample} language="typescript" />
             </figure>
           ))}

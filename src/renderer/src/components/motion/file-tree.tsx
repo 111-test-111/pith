@@ -561,7 +561,8 @@ export function FileTree({
                   "transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
                   instant && "hover:bg-muted",
                   "aria-disabled:cursor-not-allowed",
-                  isSelected && "bg-muted font-medium text-foreground",
+                  // local patch (pi-app): selection changes the fill without resizing labels.
+                  isSelected && "bg-muted text-foreground",
                   classNames?.item,
                   row.item.className,
                 )}

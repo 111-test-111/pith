@@ -27,8 +27,8 @@ export function TooltipSurface({
       role="tooltip"
       {...overlay}
       className={cn(
-        // local patch (pi-app): trigger and chart tooltips use the card radius.
-        "block whitespace-nowrap rounded-card border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground shadow-overlay",
+        // local patch (pi-app): trigger and chart tooltips share the card radius and regular weight.
+        "block whitespace-nowrap rounded-card bg-background px-2.5 py-1 text-xs font-normal text-foreground shadow-overlay-menu",
         className,
       )}
       {...props}

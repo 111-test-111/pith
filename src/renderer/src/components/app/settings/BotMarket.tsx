@@ -25,7 +25,7 @@ export function BotMarket({ bots, onAdded, headingRef, modelNames }: {
   const installed = new Map(bots.map(bot => [bot.presetId, bot] as const))
 
   return <section className="@container min-w-0" aria-labelledby={headingId}>
-    <h3 id={headingId} ref={headingRef} tabIndex={-1} className="text-base font-semibold text-foreground outline-none">
+    <h3 id={headingId} ref={headingRef} tabIndex={-1} className="text-base font-medium text-foreground outline-none">
       {t('bots.market.title')}
     </h3>
     <p className="mt-1 text-sm leading-ui text-muted-foreground">{t('bots.market.hint')}</p>

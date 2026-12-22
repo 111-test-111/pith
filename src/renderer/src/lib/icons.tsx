@@ -127,6 +127,7 @@ import {
   Link02Icon,
   LinkBackwardIcon,
   LinkForwardIcon,
+  ListIcon,
   ListChecksIcon,
   ListFilterIcon,
   ListIndentIncreaseIcon,
@@ -345,6 +346,7 @@ import {
   RiLightbulbFlashLine,
   RiLink,
   RiListCheck3,
+  RiListUnordered,
   RiListView,
   RiLoader3Line,
   RiLoader4Line,
@@ -418,6 +420,7 @@ import {
   RiZoomOutLine,
   type RemixiconComponentType
 } from '@remixicon/react'
+import { iconFamily, pithCut } from './icon-family'
 import { UI_ICON_SIZE, UI_ICON_STROKE } from './icon-metrics'
 import {
   DiffArtwork, DiffSideBySideRoundedArtwork, DiffSideBySideSquareArtwork, DiffStackedRoundedArtwork, DiffStackedSquareArtwork,
@@ -426,13 +429,16 @@ import {
   type AppArtworkComponent
 } from './app-artwork'
 import { KEYCAP_ARTWORK } from './keycap-artwork'
-import { createContourGlyphs, createContourInkGlyphs } from './pith-contour'
-import { PITH_SOFT, type SoftGlyph as PithGlyph } from './pith-soft'
+import { createContourGlyphs } from './pith-contour'
+import { createMinimalGlyphs } from './pith-minimal'
+import { createDshGlyphs } from './dsh-icons'
+import { createFacetGlyphs } from './pith-facet'
+import type { PithGlyph } from './pith-glyph'
 import { TABLER_OUTLINE, type OutlineArtwork } from './tabler-outline'
 
 /**
  * App and beUI glyphs use native 24-unit outlines through stable names.
- * Pith Contour is the default. Build flags retain Soft and the other packs.
+ * Pith Facet is the default. Build flags retain the other packs.
  */
 export type IconProps = Omit<SVGProps<SVGSVGElement>, 'ref' | 'size' | 'strokeWidth'> & {
   size?: number | string
@@ -451,12 +457,7 @@ type StyledGlyph = {
 type Glyph = StyledGlyph | { keycap: IconSvgElement } | { brand: AppArtworkComponent }
 
 const OUTLINE_STROKE_WIDTH = 2
-// Vite inlines MODE even when no family is configured. Guard on that constant
-// so Node fixtures need no env shim and unused drawings drop out of builds.
-const configuredFamily: string | undefined = import.meta.env?.MODE && import.meta.env.VITE_PITH_UI_ICON_FAMILY
-
-export const iconFamily = configuredFamily === 'legacy' ? 'hugeicons'
-  : configuredFamily === 'lucide' || configuredFamily === 'tabler' || configuredFamily === 'remix' ? configuredFamily : 'pith'
+export { iconFamily }
 
 // Position whole pack drawings on the 24 grid. Leave room above the arrow
 // head and tail for separate scope marks.
@@ -487,12 +488,15 @@ const RestoreFilesAndConversationSquareArtwork = /* @__PURE__ */ restoreSquareAr
   {restoreConversationSquareBadge}
 </>)
 
+const warningTriangle = { remix: RiAlertLine, lucide: Lucide.TriangleAlert, tabler: 'alert-triangle', hugeicons: Alert01Icon } satisfies StyledGlyph
+const prohibited = { remix: RiProhibitedLine, lucide: Lucide.Ban, tabler: 'ban', hugeicons: BanIcon } satisfies StyledGlyph
 const fileTextGlyph = { remix: RiFileTextLine, lucide: Lucide.FileText, tabler: 'file-text', hugeicons: FileTextIcon } satisfies StyledGlyph
 
 /** Choose recognizable silhouettes at chrome sizes. */
 const GLYPHS = {
   AlertCircle: { remix: RiErrorWarningLine, lucide: Lucide.CircleExclamationPoint, tabler: 'alert-circle', hugeicons: AlertCircleIcon },
-  AlertTriangle: { remix: RiAlertLine, lucide: Lucide.TriangleAlert, tabler: 'alert-triangle', hugeicons: Alert01Icon },
+  AlertTriangle: warningTriangle,
+  FullAccess: warningTriangle,
   Anonymous: { remix: RiRobot2Line, lucide: Lucide.HatGlasses, tabler: 'spy', hugeicons: AnonymousIcon },
   Appearance: { remix: RiDrawLine, lucide: Lucide.Paintbrush, tabler: 'brush', hugeicons: PaletteIcon },
   ArrowBigRightDash: { remix: RiArrowRightLine, lucide: Lucide.ArrowBigRightDash, tabler: 'arrow-big-right-lines', hugeicons: ArrowBigRightDashIcon },
@@ -521,7 +525,8 @@ const GLYPHS = {
   ListFilter: { remix: RiFilter3Line, lucide: Lucide.ListFilter, tabler: 'filter', hugeicons: ListFilterIcon },
   Backspace: { keycap: KEYCAP_ARTWORK.Backspace },
   BadgeCheck: { remix: RiVerifiedBadgeLine, lucide: Lucide.BadgeCheck, tabler: 'rosette-discount-check', hugeicons: BadgeCheckIcon },
-  Ban: { remix: RiProhibitedLine, lucide: Lucide.Ban, tabler: 'ban', hugeicons: BanIcon },
+  Ban: prohibited,
+  Stop: prohibited,
   Bell: { remix: RiNotification3Line, lucide: Lucide.Bell, tabler: 'bell', hugeicons: BellIcon },
   BookDownload: { remix: RiFileDownloadLine, lucide: Lucide.BookDown, tabler: 'book-download', hugeicons: BookDownloadIcon },
   BookOpen: { remix: RiFileLine, lucide: Lucide.File, tabler: 'file', hugeicons: FileEmpty02Icon },
@@ -634,6 +639,7 @@ const GLYPHS = {
   LinkBackward: { remix: LinkBackwardSquareArtwork, lucide: Lucide.Undo2, tabler: 'arrow-back-up', hugeicons: LinkBackwardIcon },
   LinkForward: { remix: null, lucide: Lucide.Redo2, tabler: 'arrow-forward-up', hugeicons: LinkForwardIcon },
   LinkSimple: { remix: RiLink, lucide: Lucide.Link2, tabler: 'link', hugeicons: Link02Icon },
+  FlatList: { remix: RiListUnordered, lucide: Lucide.List, tabler: 'list-details', hugeicons: ListIcon },
   ListChecks: { remix: RiListCheck3, lucide: Lucide.ListChecks, tabler: 'list-check', hugeicons: ListChecksIcon },
   ListIndentIncrease: { remix: RiIndentIncrease, lucide: Lucide.ListIndentIncrease, tabler: 'indent-increase', hugeicons: ListIndentIncreaseIcon },
   ListTodo: { remix: RiTodoLine, lucide: Lucide.ListTodo, tabler: 'list-details', hugeicons: ListChecksIcon },
@@ -759,11 +765,15 @@ const GLYPHS = {
 
 type GlyphName = keyof typeof GLYPHS
 type OutlineName = { [K in GlyphName]: (typeof GLYPHS)[K] extends StyledGlyph ? K : never }[GlyphName]
-// Both complete sets must cover every outline name. Only the experimental
-// Ink subset uses Soft as a fallback. Motion reads the same map as static UI.
-const pithGlyphs: Record<OutlineName, PithGlyph> =
-  configuredFamily === 'soft' ? PITH_SOFT
-    : configuredFamily === 'contour-ink' ? { ...PITH_SOFT, ...createContourInkGlyphs() }
+// Static and motion marks share the same geometry and line endings.
+export type PithGlyphSet = Record<OutlineName, PithGlyph>
+export const outlineStyle = {
+  strokeLinecap: iconFamily === 'dsh' || (iconFamily === 'pith' && pithCut === 'facet') ? 'butt' : 'round',
+  strokeLinejoin: iconFamily === 'dsh' ? 'miter' : 'round'
+} as const
+const pithGlyphs: PithGlyphSet = iconFamily === 'dsh' ? /* @__PURE__ */ createDshGlyphs()
+  : pithCut === 'facet' ? /* @__PURE__ */ createFacetGlyphs()
+    : pithCut === 'minimal' ? /* @__PURE__ */ createMinimalGlyphs()
       : /* @__PURE__ */ createContourGlyphs()
 const pithByName: Partial<Record<GlyphName, PithGlyph>> = pithGlyphs
 
@@ -785,7 +795,7 @@ function createIcon(name: GlyphName, glyph: Glyph): IconComponent {
       focusable: 'false' as const,
       'data-app-icon': name
     }
-    const { strokeWidth, absoluteStrokeWidth, stroke, fill, strokeLinecap, strokeLinejoin, viewBox: _viewBox, children: _children, ...svgProps } = props
+    const { strokeWidth, absoluteStrokeWidth, stroke, fill, viewBox: _viewBox, children: _children, ...svgProps } = props
     const RemixGlyph = 'remix' in glyph ? glyph.remix : null
     if (iconFamily === 'remix' && RemixGlyph) {
       return (
@@ -798,13 +808,16 @@ function createIcon(name: GlyphName, glyph: Glyph): IconComponent {
         />
       )
     }
-    if ((iconFamily === 'pith' || iconFamily === 'tabler' || iconFamily === 'lucide') && 'lucide' in glyph) {
-      const pith = iconFamily === 'pith' ? pithByName[name] : undefined
+    if ((iconFamily === 'pith' || iconFamily === 'dsh' || iconFamily === 'tabler' || iconFamily === 'lucide') && 'lucide' in glyph) {
+      const pith = iconFamily === 'pith' || iconFamily === 'dsh' ? pithByName[name] : undefined
       const nativeWeight = pith?.strokeWidth ?? OUTLINE_STROKE_WIDTH
       const numericSize = Number(size)
       const weight = (strokeWidth ?? nativeWeight) * (absoluteStrokeWidth && numericSize > 0 ? 24 / numericSize : 1)
       const artwork = pith?.paths ?? (iconFamily === 'tabler' ? TABLER_OUTLINE[glyph.tabler] : glyph.lucide)
-      const scale = weight / nativeWeight
+      // DSH's non-scaling strokes already use CSS pixels. Avoid a second
+      // size correction when the caller requests an absolute stroke.
+      const scale = iconFamily === 'dsh' && absoluteStrokeWidth && strokeWidth !== undefined
+        ? strokeWidth * (24 / UI_ICON_SIZE.compact) / nativeWeight : weight / nativeWeight
       return (
         <svg
           xmlns="http://www.w3.org/2000/svg"
@@ -814,8 +827,7 @@ function createIcon(name: GlyphName, glyph: Glyph): IconComponent {
           fill={fill ?? 'none'}
           stroke={stroke ?? props.color ?? 'currentColor'}
           strokeWidth={weight}
-          strokeLinecap={strokeLinecap ?? 'round'}
-          strokeLinejoin={strokeLinejoin ?? 'round'}
+          {...outlineStyle}
           {...shared}
           data-icon-family={iconFamily}
           data-optical-size={pith?.compact ? 'auto' : undefined}
@@ -872,7 +884,7 @@ export type AnimatedGlyph = keyof typeof ANIMATED_GLYPHS
 export function animatedGlyph(name: AnimatedGlyph) {
   const key = ANIMATED_GLYPHS[name]
   const glyph = GLYPHS[key]
-  if (iconFamily === 'pith') {
+  if (iconFamily === 'pith' || iconFamily === 'dsh') {
     const { paths, strokeWidth } = pithGlyphs[key]
     return { family: iconFamily, paths: paths as OutlineArtwork, strokeWidth } as const
   }
@@ -885,6 +897,7 @@ export function animatedGlyph(name: AnimatedGlyph) {
 // Keep semantic names at call sites; map their artwork only here.
 export const AlertCircle = /* @__PURE__ */ createIcon('AlertCircle', GLYPHS.AlertCircle)
 export const AlertTriangle = /* @__PURE__ */ createIcon('AlertTriangle', GLYPHS.AlertTriangle)
+export const FullAccess = /* @__PURE__ */ createIcon('FullAccess', GLYPHS.FullAccess)
 export const Anonymous = /* @__PURE__ */ createIcon('Anonymous', GLYPHS.Anonymous)
 export const Appearance = /* @__PURE__ */ createIcon('Appearance', GLYPHS.Appearance)
 export const ArrowBigRightDash = /* @__PURE__ */ createIcon('ArrowBigRightDash', GLYPHS.ArrowBigRightDash)
@@ -906,6 +919,7 @@ export const AttachFile = /* @__PURE__ */ createIcon('AttachFile', GLYPHS.Attach
 export const Backspace = /* @__PURE__ */ createIcon('Backspace', GLYPHS.Backspace)
 export const BadgeCheck = /* @__PURE__ */ createIcon('BadgeCheck', GLYPHS.BadgeCheck)
 export const Ban = /* @__PURE__ */ createIcon('Ban', GLYPHS.Ban)
+export const Stop = /* @__PURE__ */ createIcon('Stop', GLYPHS.Stop)
 export const Bell = /* @__PURE__ */ createIcon('Bell', GLYPHS.Bell)
 export const BookDownload = /* @__PURE__ */ createIcon('BookDownload', GLYPHS.BookDownload)
 export const BookOpen = /* @__PURE__ */ createIcon('BookOpen', GLYPHS.BookOpen)
@@ -1022,6 +1036,7 @@ export const Link2 = /* @__PURE__ */ createIcon('Link2', GLYPHS.Link2)
 export const LinkBackward = /* @__PURE__ */ createIcon('LinkBackward', GLYPHS.LinkBackward)
 export const LinkForward = /* @__PURE__ */ createIcon('LinkForward', GLYPHS.LinkForward)
 export const LinkSimple = /* @__PURE__ */ createIcon('LinkSimple', GLYPHS.LinkSimple)
+export const FlatList = /* @__PURE__ */ createIcon('FlatList', GLYPHS.FlatList)
 export const ListChecks = /* @__PURE__ */ createIcon('ListChecks', GLYPHS.ListChecks)
 export const ListIndentIncrease = /* @__PURE__ */ createIcon('ListIndentIncrease', GLYPHS.ListIndentIncrease)
 export const ListTodo = /* @__PURE__ */ createIcon('ListTodo', GLYPHS.ListTodo)

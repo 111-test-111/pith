@@ -14,7 +14,7 @@ import { compactionProcesses } from './compaction-process'
 import { readTurnStop } from './continuation'
 import { cacheHitRate, statsFromEntries } from './context-detail'
 import { estimateContextTokens } from './context-estimate'
-import { isDefaultWorkspace } from './default-workspace'
+import { isDefaultWorkspace, sessionWorkspace } from './default-workspace'
 import { imagePresentationDetails } from './image-replay'
 import { serialize } from './ipc-serialization'
 import { reconstructPlan } from './plan-protocol'
@@ -134,7 +134,6 @@ interface LiveSnapshotSource {
   subagentChild?: { parentPath: string }
   scheduledTask?: { taskId: string; runId: string }
   plan: { snapshot: SessionSnapshotDTO['plan'] }
-  jevWorkflow?: { snapshot: SessionSnapshotDTO['jevWorkflow']; revision: number }
   goals?: { snapshot: SessionSnapshotDTO['goal']; seq: number }
   eventSequence: number
 }
@@ -199,8 +198,6 @@ export function liveSessionSnapshot(source: LiveSnapshotSource, options: LiveSna
         () => currentDiskRun(manager.getEntries(), session.sessionId, path))
     } : {}),
     plan: source.plan.snapshot,
-    jevWorkflow: source.jevWorkflow?.snapshot ?? null,
-    jevWorkflowSeq: source.jevWorkflow?.revision ?? 0,
     goal: source.goals?.snapshot ?? null,
     goalSeq: source.goals?.seq ?? 0,
     eventSequence: source.eventSequence
@@ -224,7 +221,7 @@ export function diskSessionSnapshot(
   childEventSequence: number,
   subagentRunRef: ResolveSubagentRun
 ): SessionSnapshotDTO {
-  const cwd = manager.getCwd()
+  const cwd = sessionWorkspace(manager)
   const sessionId = manager.getSessionId()
   const contextWindow = model?.contextWindow ?? 0
   let contextUsage: ContextUsageDTO | null = null

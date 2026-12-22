@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
   <style>@media(prefers-color-scheme:dark){:root{--c0:#6951ba;--c1:#9777e0;--c3:#d9ccff;--c5:#fefbff}}</style>
   <rect x="4.05" y="1.2" width="10.95" height="13.6" rx="2.35" fill="var(--c3,#cec0fb)"/>
-  <path d="M7 4H12.6M7 6.9H12.6M7 9.8H12.6M7 12.65H11" fill="none" stroke="var(--c0,#6146ae)" stroke-width="1.33" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M7 4H12.6M7 6.9H12.6M7 9.8H12.6M7 12.65H11" fill="none" stroke="var(--c0,#6146ae)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
   <defs><linearGradient id="tile" x2="0.55" y2="1"><stop stop-color="var(--c1,#8866d3)"/><stop offset="1" stop-color="var(--c0,#6146ae)"/></linearGradient></defs>
   <rect x="0.76" y="3.35" width="9.82" height="9.82" rx="2.48" fill="url(#tile)"/>
-  <g transform="translate(5.67 8.24) scale(0.835)"><path d="M-2.99 -3.13H2.99M0 -3.13V3.15M-.62 3.15H.62" fill="none" stroke="var(--c5,#ffffff)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g transform="translate(5.67 8.24) scale(0.835)"><path d="M-2.99 -3.13H2.99M0 -3.13V3.15M-.62 3.15H.62" fill="none" stroke="var(--c5,#ffffff)" stroke-width="1.437" stroke-linecap="round" stroke-linejoin="round"/></g>
 </svg>

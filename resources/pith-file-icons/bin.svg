@@ -4,6 +4,6 @@
   <g transform="translate(8 8) scale(0.81) translate(-8 -8)">
     <rect x="3.25" y="2.24" width="3.32" height="4.27" rx="1.47" fill="var(--paint-1,#8292a2)"/>
     <rect x="9.43" y="9.49" width="3.32" height="4.27" rx="1.47" fill="var(--paint-1,#8292a2)"/>
-    <path d="M10.78 2.35V6.49M5.22 9.51V13.65" fill="none" stroke="var(--paint-2,#667889)" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M10.78 2.35V6.49M5.22 9.51V13.65" fill="none" stroke="var(--paint-2,#667889)" stroke-width="1.44" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
 </svg>

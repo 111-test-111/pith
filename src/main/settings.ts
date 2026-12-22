@@ -1,13 +1,14 @@
 import { isToolPreset, type ToolPreset } from '../shared/tool-preset'
 import { app } from 'electron'
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, renameSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import { BASH_DEFAULT_MAX_WAIT_MS, BASH_MIN_WAIT_MS, BASH_MAX_WAIT_MS, SUBAGENT_MAX_TURNS_LIMIT, type StartupSessionMode, type JevPreferences } from '../shared/types'
+import { BASH_DEFAULT_MAX_WAIT_MS, BASH_MIN_WAIT_MS, BASH_MAX_WAIT_MS, SUBAGENT_MAX_TURNS_LIMIT, type StartupSessionMode } from '../shared/types'
 import { ASK_USER_DEFAULT_TIMEOUT_S, clampAskUserTimeoutSeconds } from '../shared/ask-user'
 import { RESPONSE_TIMEOUT_DEFAULT_S, clampResponseTimeoutSeconds } from '../shared/response-timeout'
 import { DEFAULT_SANDBOX_MODE, isSandboxMode } from './sandbox/mode'
 import type { SandboxMode } from './sandbox/types'
 import { DEFAULT_BROWSER_SEARCH_ENGINE, isBrowserSearchEngine, type BrowserSearchEngine } from '../shared/browser'
+import { retiredModel } from '../shared/model-availability'
 import { normalizeVisionModel, type VisionModelSelection } from '../shared/vision'
 import { normalizeSessionNamingModel, type SessionNamingModelSelection } from '../shared/session-naming'
 
@@ -59,7 +60,6 @@ export interface AppSettings {
   /** Image analysis fallback for text-only sessions; null disables the bridge. */
   visionModel: VisionModelSelection | null
   library: LibraryPreferences
-  jev: JevPreferences
   checkpointsEnabled: boolean
   /** Initial blocking ceiling; commands keep running after this wait expires. */
   bashMaxWaitMs: number
@@ -140,7 +140,6 @@ const defaults: AppSettings = {
   sessionNamingModel: null,
   visionModel: null,
   library: DEFAULT_LIBRARY_PREFERENCES,
-  jev: { mode: 'off', choice: true, score: true, noul: true },
   checkpointsEnabled: true,
   bashMaxWaitMs: BASH_DEFAULT_MAX_WAIT_MS,
   cwd: null,
@@ -173,12 +172,27 @@ function settingsPath(): string {
   return join(app.getPath('userData'), 'app-settings.json')
 }
 
+function writeSettings(value: unknown): void {
+  const target = settingsPath()
+  const tmp = target + '.' + process.pid + '.tmp'
+  mkdirSync(app.getPath('userData'), { recursive: true })
+  try {
+    writeFileSync(tmp, JSON.stringify(value, null, 2), { mode: 0o600, flush: true })
+    renameSync(tmp, target)
+  } finally { try { unlinkSync(tmp) } catch { /* already moved */ } }
+}
+
+function availableSelection(model: SessionNamingModelSelection | VisionModelSelection | null) {
+  return model && retiredModel(model.providerId, model.modelId.trim()) ? null : model
+}
+
 export function loadSettings(): AppSettings {
   try {
     const raw = JSON.parse(readFileSync(settingsPath(), 'utf8'))
-    // Drop retired window settings on the next save while preserving unrelated keys.
+    // Drop retired settings on the next save while preserving unrelated keys.
     delete raw.pictureInPicture
     delete raw.pictureInPictureLast
+    delete raw.jev
     const wait = raw.bashMaxWaitMs
     const bashMaxWaitMs = Number.isInteger(wait) && wait >= BASH_MIN_WAIT_MS && wait <= BASH_MAX_WAIT_MS
       ? wait : BASH_DEFAULT_MAX_WAIT_MS
@@ -196,13 +210,10 @@ export function loadSettings(): AppSettings {
     const responseTimeoutSeconds = clampResponseTimeoutSeconds(
       typeof raw.responseTimeoutSeconds === 'number' ? raw.responseTimeoutSeconds : RESPONSE_TIMEOUT_DEFAULT_S
     )
-    const jev = {
-      mode: (['off', 'tools', 'workflow'].includes(raw.jev?.mode) ? raw.jev.mode : raw.jev?.enabled === true ? 'tools' : 'off') as JevPreferences['mode'],
-      choice: raw.jev?.choice !== false,
-      score: raw.jev?.score !== false,
-      noul: raw.jev?.noul !== false
-    }
-    return { ...defaults, ...raw, autoNameSessions: raw.autoNameSessions !== false, sessionNamingModel: normalizeSessionNamingModel(raw.sessionNamingModel), visionModel: normalizeVisionModel(raw.visionModel), library: normalizeLibraryPreferences(raw.library), jev, bashMaxWaitMs, startup, startupSession, subagentMaxConcurrent, askUserTimeoutSeconds,
+    return { ...defaults, ...raw, autoNameSessions: raw.autoNameSessions !== false,
+      sessionNamingModel: availableSelection(normalizeSessionNamingModel(raw.sessionNamingModel)),
+      visionModel: availableSelection(normalizeVisionModel(raw.visionModel)),
+      library: normalizeLibraryPreferences(raw.library), bashMaxWaitMs, startup, startupSession, subagentMaxConcurrent, askUserTimeoutSeconds,
       referenceLargeFiles: raw.referenceLargeFiles !== false,
       newChatToolPreset: isToolPreset(raw.newChatToolPreset) ? raw.newChatToolPreset : 'general',
       composerPredictions: raw.composerPredictions === true,
@@ -219,6 +230,5 @@ export function loadSettings(): AppSettings {
 }
 
 export function saveSettings(settings: AppSettings): void {
-  mkdirSync(app.getPath('userData'), { recursive: true })
-  writeFileSync(settingsPath(), JSON.stringify(settings, null, 2), 'utf8')
+  writeSettings(settings)
 }

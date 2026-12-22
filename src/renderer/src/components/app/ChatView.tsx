@@ -1,9 +1,11 @@
+import { isRetiredTool } from '../../../../shared/retired-tools'
 import { PlanCard, PlanPresentationContext } from './PlanCard'
 import { VisualizationSession } from './VisualizationCard'
 import { submittedPlanRef, visibleSubmissionIds } from '@/lib/plan-submissions'
 import { BashTasksProvider } from '@/lib/bash-tasks'
 import { ImageReplaysProvider } from '@/lib/image-replays'
 import { SessionTasks } from './SessionTasks'
+import type { SessionPanelTarget } from './SessionPanel'
 import { AskUserRecordsContext } from './AskUserRecordList'
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, useSyncExternalStore } from 'react'
 import { RefreshCw, X } from '@/lib/icons'
@@ -12,7 +14,6 @@ import { MessageScroller } from '@/components/agents/message-scroller'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/motion/context-menu'
 import type { PreviewRailItem } from '@/components/motion/preview-rail'
 import {
-  JEV_ERROR_CODES,
   type AssistantMsg,
   type PlanDocumentDTO,
   type ToolResultMsg,
@@ -163,21 +164,19 @@ function describeStop(reason: TurnStopReason, t: Translate): TurnInterruption {
   return { kind: reason === 'error' || reason === 'storage' ? 'error' : 'warning', reason: t(`goal.reason.${reason}`) }
 }
 
-function describeInterruption(message: AssistantMsg, state: Pick<PiState, 'turnStop' | 'jevWorkflow' | 'goal'>, t: Translate): TurnInterruption {
+// Keep private historical receipts out of the transcript without altering SDK history.
+function visibleAssistant(message: AssistantMsg, results: Map<string, ToolResultMsg>): AssistantMsg {
+  const content = message.content.filter(part => {
+    if (part.type !== 'toolCall') return true
+    return !isRetiredTool(part.name) && results.get(part.id)?.details?.kind !== 'pi-app-jev'
+  })
+  return content.length === message.content.length ? message : { ...message, content }
+}
+
+function describeInterruption(message: AssistantMsg, state: Pick<PiState, 'turnStop' | 'goal'>, t: Translate): TurnInterruption {
   const { stopReason, errorMessage, omittedFromContext } = message
   if (state.turnStop?.timestamp === message.timestamp) return describeStop(state.turnStop.reason, t)
-  if (omittedFromContext) return { kind: 'warning', reason: t('chat.turnInterrupted') }
-  if (errorMessage === 'JEV_WORKFLOW_PAUSED') {
-    const reason = state.jevWorkflow?.phase === 'paused' ? state.jevWorkflow.reason : undefined
-    const code = JEV_ERROR_CODES.find(code => code === reason)
-    if (code) {
-      const warning = code === 'cancelled' || code === 'disabled' || code === 'capability_disabled'
-      return { kind: warning ? 'warning' : 'error', reason: t(`jev.error.${code}`) }
-    }
-    const detail = reason === 'uncertain' || reason === 'interrupted' || reason === 'limit' ||
-      reason === 'no_progress' || reason === 'blocked' ? t(`jev.reason.${reason}`) : t('jev.workflowResume')
-    return { kind: 'warning', reason: `${t('jev.phase.paused')}\n${detail}` }
-  }
+  if (omittedFromContext || errorMessage === 'JEV_WORKFLOW_PAUSED') return { kind: 'warning', reason: t('chat.turnInterrupted') }
   if (errorMessage === 'GOAL_TOKEN_BUDGET') {
     const reason = state.goal?.reason
     if (reason === 'accounting' || reason === 'storage' || reason === 'error') return describeStop(reason, t)
@@ -204,6 +203,7 @@ export interface ReviewPromptLocation {
 
 export const ChatView = memo(function ChatView({
   store,
+  sessionPanelTarget,
   scrollResetKey = 0,
   continuing = false,
   onDismissError,
@@ -222,6 +222,7 @@ export const ChatView = memo(function ChatView({
   onMemoryLocationHandled
 }: {
   onRefinePlan?: () => void
+  sessionPanelTarget?: SessionPanelTarget | null
   store: PiStore
   /** Changes when a resend/retry lands, forcing the transcript back to the
    * live edge so the retried user message is visible. */
@@ -267,6 +268,13 @@ export const ChatView = memo(function ChatView({
   const menuRow = useRef<TranscriptMenuRow | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const state: PiState = useSyncExternalStore(store.subscribe, store.getState)
+  // The task views should not re-render with every streamed token.
+  const endGoal = useCallback(() => {
+    if (state.sessionPath) void store.endGoalMode(state.sessionPath)
+  }, [store, state.sessionPath])
+  const updateGoal = useCallback((sessionPath: string, goal: PiState['goal'], goalSeq: number) => {
+    store.dispatch({ type: 'goal_update', sessionPath, goal, goalSeq })
+  }, [store])
   useLayoutEffect(() => {
     if (!memoryLocation || state.sessionPath !== memoryLocation.sessionPath || state.sessionId !== memoryLocation.sessionId) return
     const frame = requestAnimationFrame(() => {
@@ -328,7 +336,9 @@ export const ChatView = memo(function ChatView({
   const visualizationSession = useMemo(() => state.sessionPath && state.sessionId && !state.subagentChild && !state.scheduledTaskSession
     ? { sessionPath: state.sessionPath, sessionId: state.sessionId, viewport } : null,
   [state.sessionPath, state.sessionId, state.subagentChild, state.scheduledTaskSession])
-  const turns = useMemo(() => buildTurns(state.messages), [state.messages])
+  const turns = useMemo(() => buildTurns(state.messages.map(message =>
+    message.role === 'assistant' ? visibleAssistant(message, toolResults) : message
+  )), [state.messages, toolResults])
   const changeScopes = useMemo(() => collectChangeScopes(turns), [turns])
   const approvals = useMemo(() => new Map(
     state.plan?.executionOpenings?.map(({ executionEntryId, ref }) => [executionEntryId, ref])
@@ -408,7 +418,7 @@ export const ChatView = memo(function ChatView({
     }
     return items.map((item, index) => ({ ...item, ariaLabel: t('chat.navGoTo', { index: index + 1, count: items.length }) }))
   }, [showTurnNavigation, turns, approvals, toolResults, running, continuing, recoveredPlan, missingPlan, state.sessionPath, state.activeChangeScopeId, t])
-  const streaming = state.streaming
+  const streaming = state.streaming && visibleAssistant(state.streaming, toolResults)
   const lastTurn = turns[turns.length - 1]
   /** Retry target when the run could not produce a response. */
   const lastUserTurn = (() => {
@@ -636,11 +646,11 @@ export const ChatView = memo(function ChatView({
   return (
     <BashTasksProvider sessionPath={state.sessionPath}>
       <ImageReplaysProvider sessionPath={state.sessionPath} disabled={busy || state.initializing || state.subagentChild || state.scheduledTaskSession || state.plan?.mode === 'plan' || state.sandboxMode === 'read-only'}>
-      <SessionTasks jevState={state.jevWorkflow} key={state.sessionPath} todos={state.todos} subagents={state.subagents} askUserRecords={state.askUserRecords} busy={busy} sessionPath={state.sessionPath} onOpenSession={onOpenSession}
+      <SessionTasks key={state.sessionPath} todos={state.todos} subagents={state.subagents} askUserRecords={state.askUserRecords} busy={busy} sessionPath={state.sessionPath} onOpenSession={onOpenSession}
+        panelTarget={sessionPanelTarget} cwd={state.projectless ? null : state.cwd}
         goal={state.goal} goalSeq={state.goalSeq} goalAvailable={!!state.sessionPath && !state.subagentChild && !state.scheduledTaskSession} goalRestricted={state.plan?.mode === 'plan'} goalInitializing={state.initializing}
         goalUI={state.goalUI}
-        onGoalEnd={() => { if (state.sessionPath) void store.endGoalMode(state.sessionPath) }}
-        onGoalState={(sessionPath, goal, goalSeq) => store.dispatch({ type: 'goal_update', sessionPath, goal, goalSeq })} />
+        onGoalEnd={endGoal} onGoalState={updateGoal} />
       <ContextMenu open={menuOpen} onOpenChange={setMenuOpen}>
       <ContextMenuTrigger>
       <MessageScroller

@@ -122,7 +122,7 @@ export function MultiSelectContent({
       }
       className={cn(
         // local patch (pi-app): match the other floating lists.
-        "fixed z-[9999] w-(--multi-select-trigger-width) overflow-hidden rounded-card border border-border bg-background text-popover-foreground shadow-overlay outline-none",
+        "fixed z-[9999] w-(--multi-select-trigger-width) overflow-hidden rounded-card bg-background text-popover-foreground shadow-overlay-menu outline-none",
         className,
       )}
     >

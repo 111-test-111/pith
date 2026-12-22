@@ -413,7 +413,7 @@ export function SelectContent({ className, children, portal = false, portalAlign
       className={cn(
         // local patch (pi-app): the floating list uses the card radius and overlay shadow.
         portal ? "fixed z-[110]" : "absolute left-0 right-0 z-20",
-        "rounded-card border border-border bg-background shadow-overlay",
+        "rounded-card bg-background shadow-overlay-menu",
         !portal && (isTop ? "bottom-full mb-2" : "top-full mt-2"),
         className,
       )}

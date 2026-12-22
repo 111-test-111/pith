@@ -23,14 +23,14 @@ export function createGoalTools(runtime: () => GoalRuntime | undefined, canStart
 }
 function createGoalUpdate(runtime: () => GoalRuntime | undefined, canStart: () => boolean): ToolDefinition<typeof parameters> {
   return { name: GOAL_UPDATE, label: 'Goal status', parameters, executionMode: 'sequential', exposure: 'model-only',
-    description: 'Use get_goal IDs/revision. Verify criteria with current evidence, request completion when all proven, or report external blockers. Reuse goalCheck labels for required checks. Settlement validates files, Todo, pending work and optional Jev review. Users own creation, criteria, pause, resume and quotas.',
+    description: 'Use get_goal IDs/revision. Verify criteria with current evidence, request completion when all proven, or report external blockers. Reuse goalCheck labels for required checks. Settlement validates files, Todo and pending work. Users own creation, criteria, pause, resume and quotas.',
     async execute(_id, input, signal) {
       const goal = runtime()?.snapshot
       if (signal?.aborted || !canStart() || !goalLive(goal) || goal?.id !== input.goalId || !input.evidence.trim()) throw new Error('Goal update is stale or unavailable')
       const receipt = await runtime()!.receipt(input, signal)
       if (signal?.aborted || !canStart()) throw new Error('Goal update cancelled')
       return { content: [{ type: 'text', text: input.status === 'complete' ?
-        'Completion evidence recorded. The app automatically finalizes the Goal status when this turn and any outstanding work settle. Report the verified outcome to the user; do not ask them to wait for a separate system review or settlement. Completed in the Goal panel means finalization is already finished.' :
+        'Completion evidence recorded. The app automatically finalizes the Goal status when this turn and any outstanding work settle. Report the verified outcome to the user; do not ask them to wait for a separate settlement. Completed in the Goal panel means finalization is already finished.' :
         input.status === 'verify' ? 'Criterion evidence recorded; unresolved criteria remain active.' : 'External blocker recorded.' }], details: receipt }
     }
   }
@@ -54,7 +54,7 @@ export function createGoalContextExtension(runtime: () => GoalRuntime | undefine
         content: [
           `The user authorized ongoing work on this goal for the run that starts here. This message is a snapshot from the start of that run. Read get_goal for current status, criteria and committed evidence IDs. The goal definition is quoted below as JSON.\n${JSON.stringify(definition)}`,
           'Preserve completed work. Use the existing Todo list and update it through todo_write. Use update_goal(status: verify) to bind evidence to individual criteria. Completion requires current successful evidence for every criterion. Prose, Todo status, failed checks and stale file versions cannot establish completion. Report external blockers with update_goal(status: blocked). Only the user can change criteria or quotas or resume a paused goal. Plan, file permissions, Stop and later user instructions continue to apply.',
-          'The app finalizes completion at turn settlement after outstanding work and any enabled Jev review finish. Completed in the Goal panel is final. In the final reply, summarize actual results and checks.'
+          'The app finalizes completion at turn settlement after outstanding work finishes. Completed in the Goal panel is final. In the final reply, summarize actual results and checks.'
         ].join('\n') } }
     })
   } }

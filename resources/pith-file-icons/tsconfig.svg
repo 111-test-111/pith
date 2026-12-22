@@ -1,31 +1,31 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
   <style>@media(prefers-color-scheme:dark){:root{--paint-0:#8397df;--paint-1:#43507a;--paint-2:#a5b7ff}}</style>
   <g transform="rotate(0 8 8)">
-    <path d="M8 1.54V3" fill="none" stroke="var(--paint-0,#94a8e5)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M8 1.54V3" fill="none" stroke="var(--paint-0,#94a8e5)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
   <g transform="rotate(45 8 8)">
-    <path d="M8 1.54V3" fill="none" stroke="var(--paint-0,#94a8e5)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M8 1.54V3" fill="none" stroke="var(--paint-0,#94a8e5)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
   <g transform="rotate(90 8 8)">
-    <path d="M8 1.54V3" fill="none" stroke="var(--paint-0,#94a8e5)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M8 1.54V3" fill="none" stroke="var(--paint-0,#94a8e5)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
   <g transform="rotate(135 8 8)">
-    <path d="M8 1.54V3" fill="none" stroke="var(--paint-0,#94a8e5)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M8 1.54V3" fill="none" stroke="var(--paint-0,#94a8e5)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
   <g transform="rotate(180 8 8)">
-    <path d="M8 1.54V3" fill="none" stroke="var(--paint-0,#94a8e5)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M8 1.54V3" fill="none" stroke="var(--paint-0,#94a8e5)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
   <g transform="rotate(225 8 8)">
-    <path d="M8 1.54V3" fill="none" stroke="var(--paint-0,#94a8e5)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M8 1.54V3" fill="none" stroke="var(--paint-0,#94a8e5)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
   <g transform="rotate(270 8 8)">
-    <path d="M8 1.54V3" fill="none" stroke="var(--paint-0,#94a8e5)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M8 1.54V3" fill="none" stroke="var(--paint-0,#94a8e5)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
   <g transform="rotate(315 8 8)">
-    <path d="M8 1.54V3" fill="none" stroke="var(--paint-0,#94a8e5)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M8 1.54V3" fill="none" stroke="var(--paint-0,#94a8e5)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
   <circle cx="8" cy="8" r="5.78" fill="var(--paint-1,#cfdafa)"/>
   <g transform="translate(8 8) scale(0.69 0.69) translate(-3 -4)">
-    <path d="M0 0H6M3 0V8" fill="none" stroke="var(--paint-2,#5669b8)" stroke-width="2.18" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M0 0H6M3 0V8" fill="none" stroke="var(--paint-2,#5669b8)" stroke-width="1.691" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
 </svg>

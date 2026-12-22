@@ -372,7 +372,7 @@ export function SubagentsSection() {
       <section>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-4 mb-4">
           <div className="min-w-0 flex-[1_1_12rem]">
-            <h3 className="text-base font-semibold text-foreground">{t('subagent.profilesGroup')}</h3>
+            <h3 className="text-base font-medium text-foreground">{t('subagent.profilesGroup')}</h3>
             <p className="mt-1 text-sm leading-ui text-muted-foreground">
               {t('subagent.profilesDesc')}
             </p>
@@ -544,19 +544,19 @@ function ProfileDetail({
     <div className="min-w-0 space-y-5">
       <div className="min-w-0 space-y-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <span className="min-w-0 truncate text-sm font-semibold text-foreground">
+          <span className="min-w-0 truncate text-sm text-foreground">
             {profile.displayName}
           </span>
           <code className="shrink-0 rounded-control bg-muted px-1.5 py-0.5 font-mono text-caption text-muted-foreground">
             {profile.name}
           </code>
-          <span className="shrink-0 rounded-control bg-muted px-2 py-0.5 text-caption font-medium text-muted-foreground">
+          <span className="shrink-0 rounded-control bg-muted px-2 py-0.5 text-caption text-muted-foreground">
             {profile.scope === 'project' ? t('subagent.scopeProject') : t('subagent.scopeGlobal')}
           </span>
           <span
             data-subagent-enabled={profile.enabled}
             className={cn(
-              'shrink-0 rounded-control px-2 py-0.5 text-caption font-medium',
+              'shrink-0 rounded-control px-2 py-0.5 text-caption',
               profile.enabled ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'
             )}
           >
@@ -582,7 +582,7 @@ function ProfileDetail({
       </div>
 
       <div data-subagent-tools-editor className="space-y-3 rounded-xl border border-border/70 bg-card px-4 py-3">
-        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        <p className="text-xs uppercase tracking-wide text-muted-foreground">
           {t('subagent.toolsTitle')}
         </p>
         {source ? (
@@ -694,7 +694,7 @@ function ProfileDetail({
       </div>
 
       <section>
-        <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        <p className="mb-2 text-xs uppercase tracking-wide text-muted-foreground">
           {t('subagent.systemPrompt')}
         </p>
         <div className="app-input-field rounded-card max-h-96 overflow-y-auto px-4 py-3 outline-none">
@@ -894,7 +894,7 @@ function ToolGroup({
   if (!entries.length) return null
   return (
     <div data-subagent-tool-group={id}>
-      <p className="mb-1 text-caption font-medium uppercase tracking-wide text-muted-foreground/70">
+      <p className="mb-1 text-caption uppercase tracking-wide text-muted-foreground/70">
         {title}
       </p>
       <div className="space-y-0.5">
@@ -1018,7 +1018,7 @@ function ToolFamily({
           ) : null}
           <span
             data-subagent-tool-family-count
-            className="ml-auto shrink-0 rounded-item bg-muted px-1.5 text-micro font-medium tabular-nums text-muted-foreground"
+            className="ml-auto shrink-0 rounded-item bg-muted px-1.5 text-micro tabular-nums text-muted-foreground"
           >
             {chosen}/{total}
           </span>

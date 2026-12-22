@@ -5,7 +5,7 @@
  * real sessions, model calls, or test framework. Requires a graphical session.
  */
 import assert from 'node:assert/strict'
-import { interfaceIconFamily, pithIconCut } from './lib/icon-families.mjs'
+import { interfaceIconFamily } from './lib/icon-families.mjs'
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -490,7 +490,7 @@ app.on('window-all-closed',()=>app.quit());`)
   assert.equal(stackedIcon.name,'DiffStacked')
   assert.notEqual(stackedIcon.drawing,splitIcon.drawing,'the same button changes to the stacked glyph')
   if (legacy || family === 'pith') assert.equal(stackedIcon.split,false)
-  if (legacy || (family === 'pith' && pithIconCut() === 'contour')) {
+  if (legacy || family === 'pith') {
     for (const layout of [splitIcon, stackedIcon]) {
       assert.notEqual(layout.colors[0],layout.colors[1], 'the original and revised areas have different colors')
       assert.deepEqual(layout.colors,layout.expected,layout.name+': original rose before revised emerald')

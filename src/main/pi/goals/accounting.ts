@@ -9,13 +9,15 @@ import { SUBAGENT_RUN_TYPE } from '../subagents/protocol'
 type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number }
 type AssistantReply = Extract<Extract<SessionEntry, { type: 'message' }>['message'], { role: 'assistant' }>
 type ProviderRequestKind = 'primary' | 'vision'
+// The retired source kind is accepted only when recovering existing journals.
+const RETIRED_SOURCE = 'jev'
 interface Source {
-  version: 1; id: string; owner: GoalBillingOwner; kind: 'subagent' | 'jev' | ProviderRequestKind
-  sessionId: string; runId: string; sessionPath?: string; before?: string[]; callId?: string; subagentRunId?: string
+  version: 1; id: string; owner: GoalBillingOwner; kind: 'subagent' | typeof RETIRED_SOURCE | ProviderRequestKind
+  sessionId: string; runId: string; sessionPath?: string; before?: string[]; subagentRunId?: string
 }
 interface Charge {
   version: 1; id: string; sourceId: string; kind: Source['kind']; sessionId: string; runId: string
-  entryId: string; usage: Usage; providerRequestId?: string; subagentRunId?: string
+  entryId: string; usage: Usage; subagentRunId?: string
 }
 interface ResponseReceipt { version: 1; sourceId: string; requestId: string; sequence: number; before: string[]; usage?: Usage }
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
@@ -50,7 +52,7 @@ function atomic(path: string, value: unknown): void {
   } finally { try { unlinkSync(temporary) } catch { /* renamed or never created */ } }
 }
 function json<T>(path: string): T { return JSON.parse(readFileSync(path, 'utf8')) as T }
-const independent = (ledger: GoalLedger) => ledger.independent ??= { sources: [], billed: [], unresolved: [], subagentTokens: 0, jevTokens: 0 }
+const independent = (ledger: GoalLedger) => ledger.independent ??= { sources: [], billed: [], unresolved: [], subagentTokens: 0 }
 
 /** Main-owned provenance and receipts survive branch changes, child deletion,
  * and crashes between a durable response and applying it to the shared pool. */
@@ -112,16 +114,16 @@ export class GoalAccounting {
       if (!token(ledger.tokens + tokens)) throw new GoalAccountingError('unavailable')
       ledger.tokens += tokens
       if (charge.kind === 'subagent' || charge.kind === 'vision' && charge.subagentRunId) data.subagentTokens += tokens
-      else if (charge.kind === 'jev') data.jevTokens += tokens
+      else if (charge.kind === RETIRED_SOURCE) data.archivedTokens = (data.archivedTokens ?? 0) + tokens
       data.billed.push(charge.id)
     })
     this.changed(owner)
   }
-  private charge(source: Source, entryId: string, usage: Usage, providerRequestId?: string): void {
+  private charge(source: Source, entryId: string, usage: Usage): void {
     if (!goalUsage(usage)) throw new GoalAccountingError('unavailable')
     const id = hash(`${source.id}\0${entryId}`), path = join(this.directory(source.owner), `${id}.charge.json`)
     const charge: Charge = { version: 1, id, sourceId: source.id, kind: source.kind, sessionId: source.sessionId, runId: source.runId, entryId, usage,
-      ...(providerRequestId && providerRequestId.length <= 256 ? { providerRequestId } : {}), ...(source.subagentRunId ? { subagentRunId: source.subagentRunId } : {}) }
+      ...(source.subagentRunId ? { subagentRunId: source.subagentRunId } : {}) }
     if (existsSync(path)) {
       const saved = json<Charge>(path)
       if (JSON.stringify(saved) !== JSON.stringify(charge)) throw new GoalAccountingError('unavailable')
@@ -142,22 +144,6 @@ export class GoalAccounting {
   private close(source: Source): void {
     atomic(join(this.directory(source.owner), `${source.id}.closed.json`), { version: 1, id: source.id })
     this.live.delete(source.id)
-  }
-  jev(owner: GoalBillingOwner, sessionId: string, requestId: string, callId?: string, subagentRunId?: string) {
-    this.check(owner)
-    const source: Source = { version: 1, id: hash(`jev\0${sessionId}\0${requestId}`), kind: 'jev', owner, sessionId, runId: requestId,
-      ...(callId ? { callId } : {}), ...(subagentRunId ? { subagentRunId } : {}) }
-    this.register(source)
-    let finished = false
-    return {
-      record: (usage: Usage, providerRequestId?: string) => {
-        this.charge(source, requestId, usage, providerRequestId)
-        this.unresolved(source, false)
-        finished = true
-        this.close(source)
-      },
-      uncertain: () => { if (!finished) { this.live.delete(source.id); this.unresolved(source, true) } }
-    }
   }
   /** Journal provider usage before forwarding it to SDK message persistence. */
   providerRequest(owner: GoalBillingOwner, sessionId: string, kind: ProviderRequestKind, subagentRunId?: string) {
@@ -303,7 +289,7 @@ export class GoalAccounting {
     for (const name of readdirSync(directory).filter(name => name.endsWith('.source.json'))) {
       const source = json<Source>(join(directory, name))
       if (source.version !== 1 || !/^[a-f0-9]{64}$/.test(source.id) || name !== `${source.id}.source.json` || !validGoalBillingOwner(source.owner) ||
-        source.owner.goalId !== owner.goalId || source.owner.ownerSessionId !== owner.ownerSessionId || !['subagent', 'jev', 'primary', 'vision'].includes(source.kind) ||
+        source.owner.goalId !== owner.goalId || source.owner.ownerSessionId !== owner.ownerSessionId || !['subagent', RETIRED_SOURCE, 'primary', 'vision'].includes(source.kind) ||
         source.subagentRunId !== undefined && (typeof source.subagentRunId !== 'string' || !source.subagentRunId || source.subagentRunId.length > 160) ||
         typeof source.sessionId !== 'string' || !source.sessionId || source.sessionId.length > 160 || typeof source.runId !== 'string' || !source.runId || source.runId.length > 160 ||
         source.id !== sourceId(source.kind, source.sessionId, source.runId) ||
@@ -317,7 +303,7 @@ export class GoalAccounting {
     if (ledger.independent?.billed.some(id => !existsSync(join(directory, `${id}.charge.json`))) ||
       ledger.independent?.requests?.some(id => !existsSync(join(directory, `${id}.request.json`)))) throw new GoalAccountingError('unavailable')
     const reported = new Set<string>()
-    const totals = { parent: 0, subagent: 0, jev: 0 }
+    const totals = { parent: 0, subagent: 0, archived: 0 }
     for (const name of readdirSync(directory).filter(name => name.endsWith('.charge.json'))) {
       const charge = json<Charge>(join(directory, name)), source = sources.get(charge.sourceId)
       if (!source || charge.version !== 1 || charge.id !== hash(`${source.id}\0${charge.entryId}`) || name !== `${charge.id}.charge.json` ||
@@ -327,13 +313,13 @@ export class GoalAccounting {
       this.apply(owner, charge)
       this.markCovered(source, charge.entryId)
       if (charge.kind === 'subagent' || charge.kind === 'vision' && charge.subagentRunId) totals.subagent += total(charge.usage)
-      else if (charge.kind === 'jev') totals.jev += total(charge.usage)
+      else if (charge.kind === RETIRED_SOURCE) totals.archived += total(charge.usage)
       else totals.parent += total(charge.usage)
       reported.add(source.id)
     }
     const recovered = pool.read(owner.goalId, true), applied = recovered.independent
-    if (applied && (applied.subagentTokens !== totals.subagent || applied.jevTokens !== totals.jev ||
-      recovered.tokens < totals.parent + totals.subagent + totals.jev)) throw new GoalAccountingError('unavailable')
+    if (applied && (applied.subagentTokens !== totals.subagent || (applied.archivedTokens ?? 0) !== totals.archived ||
+      recovered.tokens < totals.parent + totals.subagent + totals.archived)) throw new GoalAccountingError('unavailable')
     for (const source of sources.values()) {
       if (source.kind !== 'subagent') { this.unresolved(source, !reported.has(source.id) && !this.live.has(source.id)); continue }
       if (this.live.has(source.id)) continue

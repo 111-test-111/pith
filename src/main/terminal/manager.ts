@@ -2,7 +2,6 @@ import { utilityProcess, type UtilityProcess, type WebContents } from 'electron'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { stat } from 'node:fs/promises'
-import { isDefaultWorkspace } from '../pi/default-workspace'
 import type { TerminalCommand, TerminalCreatePayload, TerminalCreateResult, TerminalHostEvent } from '../../shared/types'
 import type { CheckoutCoordinator } from '../rewind/coordinator'
 
@@ -24,12 +23,12 @@ export class TerminalManager {
   private host: UtilityProcess | null = null
   private terminals = new Map<string, OwnedTerminal>()
   private watched = new WeakSet<WebContents>()
-  constructor(private coordinator?: CheckoutCoordinator) {}
+  constructor(private coordinator?: CheckoutCoordinator, private isDefaultWorkspace?: (cwd: string) => boolean) {}
 
   async create(owner: WebContents, payload: TerminalCreatePayload): Promise<TerminalCreateResult> {
     if (!payload || typeof payload.id !== 'string' || !/^[\w-]{1,80}$/.test(payload.id) || this.terminals.has(payload.id)) return { error: 'spawn' }
     if (payload.cwd != null && typeof payload.cwd !== 'string') return { error: 'directory' }
-    const cwd = !payload.cwd || isDefaultWorkspace(payload.cwd) ? homedir() : payload.cwd
+    const cwd = !payload.cwd || this.isDefaultWorkspace?.(payload.cwd) ? homedir() : payload.cwd
     if (typeof cwd !== 'string' || !isAbsolute(cwd)) return { error: 'directory' }
     let release: (() => void) | undefined
     try { release = await this.coordinator?.enter(cwd, 'terminal') } catch { return { error: 'spawn' } }

@@ -1,0 +1,127 @@
+/* Put the panel and scroller in the same track. The optional task strip has
+ * its own auto-sized row, and both request cards and composer stay below. */
+[data-main-chat] {
+  /* Match the sidebar content's px-0.5 plus the sessions group's px-1. */
+  --panel-edge: 0.375rem;
+  --session-inset-y: 12px;
+  --panel-clearance: 40px;
+  --panel-width: 320px;
+  --panel-reserve: calc(var(--panel-width) + var(--panel-edge) + var(--panel-clearance));
+}
+.session-stage [data-slot="message-scroller"] {
+  grid-area: 2 / 1;
+  /* Keep positioned transcript controls below the session panel. */
+  isolation: isolate;
+}
+.session-stage [data-slot="message-scroller"] .chat-gutter {
+  padding-block-start: var(--session-inset-y);
+}
+.session-stage > [data-session-tasks] {
+  grid-area: 1 / 1;
+}
+
+/* Share the resolved threshold with the right-rail transition. */
+@property --session-dock-min {
+  syntax: '<length>';
+  initial-value: 0px;
+  inherits: false;
+}
+.session-panel-probe {
+  --session-dock-min: calc(var(--chat-column-width) + var(--panel-reserve) + var(--start-clearance, 32px));
+  position: absolute;
+  width: clamp(0px, 100% - var(--session-dock-min) + 1px, 1px);
+  height: 0;
+  visibility: hidden;
+}
+.session-stage:has(.chat-turn-navigation) .session-panel-probe {
+  --start-clearance: var(--chat-turn-rail-clearance);
+}
+[data-session-panel] {
+  position: absolute;
+  grid-area: 2 / 1;
+  /* The overlay covers live messages, including when the theme falls back. */
+  background-color: var(--popover, var(--background));
+  inset: var(--session-inset-y) var(--panel-edge) var(--session-inset-y) auto;
+  height: fit-content;
+  max-height: calc(100% - 2 * var(--session-inset-y));
+  width: min(var(--panel-width), 100% - 2 * var(--panel-edge));
+}
+/* Start from the centered reading column, shifting it only as far as the
+ * turn navigation and the normal narrow-window gutters allow. */
+[data-main-chat].chat-layout:has(.session-panel-probe) .chat-gutter {
+  --column-slack: calc(100% - var(--chat-column-width));
+  --column-left: max(var(--start-clearance, var(--chat-gutter)), var(--column-slack) / 2 - var(--panel-shift, 0px));
+  padding-inline: var(--column-left) max(var(--chat-gutter), var(--column-slack) - var(--column-left));
+}
+[data-main-chat]:has(.chat-turn-navigation) .chat-gutter {
+  --start-clearance: var(--chat-turn-rail-clearance);
+}
+[data-main-chat]:not([data-rail-crossing]):has([data-session-panel="docked"]:not([inert])) .chat-gutter {
+  --panel-shift: max(0px, var(--panel-reserve) - var(--column-slack) / 2);
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Follow the rail's actual width. Reach zero shift at the narrow endpoint
+   * or when the centered text reaches the left clearance, whichever is first. */
+  [data-main-chat][data-rail-crossing] .chat-gutter {
+    --rail-lower: max(var(--rail-narrow-chat), var(--chat-column-width) + 2 * var(--start-clearance, var(--chat-gutter)));
+    --rail-extra: max(0px, var(--panel-reserve) - (var(--rail-wide-chat) - var(--chat-column-width)) / 2);
+    --rail-slope: calc(var(--rail-extra) / (var(--rail-wide-chat) - var(--rail-lower)));
+    --panel-shift: calc(max(0px, 100% - var(--rail-lower)) * var(--rail-slope));
+  }
+  [data-main-chat]:not([data-rail-crossing]):has([data-session-panel="docked"][data-moving]) .chat-gutter {
+    transition: padding-inline 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  /* Clear the panel before the rail starts pushing it across the text.
+   * On return, fade it in over the last 40px of travel, inside the gap. */
+  [data-rail-crossing="opening"] [data-session-panel="docked"] {
+    visibility: hidden;
+  }
+  [data-rail-crossing="closing"] [data-session-panel="docked"] {
+    --remaining: calc(var(--rail-wide-chat) - 100cqw);
+    opacity: clamp(0, 1 - var(--remaining) / var(--panel-clearance), 1) !important;
+    pointer-events: none;
+  }
+}
+@container chat (width < 48rem) {
+  .session-panel-activity-label { display: none; }
+}
+.session-panel-total { display: none; }
+/* Leave room for the expanded titlebar actions and native window controls. */
+@container chat (width < 42rem) {
+  [data-session-panel-toggle]:has(.session-panel-total) .session-panel-part { display: none; }
+  .session-panel-total { display: flex; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-session-panel-toggle] {
+    interpolate-size: allow-keywords;
+    overflow: hidden;
+    transition-property: width, color, background-color;
+  }
+}
+
+@property --activity-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+[data-session-panel-toggle][data-running]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  corner-shape: inherit;
+  padding: 1px;
+  background: conic-gradient(from var(--activity-angle), transparent 45%, currentColor, transparent);
+  mask: linear-gradient(black) content-box, linear-gradient(black);
+  mask-composite: exclude;
+  opacity: 0.6;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-session-panel-toggle][data-running]::before {
+    animation: session-activity 3s linear infinite;
+  }
+}
+@keyframes session-activity {
+  to { --activity-angle: 360deg; }
+}

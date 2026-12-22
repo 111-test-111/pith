@@ -24,6 +24,7 @@ function classifier(options: StorageScanOptions): (path: string) => ResourceStor
     { root: options.sessionData, category: 'browser' },
     { root: join(options.appData, 'rewind'), category: 'rewind' },
     { root: join(options.appData, 'bash-tasks'), category: 'logs' },
+    { root: join(options.agentData, 'workspaces'), category: 'workspace' },
     { root: join(options.appData, 'workspace'), category: 'workspace' },
     { root: join(options.agentData, 'sessions'), category: 'sessions' },
     ...['skills', 'extensions', 'npm', 'packages', 'git', 'bin', 'debug-adapters'].map(name => ({ root: join(options.agentData, name), category: 'extensions' as const })),
@@ -41,7 +42,7 @@ function classifier(options: StorageScanOptions): (path: string) => ResourceStor
   if (base === options.appData) {
     if (/^trajectory\.sqlite(?:-(?:wal|shm|journal))?$/.test(first)) return 'trajectory'
     if (/^(?:session-search\.sqlite(?:-(?:wal|shm|journal))?|session-list-cache\.json)$/.test(first)) return 'indexes'
-    if (/^(?:app-settings\.json|jev-auth\.json|browser-import\.json|subagents|runtime\.lock)$/.test(first)) return 'configuration'
+    if (/^(?:app-settings\.json|browser-import\.json|subagents|runtime\.lock)$/.test(first)) return 'configuration'
   }
   if (segments.some(segment => /^(?:Cache|Code Cache|GPUCache|DawnCache|DawnGraphiteCache|DawnWebGPUCache|GrShaderCache|GraphiteDawnCache|ShaderCache|cache)$/i.test(segment))) return 'cache'
   if (/^(?:logs|Crashpad|Crash Reports|crashDumps)$/i.test(first) || /\.log$/.test(name)) return 'logs'

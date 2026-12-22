@@ -55,7 +55,7 @@ try {
   const path = managed.path
   await managed.lifecyclePromise
   const runtime = session.modelRuntime
-  let respond = () => Promise.resolve(answer(SUGGESTION))
+  let respond = () => Promise.resolve(ask(SUGGESTION))
   const requests = []
   runtime.completeSimple = (model, context, options) => {
     requests.push({ model, context, options })
@@ -75,6 +75,12 @@ try {
   const request = (sessionPath, turnId) => ({ sessionPath, turnId, requestId: randomUUID() })
   const receipts = session => session.sessionManager.getEntries().filter(entry => entry.type === 'usage' && entry.kind === 'composer-prediction')
   const transcript = () => JSON.parse(requests.at(-1).context.messages[0].content)
+
+  const ask = (text, stopReason = 'stop') => answer(JSON.stringify({
+    kind: 'ask', userQuote: transcript().findLast(part => part.role === 'user').text.slice(0, 10), text
+  }), stopReason)
+  const cache = async () => JSON.parse(await readFile(join(userData, 'composer-predictions.json'), 'utf8'))
+  const status = async () => (await cache()).attempts.at(-1).status
 
   assert.equal(await submit(OPENING), null)
   assert.equal(requests.length, 0, 'default is off')
@@ -136,7 +142,7 @@ try {
     }
   } finally { app.buildSession = buildSession }
   assert.equal((await app.openSession(path)).composerPredictionTurn, turn, 'billing metadata does not move the prediction frontier')
-  release(answer(ENGLISH))
+  release(ask(ENGLISH))
   await waitFor(() => receipts(otherSession).length === 1, 'late usage remains attributed to its original session')
   assert.equal(await app.composerPrediction(request(path, turn)), SUGGESTION, 'a cached suggestion returns with its own chat')
   await app.openSession(other.sessionPath)
@@ -161,7 +167,7 @@ try {
     await reading.promise
     assert.ok(otherSession.isIdle, 'SDK is still idle while the new prompt prepares attachments')
     assert.equal(await stale, null, 'the next send cancels the previous prediction')
-    releaseSuperseded(answer(ENGLISH))
+    releaseSuperseded(ask(ENGLISH))
     await setImmediate()
     await setImmediate()
     assert.equal(receipts(otherSession).length, 1, 'do not move the leaf while a prompt is preparing')
@@ -172,15 +178,15 @@ try {
   const replacement = await next
   assert.notEqual(replacement, superseded)
   await waitFor(() => receipts(otherSession).length === 2, 'deferred usage from the superseded request')
-  respond = () => Promise.resolve(answer(SUGGESTION))
+  respond = () => Promise.resolve(ask(SUGGESTION))
   assert.equal(await app.composerPrediction(request(other.sessionPath, replacement)), SUGGESTION)
   assert.equal(await app.composerPrediction(request(other.sessionPath, superseded)), null)
 
   for (const [text, stopReason, expected] of [
     ['继续。', 'stop', null],
-    ['请把这里的内容说明一下，再提供一个简短的例子。', 'stop', null],
-    ['Please continue.', 'stop', null],
-    ['请检查输入预测在不同工作区和各种模式中的表现，然后逐一补齐测试。'.repeat(4), 'stop', null],
+    ['请给出最小复现和回归测试。', 'stop', '请给出最小复现和回归测试。'],
+    ['Go on.', 'stop', null],
+    ['请检查输入预测在不同工作区和各种模式中的表现，然后逐一补齐测试。'.repeat(7), 'stop', null],
     ['Please check this step. '.repeat(17).trim(), 'stop', null],
     [ENGLISH + '\nPlease include screenshots.', 'stop', null],
     ['NO_PREDICTION', 'stop', null],
@@ -192,8 +198,60 @@ try {
   ]) {
     const id = await submit('请针对这个回复提供一个具体的下一步。')
     assert.ok(id)
-    respond = () => Promise.resolve(answer(text, stopReason))
+    respond = () => Promise.resolve(ask(text, stopReason))
     assert.equal(await app.composerPrediction(request(other.sessionPath, id)), expected)
+  }
+
+  for (const [raw, expected] of [
+    ['{"kind":"skip"}', 'skip'],
+    ['{"kind":"skip"} trailing', 'invalid-json'],
+    ['{"kind":"ask","userQuote":"评审","text":"建议","other":"第二项"}', 'invalid-output'],
+    [JSON.stringify({ kind: 'repeat', quote: FINAL_REPLY }), 'unverified-quote'],
+    [JSON.stringify({ kind: 'ask', userQuote: FINAL_REPLY, text: SUGGESTION }), 'unverified-quote'],
+    [JSON.stringify({ kind: 'ask', userQuote: '评审', text: '补充 987654321 组回归检查。' }), 'new-number'],
+    ...['\u200b', '\u00ad', '\u061c', '\u2065', '\ufeff', '\u2028'].map(control =>
+      [JSON.stringify({ kind: 'ask', userQuote: '评审', text: SUGGESTION + control }), 'unsafe-line'])
+  ]) {
+    const id = await submit('评审一下交互方案。')
+    respond = () => Promise.resolve(answer(raw))
+    assert.equal(await app.composerPrediction(request(other.sessionPath, id)), null)
+    assert.equal(await status(), expected)
+    const count = requests.length
+    assert.equal(await app.composerPrediction(request(other.sessionPath, id)), null)
+    assert.equal(requests.length, count, 'a rejected model output is never retried')
+  }
+
+  fixture.setRespond(() => [{ type: 'text', text: '汇报的受众是谁？' }])
+  const clarification = await submit('给一线客服看，先写摘要。')
+  respond = () => Promise.resolve(answer(JSON.stringify({ kind: 'repeat', quote: '一线客服' })))
+  assert.equal(await app.composerPrediction(request(other.sessionPath, clarification)), '一线客服')
+  fixture.setRespond(() => [{ type: 'text', text: FINAL_REPLY }])
+
+  const sharing = await submit('请评审并发请求的处理。')
+  const held = Promise.withResolvers()
+  const before = requests.length
+  respond = () => held.promise
+  const first = request(other.sessionPath, sharing)
+  const one = app.composerPrediction(first)
+  const two = app.composerPrediction(request(other.sessionPath, sharing))
+  app.cancelComposerPrediction(first)
+  assert.equal(await one, null)
+  assert.equal(requests.at(-1).options.signal.aborted, false)
+  held.resolve(ask(SUGGESTION))
+  assert.equal(await two, SUGGESTION)
+  assert.equal(requests.length, before + 1)
+  assert.equal(await status(), 'ready')
+
+  const providerSecret = 'SECRET_PROVIDER_RESPONSE'
+  for (const [name, expected] of [['Error', 'provider-error'], ['TimeoutError', 'timeout']]) {
+    const id = await submit('请检查模型调用失败时的处理。')
+    respond = async () => { throw Object.assign(new Error(providerSecret), { name }) }
+    assert.equal(await app.composerPrediction(request(other.sessionPath, id)), null)
+    assert.equal(await status(), expected)
+  }
+  const records = JSON.stringify((await cache()).attempts)
+  for (const text of [providerSecret, FINAL_REPLY, RAW_ATTACHMENT, SUGGESTION, '一线客服', project]) {
+    assert(!records.includes(text), 'diagnostics do not copy model, conversation or file content')
   }
 
   const history = otherSession.sessionManager
@@ -212,7 +270,7 @@ try {
   otherSession.refreshContext()
   fixture.setRespond(() => [{ type: 'text', text: FINAL_REPLY }])
   const afterSummary = await submit('出发日期定了，请提供最后的安排建议。')
-  respond = () => Promise.resolve(answer(SUGGESTION))
+  respond = () => Promise.resolve(ask(SUGGESTION))
   assert.equal(await app.composerPrediction(request(other.sessionPath, afterSummary)), SUGGESTION)
   assert.deepEqual(transcript()[0], { role: 'summary', text: summary })
   assert.match(transcript()[1].text, /^较早的备选安排。.*\[Text omitted\].*旧安排最后要确认最早车次。$/s)
@@ -303,14 +361,14 @@ try {
   const abandoned = app.composerPrediction(request(other.sessionPath, branchTurn))
   history.branch(beforeRebranch)
   otherSession.refreshContext()
-  response.resolve(answer(SUGGESTION))
+  response.resolve(ask(SUGGESTION))
   assert.equal(await abandoned, null, 'late text cannot cross a context branch')
   await waitFor(() => receipts(otherSession).length === branchReceiptCount + 1, 'the original session still owns usage after a branch change')
   assert.equal(history.getLeafEntry().parentId, beforeRebranch, 'usage does not reselect the abandoned branch')
 
   const last = await submit('请提供另一项可验证的后续工作。')
   assert.ok(last)
-  respond = () => Promise.resolve(answer(SUGGESTION))
+  respond = () => Promise.resolve(ask(SUGGESTION))
   const savedModelId = otherSession.model.id
   // A temporary runtime selection that is replaced by the registered model on
   // restart must not discard text already completed for the same reply.
@@ -329,10 +387,11 @@ try {
     assert.equal(resumed.session.model.id, savedModelId)
     const restored = resumed.app.snapshot()
     assert.equal(restored.composerPredictionTurn, last)
+    assert((await cache()).attempts.some(item => item.status === 'provider-error'), 'failure diagnostics survive restart')
     assert.equal(restored.composerPredictionText, SUGGESTION, 'cached preview is already present in the snapshot')
     assert.deepEqual(restored.composerDraft, { value: editedDraft, images: [], files: [] }, 'shutdown flushes pending edits to the draft')
     let providerCalls = 0
-    resumed.session.modelRuntime.completeSimple = async () => { providerCalls++; return answer(SUGGESTION) }
+    resumed.session.modelRuntime.completeSimple = async () => { providerCalls++; return ask(SUGGESTION) }
     assert.equal(await resumed.app.composerPrediction(request(other.sessionPath, last)), SUGGESTION)
     assert.equal(providerCalls, 0, 'a restored suggestion needs no provider even after a model change on startup')
   } finally { await resumed.close() }
@@ -346,6 +405,8 @@ try {
     assert.equal(reopened.app.snapshot().composerPredictionTurn, undefined, 'restart rejects a saved suggestion for the old context')
     assert.equal(await reopened.app.composerPrediction(request(other.sessionPath, last)), null)
     assert.equal(reopened.app.setComposerPredictions(false), false)
+    assert.deepEqual((await cache()).attempts, [])
+    assert.deepEqual((await cache()).entries, [])
     assert.equal(reopened.app.snapshot().composerDraft?.value, editedDraft, 'opting out does not delete unsent user text')
     reopened.app.saveComposerDraft({ ...draft, draft: { value: '' } })
     assert.equal(reopened.app.snapshot().composerDraft, undefined)
@@ -410,7 +471,7 @@ try {
   const opening = app.rewindPreview(path, list.value.checkpoints[0].id)
   try {
     await entered.promise
-    response.resolve(answer(SUGGESTION))
+    response.resolve(answer(JSON.stringify({ kind: 'ask', userQuote: '请检查文件还原预览', text: SUGGESTION })))
     assert.equal(await suggestion, SUGGESTION)
     await waitFor(() => manager.getLeafEntry()?.kind === 'composer-prediction', 'receipt persisted during the preview')
   } finally { release.resolve(); app.rewindClient.call = workerCall }

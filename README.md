@@ -14,7 +14,7 @@ Pith is a desktop client for pi-agent, bringing coding conversations, files, ter
 - **Parallel work**: task lists, managed background commands, independent subagents and scheduled tasks. Inspect, guide or continue subagent work; schedules run while the app is running and the computer is awake.
 - **Work panels**: interactive terminals, an embedded browser and a DAP debugger. Browser agent tools require enabling them in Settings and first-use consent; debugging requires enabling it and installing the relevant adapter.
 - **Remote work**: model-controlled persistent SSH terminals with password/key/agent login, keepalives and reconnect, visible in the sidebar. Remote tmux preserves jobs and shell state across disconnects; see [SSH setup](docs/ssh-implementation.md).
-- **Models and extensions**: API key / OAuth sign-in, custom providers and models, thinking levels, MCP, Skills and Pi extensions; optional Jev judgments and workflow integration.
+- **Models and extensions**: API key / OAuth sign-in, custom providers and models, thinking levels, MCP, Skills and Pi extensions.
 - **Run records**: inspect model requests, tool execution, context estimates, token usage and costs, and export execution records.
 - **Appearance and language**: English / Simplified Chinese, light / dark / system themes, and accent colors.
 
@@ -40,6 +40,8 @@ Install scripts apply compatibility patches for the pinned Pi SDK, prepare the t
 After launching, sign in or configure a model under **Settings → Providers**. Open a project folder or create a projectless chat, then select a model and permission mode in the composer. The right panel contains terminals, file previews and the execution trajectory.
 
 Pith reuses Pi's local configuration: sessions live in `~/.pi/agent/sessions/`, authentication in `~/.pi/agent/auth.json`, and custom providers and models in `~/.pi/agent/models.json`. App preferences, browser data and local indexes live in `pi-app/` under the system application-data directory. The Pith rename preserves that directory.
+
+Each projectless chat has its own folder under `~/.pi/agent/workspaces/` (or `workspaces/` in the configured Pi profile). Reopening a chat reuses its files. Forks start with an empty folder. File permissions are unchanged. Full access still permits explicit paths outside the chat folder. Pith leaves files from the former shared `pi-app/workspace/` in place because their owners are unknown. Deleting a chat keeps its working files.
 
 Permission modes primarily constrain local file operations by the app's own tools. Networking, arbitrary extensions / MCP, user terminals and debug targets have separate boundaries. Plan Mode does not provide system-wide or network isolation. See the [development documentation](docs/README.md) for details.
 
@@ -71,9 +73,9 @@ After verification, `npm run clean` returns the checkout to an unbuilt state. Th
 
 Use beUI components and place app compositions in `components/app/`. Add every new user-visible string to both the English and Simplified Chinese dictionaries. The main process owns the SDK and system capabilities; the renderer accesses them only through preload IPC. See [AGENTS.md](AGENTS.md) for the full contribution rules.
 
-The interface uses continuous squircle corners and Pith Contour icons. The artwork switches to its compact cut at 16 px and below. Set `VITE_PITH_UI_ICON_FAMILY=soft` to restore Pith Soft, `tabler` for Tabler Outline, `lucide` for Lucide, `remix` for Remix, or `legacy` for Hugeicons. The UI pack licenses ship in `src/renderer/public/licenses/`. macOS shortcut symbols use Unicode text, and SVG keyboard artwork ships in `src/renderer/public/lucide-keycaps/`. Brand and provider marks use their own SVGs.
+The interface uses continuous squircle corners and Pith Facet icons by default. Facet pairs flat stroke ends with slightly rounded corners. Folded corners identify documents and notes. Detailed icons switch to compact drawings at 16 px and below. Set `VITE_PITH_UI_ICON_FAMILY=facet` for Pith Facet, `dsh` for DSH Icon (DeepSeek Harness), `contour` for Pith Contour, `minimal` for Pith Minimal, `tabler` for Tabler Outline, `lucide` for Lucide, `remix` for Remix, or `legacy` for Hugeicons. The UI pack licenses ship in `src/renderer/public/licenses/`. macOS shortcut symbols use Unicode text, and SVG keyboard artwork ships in `src/renderer/public/lucide-keycaps/`. Brand and provider marks use their own SVGs.
 
-File trees, tabs, attachments and file links share the same artwork lookup. Pith Soft Geometry provides light and dark SVGs for code, project files, documents, media, archives and unknown types. Set `VITE_PITH_FILE_ICON_FAMILY` to `untitled-ui` (Material and Untitled UI), `tabler`, `unfancy` or `pierre` to select a retained pack. Install, development and production builds generate offline SVGs and licenses in `src/renderer/public/file-icons/`. [File icon resources and maintenance](docs/file-icons.md)
+File trees, tabs, attachments and file links share the same artwork lookup. Pith Facet and DSH Icon share the lighter Minimal file icons with 1px strokes at 16px. Minimal uses standard Minimal file icons. Contour and all remaining UI packs use Pith Soft Geometry. All follow the app theme. Override the pairing with `VITE_PITH_FILE_ICON_FAMILY=minimal`, `minimal-contour`, `minimal-dsh` or `pith`, or select `untitled-ui` (Material and Untitled UI), `tabler`, `unfancy` or `pierre`. Install, development and production builds generate offline SVGs and licenses in `src/renderer/public/file-icons/`. [File icon resources and maintenance](docs/file-icons.md)
 
 ## Packaging
 

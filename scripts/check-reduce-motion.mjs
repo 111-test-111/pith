@@ -9,8 +9,7 @@
  *   (`initReduceMotion` re-applies from storage) and the live flip.
  * - Both halves of the switch: motion's global `skipAnimations` (what makes a
  *   flip instant for everything already mounted) and the CSS rule on
- *   `html[data-reduce-motion]` (transitions → 0ms, keyframes → none, the theme
- *   View Transition's snapshots included).
+ *   `html[data-reduce-motion]` (transitions → 0ms, keyframes → none).
  * - The running-state exception, in all three of its forms: the vendored motion
  *   `Loader`'s rotation is re-added through Tailwind's own keyframes
  *   (`components/app/RunningLoader.tsx`), its dither PARTICLES keep their own
@@ -22,7 +21,7 @@
  *   oracle.
  * - The Settings row itself: label/description in both locales, the click
  *   flipping store + `<html>` + motion's flag + storage, and clicking back. The
- *   neighbouring Compact consecutive tool calls row (Appearance) is checked here too —
+ *   adjacent sidebar tint preference stays independent. The compact tools row has
  *   its own store key and `<html>` attribute, which the transcript's row spacing
  *   is styled off (the spacing itself is pinned in `check-transcript-rhythm.mjs`).
  * - The shader backdrop's freeze (its `speed` is not motion's or CSS's to stop).
@@ -63,8 +62,11 @@ import { I18nProvider } from '/src/i18n/index.tsx';
 import { AppearanceSection } from '/src/components/app/settings/AppearanceSection.tsx';
 import { TurnStatus } from '/src/components/app/TurnStatus.tsx';
 import { RunningLoader } from '/src/components/app/RunningLoader.tsx';
+import { AttachmentPreviewLoader } from '/src/components/app/AttachmentPreviewLoader.tsx';
+import { FilePreviewNotice } from '/src/components/app/FilePreviewNotice.tsx';
+import { CompactionProcessView } from '/src/components/app/CompactionProcessView.tsx';
 import { ShaderBackdrop } from '/src/components/app/ShaderBackdrop.tsx';
-import { ToolResult } from '/src/components/agents/tool-result.tsx';
+import { ToolApproval } from '/src/components/agents/tool-approval.tsx';
 import { Message } from '/src/components/agents/message.tsx';
 import { THINKING_STEP } from '/src/lib/spinner-verbs.ts';
 import * as R from '/src/lib/reduce-motion.ts';
@@ -82,6 +84,11 @@ function Probe() {
 }
 
 function body(kind) {
+  if (kind === 'loaders') {
+    return h('div', null, h(AttachmentPreviewLoader), h(FilePreviewNotice, { loading: true }),
+      h(CompactionProcessView, { process: { id: 'check', reason: 'manual', status: 'running',
+        phase: 'preparing', startedAt: Date.now() } }));
+  }
   if (kind === 'settings') {
     return h(AppearanceSection, { accent: 'indigo', onAccentChange: function () {} });
   }
@@ -89,7 +96,9 @@ function body(kind) {
     return h('div', { style: { position: 'relative', width: 320, height: 200 } }, h(ShaderBackdrop));
   }
   if (kind === 'tool') {
-    return h(ToolResult, { title: 'bash', status: 'running' }, 'output');
+    // Tool result rows expose status as text. The approval card draws the
+    // beUI busy glyph and applies the OS motion preference to it.
+    return h(ToolApproval, { title: 'bash', status: 'running' });
   }
   return h('div', null,
     h(TurnStatus, { step: THINKING_STEP, seedKey: 'check-seed' }),
@@ -469,6 +478,13 @@ try {
   assert.ok(glyphOn.first.running.includes('spin'), 'and keeps running')
   assert.notEqual(glyphOn.first.computedTransform, glyphOn.third.computedTransform, 'it really rotates: ' + json(glyphOn))
 
+  const loaders = ['[data-attachment-preview=loading] svg','[data-file-preview-notice=loading] svg','[data-compaction-process] [data-status-ring=running]']
+  const sampleLoaders = () => evaluate(`Promise.all(${json(loaders)}.map(selector => window.__sample(selector, 200)))`)
+  await evaluate(`window.__mount('loaders', 'en')`)
+  for (const [index, sample] of (await sampleLoaders()).entries()) {
+    assert.notEqual(sample.first.computedTransform, sample.third.computedTransform, loaders[index] + ' stays in motion with interface animations off')
+  }
+
   // ── 6. The Settings row drives all of that ────────────────────────────────
   await evaluate(`window.__mount('settings', 'en')`)
   await pause(200)
@@ -501,6 +517,13 @@ try {
   reduceBox = boxes.find((box) => box.label === dict.en['settings.reduceMotion'])
   assert.equal(reduceBox.checked, 'true', 'and the row shows the new state: ' + json(reduceBox))
 
+  const tintBox = await evaluate(`window.__reveal(${json(dict.en['settings.sidebarTint'])})`)
+  assert.equal(tintBox.checked, 'true', 'changing motion leaves sidebar tint enabled')
+  await clickAt(tintBox.x, tintBox.y)
+  await pause(150)
+  assert.equal(await evaluate(`localStorage.getItem('pi-app:sidebar-glass')`), 'off')
+  assert.equal((await evaluate('window.__state()')).skip, true, 'changing the tint preserves reduced motion')
+
   // The section's newer transcript switch rides the same pattern — its own
   // `pi-app:compact-tools` key behind its own `<html>` attribute, which is what
   // the transcript's row spacing is styled off (the spacing itself is pinned in
@@ -531,6 +554,8 @@ try {
   await evaluate(`window.__mount('settings', 'zh-CN')`)
   await pause(200)
   const zhBoxes = await evaluate(`window.__checkboxes()`)
+  assert.equal(zhBoxes.find(box => box.label === dict.zhCN['settings.sidebarTint'])?.checked, 'false',
+    'the localized tint control retains the selection')
   assert.ok(
     zhBoxes.some((box) => box.label === dict.zhCN['settings.reduceMotion']),
     'the row is localised (label): ' + json(zhBoxes)
@@ -568,6 +593,10 @@ try {
   // The app's own running Loader is immune to both signals.
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   await pause(250)
+  await evaluate(`window.__mount('loaders', 'en')`)
+  for (const [index, sample] of (await sampleLoaders()).entries()) {
+    assert.equal(sample.first.computedTransform, sample.third.computedTransform, loaders[index] + ' respects the OS preference')
+  }
   await evaluate(`window.__mount('tool', 'en')`)
   await pause(120)
   assert.equal(
@@ -599,7 +628,7 @@ try {
   assert.deepEqual(exceptions, [], 'no renderer exceptions')
   console.log(
     'PASS: reduce motion — the preference store and its boot path, motion\'s global skip flag, the CSS half ' +
-      '(transitions, keyframes, the theme View Transition) with its .animate-spin/.animate-pulse exemption, the ' +
+      '(transitions and keyframes) with its .animate-spin/.animate-pulse exemption, the ' +
       'running-state exception on the vendored Loader and on the app\'s busy glyphs, a real transcript entrance landing ' +
       'instantly (measured against its own resting state), the Settings row in both locales, the shader freeze, and the ' +
       'documented OS-preference boundary.'

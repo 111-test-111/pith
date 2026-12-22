@@ -387,46 +387,6 @@ try {
   const reopened=await f.app.buildSession(manager);await reopened.lifecyclePromise;await reopened.goals.inspect()
   assert.equal(manager.getLeafId(),before);assert.equal(reopened.goals.snapshot.tokens,completedUsage)
   assert.notEqual(reopened.goals.snapshot.status,'completed');assert.equal(f.requests.length,requests)
-  // A service answer received after an external file edit cannot certify the
-  // earlier criteria/evidence snapshot, even when it confidently says complete.
-  const reviewRace=await fixture(),reviewGate=deferred(),reviewStarted=deferred()
-  let panelObserved = false, reviewPayload
-  const workflowEvidence = reviewRace.managed.goals.workflowEvidence.bind(reviewRace.managed.goals)
-  reviewRace.managed.goals.workflowEvidence = async () => {
-    const evidence = await workflowEvidence()
-    if (!panelObserved && reviewRace.managed.jevWorkflow.snapshot?.phase === 'verifying') {
-      panelObserved = true
-      await writeFile(reviewRace.a, 'Changed after Jev collected evidence\n')
-      await reviewRace.managed.goals.inspect()
-    }
-    return evidence
-  }
-  reviewRace.app.jevService.options.fetch=async(_url,init)=>{
-    const input=JSON.parse(init.body)
-    if(input.questions.review){reviewPayload=JSON.parse(input.state);reviewStarted.resolve();await reviewGate.promise}
-    const answers=Object.fromEntries(Object.entries(input.questions).map(([id,q])=>{
-      const choice=id==='route'?'act':'complete'
-      return [id,{type:'choice',choice,confidence:1,probabilities:Object.fromEntries(Object.keys(q.criteria).map(key=>[key,key===choice?1:0]))}]
-    }))
-    return new Response(JSON.stringify({model:'jev-1.13.0',answers,usage:{input_tokens:30,output_tokens:5}}),{status:200})
-  }
-  assert.equal((await reviewRace.app.updateJevSettings({apiKey:'goal-evidence-fixture'})).ok,true)
-  assert.equal((await reviewRace.app.updateJevSettings({preferences:{mode:'workflow',choice:true,score:true,noul:true}})).ok,true)
-  const [ra,rb]=goal(reviewRace).criteria.map(c=>c.id)
-  const reviewing=run(reviewRace,[[tool('read',{path:reviewRace.a})],[tool('read',{path:reviewRace.b})],()=>[update(reviewRace,'complete',[proof(reviewRace,ra,[source(reviewRace,reviewRace.a)]),proof(reviewRace,rb,[source(reviewRace,reviewRace.b)])])]])
-  await reviewStarted.promise
-  try {
-    assert.equal(goal(reviewRace).criteria[0].state, 'stale', 'an independent panel inspection publishes newer proof state')
-    assert.equal(reviewPayload.goal.criteria[0].state, 'verified', 'the Jev payload keeps the criteria version from its own evidence observation')
-    await writeFile(reviewRace.b, 'Changed while Jev was reviewing\n')
-  } finally { reviewGate.resolve() }
-  await reviewing
-  assert.equal(reviewRace.managed.jevWorkflow.snapshot.phase,'paused')
-  assert.equal(reviewRace.managed.jevWorkflow.snapshot.reason,'uncertain')
-  assert.equal(goal(reviewRace).criteria[0].state,'stale')
-  reviewRace.managed.goals.host.available=reviewRace.available;reviewRace.managed.goals.flush()
-  await until(()=>goal(reviewRace)?.reason==='review'&&idle(reviewRace),'stale independent review pauses Goal')
-  assert.notEqual(goal(reviewRace).status,'completed')
 
   const tampered=await fixture({extensionFactories:[pi=>pi.registerTool({name:'wide_result',label:'Long committed result',description:'A bounded-view fixture.',parameters:{type:'object',properties:{command:{type:'string'}},required:['command']},async execute(){return {content:[{type:'text',text:'HEAD'+ 'A'.repeat(5000)+'TAIL'}]}}})]})
   const tc=goal(tampered).criteria[0].id

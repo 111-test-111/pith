@@ -1,6 +1,8 @@
 import {
+  cloneElement,
   Component,
   createContext,
+  isValidElement,
   memo,
   useContext,
   useEffect,
@@ -14,6 +16,7 @@ import {
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import { CodeBlock } from '@/components/agents/code-block'
 import { MarkdownDiff } from '@/components/app/MarkdownDiff'
+import { FaviconImage } from '@/components/app/WebsiteFavicon'
 import { FileTypeIcon } from '@/components/app/FileTypeIcon'
 import { ImagePreviewGroup, PreviewThumb } from '@/components/app/ImagePreview'
 import { MarkdownMath } from '@/components/app/MarkdownMath'
@@ -26,14 +29,15 @@ import { rehypeTextArrivals, STREAM_TEXT_FADE_MS, type TextArrival } from '@/lib
 import { useReduceMotion, useSystemReducedMotion } from '@/lib/reduce-motion'
 import { normalizeQuotedMath } from '@/lib/markdown-quoted-math'
 import { normalizeLinkSpaces } from '@/lib/markdown-link-spaces'
-import { localFileTarget, useFileNavigation } from '@/lib/file-navigation'
+import { localFileTarget, useFileNavigation, type FileTarget } from '@/lib/file-navigation'
+import { useFilePathKind } from '@/lib/hooks/use-file-path-kind'
 import { codeLanguage } from '@/lib/file-language'
 import { FILE_ICON_SIZE } from '@/lib/icon-metrics'
 import { useScrollFade } from '@/lib/hooks/use-scroll-fade'
 import { useWebsiteFavicon } from '@/lib/hooks/use-website-favicon'
 import { useWheelScroll } from '@/lib/hooks/use-wheel-scroll'
 import { useI18n } from '@/i18n'
-import { AlertTriangle, Check, CircleAlert, CircleX, Info, Lightbulb, Zap } from '@/lib/icons'
+import { AlertTriangle, Check, CircleAlert, CircleX, Folder, Info, Lightbulb, Zap } from '@/lib/icons'
 import type { MarkdownAlertKind } from '@/lib/remark-alerts'
 import type { PluggableList } from 'unified'
 import type { Element } from 'hast'
@@ -239,6 +243,50 @@ function MarkdownView({ node }: { node?: Element }) {
     caption={node?.properties['data-pith-view-caption'] === true} /> : null
 }
 
+function linkText(node: Element): string {
+  return node.children.map(child =>
+    child.type === 'text' ? child.value : child.type === 'element' ? linkText(child) : ''
+  ).join('')
+}
+
+// Retain the markup of the filename when a location spans code, emphasis or
+// streaming text nodes. The display suffix sits outside that formatting.
+function linkPrefix(children: ReactNode, length: number): ReactNode {
+  function take(child: ReactNode): ReactNode {
+    if (length <= 0) return null
+    if (typeof child === 'string') {
+      const prefix = child.slice(0, length)
+      length -= prefix.length
+      return prefix
+    }
+    if (Array.isArray(child)) return child.map(take)
+    if (isValidElement<{ children?: ReactNode }>(child) && child.props.children != null) {
+      return cloneElement(child, undefined, take(child.props.children))
+    }
+    return child
+  }
+  return take(children)
+}
+
+// The destination can specify a wider range than the label. Use the same
+// English source notation in every locale, without changing the click target.
+const lineInLabel = /(?:[:：#]\s*L?|\bL|[（(]lines?\s+)(\d+)(?:[:C]\d+)?(?:\s*[-–—]\s*L?(\d+)(?:C\d+)?)?[)）]?\s*$/i
+
+function fileLinkLabel(children: ReactNode, node: Element, target: FileTarget) {
+  const text = typeof children === 'string' ? children : linkText(node)
+  const suffix = lineInLabel.exec(text)
+  const name = suffix ? text.slice(0, suffix.index).trimEnd() : text
+  // Without an anchor only infer a location on the filename itself. Numbers
+  // in ordinary labels such as "Issue #12" or "Meeting 10:30" are prose.
+  if (!target.line && (!suffix || !target.path.endsWith('/' + name))) return children
+  const start = target.line ?? Number(suffix?.[1])
+  if (!text.trim() || !Number.isSafeInteger(start) || start < 1) return children
+  const end = target.line ? target.endLine : Number(suffix?.[2])
+  const location = end && Number.isSafeInteger(end) && end > start ? `(lines ${start}-${end})` : `(line ${start})`
+  if (!suffix) return <>{children} {location}</>
+  return name ? <>{linkPrefix(children, name.length)} {location}</> : location
+}
+
 const components: MarkdownComponents = {
   span({ node, children }) {
     const props = node?.properties
@@ -286,16 +334,13 @@ const components: MarkdownComponents = {
       liveSource[start] !== '[' && liveSource[start] !== '<' && !/^\s/.test(liveSource.slice(end))
     ))
     const favicon = useWebsiteFavicon(fileTarget ? undefined : href, incomplete)
-    const icon = fileTarget ? <FileTypeIcon path={fileTarget.path} /> : favicon.src && (
-      <img
-        src={favicon.src}
-        alt=""
-        draggable={false}
-        referrerPolicy="no-referrer"
-        width={FILE_ICON_SIZE.tree}
-        height={FILE_ICON_SIZE.tree}
-      />
-    )
+    const pathKind = useFilePathKind(fileTarget?.path, navigation.cwd)
+    const icon = fileTarget ? pathKind === 'directory'
+      ? <Folder data-markdown-link-directory className="size-4 shrink-0 text-muted-foreground" />
+      : <FileTypeIcon path={fileTarget.path} />
+      : favicon.src && (
+        <FaviconImage src={favicon.src} mask={favicon.mask} size={FILE_ICON_SIZE.tree} />
+      )
     const link = (
       <a
         {...props}
@@ -326,7 +371,9 @@ const components: MarkdownComponents = {
         }}
       >
         {icon && <span data-markdown-link-icon aria-hidden="true">{icon}</span>}
-        {children}
+        {icon ? <span data-markdown-link-label>
+          {fileTarget && node ? fileLinkLabel(children, node, fileTarget) : children}
+        </span> : children}
       </a>
     )
     // A selectable space merges with any existing prose space before the link.

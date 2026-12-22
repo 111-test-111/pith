@@ -5,7 +5,7 @@ import {
   savePanelLayout, type PanelFit, type PanelLayout, type PanelSide
 } from '@/lib/panel-layout'
 import type { WorkspacePaneSession } from '@/state/workspace-panes'
-import { WORKSPACE_NAV_WIDTH, resizeEdge } from '../../../../shared/workspace-layout'
+import { resizeEdge } from '../../../../shared/workspace-layout'
 
 type PanelMode = ReturnType<WorkspacePaneSession['getSnapshot']>['mode']
 interface Drag {
@@ -20,7 +20,7 @@ export function useWorkspacePanels(scope: WorkspacePaneSession, mode: PanelMode,
   const mobile = useIsSidebarMobile()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [preferred, setPreferred] = useState(loadPanelLayout)
-  const [fit, setFit] = useState(() => fitPanelLayout(preferred, window.innerWidth - WORKSPACE_NAV_WIDTH,
+  const [fit, setFit] = useState(() => fitPanelLayout(preferred, window.innerWidth,
     { left: true, right: mode === 'docked' }, 'right'))
   const latestFit = useRef(fit)
   const beforeFullscreen = useRef<PanelFit | null>(null)
@@ -36,7 +36,7 @@ export function useWorkspacePanels(scope: WorkspacePaneSession, mode: PanelMode,
   // Never write inherited variables above the panels. Doing so restyles the
   // entire transcript, even when only a few pixels of one panel have changed.
   const paint = useCallback((panels: PanelLayout) => {
-    // Home hover previews the same fitted width as a click to dock.
+    // Hovering the titlebar toggle previews the same fitted width as a click to dock.
     const left = panels.left || fitPanelLayout(preferred, latestFit.current.viewport,
       { left: true, right: Boolean(panels.right) }, 'left').panels.left
     leftRef.current?.style.setProperty('--sidebar-width', (left || preferred.left) + 'px')
@@ -129,7 +129,7 @@ export function useWorkspacePanels(scope: WorkspacePaneSession, mode: PanelMode,
     let native = false
     const unsubscribe = window.pi.observeWindowResize?.(({ width, edge }) => {
       native = true
-      onViewport(width - WORKSPACE_NAV_WIDTH, edge)
+      onViewport(width, edge)
     })
     let bounds = { x: window.screenX, width: window.outerWidth }
     const measure = () => {
@@ -213,6 +213,7 @@ export function useWorkspacePanels(scope: WorkspacePaneSession, mode: PanelMode,
     contentRef, leftRef, rightRef, mobile, mobileOpen, setMobileOpen, sidebarOpen, setSidebarOpen,
     toggleSidebar,
     rightWidth: fit.panels.right || preferred.right,
+    dockedRightWidth: dragging || windowResizing ? null : fit.panels.right,
     resizing: dragging || windowResizing,
     handle: (side: PanelSide) => ({
       onResizeStart: () => start(side), onResize: resize, onResizeEnd: commit, onResizeCancel: cancel

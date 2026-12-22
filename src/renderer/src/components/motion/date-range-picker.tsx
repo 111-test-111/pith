@@ -772,7 +772,7 @@ export function DateRangePickerTrigger({
         disabled={disabled || ctx.disabled}
         aria-label={props["aria-label"] ?? `${ctx.label}: ${summary}`}
         className={cn(
-          // local patch (pi-app): use the shared fill and text-sized picker height.
+          // local patch (pi-app): use the shared frame and text-sized picker height.
           "app-picker-trigger inline-flex w-fit max-w-full items-center gap-2 rounded-control px-3 text-sm font-medium text-foreground transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-40",
           className,
         )}

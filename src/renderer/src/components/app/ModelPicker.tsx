@@ -401,7 +401,7 @@ export function ModelPicker({
       }}
       className={cn(
         portal ? 'fixed z-[110]' : 'absolute left-0 z-20',
-        'flex max-h-[min(22rem,var(--model-picker-available-height,100vh))] w-104 max-w-[calc(100vw-1rem)] flex-col rounded-card border border-border bg-background leading-ui-tight shadow-overlay outline-none',
+        'flex max-h-[min(22rem,var(--model-picker-available-height,100vh))] w-104 max-w-[calc(100vw-1rem)] flex-col rounded-card bg-background leading-ui-tight shadow-overlay-menu outline-none',
         grouped.length > 1 && 'h-88',
         !portal && (placement === 'top' ? 'bottom-full mb-2' : 'top-full mt-2'),
         textClassName
@@ -445,7 +445,7 @@ export function ModelPicker({
         ) : null}
         <div className="flex min-w-0 flex-1 flex-col">
           {activeProvider ? (
-            <h3 className="shrink-0 truncate px-4 pb-1 pt-2 font-semibold leading-ui text-foreground" title={activeProvider.providerName}>
+            <h3 className="shrink-0 truncate px-4 pb-1 pt-2 font-medium leading-ui text-foreground" title={activeProvider.providerName}>
               {activeProvider.providerName}
             </h3>
           ) : (
@@ -479,7 +479,7 @@ export function ModelPicker({
                     >
                       <span className="flex min-w-0 flex-1 flex-col">
                         <span className="flex min-w-0 items-baseline gap-2">
-                          <span className="truncate font-medium text-foreground" title={model.name}>{model.name}</span>
+                          <span className="truncate text-foreground" title={model.name}>{model.name}</span>
                           {model.label && <span className="max-w-[45%] shrink-0 truncate text-muted-foreground" title={model.label}>{model.label}</span>}
                         </span>
                         <span className="flex min-h-[var(--app-line-ui)] min-w-0 items-center text-xs text-muted-foreground">
@@ -527,9 +527,9 @@ export function ModelPicker({
                   left: submenuPosition.left,
                   transformOrigin: submenuSide === 'right' ? 'center left' : 'center right'
                 }}
-                className="absolute z-10 max-h-[calc(100vh-1rem)] w-44 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-card border border-border bg-background p-1.5 shadow-overlay"
+                className="absolute z-10 max-h-[calc(100vh-1rem)] w-44 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-card bg-background p-1.5 shadow-overlay-menu"
               >
-                <div aria-hidden="true" className="px-2.5 pb-1 pt-1.5 font-semibold text-foreground">
+                <div aria-hidden="true" className="px-2.5 pb-1 pt-1.5 font-medium text-foreground">
                   {t('model.thinkingTitle')}
                 </div>
                 {onInheritThinking ? (

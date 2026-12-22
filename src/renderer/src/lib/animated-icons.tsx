@@ -1,7 +1,7 @@
 import { forwardRef, type ReactNode } from 'react'
 import { motion, type SVGMotionProps } from 'motion/react'
 import { UI_ICON_SIZE } from './icon-metrics'
-import { animatedGlyph, type AnimatedGlyph } from './icons'
+import { animatedGlyph, outlineStyle, type AnimatedGlyph } from './icons'
 
 const MOTION_TAGS = {
   path: motion.path,
@@ -31,8 +31,7 @@ export const AnimatedIcon = forwardRef<SVGSVGElement, Omit<SVGMotionProps<SVGSVG
       width={UI_ICON_SIZE.normal}
       height={UI_ICON_SIZE.normal}
       viewBox="0 0 24 24"
-      strokeLinecap="round"
-      strokeLinejoin="round"
+      {...outlineStyle}
       aria-hidden="true"
       focusable="false"
       data-app-icon={icon}
@@ -50,7 +49,9 @@ export const AnimatedIcon = forwardRef<SVGSVGElement, Omit<SVGMotionProps<SVGSVG
         </motion.g>
       ) : glyph.paths.map(([tag, { key, ...attributes }], index) => {
         const Tag = MOTION_TAGS[tag as keyof typeof MOTION_TAGS]
-        return <Tag key={key ?? index} {...attributes} {...draw} strokeWidth={strokeWidth} />
+        const width = glyph.family === 'dsh' && typeof strokeWidth === 'number'
+          ? Number(attributes.strokeWidth) * strokeWidth / glyph.strokeWidth : strokeWidth
+        return <Tag key={key ?? index} {...attributes} {...draw} strokeWidth={width} />
       })}
       {children}
     </motion.svg>

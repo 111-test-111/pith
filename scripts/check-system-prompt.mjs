@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { getDocsPath, getExamplesPath, getReadmePath } from '@earendil-works/pi-coding-agent'
+import { SessionManager, getDocsPath, getExamplesPath, getReadmePath } from '@earendil-works/pi-coding-agent'
 import { createPlanFixture } from './lib/plan-fixture.mjs'
 
 const append = 'User-owned append instructions stay intact.\n'.repeat(10)
@@ -47,11 +47,25 @@ try {
   assert(baseline.length < 6500, `Default system prompt exceeds 6500 characters: ${baseline.length}`)
   assert.equal(fixture.app.systemPrompt(fixture.managed.path), baseline, 'The settled viewer retains the actual provider prompt')
   assert(baseline.includes(append.trim()), 'User append content is preserved in the provider request')
+  const previous = SessionManager.create(fixture.project, join(fixture.temporary, 'history'))
+  previous.appendMessage({ role: 'user', content: 'Keep this user message', timestamp: 1 })
+  const marker = 'RETIRED_PRIVATE_STEERING'
+  for (const type of ['pith_jev_workflow_step', 'pith_jev_access', 'pith_search_access', 'pith_finish_action']) {
+    previous.appendCustomMessageEntry(type, marker, false)
+  }
+  const restored = await fixture.app.buildSession(previous)
+  await restored.lifecyclePromise
+  await restored.session.prompt('Reply once.')
+  const followup = fixture.requests.at(-1)
+  assert(!JSON.stringify(followup).includes(marker), 'old steering stays out of the next model request')
+  assert(JSON.stringify(followup).includes('Keep this user message'))
+  assert(previous.getBranch().some(entry => entry.content === marker), 'the selected branch remains intact')
+  assert(!declaredToolNames(followup).has('jev_decide') && !declaredToolNames(followup).has('pith_semantic_search'))
+  await fixture.app.disposeManaged(restored)
 
   await fixture.app.setDebugEnabled(true)
   fixture.app.setSubagentReuseEnabled(true)
   await fixture.app.setSubagentCommsEnabled(true)
-  assert.equal((await fixture.app.updateJevSettings({ preferences: { mode:'tools', choice:true, score:true, noul:true } })).ok, true)
   await fixture.session.prompt('Reply OK with optional tools enabled.')
   const enabled = systemText(fixture.requests.at(-1))
   assert(enabled.length < 8500, `Optional-tool system prompt exceeds 8500 characters: ${enabled.length}`)
@@ -96,6 +110,7 @@ const resources = await createPlanFixture({
   prepareAgentDir: async agentDir => {
     process.env.PI_CODING_AGENT_DIR = agentDir
     for (const [name, description, disabled] of [
+      ['typesafe-ai', 'In Pi, also use for bounded Jev judgments via the native jev_decide tool when available.', false],
       ['fixture-special', specialDescription, false],
       ['fixture-reader', readerDescription, false],
       ['fixture-hidden', 'Explicit invocation only.', true]
@@ -140,6 +155,8 @@ try {
   const original = resources.app.systemPrompt(resources.managed.path)
   assert(original.includes('<available_skills>'), 'Before the first turn, the SDK owns default presentation')
   const catalog = (await resources.app.catalog()).skills
+  assert(!catalog.some(skill => skill.name === 'typesafe-ai'))
+  assert(!original.includes('jev_decide'))
   const expected = catalog.filter(skill => !skill.disableModelInvocation)
     .map(skill => [skill.name, skill.description, skill.filePath])
   assert.equal(catalog.length, 3)
@@ -243,6 +260,10 @@ try {
   resources.manager.branch(precedingLeaf)
   assert.notEqual(resources.session.systemPrompt, latestPrompt)
   assert.equal(resources.app.systemPrompt(resources.managed.path), resources.session.systemPrompt, 'A prompt from a removed turn cannot cross branch selection')
+  await writeFile(join(resources.temporary, 'agent', 'skills', 'typesafe-ai', 'SKILL.md'), skillSource('typesafe-ai', 'SDK integration guide.'))
+  await resources.app.reloadSession(resources.managed.path)
+  assert((await resources.app.catalog()).skills.some(skill => skill.name === 'typesafe-ai' && skill.description === 'SDK integration guide.'),
+    'the same skill without the obsolete native bridge stays available')
   console.log(`PASS: compact resources reduce provider prompts by ${original.length - compact.length} chars, retain all metadata and reader paths, follow reload/Plan/disabled skills, and honor custom prompts and section overrides.`)
 } finally {
   try { await resources.close() }

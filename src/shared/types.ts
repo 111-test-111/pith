@@ -480,6 +480,14 @@ export interface SessionSummaryDTO {
   subagents?: SessionSidebarSubagentDTO[]
 }
 
+/** First-paint data only. The normal list refresh reconciles disk changes. */
+export interface StartupSidebarDTO {
+  sessions: SessionSummaryDTO[]
+  folders: string[]
+}
+
+export type InitSnapshotDTO = SessionSnapshotDTO & { sidebar?: StartupSidebarDTO }
+
 /** Order of the folder groups and of the sessions inside a group. */
 export type SessionSearchSort = 'newest' | 'oldest'
 
@@ -866,8 +874,6 @@ export interface SessionSnapshotDTO {
   vision?: VisionStateDTO
   goal?: GoalSnapshotDTO | null
   goalSeq?: number
-  jevWorkflow?: JevWorkflowDTO | null
-  jevWorkflowSeq?: number
   /** Transcript is available while session_start hooks finish preparing tools. */
   initializing?: boolean
   /** This session's DSH file-sandbox mode, folded from its own branch. */
@@ -1416,6 +1422,9 @@ export interface AppendPromptDTO {
 
 export type FileKind = 'image' | 'text' | 'other'
 
+/** Filesystem type used to choose a path link's leading artwork. */
+export type FilePathKind = 'file' | 'directory' | 'other'
+
 export interface FileHitDTO {
   path: string
   relPath: string
@@ -1805,73 +1814,6 @@ export interface RewindCommitDTO { operation: RewindOperationDTO; snapshot?: Ses
 // Re-export Plan Mode DTOs so they share the same shared/types surface.
 export type { PlanActionResult, PlanApprovalDTO, PlanApproveRequest, PlanBlocker, PlanDocumentDTO, PlanDocumentRequest, PlanModeRequest, PlanStateDTO, PlanSubmissionRef, SessionMode }
 export { PLAN_MAX_BYTES }
-/** Native Jev settings. Credentials only travel renderer → main when replaced. */
-export interface JevPreferences {
-  mode: 'off' | 'tools' | 'workflow'
-  choice: boolean
-  score: boolean
-  noul: boolean
-}
-export interface JevSettingsDTO extends JevPreferences {
-  keySource: 'saved' | 'environment' | 'missing' | 'unavailable'
-}
-export interface JevSettingsUpdate {
-  preferences?: JevPreferences
-  apiKey?: string | null
-}
-export const JEV_ERROR_CODES = ['disabled', 'capability_disabled', 'missing_key', 'credentials', 'invalid_input', 'authentication', 'rate_limit', 'timeout', 'cancelled', 'network', 'invalid_response', 'busy', 'storage'] as const
-export type JevErrorCode = typeof JEV_ERROR_CODES[number]
-export type JevActionResult<T> = { ok: true; data: T } | { ok: false; code: JevErrorCode }
-export type JevAnswerDTO =
-  | { type: 'noul'; noul: number }
-  | { type: 'choice'; choice: string; probabilities: Record<string, number>; confidence: number }
-  | { type: 'score'; score: number; legend: Record<string, string>; probabilities: Record<string, number>; confidence: number }
-export interface JevEvaluationDTO {
-  model: string
-  answers: Record<string, JevAnswerDTO>
-  elapsedMs: number
-  inputTokens: number
-  outputTokens: number
-}
-export type JevWorkflowRoute = 'respond' | 'inspect' | 'act'
-/** Branch-owned audit, fetched on demand; never part of the model context. */
-export interface JevTraceSummaryDTO {
-  id: string
-  stage: 'router' | 'verifier'
-  timestamp: number
-  status: 'running' | 'completed' | 'failed' | 'interrupted'
-  choice?: string
-  effectiveChoice?: string
-  override?: 'action_request' | 'missing_evidence' | 'unactionable_review' | 'no_progress'
-  target?: { id: string; requirement: string; instruction: string; evidenceIds: string[] }
-  error?: JevErrorCode
-}
-export interface JevTraceDTO extends JevTraceSummaryDTO {
-  request: { state: string; questions: Record<string, unknown> }
-  evaluation?: JevEvaluationDTO
-}
-export interface JevTracePageDTO {
-  items: JevTraceSummaryDTO[]
-  nextCursor: string | null
-}
-export type JevWorkflowReason = JevErrorCode | 'limit' | 'uncertain' | 'interrupted' | 'no_progress' | 'blocked'
-export interface JevWorkflowDTO {
-  seq: number
-  phase: 'routing' | 'executing' | 'verifying' | 'waiting' | 'approval' | 'completed' | 'paused'
-  route?: JevWorkflowRoute
-  decision?: 'continue' | 'retry' | 'verify' | 'stop'
-  reason?: JevWorkflowReason
-  /** Independent review is scoped to these exact Goal criteria and evidence. */
-  goalReviewKey?: string
-  corrections: number
-  requests: number
-  jevInput: number
-  jevOutput: number
-  mainInput: number
-  mainOutput: number
-  cacheRead: number
-  cacheWrite: number
-}
 
 // ---- Scheduled tasks ----
 export interface ScheduledTasksSnapshotDTO {

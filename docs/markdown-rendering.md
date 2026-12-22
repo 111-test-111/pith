@@ -99,8 +99,9 @@ prose. Cells align on their first text baseline, including rows with inline
 formulas, and retain the source column alignment. Background shading alone separates
 the header and body rows. Standalone Markdown rules remain visible.
 
-Tables fill the reader width. As the column count grows, CSS reduces the
-preferred width of long cells to preserve room for short labels and numbers.
+Tables fill the reader width. CSS uses each cell's unwrapped width to give
+dense columns of prose or links up to twice the preferred width of an ordinary
+column. Compact labels and numbers can use less space.
 Long prose wraps at natural break points, and unbroken identifiers can wrap
 within a cell. Very dense tables preserve the natural width of compact values
 and reserve a readable minimum for longer content. When the columns need more
@@ -121,6 +122,13 @@ remain literal filenames. Filesystem paths from attachment metadata are encoded
 before link parsing so literal `#`, `%`, `?` and `:` retain their meaning.
 The resolved path also selects the file link's prefix through `FileTypeIcon`,
 using the same format artwork as the file tree. [File-type icons](file-icons.md)
+
+In prose and tables, an icon stays with the start of the link text. Long labels
+wrap into the available space without truncation. File links use the same
+`(line 416)` or `(lines 619-622)` notation in every locale. A target range
+takes precedence over a line already in the label. For example,
+`[styles.css:621](styles.css#L619-L622)` renders as `styles.css (lines 619-622)`.
+Navigation opens the original target at the start of the range.
 
 `FileBrowserStore` resolves home targets through typed preload IPC before
 publishing absolute tab/cache/media identities. A newer open, tab selection,

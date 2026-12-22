@@ -5,16 +5,38 @@ attachments, sent-message file chips, delivered files, Markdown file links,
 tool titles and summaries. Trees and tabs use 16px from `icon-metrics.ts`,
 cards use 18px, and inline link icons follow the surrounding text. Tool titles
 cap their icon at the compact size and align it within the trimmed label.
-Folders and toolbar actions use the shared UI adapter, which defaults to Pith Contour.
+Folders and toolbar actions use the shared UI adapter, which defaults to Pith Facet.
 
-## Pith Soft Geometry
+## Pith Soft Geometry and Minimal
 
-The app defaults to Pith's 16-unit drawings in
-`resources/pith-file-icons/`. Each SVG contains the light colors and dark
-overrides. The embedding element's color scheme selects the palette, keeping
-the same URL and image node when the app theme changes. Edit the source SVGs
-directly. The offline preparation step copies the reachable drawings into
-`src/renderer/public/file-icons/pith/`.
+Development and production builds pair Facet and DSH Icon with the light
+Minimal file icons (`minimal-dsh`). Their 1.5-unit outlines match the 1px
+stroke of both UI packs at 16px. Minimal UI uses the standard 2-unit
+weight (`minimal`). Contour, Contour Ink and all remaining UI packs
+default to Soft Geometry (`pith`).
+
+An explicit `VITE_PITH_FILE_ICON_FAMILY` overrides these pairings. Set it to
+`minimal-contour` for Minimal artwork with Contour’s 1.75-unit base stroke.
+In the lighter Minimal variants, filled dots shrink less than the outlines
+and white document letters retain a slightly heavier stroke for contrast.
+
+Edit Soft Geometry's 16-unit SVGs in `resources/pith-file-icons/`.
+Use a base stroke of 1.167 units on this grid to match Contour's 1.75 units
+on a 24-unit grid. Compensate for local transforms on lettering so the
+rendered weight stays consistent. Keep filled surfaces and shared marks intact.
+`resources/pith-minimal-file-icons/artwork.mjs` defines Minimal's compact
+drawings on the UI pack's 24-unit grid. Minimal uses closed outlines and
+matches Facet's flat ends and rounded joins. Letter tiles
+retain a light tint. The
+`sharedMarks` set keeps existing logos such as Python, React and Go intact in
+both packs. Minimal uses a folded page with a white monogram for Word, Excel,
+PowerPoint and RTF, and a lighter notebook for Jupyter. Both packs use a Z on
+an archive box for ZIP. When adding a file type, provide a Minimal drawing or
+explicitly list its shared mark. Offline preparation checks coverage before
+writing the packs to `src/renderer/public/file-icons/{pith,minimal,minimal-contour,minimal-dsh}/`.
+
+Each SVG contains light and dark colors. The embedding element's color scheme
+selects the palette, keeping the same URL and image node when the app theme changes.
 
 `lib/pith-file-icons.map.json` defines exact names, extensions and the generic
 file. Matching ignores case and checks the basename before suffixes, longest
@@ -133,10 +155,10 @@ out of version control.
 
 The `icons` suite checks cold starts with obsolete appearance settings,
 filename associations, file link prefixes, painted heights, theme colors, card
-sizes and all packaged assets through local `file://` URLs. It checks the Pith and Untitled UI packs' respective
-light and dark pixels in System mode and when app and system themes disagree.
-Set `VITE_PITH_FILE_ICON_FAMILY` to `untitled-ui`, `tabler`, `unfancy` or `pierre` to exercise
-one of those packs. Set
+sizes and all packaged assets through local `file://` URLs. It compares all four
+Pith sets at 16px and 18px, including shared logo pixels. For Pith and Untitled UI
+it also checks theme colors in System mode and when app and system themes disagree.
+Use the same family flags for the build and the test command. Set
 `PI_ICONS_SCREENSHOT_DIR` to retain light/dark galleries for visual
 review, including focused document/media galleries. Run the affected file-pane
 suites as described in [testing](testing.md).

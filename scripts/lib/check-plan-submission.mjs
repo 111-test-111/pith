@@ -28,9 +28,8 @@ export async function checkPlanSubmission() {
     assert(!readFileSync(f.managed.path, 'utf8').includes('"customType":"pith_plan_context"'))
     assert.equal(f.app.readPlanDocument({ ...req, submissionEntryId: 'missing' }).ok, false)
     // A revision request remains in Plan mode even if the model answers in
-    // prose instead of submitting. Jev workflow's action router must stay out
-    // of this turn, and the old version must lose approval eligibility.
-    f.app.jevPreferences = { ...f.app.jevPreferences, mode: 'workflow' }
+    // prose instead of submitting. No implementation
+    // routing may occur and the old version must lose approval eligibility.
     f.setRespond(() => [text])
     await f.session.prompt('Revise step two to include a rollback; do not implement it yet')
     state = f.app.getPlanState(f.managed.path)
@@ -45,8 +44,6 @@ export async function checkPlanSubmission() {
     assert.equal(previous[0].details.revision, 1)
     assert.equal(previous[0].details.hash, doc.value.ref.hash)
     assert.equal(previous[0].content[0].text, doc.value.markdown, 'revision receives the canonical document even for CRLF input')
-    assert(!JSON.stringify(f.requests.at(-1)).includes('Application-controlled Jev workflow'), 'Plan turns must not receive Jev implementation routing')
-    f.app.jevPreferences = { ...f.app.jevPreferences, mode: 'off' }
     const before = f.requests.length
     f.setRespond(n => n === before + 1 ? [call('revision', '# Revised\nImplement with tests.')] : [text])
     await f.session.prompt('Submit the complete revised plan')

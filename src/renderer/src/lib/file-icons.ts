@@ -6,6 +6,7 @@ import tablerTheme from './tabler-file-icons.map.json'
 import unfancyMap from './unfancy-file-icons.map.json'
 import untitledMap from './untitled-ui-file-icons.map.json'
 import { basename } from './format'
+import { fileIconPack } from './icon-family'
 
 type IconRules = {
   names: Record<string, string>
@@ -87,12 +88,13 @@ function pithAssociations(): IconMap {
   }
 }
 
-const configuredFamily = import.meta.env?.VITE_PITH_FILE_ICON_FAMILY
-const activeFamily = configuredFamily === 'unfancy' ? 'unfancy-lucide'
-  : configuredFamily === 'pierre' || configuredFamily === 'tabler' || configuredFamily === 'untitled-ui' ? configuredFamily : 'pith'
+const isMinimal = fileIconPack === 'minimal' || fileIconPack === 'minimal-contour' || fileIconPack === 'minimal-dsh'
+const activeFamily = fileIconPack === 'unfancy' ? 'unfancy-lucide'
+  : isMinimal || fileIconPack === 'pierre' || fileIconPack === 'tabler' || fileIconPack === 'untitled-ui'
+    ? fileIconPack : 'pith'
 
 function associations() {
-  if (activeFamily === 'pith') return pithAssociations()
+  if (activeFamily === 'pith' || isMinimal) return pithAssociations()
   if (activeFamily === 'pierre') {
     return { ...pierreMap, extensions: { ...pierreMap.extensions, ...pierreExtensions.extensions } }
   }

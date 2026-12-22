@@ -21,6 +21,7 @@ const temp = await mkdtemp(join(tmpdir(), 'pith-search-check-'))
 const root = join(temp, 'sessions')
 const folder = join(root, 'project')
 const databasePath = join(temp, 'index.sqlite')
+const workspaces = { root: join(temp, 'workspaces'), legacy: join(temp, 'workspace') }
 await mkdir(folder, { recursive: true })
 const bundle = join(temp, 'index.mjs')
 await build({
@@ -67,7 +68,7 @@ try {
   const legacy = new DatabaseSync(databasePath)
   legacy.exec("CREATE TABLE documents (legacy TEXT); INSERT INTO documents VALUES ('legacy-pollution'); CREATE VIRTUAL TABLE grams USING fts5(tokens, content='', detail=none); PRAGMA user_version = 1;")
   legacy.close()
-  index = await SessionSearchIndex.open(root, databasePath)
+  index = await SessionSearchIndex.open(root, databasePath, workspaces)
   await index.sync()
   const query = (query, offset = 0, sort) => index.search({ query, offset, sort, includeDetails: true })
   const conversationQuery = (query) => index.search({ query })
@@ -129,7 +130,7 @@ try {
   assert.equal(conversationQuery('orphansecret').total, 0)
   assert.equal(query('闪烁').incomplete, 1)
   index.close()
-  index = await SessionSearchIndex.open(root, databasePath)
+  index = await SessionSearchIndex.open(root, databasePath, workspaces)
   let rereads = 0
   const indexFile = index.indexFile.bind(index)
   index.indexFile = (...args) => { rereads++; return indexFile(...args) }
@@ -190,6 +191,15 @@ try {
       grouped.filter((hit) => hit.cwd === cwd).map((hit) => hit.path).reverse()
     )
   }
+  // Independent chats share one search group even as their physical directories differ.
+  for (let n = 0; n < 42; n++) {
+    const cwd = n ? join(temp, 'workspaces', 'task-' + n) : join(temp, 'workspace')
+    await writeFile(groupPaths[n], lines([{ ...header('group-' + n), cwd }, message('user', 'groupneedle', n ? 5000 - n : 9000)]))
+  }
+  await index.sync()
+  const independent = [...query('groupneedle').hits, ...query('groupneedle', 40).hits]
+  assert.deepEqual(independent.slice(0, 42).map(hit => hit.id), Array.from({ length: 42 }, (_, i) => 'group-' + i))
+  assert.equal(new Set(independent.slice(0, 42).map(hit => hit.cwd)).size, 42)
   await Promise.all(groupPaths.map((path) => rm(path)))
   await index.sync()
 
@@ -269,7 +279,7 @@ try {
   await index.sync()
   const warmSyncMs = performance.now() - warmStart
   index.close()
-  index = await SessionSearchIndex.open(root, databasePath)
+  index = await SessionSearchIndex.open(root, databasePath, workspaces)
   const reopenStart = performance.now()
   await index.sync()
   has('lateunique', 'long')
@@ -348,8 +358,7 @@ window.panel=()=>{
     queries:window.requests.map(r=>({query:r.query,includeDetails:r.includeDetails}))
   };
 };
-// The panel frame, its waiting block and the tips hint, for the legs that
-// check the search-in-flight geometry and the help tooltip.
+// Measure the panel frame and waiting block during search.
 window.frame=()=>{
   const panel=document.querySelector('[role="dialog"]');
   const region=document.querySelector('[data-search-results]');
@@ -369,10 +378,7 @@ window.frame=()=>{
     centerDelta:group&&contentCenter!==null?Math.round(((group.top+group.bottom)/2-contentCenter)*10)/10:null
   };
 };
-window.tip=()=>document.querySelector('[role="tooltip"]')?.textContent??null;
-window.tipAnchor=()=>document.querySelector('[role="dialog"] button[aria-label="Search tips"]')?.parentElement??null;
-window.hoverTip=()=>{const anchor=window.tipAnchor();if(!anchor)return false;anchor.dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerId:9,pointerType:'mouse',buttons:0}));return true};
-window.unhoverTip=()=>{const anchor=window.tipAnchor();if(!anchor)return false;anchor.dispatchEvent(new PointerEvent('pointerout',{bubbles:true,pointerId:9,pointerType:'mouse',buttons:0}));return true};
+
 </script></body></html>`
   const uiServer = await createServer({
     configFile: false, root: join(uiRoot, 'src/renderer'), logLevel: 'error',
@@ -497,20 +503,8 @@ app.on('window-all-closed',()=>app.quit());`)
     assert.equal(emptyFrame.height, tallFrame.height, 'a zero-hit search keeps the settled height too')
     assert.ok(emptyFrame.fill !== null && Math.abs(emptyFrame.fill) <= 1, 'the empty block still fills the results area: ' + emptyFrame.fill)
 
-    // The tips control is click-only: a pointer passing over it shows nothing,
-    // and a click opens the hint, a second click closes it.
-    assert.ok(await uiEval('window.hoverTip()'), 'the panel renders the tips control')
-    await pause(400)
-    assert.equal(await uiEval('window.tip()'), null, 'hovering the tips control shows nothing')
-    await uiEval('window.unhoverTip()')
-    await pause(150)
-    await uiEval(`window.press(window.tipAnchor().querySelector('button'))`)
-    await pause(400)
-    assert.match(await uiEval('window.tip()') ?? '', /Titles and messages are searched together/, 'clicking the tips control opens the hint')
-    await uiEval(`window.press(window.tipAnchor().querySelector('button'))`)
-    await pause(400)
-    assert.equal(await uiEval('window.tip()'), null, 'clicking it again closes the hint')
-    console.log('PASS: the search panel keeps its frame through the wait and the empty state, centers the status, drops the old loading hint, and opens the tips on click only.')
+    assert.equal(await uiEval(`!!document.querySelector('[role="dialog"] button[aria-label="Search tips"]')`), false, 'the search tips button is absent')
+    console.log('PASS: the search panel keeps its frame, centers the status and omits the tips button.')
   } finally {
     uiWs?.close()
     if (uiChild && uiChild.exitCode === null) {

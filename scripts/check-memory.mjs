@@ -233,6 +233,8 @@ try {
     alternatives.push(added.value)
   }
   fixture.setRespond(() => [{ type: 'text', text: 'Checked' }])
+  const baseline = await app.memory.select('检查测试命令。', [], false)
+  assert.equal(baseline.hits.length, 3)
   const automatic = automaticMemories(await ask('检查测试命令。'))
   assert.equal(automatic.length, 3)
   assert.equal(automatic[0].id, updated.id, 'the pin gets room before other matches')

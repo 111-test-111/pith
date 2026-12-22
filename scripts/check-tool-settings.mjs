@@ -469,7 +469,7 @@ app.on('window-all-closed',()=>app.quit());`)
   assert.equal(card.label, 'Description', 'the description carries its own label')
   assert.ok(card.gapAbove >= 18, `the label is separated from the tool-name row (got ${card.gapAbove}px)`)
   assert.equal(card.gapBelow, '8px', 'the label keeps the same gap above its frame as the parameters label')
-  assert.equal(card.border, '1px solid', 'the description sits in a visible frame like the parameters')
+  assert.match(card.border, /^(0\.5|1)px solid$/, 'the description sits in a thin frame like the parameters')
   assert.equal(card.corner, card.parametersCorner, 'the description frame and the parameters frame share one corner')
   assert.ok(
     card.scaleToken.includes(card.corner),

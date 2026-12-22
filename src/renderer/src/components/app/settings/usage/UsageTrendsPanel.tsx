@@ -434,7 +434,7 @@ function UsageRecordsTable({
           ))}
         </colgroup>
         <thead>
-          <tr className="border-b border-border/70 text-left text-caption font-medium text-muted-foreground">
+          <tr className="border-b border-border/70 text-left text-caption text-muted-foreground">
             <th className="px-1 py-1.5">{t('settings.usage.col.date')}</th>
             <th className="px-1 py-1.5">{t('settings.usage.col.provider')}</th>
             <th className="px-1 py-1.5">{t('settings.usage.col.model')}</th>
@@ -553,12 +553,12 @@ export function UsageTrendsPanel({ stats, today }: { stats: UsageStatsDTO; today
         {statCards.map((card) => (
           <div key={card.label} data-usage-stat={card.label} className="rounded-card border border-border/70 bg-card px-4 py-3.5">
             <div className="text-xs text-muted-foreground">{card.label}{card.source && ` · ${card.source}`}</div>
-            <div className="mt-1 text-base font-semibold tabular-nums text-foreground">
+            <div className="mt-1 text-base font-medium tabular-nums text-foreground">
               <NumberTicker
                 value={card.value}
                 format={card.format}
                 duration={0.5}
-                className="text-base font-semibold text-foreground"
+                className="text-base font-medium text-foreground"
               />
             </div>
           </div>
@@ -577,7 +577,7 @@ export function UsageTrendsPanel({ stats, today }: { stats: UsageStatsDTO; today
       <section className="rounded-card border border-border/70 bg-card p-4 sm:p-5">
         <div className="mb-3 flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
           <div>
-            <div className="text-sm font-semibold text-foreground">{t('settings.usage.chart.title')}</div>
+            <div className="text-sm font-medium text-foreground">{t('settings.usage.chart.title')}</div>
             <div className="mt-0.5 text-xs text-muted-foreground">{t('settings.usage.chart.subtitle')}</div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -634,7 +634,7 @@ export function UsageTrendsPanel({ stats, today }: { stats: UsageStatsDTO; today
       <section className="rounded-card border border-border/70 bg-card p-4 sm:p-5">
         <div className="mb-3 flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
           <div>
-            <div className="text-sm font-semibold text-foreground">{t('settings.usage.records.title')}</div>
+            <div className="text-sm font-medium text-foreground">{t('settings.usage.records.title')}</div>
             {stats.recordsTruncated ? (
               <div className="mt-0.5 text-xs text-muted-foreground">
                 {t('settings.usage.records.truncated', { count: stats.records.length })}

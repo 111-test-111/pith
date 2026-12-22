@@ -3,7 +3,7 @@ import { chmodSync, closeSync, fsyncSync, linkSync, mkdirSync, mkdtempSync, open
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
-  MEMORY_PAGE_SIZE, MEMORY_QUERY_LIMIT, memoryLength,
+  MEMORY_PAGE_SIZE, MEMORY_QUERY_LIMIT, MEMORY_TOOL_SEARCH_LIMIT, memoryLength,
   type MemoryDraft, type MemoryListRequest, type MemoryRecord, type MemoryRef, type MemoryResult, type MemorySource
 } from '../../../shared/memory'
 import { normalizeSearchText, searchGrams } from '../session-search-text'
@@ -243,7 +243,7 @@ export class MemoryStore {
     const pinned = this.db.prepare('SELECT rowid, * FROM memories WHERE pinned = 1').get() as Row | undefined
     return {
       pinned: pinned ? record(pinned) : null,
-      hits: this.relevant(query, 3),
+      hits: this.relevant(query, MEMORY_TOOL_SEARCH_LIMIT),
       referenced: refs.map(ref => this.get(ref)).filter((item): item is MemoryRecord => !!item),
       total: includeTotal ? Number(this.db.prepare('SELECT count(*) AS total FROM memories').get()?.total) : undefined
     }

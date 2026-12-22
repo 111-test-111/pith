@@ -23,7 +23,7 @@ import '/src/styles.css';
 import {I18nProvider,useI18n} from '/src/i18n/index.tsx';
 import {TrajectoryPane} from '/src/components/app/TrajectoryPane.tsx';
 import {TrajectoryRecordRow} from '/src/components/app/TrajectoryRecordRow.tsx';
-import {ToolResult} from '/src/components/agents/tool-result.tsx';
+import {StatusRing} from '/src/lib/status-ring.tsx';
 import {ToolIcon} from '/src/lib/tool-icons.tsx';
 import {PresentedFiles} from '/src/components/app/PresentedFiles.tsx';
 import {FileNavigationProvider} from '/src/lib/file-navigation.tsx';
@@ -36,7 +36,11 @@ function App(){const {setLocale}=useI18n();window.setLocale=setLocale;return h('
  h('div',{style:{width:'460px'}},h(FileNavigationProvider,{cwd:'/fixture',openFile:target=>window.previewPaths.push(target.path)},h(PresentedFiles,{files:window.files}))))}
 window.mount=files=>{window.files=files;window.root=createRoot(document.getElementById('root'));window.root.render(h(I18nProvider,null,h(App)))};
 function RecordFixture(){const [selected,setSelected]=React.useState(null);const {setLocale}=useI18n();window.setLocale=setLocale;return h('div',{id:'record-wrap',style:{width:'400px'}},
- h('div',{id:'tool-reference',style:{display:'none'}},window.rowRecords.map(record=>h('div',{key:record.id,'data-reference':record.id},h(ToolResult,{title:record.name,status:record.status==='running'?'running':record.status==='completed'?'success':record.status==='failed'?'error':'cancelled',icon:h(ToolIcon,{name:record.name})})))),
+ h('div',{id:'tool-reference',style:{display:'none'}},window.rowRecords.map(record=>{
+   const status=({running:'running',completed:'success',failed:'error'})[record.status]??'cancelled';
+   const color={running:'text-blue-600 dark:text-blue-400',success:'text-emerald-600 dark:text-emerald-400',error:'text-rose-600 dark:text-rose-400',cancelled:'text-muted-foreground'}[status];
+   return h('div',{key:record.id,'data-reference':record.id,className:color},h(ToolIcon,{name:record.name}),h(StatusRing,{status,className:'size-3'}));
+ })),
  window.rowRecords.map(record=>h(TrajectoryRecordRow,{key:record.id,record,selected:selected===record.id,reduce:false,onSelect:record=>setSelected(record.id),onToolSelect:call=>{window.lastToolJump=call;setSelected(window.rowRecords.find(record=>record.parentId===call.recordId&&record.toolCallId===call.callId)?.id)}}))) }
 window.mountRecords=records=>{window.rowRecords=records;window.root=createRoot(document.getElementById('root'));window.root.render(h(I18nProvider,null,h(RecordFixture)))};
 </script></body></html>`
@@ -123,7 +127,7 @@ await win.loadURL(${JSON.stringify(url)}+'?session='+encodeURIComponent(f.manage
   assert.equal(await page.locator('[data-trajectory-timing], [data-trajectory-axis], [data-trajectory-zoom-in], [data-trajectory-zoom-out], [data-trajectory-zoom-reset]').count(), 0, 'trajectory shows no timeline or zoom controls')
   assert(await page.locator('[data-trajectory-preview]').first().textContent(), 'list rows render their content excerpts')
   await assert.rejects(page.evaluate(sessionPath => window.pi.trajectoryNode({ sessionPath, recordId: 'bad', trail: ['0'.repeat(64)] }), sessionPath))
-  assert.equal(await page.locator('[data-status-ring]').count(), 80)
+  assert.equal(await page.locator('[data-trajectory-record] [data-trajectory-status] [data-status-ring]').count(), 80)
   const roots = await page.locator('[data-trajectory-fields] button').count()
   assert(roots <= 40)
   // A scalar detail uses the exact resting fill and padding of a hovered
@@ -389,17 +393,17 @@ await win.loadURL(${JSON.stringify(url)}+'?session='+encodeURIComponent(f.manage
       const rows=await page.locator('[data-trajectory-record]').evaluateAll(els=>els.map(row=>{
         const icon=row.querySelector('[data-trajectory-content-icon]'),status=row.querySelector('[data-trajectory-status]'),ring=status.querySelector('[data-status-ring]'),reference=document.querySelector('[data-reference="'+row.dataset.trajectoryRecord+'"]'),preview=row.querySelector('[data-trajectory-preview]')
         const refRing=reference.querySelector('[data-status-ring]'),refIcon=reference.querySelector('svg:not([data-status-ring])')
-        return {name:icon.dataset.trajectoryContentIcon,iconMatches:icon.innerHTML===refIcon.innerHTML,statusMatches:ring.innerHTML===refRing.innerHTML,
+        return {name:icon.dataset.trajectoryContentIcon,iconMatches:icon.innerHTML===refIcon.innerHTML,statusMatches:ring.dataset.statusRing===refRing.dataset.statusRing&&ring.innerHTML===refRing.innerHTML,
           colorMatches:getComputedStyle(status).color===getComputedStyle(refRing.parentElement).color,
           statusRight:status.getBoundingClientRect().x>icon.getBoundingClientRect().right,
           hiddenLabel:getComputedStyle(status.querySelector('.sr-only')).position==='absolute',font:getComputedStyle(preview).fontFamily,
           overflow:row.scrollWidth>row.clientWidth+1,ringSize:parseFloat(getComputedStyle(ring).width),duration:row.querySelector('[data-trajectory-duration]')?.textContent}
       }))
       for(const row of rows){
-        assert(row.iconMatches&&row.statusMatches&&row.colorMatches,'content and outcome artwork/colors match the real conversation tool row: '+row.name)
+        assert(row.iconMatches&&row.statusMatches&&row.colorMatches,'trajectory rows use the shared tool icon and status artwork with the expected outcome color: '+row.name)
         assert(row.statusRight&&row.hiddenLabel&&!row.overflow,'status is at the right, localized text is screen-reader-only, and compact rows fit')
         assert.equal(row.font.includes('monospace'),row.name==='bash'||row.name==='bash_task','only shell excerpts use the monospace font')
-        assert.equal(row.ringSize,12,'status uses the conversation tool-row scale')
+        assert.equal(row.ringSize,12,'trajectory status keeps its compact scale')
       }
       assert.equal(rows[1].duration,'0 s','duration remains beside the status, rounded to whole seconds')
     }

@@ -134,8 +134,7 @@ try {
   // Sample the first painted frame, after that delivery (no smooth-scroll wait).
   const afterPaint = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0))))
 
-  // The form draws a single frame. The editable region inside it stays
-  // borderless and focus does not change the frame in either theme.
+  // Focus changes only the outer frame's color in both themes.
   const surface = () => page.evaluate(() => {
     const editor=document.querySelector('[data-prompt-editor]')
     const form=editor.closest('form'), style=getComputedStyle(form)
@@ -159,6 +158,7 @@ try {
       editorEdges,
       bounds:[bounds.x,bounds.y,bounds.width,bounds.height]}
   })
+  const frameWidth = await page.evaluate(() => matchMedia('(min-resolution: 2dppx)').matches ? 0.5 : 1)
   for (const dark of [false,true]) {
     await page.mouse.move(0, 0)
     await page.evaluate(dark => {
@@ -168,9 +168,9 @@ try {
     await afterPaint()
     const before=await surface()
     assert.notEqual(before.fill,before.pageFill,'editor fill is distinct from the page')
-    assert.deepEqual(before.borders,Array(4).fill('1px'))
+    assert.deepEqual(before.borders,Array(4).fill(`${frameWidth}px`))
     assert.notEqual(before.color, 'rgba(0, 0, 0, 0)')
-    assert.equal(before.shadow,'none')
+    assert.notEqual(before.shadow,'none', 'the outer frame casts a soft shadow')
     assert.equal(before.transition,'0s')
     assert.deepEqual(before.editorEdges, [], 'the editor and its wrappers carry no painted lines at rest')
     await page.locator('[data-prompt-viewport]').hover()
@@ -185,8 +185,13 @@ try {
       getSelection().removeAllRanges();getSelection().addRange(range)
     })
     await afterPaint()
-    assert.deepEqual(await surface(),before,'focus keeps the composer frame unchanged')
+    const focused=await surface()
+    assert.notEqual(focused.color,before.color,'focus highlights the composer border')
+    assert.deepEqual(focused,{...before,color:focused.color},'only the outer border color changes')
     assert.ok(await page.evaluate(() => document.activeElement===window.surfaceEditor && getSelection().anchorNode===window.surfaceEditor),'native focus and selection survive')
+    await page.evaluate(() => window.surfaceEditor.blur())
+    await afterPaint()
+    assert.deepEqual(await surface(),before,'blur restores the resting composer frame')
   }
   await page.evaluate(() => document.documentElement.classList.remove('dark'))
 
@@ -210,8 +215,8 @@ try {
       assert.ok(Math.abs(columns.transcript.left-columns[part].left)<=1 && Math.abs(columns.transcript.right-columns[part].right)<=1, `${width}px conversation aligns ${part}: ${JSON.stringify(columns)}`)
     }
     assert.ok(columns.stable, 'resizing preserves the native editor')
-    assert.ok(columns.transcript.width<=704, 'reading column stays bounded')
-    if (width === 820) assert.equal(columns.transcript.width, 704, 'the wide conversation uses the full reading width')
+    assert.ok(columns.transcript.width<=688, 'reading column stays bounded')
+    if (width === 820) assert.equal(columns.transcript.width, 688, 'the wide conversation uses the full reading width')
   }
   await page.locator('[data-ask-user-action="collapse"]').click()
   await afterPaint()
@@ -334,7 +339,7 @@ try {
   assert.equal((await state()).top, queueTop, 'arrival of the queue strip preserves the reading position')
   assert.equal(await page.locator('[data-queue-panel]').evaluate(queue =>
     parseFloat(getComputedStyle(queue).borderBottomWidth) + parseFloat(getComputedStyle(queue.nextElementSibling).borderTopWidth)
-  ), 1, 'the queue and the composer share a single divider')
+  ), frameWidth, 'the queue and the composer share a single divider')
   await queueToggle.click()
   await afterPaint()
   assert.equal((await state()).top, queueTop, 'opening the queue preserves the reading position')

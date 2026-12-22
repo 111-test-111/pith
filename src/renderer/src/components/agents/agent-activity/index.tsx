@@ -3,7 +3,7 @@
 // beui.dev/components/agents/chat-app
 
 // local patch (pi-app): use the shared UI icon adapter.
-import { ChevronDown } from "@/lib/icons";
+import { ChevronRight } from "@/lib/icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   type ReactNode,
@@ -247,11 +247,11 @@ export function AgentActivity({
           </span>
           <motion.span
             aria-hidden="true"
-            animate={{ rotate: expanded ? 180 : 0 }}
+            animate={{ rotate: expanded ? 90 : 0 }}
             transition={reduce ? { duration: 0 } : SPRING_SWAP}
             className="inline-flex shrink-0 text-muted-foreground/70 group-hover:text-foreground"
           >
-            <ChevronDown className="size-3.5" />
+            <ChevronRight className="size-3.5" />
           </motion.span>
         </button>
       )}

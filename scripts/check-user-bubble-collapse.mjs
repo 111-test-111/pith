@@ -42,6 +42,7 @@ function Fixture(){const {setLocale}=useI18n();window.setLocale=setLocale;
  return React.createElement(ImagePreviewProvider,null,
   React.createElement('div',{id:'chat',style:{width:720,padding:8}},
    React.createElement('div',{id:'long'},React.createElement(UserItem,{message:{role:'user',timestamp:1,content:window.longText}})),
+   React.createElement('div',{id:'image-only'},React.createElement(UserItem,{message:{role:'user',timestamp:3,content:[{type:'image',mimeType:'image/png',data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='}]}})),
    React.createElement('div',{id:'short'},React.createElement(UserItem,{message:{role:'user',timestamp:2,content:window.shortText}}))),
   React.createElement('div',{id:'pane',style:{width:430,height:620,display:'flex',flexDirection:'column'}},React.createElement(SubagentSessionPane,{sessionPath:'/ui/child',run:null,onOpenInChat:()=>{}})));}
 window.checkRoot=createRoot(document.getElementById('root'));flushSync(()=>window.checkRoot.render(React.createElement(I18nProvider,null,React.createElement(Fixture))));
@@ -94,6 +95,15 @@ try {
   }
   await evaluate(`document.fonts.ready`)
   await pause(300)
+
+  const gaps = await evaluate(`(async () => {
+    const image = document.querySelector('#image-only [data-user-bubble-body] img')
+    await image.decode()
+    const bubble = image.closest('[data-slot="message-bubble"]').getBoundingClientRect()
+    const rect = image.getBoundingClientRect()
+    return [rect.top - bubble.top, bubble.bottom - rect.bottom]
+  })()`)
+  assert.equal(gaps[0], gaps[1], 'image-only bubbles have equal top and bottom spacing')
 
   const collapsedLimit = 15 * Number.parseFloat(await evaluate(`getComputedStyle(document.documentElement).fontSize`))
 

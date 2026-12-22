@@ -15,7 +15,7 @@ import type { SidebarTabKind } from '@/lib/sidebar-tabs'
 import { normalizeSlashes } from '@/lib/tool-path'
 import type { FileBrowserStore } from '@/state/file-browser-store'
 import { isAllowedNavigationUrl } from '../../../../shared/browser'
-import { HistoryFavicon } from './BrowserOverlays'
+import { WebsiteFavicon } from './WebsiteFavicon'
 import { FadeScroll } from './FadeScroll'
 import { FileTypeIcon } from './FileTypeIcon'
 import { MiddleEllipsis } from './MiddleEllipsis'
@@ -77,7 +77,7 @@ function RecentPages() {
         const page = history.find(entry => entry.url === url)
         return (
           <RecentRow key={url} name={page?.title || new URL(url).host} detail={url} destination={url}
-            icon={<HistoryFavicon favicon={page?.favicon} />} onOpen={() => requestBrowserOpenLink(url)} />
+            icon={<WebsiteFavicon url={url} favicon={page?.favicon} />} onOpen={() => requestBrowserOpenLink(url)} />
         )
       })}
     </RecentSection>
@@ -145,8 +145,8 @@ export function SidebarTabPicker({ choices, projectCwd, files, onOpen }: {
               <Button key={id} variant="secondary" aria-label={label} onClick={() => onOpen(id)}
                 className="h-auto min-h-10 min-w-0 gap-1.5 border border-border bg-card px-2 py-1.5 text-left">
                 <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate">{label}</span>
-                <ShortcutBindingChip id={shortcutId} compact className="pane-picker-shortcut max-w-1/2 overflow-hidden" />
+                <span className="min-w-0 flex-1 truncate font-normal">{label}</span>
+                <ShortcutBindingChip id={shortcutId} compact className="pane-picker-shortcut max-w-1/2 overflow-hidden rounded-full bg-muted px-2 py-1" />
               </Button>
             )
           })}

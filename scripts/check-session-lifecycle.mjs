@@ -42,7 +42,7 @@ export * from './src/main/shutdown';`, resolveDir: resolve('.') },
       builder.onResolve({ filter: /^proper-lockfile$|^@resvg\/resvg-js$|^ssh2$|^@xterm\/headless$/ }, args => ({ path: fileURLToPath(import.meta.resolve(args.path)), external: true }))
       builder.onResolve({ filter: /^\// }, (args) => args.path === sdk ? { path: sdk, external: true } : undefined)
       builder.onLoad({ filter: /^electron$/, namespace: 'fixture' }, () => ({ contents:
-        `export const app = { getPath: () => ${JSON.stringify(temporary)} }; export const shell = {};` }))
+        `export const app = { getPath: () => ${JSON.stringify(temporary)} }; export const shell = { trashItem: path => globalThis.lifecycleProbe.trashItem(path) };` }))
       builder.onLoad({ filter: /^sdk$/, namespace: 'fixture' }, () => ({ contents: `
 export * from ${JSON.stringify(sdk)};
 import { createAgentSessionServices as create, SettingsManager, SessionManager as SDKSessionManager } from ${JSON.stringify(sdk)};
@@ -208,6 +208,44 @@ export function createAgentSessionServices(options) {
   await stopped.lifecyclePromise
   await delay(20)
   assert.equal(stoppedPrompts, 0, 'stopped initialization must not prompt')
+
+  // The renderer issues a separate navigation for an active deletion. Keep
+  // shutdown and Trash pending while exercising the real SDK owner registry.
+  const deleting = makeApp()
+  const removing = join(temporary, 'removing')
+  await mkdir(removing)
+  const trashed = []
+  const trashGate = deferred()
+  probe.trashItem = async path => { trashed.push(path); await trashGate.promise }
+  const other = await deleting.newSession(project)
+  const first = await deleting.newSession(removing)
+  const second = await deleting.newSession(removing)
+  await deleting.activeSession.lifecyclePromise
+  probe.holdShutdown = deferred()
+  const deletion = deleting.deleteSession(second.sessionPath)
+  await until(() => deleting.sessions.get(second.sessionPath)?.disposing)
+  assert.equal((await responsive(deleting.openSession(first.sessionPath))).sessionPath, first.sessionPath)
+  probe.holdShutdown.resolve(); probe.holdShutdown = null
+  await until(() => trashed.includes(second.sessionPath))
+  await assert.rejects(deleting.openSession(second.sessionPath), /being deleted/)
+  await responsive(deleting.openSession(other.sessionPath))
+  trashGate.resolve()
+  await deletion
+  assert.equal(deleting.activeSession.path, other.sessionPath, 'Trash completion cannot navigate')
+  await deleting.openSession(first.sessionPath)
+  const folderDeletion = deleting.deleteFolderSessions(removing)
+  const landing = await responsive(deleting.newSession(removing, true))
+  await folderDeletion
+  assert.equal(deleting.activeSession.path, landing.sessionPath)
+  assert(!deleting.folders.includes(removing))
+  assert.deepEqual(trashed, [second.sessionPath, first.sessionPath], 'only the original owners are trashed')
+  assert(deleting.sessions.has(other.sessionPath))
+  await deleting.disposeManaged(deleting.sessions.get(other.sessionPath))
+  await deleting.deleteSession(other.sessionPath)
+  assert.equal(trashed.at(-1), other.sessionPath, 'an unopened session can be trashed without activating it')
+  assert.equal(deleting.activeSession.path, landing.sessionPath)
+  await deleting.dispose()
+  console.log('PASS: delayed disposal and Trash preserve navigation and the new project landing chat.')
 
   const closing = makeApp()
   probe.holdStart = deferred()

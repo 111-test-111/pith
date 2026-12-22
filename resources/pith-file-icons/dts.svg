@@ -2,9 +2,9 @@
   <style>@media(prefers-color-scheme:dark){:root{--paint-0:#3a5983;--paint-1:#89bdff}}</style>
   <rect x="1" y="1" width="14" height="14" rx="3.56" fill="var(--paint-0,#c5defd)"/>
   <g transform="translate(8 8) scale(0.82) translate(-8 -8)">
-    <path d="M6.95 4.98V11.14C6.95 14.01 2.41 14.16 2.41 10.55Q2.41 7.46 6.95 8.01" fill="none" stroke="var(--paint-1,#3978c9)" stroke-width="1.74" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M6.95 4.98V11.14C6.95 14.01 2.41 14.16 2.41 10.55Q2.41 7.46 6.95 8.01" fill="none" stroke="var(--paint-1,#3978c9)" stroke-width="1.423" stroke-linecap="round" stroke-linejoin="round"/>
     <g transform="translate(11.28 7.48) scale(0.9167000000000001 1.03) translate(-3 -4)">
-      <path d="M0 0H6M3 0V8" fill="none" stroke="var(--paint-1,#3978c9)" stroke-width="1.93" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M0 0H6M3 0V8" fill="none" stroke="var(--paint-1,#3978c9)" stroke-width="1.464" stroke-linecap="round" stroke-linejoin="round"/>
     </g>
   </g>
 </svg>

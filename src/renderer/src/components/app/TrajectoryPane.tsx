@@ -114,7 +114,7 @@ function RecordInspector({ path, record, revision, initial }: { path: string; re
   ]
   return <div data-trajectory-inspector={record.id} className="pane-detail flex flex-col">
     <div className="flex h-10 shrink-0 items-center gap-2 px-3">
-      <p className="min-w-0 flex-1 truncate text-sm font-medium">{title}</p>
+      <p className="min-w-0 flex-1 truncate text-sm">{title}</p>
       <Button variant="ghost" size="icon" className="size-7" disabled={exporting} onClick={() => void exportRecord()} title={t('trajectory.export')} aria-label={t('trajectory.export')}><Download className="size-4" /></Button>
     </div>
     <FadeScroll className="min-h-0 flex-1 p-3 pt-1">

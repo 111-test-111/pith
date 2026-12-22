@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { FocusEvent, JSX, MouseEvent } from 'react'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Download, Globe, PencilLine, RefreshCw, X, ZoomIn, ZoomOut, type IconComponent } from '@/lib/icons'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Download, Globe2, PencilLine, RefreshCw, X, ZoomIn, ZoomOut, type IconComponent } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
 import { Input } from '@/components/motion/input'
 import { Tooltip } from '@/components/motion/tooltip'
@@ -225,7 +225,7 @@ function BrowserStartPage({ active, onOpen }: { active: boolean; onOpen: (raw: s
     <div inert={!active} className="absolute inset-0 z-10 overflow-y-auto bg-background" data-browser-start-page>
       <div className="flex min-h-full flex-col items-center justify-center gap-5 p-6 text-center">
         <div className="flex flex-col items-center gap-1.5">
-          <Globe aria-hidden="true" className="size-6 text-muted-foreground/70" />
+          <Globe2 aria-hidden="true" className="size-6 text-muted-foreground/70" />
           <p className="text-sm font-medium text-foreground">{t('browser.startTitle')}</p>
           <p className="text-xs text-muted-foreground">{t('browser.startHint')}</p>
         </div>
@@ -257,7 +257,7 @@ function BrowserStartPage({ active, onOpen }: { active: boolean; onOpen: (raw: s
                   className="w-full justify-start gap-2 px-2 font-normal"
                   onClick={() => onOpen(url)}
                 >
-                  <Globe aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/70" />
+                  <Globe2 aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/70" />
                   <span className="min-w-0 truncate text-xs">
                     <span className="font-medium text-foreground">{parts.host}</span>
                     <span className="text-muted-foreground">{parts.rest}</span>

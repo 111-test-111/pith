@@ -20,12 +20,11 @@ import { useSyncExternalStore } from 'react'
  *
  * Two deliberate boundaries:
  *
- * - A running-state indicator is the ONE exception — `animate-spin` (every busy
- *   glyph in the app and in vendored beUI), `animate-pulse` (the dither's
- *   particles, see `components/motion/loader.tsx`) and `beui-text-shimmer` (the
- *   waiting row's sentence) stay animated, and
- *   `components/app/RunningLoader.tsx` keeps the vendored motion `Loader`'s
- *   rotation moving through the same utility. "Still running" has to be visible.
+ * - Running indicators keep moving under the app preference. The CSS rule
+ *   preserves spinning glyphs (including motion-safe variants), dither
+ *   particles, the waiting row's shimmer and the session button's border.
+ *   `components/app/RunningLoader.tsx` keeps the vendored motion `Loader`
+ *   rotating through the same spin utility.
  * - This is NOT a `matchMedia` shim for `prefers-reduced-motion`. The OS
  *   preference is a separate signal with consumers that must keep following it:
  *   beUI's own `useReducedMotion()` branches (which drop a spinner's rotation

@@ -22,6 +22,6 @@ The receipt includes each command's exit status and bounded output, or each chil
 
 `SessionWait` reserves results before subscribing to job completion. The normal outboxes keep their pending records until the parent's wait receipt commits. A committed receipt acknowledges only the structured results that survive in the final model-facing text. If a tool-result hook removes or rewrites an item, its unchanged metadata does not count as delivery; the automatic notification remains eligible. An already queued notification owns its delivery, including when the app restores it after recalling queued user input. This protocol also applies to a nested Bash launch after its outer tool result commits. The wait tool itself requires a top-level receipt.
 
-Child file evidence stays in the parent receipt for Review and Rewind, independently of model delivery. Goal and Jev consume individual outcomes, including the original command's verification identity and observed file versions.
+Child file evidence stays in the parent receipt for Review and Rewind, independently of model delivery. Goal consumes individual outcomes, including the original command's verification identity and observed file versions.
 
 The `task-wait` suite drives real SDK sessions and controlled shell processes. The opt-in `task-wait-live` suite drives the built Electron app with the configured provider in a temporary profile. It releases two fresh verification codes when the parent waits and checks both codes in the single final response.

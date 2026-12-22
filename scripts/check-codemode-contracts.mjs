@@ -440,6 +440,15 @@ if(ended.error?.code!=='DEBUG_SESSION_ENDED')throw new Error('ended diagnosis');
 text({debug:true,frames:stack.frames.length});
 `)
   // Pi's real QuickJS models API, with only the provider request replaced.
+  await run(`
+const classifiers = await models.getModelsOfType('classifier');
+if (!classifiers.some(m => m.provider === 'cloudflare-workers-ai' && m.id === '@cf/cloudflare/clef')) throw new Error('unrelated classifier lost');
+if (classifiers.some(m => m.id.includes('jev'))) throw new Error('retired classifier is listed');
+if (await models.getModelOfType('classifier', 'typesafe', 'jev-latest') ||
+    await models.getModelOfType('classifier', 'cloudflare-workers-ai', 'typesafe/jev') ||
+    await models.getModelOfType('chat', 'openrouter', 'typesafe/jev-router')) throw new Error('retired model resolved');
+text('catalog checked');
+`)
   const registry = await fixture.app.runtime()
   const imageModel = { type: 'image', id: 'offline-image', name: 'Offline image', provider: 'fixture-image',
     api: 'fixture-images', baseUrl: 'http://127.0.0.1:1', headers: { authorization: 'fixture-private' } }

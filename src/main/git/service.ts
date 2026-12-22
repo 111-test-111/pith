@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { gitChangeTotals, type GitSummary } from '../../shared/git'
 import type { GitBranch, GitChange, GitCommitDetails, GitCommitFile, GitDiff, GitDiffRequest, GitDiscardPreview, GitGraph, GitGraphRequest, GitHistory, GitHistoryRequest, GitMutation, GitMutationReceipt, GitRepository, GitResult, GitWorkspaceRequest } from '../../shared/git'
 import type { CheckoutCoordinator } from '../rewind/coordinator'
 import { GitFailure, gitResult } from './errors'
@@ -69,7 +70,15 @@ export class GitWorkbench {
     return gitResult(async () => {
       const cwd = await this.workspace(request)
       await this.options.coordinator.ready()
-      return readTreeStatus(this.runner, this.statistics, cwd)
+      return (await readTreeStatus(this.runner, this.statistics, cwd, 'folder')).files
+    })
+  }
+  summary(request: GitWorkspaceRequest): Promise<GitResult<GitSummary>> {
+    return gitResult(async () => {
+      const cwd = await this.workspace(request)
+      await this.options.coordinator.ready()
+      const { branch, head, linked, files } = await readTreeStatus(this.runner, this.statistics, cwd, 'repository')
+      return { branch, head, linked, ...gitChangeTotals(files) }
     })
   }
   diff(request: GitDiffRequest): Promise<GitResult<GitDiff>> {

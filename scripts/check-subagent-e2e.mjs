@@ -292,9 +292,9 @@ try {
   snap = await probe()
   await screenshot('parent-done')
 
-  await waitFor('document.querySelector(\'[data-task-trigger="agents"]\')', 'the subagents task-strip trigger')
-  await evaluate(`(()=>{const trigger=document.querySelector('[data-task-trigger="agents"]');if(trigger.getAttribute('aria-expanded')!=='true')trigger.click()})()`)
-  const openSelector = `[data-task-panel="agents"] [data-subagent-open=${JSON.stringify(run.sessionId)}]`
+  await waitFor('document.querySelector(\'[data-session-panel-toggle]\')', 'the session panel trigger')
+  await evaluate(`(()=>{const trigger=document.querySelector('[data-session-panel-toggle]');if(trigger.getAttribute('aria-expanded')!=='true')trigger.click()})()`)
+  const openSelector = `[data-session-panel-section="agents"] [data-subagent-open=${JSON.stringify(run.sessionId)}]`
   await waitFor(`(()=>{const link=document.querySelector(${JSON.stringify(openSelector)});return link&&!link.closest('[aria-hidden="true"],[inert]')&&link.getBoundingClientRect().height>0})()`, 'the child-session link in the open roster')
   const opened = await evaluate(`(function(){
     const link = document.querySelector(${JSON.stringify(openSelector)})

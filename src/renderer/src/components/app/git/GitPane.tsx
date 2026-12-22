@@ -27,6 +27,7 @@ export function GitPane({ git, store }: { git: GitStore; store: PiStore }) {
   useEffect(() => { git.bind(shell.projectless ? null : shell.cwd); closeDialog(); void git.refresh() }, [git, shell.cwd, shell.projectless, shell.subagentChild, shell.scheduledTaskSession, closeDialog])
   useEffect(() => { git.setVisible(true); return () => git.setVisible(false) }, [git])
   const repo = state.repository, view = state.view
+  const showComposer = view === 'changes' && !!repo?.files.length
   const visibleBusy = state.busy?.action === 'switch' ? null : state.busy
   const stagedCount = repo?.files.filter(file => !file.conflict && !file.untracked && file.index !== '.').length ?? 0
   const disabled = !!visibleBusy || !!state.error || !!repo?.blocked || shell.subagentChild || shell.scheduledTaskSession
@@ -80,11 +81,11 @@ export function GitPane({ git, store }: { git: GitStore; store: PiStore }) {
       {state.actionError || state.error ? <div role="alert" className="shrink-0 border-b border-border/60 px-3 py-2"><div className="flex items-start gap-2"><p className="min-w-0 flex-1 text-xs text-destructive">{t(`git.error.${(state.actionError ?? state.error)!.code}`)}</p>{iconAction(t('git.dismiss'), X, () => git.dismissError(), false)}</div>{(state.actionError ?? state.error)?.detail ? <pre className="mt-1 max-h-28 overflow-auto whitespace-pre-wrap break-all font-mono text-xs text-muted-foreground">{(state.actionError ?? state.error)!.detail}</pre> : null}</div> : null}
       {state.output && !state.actionError ? <div role="status" className="flex shrink-0 items-start gap-2 px-3 py-2"><span className="flex-1 text-xs text-muted-foreground">{t('git.done')}</span>{iconAction(t('git.dismiss'), X, () => git.dismissError(), false)}</div> : null}
       </> : null}
-      {view === 'graph' ? <GitGraphView state={state} store={git} /> : <div ref={split.ref} className="git-content min-h-0 min-w-0 flex-1" data-has-detail={hasDetail} data-has-composer={view === 'changes'}>
+      {view === 'graph' ? <GitGraphView state={state} store={git} /> : <div ref={split.ref} className="git-content min-h-0 min-w-0 flex-1" data-has-detail={hasDetail} data-has-composer={showComposer}>
         <div data-git-master data-pane-master className="git-master flex min-h-0 min-w-0 flex-col">{view === 'changes' ? <GitFileList files={repo.files} selection={state.selection} disabled={disabled} onSelect={selection => void git.select(selection)} onStage={paths => void git.execute('stage', { paths })} onUnstage={paths => void git.execute('unstage', { paths })} onDiscard={paths => void discard(paths)} /> : <GitHistoryList state={state} store={git} />}</div>
         {split.handle}
         {view === 'history' ? state.commit ? <GitCommitDetail state={state} store={git} view="history" /> : null : state.selection ? <GitDiffPreview state={state} store={git} /> : null}
-      {view === 'changes' ? <div data-git-composer className="git-composer min-w-0 border-t border-border/60 p-3">
+      {showComposer ? <div data-git-composer className="git-composer min-w-0 border-t border-border/60 p-3">
         <Input multiline rows={2} maxRows={6} value={state.draft} onChange={value => git.setDraft(value)}
           aria-label={t('git.commitMessage')} placeholder={t('git.commitPlaceholder')} disabled={!!visibleBusy}
           classNames={{ field: 'py-2', input: 'text-xs' }}

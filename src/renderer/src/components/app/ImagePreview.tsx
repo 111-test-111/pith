@@ -300,7 +300,7 @@ function ImageZoom({ image, viewportRef, navigation }: { image: PreviewImage; vi
     <div className="flex h-full min-h-0 flex-col">
       {/* Centre the caption on the modal's own close control. */}
       <div className="flex h-(--image-preview-header) flex-none items-center gap-3 border-b border-border bg-background px-4 pr-14">
-        <p className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+        <p className="min-w-0 flex-1 truncate text-sm text-foreground">
           {image.label || t('imagePreview.dialogLabel')}
         </p>
         {navigation ? <div data-image-preview-navigation className="flex shrink-0 items-center gap-1">

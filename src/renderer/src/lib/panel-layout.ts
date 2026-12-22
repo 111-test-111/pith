@@ -52,7 +52,7 @@ export function clampPanelWidth(
 }
 
 export interface PanelFit {
-  /** Available width after subtracting the permanent navigation strip. */
+  /** Content width shared by both panels and the conversation. */
   viewport: number
   /** Actual in-flow sizes. A zero is never saved as a preferred width. */
   panels: PanelLayout

@@ -1,6 +1,6 @@
 import { isNothingToCompactError } from '../../../shared/compaction-errors'
 import { optimisticEchoText } from '../lib/attachments'
-import { DEFAULT_GOAL_LIMITS, type GoalErrorCode, type GoalInput, type GoalSnapshotDTO } from '../../../shared/goal'
+import { DEFAULT_GOAL_LIMITS, goalCanBeReplaced, type GoalErrorCode, type GoalInput, type GoalSnapshotDTO } from '../../../shared/goal'
 import { ComposerDraft } from './composer-draft'
 import type { CompactionProcessStateDTO, CompactionQueueStateDTO } from '../../../shared/compaction'
 import type { VisionStateDTO, VisionErrorDTO } from '../../../shared/vision'
@@ -13,7 +13,6 @@ import type {
   PiEvent,
   PlanStateDTO,
   PromptPayload,
-  JevWorkflowDTO,
   RewindErrorDTO,
   QueuedItemDTO,
   SessionSnapshotDTO,
@@ -42,7 +41,9 @@ export interface Notice {
 }
 
 /** Composer intent is local to a chat; selecting it never grants execution. */
+export interface GoalSetup { open: boolean; criteria: string }
 export interface GoalUIState {
+  setup?: GoalSetup
   enabled: boolean
   /** Show the task-strip entry only after this mode has a submitted goal. */
   submitted: boolean
@@ -56,7 +57,6 @@ export interface PiState {
   goalUI: GoalUIState
   goal: GoalSnapshotDTO | null
   goalSeq: number
-  jevWorkflow: JevWorkflowDTO | null
   initializing: boolean
   todos: TodoSnapshotDTO | null
   /** Every ask_user_question of this session, oldest first (the record panel). */
@@ -126,6 +126,7 @@ export interface PiState {
  * streaming deltas churn `streaming`/`toolRuns`/`messages` in the full state.
  */
 export interface PiShellState {
+  canConfigureGoal: boolean
   goalUI: GoalUIState
   initializing: boolean
   ready: boolean
@@ -265,7 +266,6 @@ const initialState: PiState = {
   model: null,
   thinkingLevel: 'medium',
   plan: null,
-  jevWorkflow: null,
   sandboxMode: DEFAULT_SANDBOX_MODE,
   sandbox: null,
   escalations: [],
@@ -289,6 +289,7 @@ const initialState: PiState = {
 
 function shellOf(state: PiState, availableThinkingLevels: ThinkingLevel[]): PiShellState {  return {
     goalUI: state.goalUI,
+    canConfigureGoal: goalCanBeReplaced(state.goal),
     initializing: state.initializing,
     ready: state.ready,
     cwd: state.cwd,
@@ -381,7 +382,6 @@ export class PiStore {
   /** Events may beat an openSession IPC response; retain them without
    * rendering and replay only those newer than the returned snapshot. */
   private planStates = new Map<string, PlanStateDTO>()
-  private jevStates = new Map<string, { seq: number; state: JevWorkflowDTO | null }>()
   private goalStates = new Map<string, { seq: number; goal: GoalSnapshotDTO | null }>()
   private goalUIStates = new Map<string, GoalUIState>()
   private goalPresentationKeys = new Map<string, string>()
@@ -416,6 +416,10 @@ export class PiStore {
     if (cached) this.sessionStates.set(path, { ...cached, goalUI })
     if (this.state.sessionPath === path) this.set({ goalUI })
   }
+  configureGoal(path: string, setup: GoalSetup): void {
+    const ui = this.goalUIFor(path)
+    if (ui.enabled && !ui.pending) this.setGoalUI(path, { setup, error: null })
+  }
   openGoalMode(path: string): void {
     this.setGoalUI(path, { enabled: true, error: null })
   }
@@ -428,6 +432,7 @@ export class PiStore {
     if (!input.text.trim() || input.text.length > 8000) {
       this.setGoalUI(path, { error: 'invalid' }); return false
     }
+    const criteria = ui.setup?.criteria.split('\n').map(text => text.trim()).filter(Boolean).map(text => ({ text }))
     const identity = this.goalStates.get(path)
     const echo = this.appendOptimisticUser(optimisticEchoText(input.text, input.files ?? []), input.images ?? [])
     this.goalEchoes.set(path, { goalId: null, message: echo, onDiscard })
@@ -435,7 +440,9 @@ export class PiStore {
     this.setGoalUI(path, { pending: true, error: null })
     try {
       const result = await window.pi.goalAction({ sessionPath: path, expectedSeq: identity?.seq ?? 0, goalId: identity?.goal?.id ?? null,
-        action: 'create', objective: input.text, acceptance: input.text, limits: identity?.goal?.limits ?? DEFAULT_GOAL_LIMITS, images: input.images, files: input.files })
+        action: 'create', objective: input.text, acceptance: input.text,
+        ...(criteria?.length ? { criteria } : {}),
+        limits: identity?.goal?.limits ?? DEFAULT_GOAL_LIMITS, images: input.images, files: input.files })
       if (!result.ok) {
         this.setGoalUI(path, { error: result.code })
         if (result.visionError) this.setSessionError(path, result.visionError)
@@ -443,7 +450,7 @@ export class PiStore {
       }
       this.goalEchoes.set(path, { goalId: result.goal?.id ?? null, message: echo, onDiscard })
       this.dispatch({ type: 'goal_update', sessionPath: path, goal: result.goal, goalSeq: result.seq })
-      this.setGoalUI(path, { submitted: true })
+      this.setGoalUI(path, { submitted: true, setup: undefined })
       accepted = true
       return true
     } catch { this.setGoalUI(path, { error: 'unavailable' }); return false }
@@ -459,7 +466,7 @@ export class PiStore {
     if (ui.pending) return
     const identity = this.goalStates.get(path)
     if (!identity?.goal || identity.goal.status === 'cancelled' || identity.goal.dismissed || !ui.submitted) {
-      this.setGoalUI(path, { enabled: false, submitted: false, error: null }); return
+      this.setGoalUI(path, { enabled: false, submitted: false, setup: undefined, error: null }); return
     }
     this.setGoalUI(path, { pending: true, error: null })
     try {
@@ -467,7 +474,7 @@ export class PiStore {
         action: identity.goal.status === 'completed' ? 'dismiss' : 'cancel' })
       if (!result.ok) { this.setGoalUI(path, { error: result.code }); return }
       this.dispatch({ type: 'goal_update', sessionPath: path, goal: result.goal, goalSeq: result.seq })
-      this.setGoalUI(path, { enabled: false, submitted: false })
+      this.setGoalUI(path, { enabled: false, submitted: false, setup: undefined })
     } catch { this.setGoalUI(path, { error: 'unavailable' }) }
     finally { this.setGoalUI(path, { pending: false }) }
   }
@@ -501,13 +508,6 @@ export class PiStore {
     const merged = next && (!previous || next.revision > previous.revision) ? next : previous
     if (merged) this.compactionQueues.set(path, merged)
     return merged ?? EMPTY_COMPACTION_QUEUE
-  }
-  private mergeJevState(path: string | null, state: JevWorkflowDTO | null | undefined, seq = 0): JevWorkflowDTO | null {
-    if (!path) return null
-    const previous = this.jevStates.get(path)
-    if (previous && previous.seq > seq) return previous.state
-    this.jevStates.set(path, { seq, state: state ?? null })
-    return state ?? null
   }
   private mergePlanState(path: string | null, next?: PlanStateDTO | null): PlanStateDTO | null {
     if (!path) return null
@@ -560,7 +560,6 @@ export class PiStore {
       }, snapshot.composerDraft)
     }
     const plan = this.mergePlanState(sessionPath, snapshot.plan)
-    const jevWorkflow = this.mergeJevState(sessionPath, snapshot.jevWorkflow, snapshot.jevWorkflowSeq)
     const goal = this.mergeGoal(sessionPath, snapshot.goal, snapshot.goalSeq)
     const goalUI = this.goalUIFor(sessionPath, goal.goal)
     const compactionQueue = this.mergeCompactionQueue(sessionPath, snapshot.compactionQueue)
@@ -574,7 +573,7 @@ export class PiStore {
     const cachedRun = previousCached?.subagentRun
     const snapshotRun = snapshot.subagentRun
     const subagentRun = cachedRun && cachedRun.seq > (snapshotRun?.seq ?? -1) ? cachedRun : snapshotRun ?? null
-    const cached = previousCached ? { ...previousCached, subagents, subagentRun, plan, jevWorkflow, ...goal, goalUI, compactionQueue, compactionProcess, vision } : undefined
+    const cached = previousCached ? { ...previousCached, subagents, subagentRun, plan, ...goal, goalUI, compactionQueue, compactionProcess, vision } : undefined
     if (cached) this.sessionStates.set(sessionPath!, cached)
     // A readiness/event push can overtake an IPC snapshot of a cached session.
     // Keep the newer projection (including its sequence), then replay any
@@ -610,7 +609,6 @@ export class PiStore {
       // unchanged snapshot still carries the newest value, and a session that
       // never recorded one keeps what we last saw.
       plan,
-      jevWorkflow,
       ...goal,
       goalUI,
       sandboxMode: snapshot.sandboxMode ?? cached?.sandboxMode ?? DEFAULT_SANDBOX_MODE,
@@ -725,6 +723,25 @@ export class PiStore {
       changed = true
     }
     if (changed) this.set({ toolRuns })
+  }
+
+  /** Do not leave a deleted conversation interactive during a cold switch. */
+  clearForNavigation(): void {
+    this.set({ ...initialState, initializing: true })
+  }
+
+  forgetSession(path: string): void {
+    this.forgetComposerDraft(path)
+    this.sessionStates.delete(path)
+    this.pendingEvents.delete(path)
+    this.planStates.delete(path)
+    this.goalStates.delete(path)
+    this.goalUIStates.delete(path)
+    this.goalPresentationKeys.delete(path)
+    this.goalEchoes.delete(path)
+    this.compactionQueues.delete(path)
+    this.compactionProcesses.delete(path)
+    this.visionStates.delete(path)
   }
 
   /** Immediately show a previously visited session while main-process
@@ -848,13 +865,6 @@ export class PiStore {
       const cached = this.sessionStates.get(event.sessionPath)
       if (cached) this.sessionStates.set(event.sessionPath, { ...cached, compactionQueue })
       if (event.sessionPath === this.state.sessionPath && compactionQueue !== this.state.compactionQueue) this.set({ compactionQueue })
-      return
-    }
-    if (event.type === 'jev_workflow_update' && event.sessionPath) {
-      const jevWorkflow = this.mergeJevState(event.sessionPath, event.jevWorkflow, event.jevWorkflowSeq)
-      const cached = this.sessionStates.get(event.sessionPath)
-      if (cached) this.sessionStates.set(event.sessionPath, { ...cached, jevWorkflow })
-      if (event.sessionPath === this.state.sessionPath && jevWorkflow !== this.state.jevWorkflow) this.set({ jevWorkflow })
       return
     }
     if (event.type === 'goal_update' && event.sessionPath) {

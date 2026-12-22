@@ -113,7 +113,7 @@ export const SubagentSessionPane = memo(function SubagentSessionPane({
         ) : null}
         <SubagentAvatar path={sessionPath} className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-xs font-medium text-foreground" title={run?.description}>
+          <p className="truncate text-xs text-foreground" title={run?.description}>
             {run?.description ?? t('subagent.sessionTab')}
           </p>
           {meta ? <p className="truncate text-caption text-muted-foreground" title={meta}>{meta}</p> : null}

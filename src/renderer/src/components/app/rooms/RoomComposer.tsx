@@ -4,7 +4,7 @@ import { Tooltip } from '@/components/motion/tooltip'
 import { useI18n } from '@/i18n'
 import type { PromptEditorHandle } from '@/lib/hooks/use-prompt-editor'
 import { UI_ICON_SIZE } from '@/lib/icon-metrics'
-import { Ban, X } from '@/lib/icons'
+import { Stop, X } from '@/lib/icons'
 import { roomDisplayName } from '@/lib/room-bot-name'
 import { cn } from '@/lib/utils'
 import type { RoomAuthor, RoomMessage } from '../../../../../shared/rooms'
@@ -113,7 +113,7 @@ export function RoomComposer({ draft, members, paused, sending, active, stopDisa
   return (
     <div ref={frameRef} className="relative" data-room-composer>
       {hasChoices && (
-        <div className="absolute inset-x-0 bottom-full z-10 mb-1.5 max-w-md rounded-card border border-border bg-popover p-1 shadow-overlay"
+        <div className="absolute inset-x-0 bottom-full z-10 mb-1.5 max-w-md rounded-card bg-popover p-1 shadow-overlay-menu"
           id={listId} role="listbox" aria-label={t('rooms.mention')}>
           {choices.map((target, index) => (
             <Button key={target.handle} type="button" role="option" aria-selected={index === option} tabIndex={-1}
@@ -157,7 +157,7 @@ export function RoomComposer({ draft, members, paused, sending, active, stopDisa
             <Button type="button" variant="ghost" size="icon" className="size-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
               aria-label={t('rooms.stopAll')} disabled={stopDisabled}
               onClick={onStopAll} data-room-composer-stop>
-              <Ban size={UI_ICON_SIZE.primary} aria-hidden="true" />
+              <Stop size={UI_ICON_SIZE.primary} aria-hidden="true" />
             </Button>
           </Tooltip>
         ) : null}

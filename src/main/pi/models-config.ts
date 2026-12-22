@@ -2,6 +2,7 @@ import { ModelRuntime, getAgentDir } from '@earendil-works/pi-coding-agent'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
+import { retiredModel } from '../../shared/model-availability'
 import { catalogThinkingLevelMap } from '../../shared/catalog-thinking'
 import type {
   CatalogPresetDTO,
@@ -478,7 +479,7 @@ export async function discoverModels(
   } catch {
     throw new Error(formatUpstreamError(text, response.status, response.headers.get('content-type')))
   }
-  const models = parseDiscoveredModels(parsed)
+  const models = parseDiscoveredModels(parsed).filter(model => !retiredModel(providerId, model.id))
   if (!models.length) throw new Error('The provider returned an empty model list')
   return models
 }
@@ -498,6 +499,7 @@ export async function testModel(providerId: string, model: CustomModelDTO): Prom
   const entry = readModelsConfig().providers[providerId] ?? {}
   const modelId = model.id.trim()
   if (!modelId) return { ok: false, error: 'Model ID is required' }
+  if (retiredModel(providerId, modelId)) return { ok: false, error: 'Model is unavailable' }
 
   let tempDir: string | undefined
   try {
@@ -646,7 +648,7 @@ function flattenModelsDevCatalog(value: unknown): CatalogEntry[] {
     for (const [fallbackId, rawModel] of Object.entries(rawProvider.models)) {
       if (!isRecord(rawModel)) continue
       const id = cleanString(rawModel.id) ?? fallbackId
-      if (!id) continue
+      if (!id || retiredModel(providerId, id)) continue
       const entry: CatalogEntry = {
         providerId,
         providerName,

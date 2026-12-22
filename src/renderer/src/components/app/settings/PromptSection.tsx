@@ -85,8 +85,8 @@ export function PromptSection() {
         </SettingsRow>
       </SettingsGroup>
 
-      <SettingsGroup title={t('settings.promptBuiltIn')} description={t('settings.promptBuiltInDesc')}>
-        <div className="py-4">
+      <SettingsGroup divided={false} title={t('settings.promptBuiltIn')} description={t('settings.promptBuiltInDesc')}>
+        <div>
           {builtInPrompt === 'error' ? (
             <p role="alert" className="text-xs text-destructive">{t('systemPrompt.loadFailed')}</p>
           ) : (
@@ -105,8 +105,8 @@ export function PromptSection() {
         </div>
       </SettingsGroup>
 
-      <SettingsGroup title={t('settings.promptGroup')} description={path ? t('settings.promptFile', { path }) : undefined}>
-        <div className="space-y-3 py-4">
+      <SettingsGroup divided={false} title={t('settings.promptGroup')} description={path ? t('settings.promptFile', { path }) : undefined}>
+        <div className="space-y-3">
           <Input
             multiline
             rows={16}

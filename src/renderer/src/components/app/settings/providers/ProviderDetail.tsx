@@ -1,3 +1,4 @@
+import { retiredModel } from '../../../../../../shared/model-availability'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
@@ -7,7 +8,7 @@ import {
   PlugZap,
   Pencil,
   Search,
-  Globe,
+  Globe2,
   Loader2,
   LogOut,
   Plus,
@@ -232,7 +233,7 @@ export function ProviderDetail({
       .map((model, index) => ({ model, index }))
       .filter(({ model }) => {
         const id = typeof model?.id === 'string' ? model.id.trim() : ''
-        return !id || !composedIds.has(id)
+        return !id || !composedIds.has(id) && !retiredModel(provider.id, id)
       })
       .map(({ model, index }) => ({
         id: typeof model?.id === 'string' ? model.id : '',
@@ -248,7 +249,7 @@ export function ProviderDetail({
         base: null
       }))
     return [...composed, ...drafts]
-  }, [inventory, entry, configLoaded])
+  }, [inventory, entry, configLoaded, provider.id])
 
   const setEntryField = (patch: Partial<CustomProviderDTO>) => {
     mutate((draft) => {
@@ -525,7 +526,7 @@ export function ProviderDetail({
                     <p className="min-w-0 text-sm leading-ui text-muted-foreground">{t(provider.authenticated ? 'settings.providerOAuthConnected' : provider.id === 'google-ai-ultra' ? 'settings.googleUltraHint' : 'settings.oauthSignInDesc')}</p>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Button variant="outline" size="sm" disabled={busyAuth} onClick={() => void startOauth()}>
-                        <Globe className="size-3.5" />
+                        <Globe2 className="size-3.5" />
                         {t(provider.authenticated ? 'settings.relogin' : provider.id === 'openai' ? 'settings.signInWithChatGPT' : provider.id === 'google-ai-ultra' ? 'settings.signInWithGoogle' : 'settings.oauthSignIn')}
                       </Button>
                       {provider.authenticated ? (
@@ -563,7 +564,7 @@ export function ProviderDetail({
         </>}
       >
         <div className="space-y-3 py-4">
-          <Input value={query} onChange={setQuery} leftIcon={<Search />}
+          <Input value={query} onChange={setQuery} leftIcon={<Search />} classNames={{ input: 'text-sm' }}
             placeholder={t('settings.searchProviderModels')} aria-label={t('settings.searchProviderModels')} />
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Tabs value={filter} onValueChange={setFilter} variant="underline">

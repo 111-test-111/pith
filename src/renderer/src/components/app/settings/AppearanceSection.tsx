@@ -5,7 +5,7 @@ import { Input } from '@/components/motion/input'
 import { Checkbox } from '@/components/motion/checkbox'
 import { Tooltip } from '@/components/motion/tooltip'
 import { useFontSettings } from '@/lib/fonts'
-import { useSidebarGlass } from '@/lib/sidebar-glass'
+import { useSidebarTint } from '@/lib/sidebar-tint'
 import { setReduceMotion, useReduceMotion } from '@/lib/reduce-motion'
 import { setCompactTools, useCompactTools } from '@/lib/compact-tools'
 import { useShowFileChanges } from '@/lib/show-file-changes'
@@ -73,7 +73,7 @@ export function AppearanceSection({
   const { t, locale, setLocale } = useI18n()
   const { theme, setTheme } = useTheme()
   const [fonts, setFonts] = useFontSettings()
-  const [sidebarGlass, setSidebarGlass] = useSidebarGlass()
+  const [sidebarTint, setSidebarTint] = useSidebarTint()
   const reduceMotion = useReduceMotion()
   const compactTools = useCompactTools()
   const diffStyle = useDiffStyle()
@@ -153,17 +153,17 @@ export function AppearanceSection({
       <SettingsGroup title={t('settings.accent')} description={t('settings.accentDesc')}>
         <div className="py-4">
           <div className="flex flex-wrap gap-2.5">
-            {ACCENT_PRESETS.map((preset) => (
-              <Tooltip key={preset.id} content={t('settings.accentAria', { id: preset.id })}>
+            {ACCENT_PRESETS.map((id) => (
+              <Tooltip key={id} content={t('settings.accentAria', { id })}>
                 <button
                   type="button"
-                  aria-label={t('settings.accentAria', { id: preset.id })}
-                  aria-pressed={accent === preset.id}
-                  onClick={() => onAccentChange(preset.id)}
-                  className="grid size-6 place-items-center rounded-capsule transition-[filter] hover:brightness-110"
-                  style={{ background: preset.color }}
+                  data-accent={id}
+                  aria-label={t('settings.accentAria', { id })}
+                  aria-pressed={accent === id}
+                  onClick={() => onAccentChange(id)}
+                  className="grid size-6 place-items-center rounded-capsule bg-(--accent-swatch) transition-[filter] hover:brightness-110"
                 >
-                  {accent === preset.id ? <span className="size-2 rounded-full bg-white/90" /> : null}
+                  {accent === id ? <span className="size-2 rounded-full bg-white/90 dark:bg-primary-foreground" /> : null}
                 </button>
               </Tooltip>
             ))}
@@ -194,14 +194,14 @@ export function AppearanceSection({
           </RadioGroup>
         </SettingsRow>
         <SettingsRow
-          label={t('settings.sidebarGlass')}
-          description={t('settings.sidebarGlassDesc')}
+          label={t('settings.sidebarTint')}
+          description={t('settings.sidebarTintDesc')}
         >
           <Checkbox
             mark="square"
-            checked={sidebarGlass}
-            onCheckedChange={setSidebarGlass}
-            aria-label={t('settings.sidebarGlass')}
+            checked={sidebarTint}
+            onCheckedChange={setSidebarTint}
+            aria-label={t('settings.sidebarTint')}
           />
         </SettingsRow>
         <SettingsRow

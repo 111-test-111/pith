@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
   <style>@media(prefers-color-scheme:dark){:root{--paint-0:#77dcb5;--paint-1:#4fbd92;--paint-2:#8bdfbd}}</style>
-  <path d="M2.04 14H13.96" fill="none" stroke="var(--paint-0,#218664)" stroke-width="1.44" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M3.51 10.92v-5" fill="none" stroke="var(--paint-1,#67c79a)" stroke-width="3.23" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M8.01 10.92v-8.44" fill="none" stroke="var(--paint-0,#218664)" stroke-width="3.23" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M12.51 10.92v-6.82" fill="none" stroke="var(--paint-2,#40a27e)" stroke-width="3.23" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M2.04 14H13.96" fill="none" stroke="var(--paint-0,#218664)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M3.51 10.92v-5" fill="none" stroke="var(--paint-1,#67c79a)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M8.01 10.92v-8.44" fill="none" stroke="var(--paint-0,#218664)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M12.51 10.92v-6.82" fill="none" stroke="var(--paint-2,#40a27e)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

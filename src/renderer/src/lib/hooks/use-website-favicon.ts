@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTheme } from 'next-themes'
-import { getFaviconUrl } from '@/lib/favicon'
-import { cachedWebsiteFavicon, rememberWebsiteFavicon } from '@/lib/website-favicon-cache'
+import { getFaviconUrl, loadFaviconAsset } from '@/lib/favicon'
+import { cachedWebsiteFavicon, rememberWebsiteFavicon, type CachedIcon } from '@/lib/website-favicon-cache'
+import { useFaviconVisibility } from './use-favicon'
 import { faviconWebUrl, isWebsiteFaviconData, type WebsiteFaviconPage } from '../../../../shared/website-favicon'
 
 interface IconCandidate { src: string; media: string }
@@ -9,10 +10,9 @@ interface IconCandidate { src: string; media: string }
 const PAGE_CACHE_TTL_MS = 5 * 60_000
 const PAGE_CACHE_SIZE = 128
 const ICON_CACHE_TTL_MS = 7 * 24 * 60 * 60_000
-const ICON_TIMEOUT_MS = 4_000
 const COLOR_SCHEME_MEDIA = /\(\s*prefers-color-scheme\s*:\s*(light|dark)\s*\)/gi
 const pageCache = new Map<string, { icons: Promise<IconCandidate[]>; expires: number }>()
-const pendingIcons = new Map<string, Promise<{ src: string | null; expires: number }>>()
+const pendingIcons = new Map<string, Promise<CachedIcon>>()
 
 function parseIcons(page: WebsiteFaviconPage | null | undefined): IconCandidate[] {
   if (!page) return []
@@ -49,7 +49,7 @@ function pageIcons(url: string): Promise<IconCandidate[]> {
 
 /** Evaluate the media condition against the app's resolved theme. Chromium
  * evaluates the remaining parts of the query (viewport width, display, etc.). */
-function iconSources(icons: IconCandidate[], theme: string): string[] {
+function iconSources(icons: IconCandidate[], theme: string) {
   const themed: string[] = []
   const defaults: string[] = []
   for (const { src, media } of icons) {
@@ -61,61 +61,37 @@ function iconSources(icons: IconCandidate[], theme: string): string[] {
   }
   const candidates = [...new Set([...themed, ...defaults])]
   const fallback = candidates.at(-1)
-  return candidates.length > 4 && fallback ? [...candidates.slice(0, 3), fallback] : candidates
+  const sources = candidates.length > 4 && fallback ? [...candidates.slice(0, 3), fallback] : candidates
+  return sources.map(src => ({ src, themed: themed.includes(src) }))
 }
 
-async function decodeIcon(src: string): Promise<boolean> {
-  const image = new Image()
-  image.referrerPolicy = 'no-referrer'
-  image.src = src
-  const timer = window.setTimeout(() => image.removeAttribute('src'), ICON_TIMEOUT_MS)
-  try {
-    await image.decode()
-    return true
-  } catch {
-    return false
-  } finally {
-    window.clearTimeout(timer)
-  }
-}
-
-function loadIcon(key: string, page: string, theme: string): Promise<{ src: string | null; expires: number }> {
+async function loadIcon(themeKey: string, page: string, theme: string): Promise<CachedIcon> {
+  const previous = cachedWebsiteFavicon(page, themeKey)
+  // Upgrade existing offline images locally; their original declarations are unknown.
+  const fresh = previous && previous.expires > Date.now()
+  if (fresh && previous.mask !== undefined) return previous
+  const icons = fresh ? [] : await pageIcons(page)
+  const shared = icons.length > 0 && !icons.some(icon => /prefers-color-scheme/i.test(icon.media))
+  const key = shared ? page : themeKey
   const pending = pendingIcons.get(key)
   if (pending) return pending
-  const work = pageIcons(page).then(async (icons) => {
-    for (const src of iconSources(icons, theme)) {
-      const asset = isWebsiteFaviconData(src) || !window.pi?.browserFaviconImage
-        ? src : await window.pi.browserFaviconImage(src).catch(() => src)
-      if (asset && await decodeIcon(asset)) return asset
+  const work = (async (): Promise<CachedIcon> => {
+    for (const { src, themed } of iconSources(icons, theme)) {
+      const icon = await loadFaviconAsset(src, themed)
+      if (icon) return { ...icon, expires: Date.now() + ICON_CACHE_TTL_MS }
     }
-    return null
-  }).then(src => {
-    const entry = {
-      src: src ?? cachedWebsiteFavicon(key)?.src ?? null,
-      expires: Date.now() + (src ? ICON_CACHE_TTL_MS : PAGE_CACHE_TTL_MS)
+    const upgraded = previous?.src && previous.mask === undefined ? await loadFaviconAsset(previous.src) : null
+    return {
+      src: upgraded?.src ?? previous?.src ?? null,
+      mask: upgraded?.mask ?? previous?.mask ?? false,
+      expires: fresh ? previous.expires : Date.now() + PAGE_CACHE_TTL_MS
     }
-    rememberWebsiteFavicon(key, entry)
+  })().then(entry => {
+    rememberWebsiteFavicon(page, key, entry)
     return entry
   }).finally(() => pendingIcons.delete(key))
   pendingIcons.set(key, work)
   return work
-}
-
-let observer: IntersectionObserver | undefined
-const approachingLinks = new WeakMap<Element, () => void>()
-
-function observeLink(link: HTMLAnchorElement, ready: () => void): () => void {
-  const viewport = observer ??= new IntersectionObserver(entries => {
-    for (const { target, isIntersecting } of entries) {
-      if (isIntersecting) approachingLinks.get(target)?.()
-    }
-  }, { rootMargin: '160px' })
-  approachingLinks.set(link, ready)
-  viewport.observe(link)
-  return () => {
-    approachingLinks.delete(link)
-    viewport.unobserve(link)
-  }
 }
 
 export function useWebsiteFavicon(href: string | undefined, incomplete: boolean) {
@@ -124,22 +100,18 @@ export function useWebsiteFavicon(href: string | undefined, incomplete: boolean)
   const url = href ? faviconWebUrl(href) : null
   if (url) url.hash = ''
   const page = url?.href
-  const [nearbyPage, setNearbyPage] = useState<string>()
-  const [loaded, setLoaded] = useState<{ key: string; src: string | null; expires: number }>()
+  const [loaded, setLoaded] = useState<CachedIcon & { key: string }>()
   const key = page ? `${theme}:${page}` : undefined
-  const icon = key ? cachedWebsiteFavicon(key) ?? (loaded?.key === key ? loaded : undefined) : undefined
-  const needsLookup = !icon || icon.expires <= Date.now()
-  const ref = useCallback((link: HTMLAnchorElement | null) => {
-    if (!link || !page || incomplete || !needsLookup || nearbyPage === page) return
-    return observeLink(link, () => setNearbyPage(page))
-  }, [nearbyPage, page, incomplete, needsLookup])
+  const icon = page && key ? cachedWebsiteFavicon(page, key) ?? (loaded?.key === key ? loaded : undefined) : undefined
+  const needsLookup = !icon || icon.mask === undefined || icon.expires <= Date.now()
+  const { ref, visible } = useFaviconVisibility(page, !incomplete && needsLookup)
 
   useEffect(() => {
-    if (!key || !page || page !== nearbyPage || incomplete || !needsLookup) return
+    if (!key || !page || !visible || incomplete || !needsLookup) return
     let active = true
     void loadIcon(key, page, theme).then(icon => { if (active) setLoaded({ key, ...icon }) })
     return () => { active = false }
-  }, [key, page, nearbyPage, theme, incomplete, needsLookup])
+  }, [key, page, visible, theme, incomplete, needsLookup])
 
-  return { ref: page ? ref : undefined, src: icon?.src ?? null }
+  return { ref: page ? ref : undefined, src: icon?.src ?? null, mask: icon?.mask }
 }

@@ -143,6 +143,10 @@ try {
   assert.equal(fileTooltipLabel('../A3.pdf', '/'), 'A3.pdf')
   const homeTarget=localFileTarget('%7E/资料/Assignment%201%23%25.pdf#L12','/project')
   assert.deepEqual(homeTarget,{path:'~/资料/Assignment 1#%.pdf',line:12},'decode URL/line syntax without rebasing the home marker')
+  const range = {path:'/project/main.ts',line:12,endLine:24}
+  assert.deepEqual(localFileTarget('main.ts#L12C2-L24C5','/project'),range,'column anchors preserve both line endpoints')
+  assert.deepEqual(localFileTarget('main.ts:12-24','/project'),range,'colon ranges resolve to the same target')
+  assert.deepEqual(localFileTarget('main.ts#L12C2-L12C5','/project'),{path:range.path,line:12},'a same-line range has one line')
   assert.equal(resolveFromCwd('~/../docs/file.txt','/project'),'~/../docs/file.txt','dot segments wait until the home directory is known')
   assert.equal(resolveFromCwd('~\\docs\\file.txt','C:/project'),'~/docs/file.txt','Windows tool spelling retains home semantics')
   assert.deepEqual(localFileTarget('./~/literal.txt','/project'),{path:'/project/~/literal.txt'},'an explicit relative tilde directory remains literal')

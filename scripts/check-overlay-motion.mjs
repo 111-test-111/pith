@@ -89,12 +89,13 @@ window.sample=()=>Object.fromEntries(Object.entries(nodes()).map(([name,node])=>
   inert:!!node.closest('[inert]'),pointer:css.pointerEvents,
   rows:rows.map(row=>{const c=getComputedStyle(row);return{opacity:+c.opacity,filter:c.filter,transform:c.transform}})}];
 }));
-window.sampleModalSurfaces=()=>{
- const {center,modal}=nodes();
+window.sampleSurfaces=()=>{
+ const {popover,...panels}=nodes();
+ panels.popover=popover?.querySelector('[role=dialog]');
  const canvas=document.createElement('canvas');
  canvas.width=canvas.height=1;
  const ctx=canvas.getContext('2d');
- return Object.fromEntries(Object.entries({CenterMorphModal:center,MorphingModal:modal}).map(([name,node])=>{
+ return Object.fromEntries(Object.entries(panels).map(([name,node])=>{
   if(!node)return[name,null];
   const css=getComputedStyle(node);
   ctx.clearRect(0,0,1,1);
@@ -280,8 +281,8 @@ try {
   const systemReducedPanels = await evaluate('window.sample()')
   assert(Object.values(systemReducedPanels).every(panel => panel?.opacity === 1 && panel.scale === 1 && panel.x === 0 && panel.y === 0), 'OS reduced motion also lands every surface without transforms: ' + JSON.stringify(systemReducedPanels))
 
-  const modalSurfaces = await evaluate('window.sampleModalSurfaces()')
-  for (const [name, surface] of Object.entries(modalSurfaces)) {
+  const surfaces = await evaluate('window.sampleSurfaces()')
+  for (const [name, surface] of Object.entries(surfaces)) {
     assert(surface, `${name}: panel is mounted`)
     assert.deepEqual(surface.borderWidths, ['0px', '0px', '0px', '0px'], `${name}: panel has no outer border`)
     assert(surface.fillAlpha > 0, `${name}: panel retains its painted fill (${surface.backgroundColor})`)

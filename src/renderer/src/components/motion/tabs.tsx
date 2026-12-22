@@ -1,3 +1,4 @@
+// local patch (pi-app): keep control labels at regular weight in every state.
 "use client";
 // beui.dev/components/motion/tabs
 
@@ -143,12 +144,15 @@ export function TabsTrigger({
   children,
   className,
   indicatorClassName,
+  showIndicator = true,
   ...buttonProps
 }: {
   value: string;
   children: ReactNode;
   className?: string;
   indicatorClassName?: string;
+  /** local patch (pi-app): allow the trigger to paint selection without a shared layout animation. */
+  showIndicator?: boolean;
 } & Omit<ComponentPropsWithRef<"button">, "value" | "children" | "className" | "onClick" | "type" | "role" | "aria-selected">) {
   const { value: current, setValue, layoutId, variant, keyboardNavigation } = useTabs();
   const active = current === value;
@@ -180,7 +184,7 @@ export function TabsTrigger({
           // shares the row and off the add button at its end. Symmetric padding
           // and no negative margin put the box, its content and the indicator's
           // 1px rule on the row's own centre line.
-          "relative isolate px-3 py-1 text-sm font-medium transition-colors min-h-[44px] inline-flex items-center",
+          "relative isolate px-3 py-1 text-sm font-normal transition-colors min-h-[44px] inline-flex items-center",
           fillRadius,
           // local patch (pi-app): inactive tabs use a fill rather than a
           // border-only or text-only hover cue.
@@ -189,7 +193,7 @@ export function TabsTrigger({
         )}
       >
         {children}
-        {active ? (
+        {active && showIndicator ? (
         <motion.span
           layoutId={layoutId}
           layout="position"
@@ -211,7 +215,7 @@ export function TabsTrigger({
     // the button itself paints — the selected 7d/30d pill sat 1px proud on each
     // side of the hovered one.
     <div className="relative flex">
-      {active ? (
+      {active && showIndicator ? (
         <motion.span
           layoutId={layoutId}
           layout="position"
@@ -234,7 +238,7 @@ export function TabsTrigger({
         aria-selected={active}
         onClick={() => setValue(value)}
         className={cn(
-          "relative z-10 inline-flex items-center justify-center whitespace-nowrap bg-transparent px-3.5 py-1.5 text-sm font-medium outline-none",
+          "relative z-10 inline-flex items-center justify-center whitespace-nowrap bg-transparent px-3.5 py-1.5 text-sm font-normal outline-none",
           "transition-colors",
           active
             ? "text-foreground"

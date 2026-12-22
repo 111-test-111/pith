@@ -200,6 +200,7 @@ export function McpSection({ active, onOpenProviders }: { active: boolean; onOpe
       actions={
         <Input
           type="search"
+          classNames={{ input: 'text-sm' }}
           aria-label={t('mcp.search')}
           placeholder={t('mcp.search')}
           value={search}
@@ -389,7 +390,7 @@ export function McpSection({ active, onOpenProviders }: { active: boolean; onOpe
       <section aria-labelledby="mcp-servers-title">
         <div className="mb-4 flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
           <div className="min-w-0">
-            <h3 id="mcp-servers-title" className="text-base font-semibold text-foreground">{t('mcp.configuredTitle')}</h3>
+            <h3 id="mcp-servers-title" className="text-base font-medium text-foreground">{t('mcp.configuredTitle')}</h3>
             <LabelTooltip content={data.global.path} wrap wrapperClassName="mt-1 block max-w-full min-w-0">
               <p className="truncate font-mono text-xs leading-ui-tight text-muted-foreground">{shortenPath(data.global.path)}</p>
             </LabelTooltip>
@@ -581,7 +582,7 @@ function ServerRow({
       <McpServerIcon preset={preset} transport={server.transport} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-          <h4 className="min-w-0 truncate text-sm font-medium text-foreground">{displayName}</h4>
+          <h4 className="min-w-0 truncate text-sm text-foreground">{displayName}</h4>
           {statusMeta ? (
             <span className="inline-flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground">
               <span aria-label={t(statusMeta.labelKey)} data-mcp-status className={cn('size-1.5 shrink-0 rounded-full', statusMeta.dot)} />
@@ -743,7 +744,7 @@ function GlobalJsonConfig({ file }: { file: McpConfigFileDTO }) {
     <section>
       <div className="px-1 pb-2">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{title}</p>
+          <p className="text-xs uppercase tracking-wide text-muted-foreground">{title}</p>
           <LabelTooltip content={file.path} wrap wrapperClassName="min-w-0">
             <Button
               variant="ghost"
@@ -1359,7 +1360,7 @@ function ServerToolsDialog({
           <div className="flex min-w-0 items-center justify-between gap-3 pr-10">
             <div className="flex min-w-0 max-w-[40%] items-center gap-2">
               {statusMeta ? <span className={cn('size-1.5 shrink-0 rounded-full', statusMeta.dot)} /> : null}
-              <h2 className="truncate text-base font-semibold text-foreground">{title}</h2>
+              <h2 className="truncate text-base font-medium text-foreground">{title}</h2>
             </div>
             <div className="flex min-w-0 max-w-[60%] items-center justify-end gap-3">
               {statusMeta ? (
@@ -1396,7 +1397,7 @@ function ServerToolsDialog({
               <div className="space-y-4">
                 {detail.tools.length > 0 ? (
                   <section>
-                    <p className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                    <p className="mb-1.5 text-xs uppercase tracking-wide text-muted-foreground">
                       {t('mcp.toolsSection', { count: detail.tools.length })}
                     </p>
                     <ul className="space-y-2">
@@ -1408,7 +1409,7 @@ function ServerToolsDialog({
                 ) : null}
                 {detail.resources.length > 0 ? (
                   <section>
-                    <p className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                    <p className="mb-1.5 text-xs uppercase tracking-wide text-muted-foreground">
                       {t('mcp.resourcesSection', { count: detail.resources.length })}
                     </p>
                     <ul className="space-y-1.5">
@@ -1425,13 +1426,13 @@ function ServerToolsDialog({
                 ) : null}
                 {detail.prompts.length > 0 ? (
                   <section>
-                    <p className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                    <p className="mb-1.5 text-xs uppercase tracking-wide text-muted-foreground">
                       {t('mcp.promptsSection', { count: detail.prompts.length })}
                     </p>
                     <ul className="space-y-2">
                       {detail.prompts.map((prompt) => (
                         <li key={prompt.name} className="min-w-0 rounded-xl border border-border/60 bg-card px-3 py-2.5">
-                          <code className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs font-semibold text-foreground">
+                          <code className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs font-medium text-foreground">
                             {prompt.name}
                           </code>
                           {prompt.description ? (
@@ -1439,7 +1440,7 @@ function ServerToolsDialog({
                           ) : null}
                           {prompt.arguments && prompt.arguments.length > 0 ? (
                             <div className="mt-2 border-t border-border/60 pt-2">
-                              <p className="mb-1 text-micro font-medium uppercase tracking-wide text-muted-foreground/70">
+                              <p className="mb-1 text-micro uppercase tracking-wide text-muted-foreground/70">
                                 {t('mcp.promptArguments')}
                               </p>
                               <ul className="space-y-1">
@@ -1479,7 +1480,7 @@ function ToolDetailBlock({ tool }: { tool: McpServerDetailDTO['tools'][number] }
   return (
     <li className="min-w-0 rounded-xl border border-border/60 bg-card px-3 py-2.5">
       <div className="flex flex-wrap items-center gap-1.5">
-        <code className="rounded-control bg-muted px-1.5 py-0.5 font-mono text-xs font-semibold text-foreground">
+        <code className="rounded-control bg-muted px-1.5 py-0.5 font-mono text-xs font-medium text-foreground">
           {tool.name}
         </code>
         {tool.exposure ? (

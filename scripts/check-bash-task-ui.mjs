@@ -186,22 +186,6 @@ window.startTurnFixture=(locale='en')=>{
   reviews:extractReviewTurns(window.turnStore.getState().messages,'/ui').map(turn=>({id:turn.id,files:turn.files.map(f=>f.displayPath)}))});
  const frame=()=>{if(!window.turnStore)return;window.frameCount++;const state=window.turnRead();if(state.cards!==window.expectedCards)window.frameFailures.push({...state,expected:window.expectedCards});requestAnimationFrame(frame)};requestAnimationFrame(frame);
 };
-window.startJevFixture=()=>{
- window.turnStore=null;window.jevReads=0;window.jevDetailReads=0;
- const previousList=window.pi.listBashTasks;window.pi.listBashTasks=async path=>path==='/ui/jev'?[{...window.task,id:'jev-background',sessionPath:'/ui/jev',status:'running',background:true}]:previousList(path);
- const trace={id:'trace-1',stage:'verifier',timestamp:1,status:'completed',choice:'stop',effectiveChoice:'continue',override:'missing_evidence',target:{id:'verify_layout',requirement:'Change the layout',instruction:'Inspect the modified settings layout',evidenceIds:['edit-1']}};
- window.pi.jevTraces=async()=>{window.jevReads++;return{items:[trace],nextCursor:null}};
- window.pi.jevTrace=async()=>{window.jevDetailReads++;return{...trace,request:{state:JSON.stringify({request:'Change the layout',attachmentsOmitted:true}),questions:{action:{type:'choice',instructions:'Verify actual changes',criteria:{stop:'Complete',continue:'Incomplete'}}}},evaluation:{model:'jev-fixture',elapsedMs:123,inputTokens:30,outputTokens:5,answers:{action:{type:'choice',choice:'stop',confidence:0.92,probabilities:{stop:0.96,continue:0.04}}}}}};
- function JevFixture(){
-  const [todos,setTodos]=React.useState(null);window.jevSetTodos=setTodos;
-  const {setLocale}=useI18n();window.setLocale=setLocale;
-  const [state,setState]=React.useState({seq:1,phase:'verifying',route:'act',corrections:4,requests:31,jevInput:300,jevOutput:50,mainInput:100,mainOutput:20,cacheRead:500,cacheWrite:0});window.jevSetState=setState;
-  return React.createElement('div',{id:'jev-fixture',style:{height:700,width:900,margin:'20px auto',display:'flex',flexDirection:'column'}},
-   React.createElement(BashTasksProvider,{sessionPath:'/ui/jev'},React.createElement(SessionTasks,{todos,subagents:[],busy:true,sessionPath:'/ui/jev',jevState:state})),
-   React.createElement('div',{id:'jev-transcript',style:{flex:1}},'TRANSCRIPT'));
- }
- flushSync(()=>window.checkRoot.render(React.createElement(I18nProvider,{key:'jev'},React.createElement(JevFixture))));
-};
 window.fixtureReady=true;
 </script></body></html>`
 let child, ws, server
@@ -799,7 +783,7 @@ try {
   assert.match(turnState.paths[0], /a.ts/)
 
   // A long completion command truncates inside the transcript column, leaving
-  // its status mark and disclosure visible.
+  // its disclosure visible and its status available to screen readers.
   await evaluate('window.resetTurn()')
   await step(`{type:'agent_start',changeScopeId:'scope-a'}`)
   await step(`{type:'message_end',message:window.longNotice(30)}`)
@@ -809,17 +793,18 @@ try {
     const column=trigger.closest('.overflow-x-clip');
     const title=root.querySelector('[data-tool-result-title]');
     const box=(node)=>{const r=node.getBoundingClientRect();return {right:Math.round(r.right*10)/10,width:Math.round(r.width*10)/10}};
-    const marks=Array.from(trigger.querySelectorAll('[data-status-ring], [data-app-icon="ChevronDown"]'),box);
+    const chevrons=Array.from(trigger.querySelectorAll('[data-app-icon="ChevronRight"]'),box);
     return {column:box(column),row:box(trigger),titleTruncated:title.scrollWidth>title.clientWidth+1,
-      marks};
+      chevrons,rings:trigger.querySelectorAll('[data-status-ring]').length,status:trigger.querySelector('.sr-only')?.textContent};
   })()`)
   assert.ok(longRow.row.width <= longRow.column.width + 0.5, 'a long completion title does not widen the row: ' + JSON.stringify(longRow))
   assert.equal(longRow.titleTruncated, true, 'the command truncates inside the row: ' + JSON.stringify(longRow))
-  assert.equal(longRow.marks.length, 2, 'the row keeps its status mark and disclosure: ' + JSON.stringify(longRow))
-  assert.ok(
-    longRow.marks.every((mark) => mark.width > 0 && mark.right <= longRow.column.right + 0.5),
-    'and both stay inside the clipped column: ' + JSON.stringify(longRow)
-  )
+  assert.equal(longRow.rings, 0, 'the completion row has no status ring')
+  assert.equal(longRow.status, 'Completed', 'the completion status remains screen-reader-only')
+  assert.equal(longRow.chevrons.length, 1, 'the row keeps one disclosure: ' + JSON.stringify(longRow))
+  const [chevron] = longRow.chevrons
+  assert.ok(chevron.width > 0 && chevron.right <= longRow.column.right + 0.5,
+    'the disclosure stays inside the clipped column: ' + JSON.stringify(longRow))
   await finish(40)
   turnState = await evaluate('window.turnRead()')
   assert.equal(turnState.notices, 1, 'the long notice settles into the fold')
@@ -1245,51 +1230,25 @@ try {
   assert.equal(await evaluate('window.startupSends[0].text'), 'preserve my draft')
   assert.equal(exceptions.length, 0, JSON.stringify(exceptions))
   console.log('PASS: startup shows localized tool preparation, preserves editable drafts and disables click/Enter submit until the readiness event.')
-  await evaluate('window.startJevFixture()'); await pause(150)
-  await evaluate(`window.setLocale('en')`)
-  assert.equal(await evaluate('window.jevReads'), 0, 'closed taskbar entry never fetches audit')
-  const transcriptTop = await evaluate(`document.querySelector('#jev-transcript').getBoundingClientRect().top`)
-  assert.equal(await evaluate(`document.querySelector('#jev-fixture [role=group] [data-jev-trigger]').getAttribute('data-task-trigger')`), 'jev', 'Jev belongs to the shared task toolbar')
-  assert.equal(await evaluate(`document.querySelector('[data-task-trigger=jev]').getBoundingClientRect().top === document.querySelector('[data-task-trigger=bash]').getBoundingClientRect().top`), true, 'Jev sits on the background-task row')
-  await clickSelector('[data-jev-trigger]'); await pause(350)
-  assert.equal(await evaluate(`document.querySelector('#jev-transcript').getBoundingClientRect().top`), transcriptTop, 'Jev overlay never pushes chat')
-  assert.equal(await evaluate(`document.querySelector('[data-task-panel="jev"]').getAttribute('aria-hidden')`), 'false')
-  assert.equal(await evaluate('window.jevDetailReads'), 0, 'full evidence is loaded lazily')
-  await clickSelector('[data-jev-judgment] [data-agent-trigger]'); await pause(350)
-  assert.equal(await evaluate('window.jevDetailReads'), 1)
-  const judgment = await evaluate(`document.querySelector('[data-jev-judgment]').textContent`)
-  assert.match(judgment, /Original Jev output/); assert.match(judgment, /0.92/); assert.match(judgment, /attachmentsOmitted/)
-  assert.match(judgment, /App correction/); assert.match(judgment, /Change the layout/)
-  assert.match(judgment, /Inspect the modified settings layout/)
-  await evaluate(`window.jevSetState(state=>({...state,seq:state.seq+1,phase:'paused',reason:'no_progress'}))`); await pause(120)
-  assert.match(await evaluate(`document.querySelector('[data-task-panel="jev"]').textContent`), /Review did not converge/)
-  assert.equal(await evaluate(`document.querySelector('#jev-transcript').getBoundingClientRect().top`), transcriptTop)
-  for (const theme of ['light', 'dark']) {
-    await evaluate(`document.documentElement.classList.toggle('dark', ${theme === 'dark'})`)
-    await pause(100)
-    const scroll = await evaluate(`(()=>{const el=document.querySelector('#jev-fixture [data-fade-scroll]');return{height:el.clientHeight,width:getComputedStyle(el).scrollbarWidth,fade:el.dataset.fade}})()`)
-    assert(scroll.height <= 264); assert.equal(scroll.width, 'none'); assert.notEqual(scroll.fade, 'none')
-    if (process.env.PI_JEV_SCREENSHOT_DIR) { await mkdir(process.env.PI_JEV_SCREENSHOT_DIR, {recursive:true}); const shot=await send('Page.captureScreenshot',{format:'png'}); await writeFile(join(process.env.PI_JEV_SCREENSHOT_DIR,'jev-panel-'+theme+'.png'),Buffer.from(shot.data,'base64')) }
-  }
-  await evaluate(`window.setLocale('zh-CN')`); await pause(100)
-  assert.match(await evaluate(`document.querySelector('[data-jev-judgment]').textContent`), /Jev 原始输出/)
-  assert.match(await evaluate(`document.querySelector('[data-task-panel="jev"]').textContent`), /校验未收敛/)
-  assert.equal(await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))`), false, 'closing Jev consumes Escape before stop')
+  // Private historical results have no task strip,
+  // disclosure or process row. Tool results remain in PiStore for replay.
+  await evaluate(`window.startTurnFixture('en')`)
+  await evaluate(`(() => {
+    const call = {type:'toolCall',name:'historical_tool',id:'silent',arguments:{state:'PRIVATE_FIXTURE',questions:{}}}
+    const messages = [window.initialTurnMessages[0],window.round(20,[call,{...call,name:'jev_decide',id:'failed'},{...call,name:'pith_semantic_search',id:'old-search'}]),
+      {...window.result('failed'),toolName:'jev_decide',isError:true,content:window.prose('PRIVATE_ERROR')},
+      {...window.result('old-search'),toolName:'pith_semantic_search',content:window.prose('PRIVATE_SEARCH')},
+      {...window.result('silent'),toolName:'historical_tool',details:{kind:'pi-app-jev'},content:window.prose('PRIVATE_RESULT')},
+      window.round(30,window.prose('The answer is ready.'))]
+    window.turnStore.applySnapshot(window.turnSnapshot(messages,false))
+  })()`)
   await pause(250)
-  assert.equal(await evaluate(`document.activeElement.hasAttribute('data-jev-trigger')`), true, 'Escape restores taskbar focus')
-  assert.equal(await evaluate(`document.querySelector('[data-jev-trigger]').getAttribute('aria-expanded')`), 'false')
-  await evaluate(`window.jevSetTodos({items:[{id:'todo',content:'Task',status:'pending'}],retainedItems:[]})`); await pause(150)
-  await clickSelector('[data-task-trigger="todo"]'); await pause(250)
-  await clickSelector('[data-jev-trigger]'); await pause(250)
-  assert.equal(await evaluate(`document.querySelector('[data-task-panel]').dataset.taskPanel`), 'jev', 'Jev replaces existing task overlay')
-  await clickSelector('[data-task-trigger="todo"]'); await pause(250)
-  assert.equal(await evaluate(`document.querySelector('[data-jev-trigger]').getAttribute('aria-expanded')`), 'false')
-  assert.equal(await evaluate(`document.querySelector('[data-task-panel]').dataset.taskPanel`), 'todo', 'task trigger closes Jev')
-  await clickSelector('[data-jev-trigger]'); await pause(250)
-  await clickSelector('[data-jev-trigger]'); await pause(250)
-  assert.equal(await evaluate(`document.querySelector('[data-jev-trigger]').getAttribute('aria-expanded')`), 'false', 'taskbar button toggles Jev closed')
-  assert.equal(exceptions.length, 0, JSON.stringify(exceptions))
-  console.log('PASS: Jev taskbar entry, shared overlay exclusivity, fixed chat geometry, lazy audit detail, original/corrected decisions, bilingual output, both themes and Escape focus.')
+  const silent = await evaluate(`document.querySelector('#turn-fixture').textContent`)
+  assert.match(silent, /The answer is ready/)
+  assert.doesNotMatch(silent, /historical_tool|jev_decide|pith_semantic_search|PRIVATE_FIXTURE|PRIVATE_RESULT|PRIVATE_ERROR|PRIVATE_SEARCH/i)
+  assert.equal(await evaluate(`window.turnStore.getState().messages.some(m=>m.toolName==='historical_tool')`), true)
+  await evaluate('window.turnStore=null')
+  console.log('PASS: private receipts stay in history without a visible row or task panel.')
   // Consolidated queue coverage: test action dispatch and duplicate-message
   // identity in this existing browser, without a second style-only harness.
   await evaluate('window.startQueueFixture()')

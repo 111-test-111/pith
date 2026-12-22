@@ -52,7 +52,6 @@ import {createRoot} from 'react-dom/client';
 import {SettingsPage} from '/src/components/app/settings/SettingsPage.tsx';
 import {initUsageStats} from '/src/lib/usage-stats-store.ts';
 import {applyGeneralSettings} from '/src/lib/general-settings.ts';
-import {JevWorkflowStatus} from '/src/components/app/JevWorkflowStatus.tsx';
 import {I18nProvider, useI18n} from '/src/i18n/index.tsx';
 import en from '/src/i18n/locales/en.ts';
 import zh from '/src/i18n/locales/zh-CN.ts';
@@ -98,7 +97,6 @@ const usage = {
   records: [{ startTs: Date.now() - 36e5, endTs: Date.now() - 35e5, models: [{ provider: 'deepseek', model: 'chat', tokens: 5e4 }], tokens: 5e4, cost: 0.21, requests: 3 }],
   recordsTruncated: false
 };
-let jev = { mode: 'off', choice: true, score: true, noul: true, keySource: 'missing' };
 window.modelConfig = { providers: { openrouter: { modelOverrides: {
   'fixture/alpha': { hidden: true }, 'fixture/beta': { hidden: true }
 } } } };
@@ -113,16 +111,8 @@ window.pi = {
   memoryOrganization: () => count('memoryOrganization', { revision: 0, running: false, lastCompletedAt: null, error: null }),
   onMemoryOrganizationChanged: () => () => {},
   onMemoryChanged: () => () => {},
-  jevSettings: () => count('jevSettings', jev),
-  updateJevSettings: (update) => {
-    if (window.jevUpdateFailure) return count('updateJevSettings', { ok: false, code: 'authentication' });
-    jev = { ...jev, ...update.preferences, ...('apiKey' in update ? { keySource: update.apiKey ? 'saved' : 'missing' } : {}) };
-    return count('updateJevSettings', { ok: true, data: jev });
-  },
-  testJev: () => count('testJev', window.jevFailure ? {ok:false,code:'authentication'} : {ok:true,data:{
-    model:'jev-1.13.0', elapsedMs:120, inputTokens:100, outputTokens:30,
-    answers:{category:{type:'choice',choice:'bug'},severity:{type:'score',score:1.9},reproducible:{type:'noul',noul:0.99}}
-  }}),
+  resourceRuntime: async () => ({ ok: false }),
+  resourceStorage: async () => ({ ok: false }),
   appInfo: async () => {
     await window.appInfoGate;
     return count('appInfo', structuredClone(appInfo));
@@ -259,13 +249,7 @@ window.panels = () => [...document.querySelectorAll('[data-settings-scrollport]'
   // Anything section-specific beyond the header scaffold.
   content: p.querySelectorAll('input,button,canvas,table,[data-slot],[data-tool],[role=switch]').length
 }));
-// Trailing rail tag (e.g. Beta) is part of the trigger's text; tab lookup
-// compares the label without it so the registry stays addressable by name.
-window.tab = (label) => [...document.querySelectorAll('[role=tab]')].find((b) => {
-  const badge = b.querySelector('[data-tab-badge]');
-  const text = (badge ? b.textContent.replace(badge.textContent, '') : b.textContent).trim();
-  return text === label;
-});
+window.tab = (label) => [...document.querySelectorAll('[role=tab]')].find(b => b.textContent.trim() === label);
 window.openTab = async (label) => { window.tab(label).click(); await new Promise((r) => setTimeout(r, 350)); };
 // React tracks its own value, so a scripted edit goes through the native
 // setter and a bubbling input event — the same path a keystroke takes.
@@ -281,17 +265,13 @@ window.callsOf = (name) => window.calls.filter((c) => c === name).length;
 
 const h = React.createElement;
 function LocaleBridge(){ window.changeLocale = useI18n().setLocale; return null; }
-function WorkflowFixture(){
-  const [state,setState]=React.useState(null); window.setWorkflow=setState;
-  return h(JevWorkflowStatus,{state});
-}
 // Match the shell entry: one cache read and a push subscription before any tab mounts.
 initUsageStats();
 initUsageStats();
 applyGeneralSettings(appInfo);
 const root = createRoot(document.getElementById('root'));
 window.showSettings = open => root.render(
-  h(I18nProvider, null, h(LocaleBridge), h(SettingsPage, { open, onBack: () => {}, accent: 'violet', onAccentChange: () => {} }), h(WorkflowFixture))
+  h(I18nProvider, null, h(LocaleBridge), h(SettingsPage, { open, onBack: () => {}, accent: 'violet', onAccentChange: () => {} }))
 );
 window.holdAppInfo = () => { window.appInfoGate = new Promise(resolve => { window.releaseAppInfo = resolve; }); };
 window.holdAppInfo();
@@ -401,6 +381,8 @@ app.on('window-all-closed',()=>app.quit());`
     console.log('WAIT STATE', await evaluate('JSON.stringify({dialogs:[...document.querySelectorAll("[role=dialog]")].map(dialog=>({name:dialog.getAttribute("aria-label"),text:dialog.innerText})),saveButton:[...document.querySelectorAll("button")].filter(button=>button.textContent.trim()===window.en["settings.saveModel"]).map(button=>({disabled:button.disabled,inert:!!button.closest("[inert]")})),writes:window.savedModelsConfigs.length,calls:window.calls.slice(-12),exceptions:document.querySelectorAll("[role=alert]").length})'))
     assert.fail(message)
   }
+  // The compact-window scenarios switch between native and emulated 1x displays.
+  const frameWidth = () => evaluate("matchMedia('(min-resolution: 2dppx)').matches ? '0.5px' : '1px'")
   const checkFieldBorder = async (input, radius) => {
     const state = () => evaluate(`(async () => {
       const field = ${input}.parentElement;
@@ -422,22 +404,24 @@ app.on('window-all-closed',()=>app.quit());`
     })()`)
     await moveAway()
     const idle = await state()
-    assert.deepEqual(idle.chrome.borders, Array(4).fill('1px'))
+    assert.deepEqual(idle.chrome.borders, Array(4).fill(await frameWidth()))
     assert.equal(idle.chrome.radius, radius)
     assert.notEqual(idle.color, 'rgba(0, 0, 0, 0)', 'the frame is visible at rest')
     assert.equal(idle.chrome.fill, 'rgba(0, 0, 0, 0)')
-    assert.equal(idle.chrome.shadow, 'none')
+    assert.notEqual(idle.chrome.shadow, 'none', 'the field casts a soft shadow')
     assert.equal(idle.chrome.outline, 'none')
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
     await waitFor(`${input}.parentElement.matches(':hover')`, 'pointer enters the field')
     assert.deepEqual(await state(), idle, 'hover leaves the field border and geometry unchanged')
     await evaluate(`${input}.focus({ preventScroll: true })`)
     assert.ok(await evaluate(`document.activeElement === ${input}`))
-    assert.deepEqual(await state(), idle, 'focus keeps the resting border even with the pointer inside')
+    const focused = await state()
+    assert.notEqual(focused.color, idle.color, 'focus highlights the field border')
+    assert.deepEqual(focused.chrome, idle.chrome, 'focus preserves geometry, fill and shadow')
     await moveAway()
-    assert.deepEqual(await state(), idle, 'focus alone leaves the border unchanged')
+    assert.deepEqual(await state(), focused, 'the highlight follows focus when the pointer leaves')
     await evaluate(`${input}.blur()`)
-    assert.deepEqual(await state(), idle, 'blur preserves the frame')
+    assert.deepEqual(await state(), idle, 'blur restores the resting frame')
   }
   for (let i = 0; i < 200; i++) {
     if (await evaluate(`!!window.fixtureReady && !!document.querySelector('[role=tablist]')`)) break
@@ -781,8 +765,6 @@ app.on('window-all-closed',()=>app.quit());`
   await send('Input.insertText', { text: 'An attempted edit.' })
   assert.equal(await evaluate(`${builtInPrompt}.value`), await evaluate('window.promptFixture.builtIn'), 'typing cannot change the built-in text')
 
-  // Jev uses native controls, never reads a secret back, and retains only an unsaved draft.
-  assert.equal(await evaluate('window.callsOf("jevSettings")'), 0)
   // The last section remains reachable by mouse when the settings rail is taller than the window.
   await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 560, deviceScaleFactor: 1, mobile: false })
   const tabCenter = label => `(() => {
@@ -791,115 +773,18 @@ app.on('window-all-closed',()=>app.quit());`
   })()`
   await send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...await evaluate(tabCenter('General')), deltaX: 0, deltaY: 900 })
   await waitFor(`(() => {
-    const { x, y } = ${tabCenter('Jev')};
-    return window.tab('Jev').contains(document.elementFromPoint(x, y));
+    const { x, y } = ${tabCenter('Resources')};
+    return window.tab('Resources').contains(document.elementFromPoint(x, y));
   })()`, 'the last settings tab becomes visible after scrolling the rail')
-  const jevTabCenter = await evaluate(tabCenter('Jev'))
-  await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...jevTabCenter, button: 'left', clickCount: 1 })
-  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...jevTabCenter, button: 'left', clickCount: 1 })
-  await waitFor('window.callsOf("jevSettings") === 1', 'the final tab opens from a short window')
+  const lastTabCenter = await evaluate(tabCenter('Resources'))
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...lastTabCenter, button: 'left', clickCount: 1 })
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...lastTabCenter, button: 'left', clickCount: 1 })
+  await waitFor('window.tab("Resources").getAttribute("aria-selected") === "true"', 'the final tab opens from a short window')
   await send('Emulation.clearDeviceMetricsOverride')
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
   await pause(350)
-  // The Jev rail row carries a trailing Beta tag: it sits inside the tab, after
-  // the label, and stays on the row's own line box instead of inflating it.
-  const jevBadge = await evaluate(`(() => { const tab = window.tab('Jev'); const badge = tab.querySelector('[data-tab-badge]'); const box = badge.getBoundingClientRect(); const row = tab.getBoundingClientRect(); const heights = (label) => Math.round(window.tab(label).getBoundingClientRect().height); return { text: badge.textContent, inside: box.left > window.tab('Jev').querySelector('svg').getBoundingClientRect().right, top: Math.round(box.top), bottom: Math.round(box.bottom), rowTop: Math.round(row.top), rowBottom: Math.round(row.bottom), jevHeight: heights('Jev'), generalHeight: heights('General') } })()`)
-  console.log('CONTROL jev tab badge', JSON.stringify(jevBadge))
-  assert.equal(jevBadge.text, await evaluate('window.en["settings.beta"]'), 'the Jev tab shows the Beta tag')
-  assert(jevBadge.inside, `the Beta tag renders inside the Jev tab (${JSON.stringify(jevBadge)})`)
-  assert(jevBadge.top >= jevBadge.rowTop && jevBadge.bottom <= jevBadge.rowBottom, `the Beta tag stays inside the tab row (${JSON.stringify(jevBadge)})`)
-  assert.equal(jevBadge.jevHeight, jevBadge.generalHeight, `the Beta tag does not inflate the Jev tab row (${JSON.stringify(jevBadge)})`)
-  const jevButton = label => `[...document.querySelectorAll('[data-jev-settings] button')].find(b=>b.textContent.trim()===${JSON.stringify(label)})`
-  const clickJev = async label => { await evaluate(`${jevButton(label)}.click()`); await pause(100) }
-  assert.equal(await evaluate(`${jevButton('Test connection')}.disabled`), true)
-  // No secret field lives in the section: the credentials group is a status row
-  // whose action opens a dedicated dialog, so the input exists only while the
-  // user is entering a key.
-  assert.equal(await evaluate(`document.querySelectorAll('[data-jev-settings] input').length`), 0, 'the key field is dialog-only')
-  // The three runtime modes are one row, not a stack: a single shared top edge
-  // with three distinct lefts. (Regression guard: the group defaults to
-  // vertical, which read as three separate settings.)
-  const jevRadios = await evaluate(`[...document.querySelectorAll('[data-jev-settings] [role=radio]')].map(el => { const r = el.getBoundingClientRect(); return { top: Math.round(r.top), left: Math.round(r.left) } })`)
-  assert.equal(jevRadios.length, 3, 'all three Jev modes render')
-  console.log('CONTROL jev radios', JSON.stringify(jevRadios))
-  assert.equal(new Set(jevRadios.map(r => r.top)).size, 1, `the Jev modes share one row (${JSON.stringify(jevRadios)})`)
-  assert.equal(new Set(jevRadios.map(r => r.left)).size, 3, `each Jev mode holds its own column (${JSON.stringify(jevRadios)})`)
-  await evaluate(`[...document.querySelectorAll('[data-jev-settings] [role=radio]')].find(el=>el.closest('label').textContent.includes('Provide tool')).click()`)
-  await pause(100)
-  assert.equal(await evaluate(`[...document.querySelectorAll('[data-jev-settings] [role=radio]')].find(el=>el.closest('label').textContent.includes('Provide tool')).getAttribute('aria-checked')`), 'true')
-  await evaluate(`[...document.querySelectorAll('[data-jev-settings] [role=radio]')].find(el=>el.closest('label').textContent.includes('Jev workflow')).click()`)
-  await pause(100)
-  assert.equal(await evaluate(`document.querySelector('[data-jev-settings] [aria-label="Choice"]').disabled`), true)
-  assert.match(await evaluate(`document.querySelector('[data-jev-settings]').textContent`), /no round, request or duration cap/)
-  // The mode help is one condensed line in workflow mode — the longest copy.
-  const jevHelp = await evaluate(`(() => { const p = document.querySelector('[data-jev-settings] [role=group] p'); const style = getComputedStyle(p); return { lines: p.getClientRects().length, text: p.textContent, height: Math.round(p.getBoundingClientRect().height), lineHeight: Math.round(parseFloat(style.lineHeight)) } })()`)
-  console.log('CONTROL jev mode help', JSON.stringify({ lines: jevHelp.lines, height: jevHelp.height, lineHeight: jevHelp.lineHeight }))
-  assert.equal(jevHelp.lines, 1, `the workflow mode help stays one line (${JSON.stringify(jevHelp)})`)
-  await evaluate(`window.setWorkflow({seq:1,phase:'verifying',route:'act',corrections:1,requests:2,jevInput:30,jevOutput:5,mainInput:100,mainOutput:20,cacheRead:50,cacheWrite:0})`)
-  await pause(100)
-  assert.match(await evaluate(`document.querySelector('[data-jev-workflow]').textContent`), /Jev · verifying/)
-  // Type a key into the dialog, leave the section and come back: the draft
-  // survives (component stays mounted) and nothing is written until Save.
-  const typeKey = value => evaluate(`(()=>{const el=document.querySelector('[data-jev-settings] input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify(value)});el.dispatchEvent(new Event('input',{bubbles:true}))})()`)
-  const jevWritesBefore = await evaluate('window.callsOf("updateJevSettings")')
-  await clickJev('Set API key')
-  assert.equal(await evaluate(`document.querySelector('[data-jev-settings] input').type`), 'password')
-  assert.equal(await evaluate(`document.querySelector('[data-jev-settings] input').getAttribute('aria-label')`), await evaluate('window.en["jev.apiKey"]'))
-  await typeKey('fixture-key-only')
-  assert.equal(await evaluate('window.callsOf("updateJevSettings")'), jevWritesBefore, 'typing never writes the key')
-  await evaluate(`window.openTab('General')`)
-  await evaluate(`window.openTab('Jev')`)
-  assert.equal(await evaluate(`document.querySelector('[data-jev-settings] input').value`), 'fixture-key-only')
-  assert.equal(await evaluate('window.callsOf("jevSettings")'), 1)
-  // A rejected key keeps the dialog open with the failure on the field itself;
-  // the section-level alert stays off screen while the dialog owns the error.
-  await evaluate('window.jevUpdateFailure = true')
-  await clickJev('Save key')
-  assert.equal(await evaluate(`document.querySelector('[data-jev-settings] input').value`), 'fixture-key-only', 'a failed save keeps the draft in the open dialog')
-  assert.equal(await evaluate(`document.querySelectorAll('[data-jev-settings] [role=alert]').length`), 1)
-  assert.match(await evaluate(`document.querySelector('[data-jev-settings] [role=alert]').textContent`), /rejected the API key/)
-  await evaluate('window.jevUpdateFailure = false')
-  await clickJev('Save key')
-  // The panel animates out, so the dialog's input leaves the DOM a few frames
-  // after the write resolves.
-  await pause(400)
-  assert.equal(await evaluate(`document.querySelectorAll('[data-jev-settings] input').length`), 0, 'the dialog closes once the key is stored')
-  assert.equal(await evaluate(`document.querySelectorAll('[data-jev-settings] [role=alert]').length`), 0)
-  assert.equal(await evaluate(`${jevButton('Test connection')}.disabled`), false)
-  await clickJev('Test connection')
-  assert.match(await evaluate(`document.querySelector('[data-jev-result]').textContent`), /Connected.*jev-1.13.0/)
-  // The result reports pass/fail only — the example answers are a fixture, so
-  // they must not reappear as if the reader could act on them.
-  assert.doesNotMatch(await evaluate(`document.querySelector('[data-jev-result]').textContent`), /severity|Example|severity 2\.00/)
-  // Credentials share one group with the connection test, but the key itself
-  // still collapses to a single status row: no key field on its own line, and
-  // the row's actions sit beside the status text.
-  const jevCredentials = await evaluate(`(() => { const row = [...document.querySelectorAll('[data-jev-settings] [data-settings-row]')].find(r => r.textContent.includes(window.en['jev.keyStatus'])); const box = row.getBoundingClientRect(); const buttons = [...row.querySelectorAll('button')].map(b => Math.round(b.getBoundingClientRect().top)); return { buttons, rowTop: Math.round(box.top), rowBottom: Math.round(box.bottom) } })()`)
-  console.log('CONTROL jev credentials', JSON.stringify(jevCredentials))
-  assert.equal(jevCredentials.buttons.length, 2, `the saved key offers replace and remove (${JSON.stringify(jevCredentials)})`)
-  assert(jevCredentials.buttons.every(top => top > jevCredentials.rowTop && top < jevCredentials.rowBottom), `both key actions stay on the status row (${JSON.stringify(jevCredentials)})`)
-  await evaluate('window.jevFailure = true')
-  await clickJev('Test connection')
-  assert.match(await evaluate(`document.querySelector('[data-jev-settings] [role=alert]').textContent`), /rejected the API key/)
   await evaluate('window.changeLocale("zh-CN")')
   await pause(100)
-  assert.match(await evaluate(`document.querySelector('[data-jev-settings] [role=alert]').textContent`), /拒绝了此密钥/)
-  assert.match(await evaluate(`document.querySelector('[data-jev-workflow]').textContent`), /Jev · 正在校验/)
-  await evaluate(`window.setWorkflow(null)`)
-  await evaluate('window.jevFailure = false')
-  await clickJev('测试连接')
-  assert.match(await evaluate(`document.querySelector('[data-jev-result]').textContent`), /连接成功/)
-  if (process.env.PI_JEV_SCREENSHOT_DIR) {
-    await mkdir(process.env.PI_JEV_SCREENSHOT_DIR, {recursive:true})
-    for (const theme of ['light','dark']) {
-      await evaluate(`document.documentElement.classList.toggle('dark', ${theme === 'dark'})`)
-      await pause(100)
-      const shot = await send('Page.captureScreenshot', {format:'png'})
-      await writeFile(join(process.env.PI_JEV_SCREENSHOT_DIR, `jev-${theme}.png`), Buffer.from(shot.data,'base64'))
-    }
-  }
-  await clickJev('移除已保存的密钥')
-  assert.equal(await evaluate(`${jevButton('测试连接')}.disabled`), true)
 
   // The OpenAI OAuth action introduced by the SDK names ChatGPT explicitly
   // in both locales and keeps the existing provider login IPC contract.
@@ -918,9 +803,6 @@ app.on('window-all-closed',()=>app.quit());`
   await waitFor(`!!document.querySelector('[role="listbox"][aria-hidden="false"] [data-provider-option]')`, 'the provider dropdown opens')
   await evaluate(`window.pickNewProvider('OpenAI')`)
   // The access pane defaults to the API key field; switch to OAuth first.
-  // Scope by the switcher's aria-label — visited settings tabs keep their
-  // own (hidden) radios mounted, so a bare [role=radio] query would match
-  // the Jev section's instead.
   await waitFor(`!!document.querySelector('div[aria-label="' + window.zh['settings.signInMethod'] + '"] [role=radio]')`, 'the provider detail sub-page opens with the method switcher')
   await evaluate(`
     const group = document.querySelector('div[aria-label="' + window.zh['settings.signInMethod'] + '"]');
@@ -1128,16 +1010,17 @@ app.on('window-all-closed',()=>app.quit());`
   await waitFor('!!document.querySelector("[role=listbox][aria-hidden=false] [data-provider-option]")', 'provider dropdown opens')
   assert.equal(await evaluate('!!document.querySelector("[role=dialog][aria-modal=true]")'), false, 'adding a provider uses a dropdown without a modal')
   assert.equal(await evaluate('document.body.style.overflow'), '', 'the provider dropdown keeps the settings page scrollable')
-  assert.equal(await evaluate('document.activeElement.getAttribute("aria-label")'), await evaluate('window.en["settings.addProviderSearch"]'), 'the provider dropdown focuses its search')
-  assert.equal(await evaluate('!!document.activeElement.closest("[role=listbox][aria-hidden=false]")'), true, 'search focus belongs to the open dropdown')
+  assert.equal(await evaluate('!!document.querySelector("[role=listbox][aria-hidden=false] input")'), false, 'provider dropdown has no search field')
   await providerShot('provider-chooser')
-  await evaluate(`(()=>{const input=document.querySelector('[role=listbox][aria-hidden=false] input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,'Codex');input.dispatchEvent(new Event("input",{bubbles:true}))})()`)
-  await waitFor('document.querySelectorAll("[role=listbox][aria-hidden=false] [data-provider-option]").length === 1', 'provider dropdown search filters the choices')
+  assert.equal(await evaluate(`(() => {
+    const row = document.querySelector('[role=listbox][aria-hidden=false] [data-provider-option]').closest('[role=option]')
+    return row.parentElement.parentElement.clientHeight % row.offsetHeight
+  })()`), 0, 'provider dropdown shows whole rows')
   await evaluate('window.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape",bubbles:true}))')
   await waitFor(`document.querySelector('button[aria-label="' + window.en['settings.addProvider'] + '"]').getAttribute('aria-expanded') === 'false'`, 'Escape closes the provider dropdown')
   assert.equal(await evaluate('document.activeElement.getAttribute("aria-label")'), await evaluate('window.en["settings.addProvider"]'), 'closing the provider dropdown restores trigger focus')
   await clickProviderText('settings.addProvider')
-  await waitFor('document.querySelector("[role=listbox][aria-hidden=false] input")?.value === ""', 'reopening the provider dropdown resets its search')
+  await waitFor('!!document.querySelector("[role=listbox][aria-hidden=false] [data-provider-option]")', 'provider dropdown reopens')
   await clickProviderText('settings.addCustomProvider')
   await waitFor('!!document.querySelector("[data-custom-provider]")', 'custom connection form opens')
   await evaluate("window.editProviderField('settings.providerId', 'openai'); window.editProviderField('settings.baseUrl', 'http://localhost:11434/v1')")
@@ -1270,7 +1153,7 @@ app.on('window-all-closed',()=>app.quit());`
     const style = getComputedStyle((${skillHeading}).closest('[data-markdown]').parentElement);
     return [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth, style.borderRadius];
   })()`)
-  assert.deepEqual(skillEdge, ['1px', '1px', '1px', '1px', '20px'], 'the skills preview uses the multiline frame in squircle style')
+  assert.deepEqual(skillEdge, [...Array(4).fill(await frameWidth()), '20px'], 'the skills preview uses the multiline frame in squircle style')
 
   assert.deepEqual(exceptions, [], 'no renderer exceptions')
   console.log('PASS: settings tabs — lazy sections, persistent drafts, stable provider settings and immediate visibility under delayed responses')

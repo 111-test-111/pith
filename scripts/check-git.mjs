@@ -34,6 +34,7 @@ try {
   const execute = async (action, fields = {}) => ok(await service.execute(await request(action, fields)))
   rejected(await service.status({ cwd: nested }), 'not-repository')
   rejected(await service.treeStatus({ cwd: nested }), 'not-repository')
+  rejected(await service.summary({ cwd: nested }), 'not-repository')
   // Init acts on the explicit active project. Open a nested workspace later.
   active = project
   await execute('init')
@@ -63,6 +64,10 @@ try {
   await writeFile(join(nested, 'new [file].txt'), 'nested addition\nsecond line\n')
   await writeFile(join(project, 'outside nested.txt'), 'outside workspace\n')
   const treeChanges = ok(await service.treeStatus({ cwd: nested }))
+  assert.deepEqual(ok(await service.summary({ cwd: nested })), {
+    head: firstCommit, branch: (await status()).branch, linked: false, count: 2, added: 3, removed: 0, excluded: 0
+  }, 'the panel summary includes untracked files across the checkout')
+  rejected(await service.summary({ cwd: project }), 'stale')
   assert.deepEqual(treeChanges.map(file => file.path), ['new [file].txt'], 'tree paths are relative to the active workspace')
   assert.deepEqual(treeChanges[0].worktreeStats, { added: 2, removed: 0, binary: false })
   rejected(await service.treeStatus({ cwd: project }), 'stale')
@@ -71,6 +76,9 @@ try {
   assert(ok(await service.diff({ cwd: active, revision: (await status()).revision, area: 'commit', path: 'README.md', commit: firstCommit })).patch.includes('+original'))
   await writeFile(join(project, 'README.md'), 'staged\n'); await execute('stage', { paths: ['README.md'] }); await writeFile(join(project, 'README.md'), 'working\n')
   let repo = await status()
+  assert.deepEqual(ok(await service.summary({ cwd: active })), {
+    head: repo.head, branch: repo.branch, linked: false, count: 1, added: 2, removed: 2, excluded: 0
+  }, 'a path changed in the index and worktree contributes both layers')
   assert.equal(repo.files.find(file => file.path === 'README.md').index, 'M'); assert.equal(repo.files.find(file => file.path === 'README.md').worktree, 'M')
   assert.deepEqual(repo.files.find(file => file.path === 'README.md').stagedStats, { added: 1, removed: 1, binary: false })
   assert.deepEqual(repo.files.find(file => file.path === 'README.md').worktreeStats, { added: 1, removed: 1, binary: false }, 'MM layers have separate line counts')
@@ -168,7 +176,10 @@ try {
   const worktree = join(temporary, process.platform === 'win32' ? 'linked' : 'linked\nworktree'); git(project, 'worktree', 'add', worktree, 'feature/fixture')
   assert.equal(ok(await service.branches({ cwd: active })).find(branch => branch.name === 'feature/fixture').worktree, await import('node:fs/promises').then(fs => fs.realpath(worktree)))
   rejected(await service.execute(await request('switch', { branch: 'feature/fixture' })), 'command')
-  active = worktree; assert.equal((await status()).root, await import('node:fs/promises').then(fs => fs.realpath(worktree))); active = nested
+  active = worktree; assert.equal((await status()).root, await import('node:fs/promises').then(fs => fs.realpath(worktree)))
+  const linked = ok(await service.summary({ cwd: active }))
+  assert.equal(linked.linked, true); assert.equal(linked.branch, 'feature/fixture')
+  active = nested
   const remote = join(temporary, 'remote.git'); await mkdir(remote); git(remote, 'init', '--bare'); git(project, 'remote', 'add', 'origin', remote)
   await execute('push', { remote: 'origin' }); assert((await status()).upstream); assert.equal(git(remote, 'rev-parse', `refs/heads/${baseBranch}`), git(project, 'rev-parse', 'HEAD'))
   const clone = join(temporary, 'clone'); git(temporary, 'clone', '--branch', baseBranch, remote, clone); git(clone, 'config', 'user.name', 'Remote Fixture'); git(clone, 'config', 'user.email', 'remote@example.invalid'); git(clone, 'config', 'commit.gpgsign', 'false')
@@ -267,6 +278,8 @@ try {
   const beforeReplace = ok(await service.graph({ cwd: active })); git(graphProject, 'replace', sideTip, graphTip)
   rejected(await service.graph({ cwd: active, offset: 50, revision: beforeReplace.revision }), 'stale'); git(graphProject, 'replace', '-d', sideTip)
   git(graphProject, 'checkout', '--detach', mergeTip)
+  const detached = ok(await service.summary({ cwd: active }))
+  assert.equal(detached.branch, null); assert.equal(detached.head, mergeTip)
   const detachedGraph = ok(await service.graph({ cwd: active })); assert.equal(detachedGraph.branch, null); assert.equal(detachedGraph.head, mergeTip); assert(detachedGraph.commits.some(row => row.refs.some(ref => ref.kind === 'head')))
   active = nested
   // Renderer drops delayed status/diff from another workspace and preserves drafts.

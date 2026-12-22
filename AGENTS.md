@@ -23,7 +23,7 @@ Before editing, read every matching contributor guide, including adjacent bounda
 - [UI](docs/development/ui.md) for renderer changes, beUI, icons, motion, geometry, forms, composer and transcript.
 - [Sessions](docs/development/sessions.md) for SDK events, branches, queues, tools, background work, subagents, scheduling and usage.
 - [Safety](docs/development/safety.md) for permissions, Plan, Rewind, images, context budgets, recording and replay.
-- [SDK and extensions](docs/development/extensions.md) for Pi, loader, prompts, tools, MCP, codemode, Jev and debug.
+- [SDK and extensions](docs/development/extensions.md) for Pi, loader, prompts, tools, MCP, codemode and debug.
 - [Files](docs/development/files.md) for file previews, browser and terminal.
 
 ## Cross-cutting constraints
@@ -39,10 +39,3 @@ Use `scripts/tests/manifest.mjs` and `npm run test:list` for behavior, layer, ar
 
 Do not commit generated `out/`, packaged `dist/`, caches, screenshots, logs or generated file-icon assets. Keep new technical documentation under `docs/`, update its index/links, and avoid duplicating source-owned shapes/token tables or historical handoff notes here.
 
-<!-- proma:memory:start -->
-## 记忆维护
-
-- **个人层（常驻）**：[user_profile.md](</Users/jcy/.proma/memory/user_profile.md>)，跨项目共享，仅记录换个项目也成立的个人背景与稳定偏好。
-- **项目护栏层（常驻）**：本文件（AGENTS.md，预算 ≤4000 非空白字符），仅保留不看就会在本项目犯错的子项目结构、常用命令与全局红线；具体模块细节、排障经过和某日状态快照一律下沉到项目 memory/。
-- **专题手册层（按需）**：[MEMORY.md](</Users/jcy/.proma/agent-workspaces/pi-app/memory/MEMORY.md>) 仅维护一行一条的场景路由索引（预算 ≤3500 字符，不写长篇结论摘要），详细主题按索引按需读取；过期或已合并的存量文件（含历史 project-preferences.md）通过可恢复归档移出有效入口。读取不等于核验，不编造用户事实。
-<!-- proma:memory:end -->

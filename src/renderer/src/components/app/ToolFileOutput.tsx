@@ -10,7 +10,7 @@ import { basename } from '@/lib/format'
 import { useFileSearch } from '@/lib/hooks/use-file-search'
 import { useFileTokens } from '@/lib/hooks/use-file-tokens'
 import { displayToolDir, fileTooltipLabel, resolveFromCwd } from '@/lib/tool-path'
-import { grepOutputWindow, grepResultPath, grepSearchOptions, parseFileList, searchResultPath, splitReadOutput, toolOutputWindow, type GrepOutputLine } from '@/lib/tool-output'
+import { grepOutputWindow, grepResultPath, grepSearchOptions, parseFileList, searchResultPath, splitReadOutput, splitSearchPath, toolOutputWindow, type GrepOutputLine } from '@/lib/tool-output'
 import { cn } from '@/lib/utils'
 import type { FileMatch } from '@/lib/file-search'
 import type { ReadRangeDTO, ToolSearchRootDTO } from '../../../../shared/types'
@@ -159,8 +159,11 @@ function FileListOutput({ tool, text, args, cwd, root }: ToolFileOutputProps) {
     {t(tool === 'find' ? 'tool.noFiles' : 'tool.emptyDirectory')}
   </ToolResultOutput>
   return <div data-tool-output={tool} className="font-mono text-code">
-    {preview.text.split('\n').filter(Boolean).map((path, index) => <FileResultLabel key={index} displayPath={path}
-      path={searchResultPath(path, args, cwd, root)} cwd={cwd} directory={path.endsWith('/')} />)}
+    {preview.text.split('\n').filter(Boolean).map((raw, index) => {
+      const { path, annotation } = tool === 'find' ? splitSearchPath(raw) : { path: raw, annotation: undefined }
+      return <FileResultLabel key={index} displayPath={path} annotation={annotation}
+        path={searchResultPath(path, args, cwd, root)} cwd={cwd} directory={path.endsWith('/')} />
+    })}
     <OutputNote>{content.note}</OutputNote>
     <OutputContinuation {...preview} />
   </div>

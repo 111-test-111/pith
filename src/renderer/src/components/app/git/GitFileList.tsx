@@ -7,7 +7,8 @@ import { useI18n } from '@/i18n'
 import { useScrollFade } from '@/lib/hooks/use-scroll-fade'
 import { FileTypeIcon } from '../FileTypeIcon'
 import { LabelTooltip } from '../LabelTooltip'
-import { GitLineCounts } from './GitLineCounts'
+import { GitLineCounts, GitLineTotals } from './GitLineCounts'
+import { gitChangeTotals } from '../../../../../shared/git'
 import { GitStatus } from './GitStatus'
 import { cn } from '@/lib/utils'
 import type { GitChange } from '../../../../../shared/git'
@@ -33,11 +34,14 @@ export function GitFileList({ files, selection, disabled, onSelect, onStage, onU
   const { maskImage } = useScrollFade(scroll, { dependsOn: items.length })
   const action = (label: string, Icon: typeof Plus, onClick: () => void) => <Tooltip content={label}><Button size="icon" variant="ghost" className="size-6 shrink-0" aria-label={label} disabled={disabled} onClick={onClick}><Icon aria-hidden className="size-3.5" /></Button></Tooltip>
   const layerStats = (file: GitChange, group: Group) => group === 'staged' ? file.stagedStats : file.worktreeStats
-  const totals = useMemo(() => files.flatMap(file => file.conflict || file.untracked ? [file.worktreeStats] : [...(file.index !== '.' ? [file.stagedStats] : []), ...(file.worktree !== '.' ? [file.worktreeStats] : [])]), [files])
+  const totals = useMemo(() => gitChangeTotals(files), [files])
+  if (!files.length) return <div data-git-files className="grid min-h-0 flex-1 place-items-center p-3">
+    <p className="text-center text-sm text-muted-foreground">{t('git.clean')}</p>
+  </div>
   return <div className="flex min-h-0 flex-1 flex-col">
-    <div data-git-summary className="flex h-8 shrink-0 items-center gap-2 border-b border-border/40 px-3"><span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{t('git.changedFiles', { count: new Set(files.map(file => file.path)).size })}</span><GitLineCounts stats={totals} summary /></div>
+    <div data-git-summary className="flex h-8 shrink-0 items-center gap-2 border-b border-border/40 px-3"><span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{t('git.changedFiles', { count: totals.count })}</span><GitLineTotals totals={totals} /></div>
     <div ref={scroll} data-git-files className="min-h-0 flex-1 overflow-y-auto px-1 py-1" style={{ maskImage, WebkitMaskImage: maskImage }}>
-    {!items.length ? <p className="p-3 text-sm text-muted-foreground">{t('git.clean')}</p> : <div className="relative w-full" style={{ height: virtual.getTotalSize() }}>
+    <div className="relative w-full" style={{ height: virtual.getTotalSize() }}>
       {virtual.getVirtualItems().map(row => {
         const item = items[row.index]
         return <div key={row.key} className="absolute left-0 top-0 flex h-9 w-full items-center gap-0.5 px-1" style={{ transform: `translateY(${row.start}px)` }}>
@@ -57,7 +61,7 @@ export function GitFileList({ files, selection, disabled, onSelect, onStage, onU
           </>}
         </div>
       })}
-    </div>}
+    </div>
     </div>
   </div>
 }

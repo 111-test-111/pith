@@ -14,8 +14,7 @@ import {
   Edit02,
   FolderSearch,
   FolderTree,
-  Gavel,
-  Globe,
+  Globe2,
   HourglassCog,
   Image,
   Keyboard,
@@ -91,7 +90,6 @@ const TOOL_ICONS: Record<string, IconComponent> = {
   // takes the image glyph instead of `present`'s co-present one.
   image: Image,
   scheduled_task: CalendarCheck,
-  jev_decide: Gavel,
   ask_user_question: CircleHelp,
   agent: Subagent,
   // The parent steers a running child; the child sends a message back up.
@@ -115,7 +113,7 @@ const TOOL_ICONS: Record<string, IconComponent> = {
   'fff-multi-grep': ScanSearch,
   multi_grep: ScanSearch,
   // Tavily web tools.
-  web_search: Globe,
+  web_search: Globe2,
   web_fetch: CloudDownload,
   // context-mode: one family glyph for the sandbox-execution + knowledge-base
   // tools. Every `ctx_*` row wears the same cog, so the family reads as one
@@ -160,7 +158,7 @@ const TOOL_ICONS: Record<string, IconComponent> = {
   codemode: SourceCodeCircle,
   tool_search: Search,
   // Embedded browser agent tools. `browser_navigate` takes the `Compass` so it
-  // stays distinct from web_search's `Globe`; one mapping per name even where
+  // stays distinct from web_search's `Globe2`; one mapping per name even where
   // the artwork is shared (type/press_key are both the keyboard, by design).
   browser_navigate: Compass,
   browser_pages: Layers,

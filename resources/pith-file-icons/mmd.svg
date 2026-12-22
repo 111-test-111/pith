@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
   <style>@media(prefers-color-scheme:dark){:root{--paint-0:#f8a1cc}}</style>
-  <path d="M8 5.41V8H3.67V10.49M8 8H12.33V10.49" fill="none" stroke="var(--paint-0,#bc5289)" stroke-width="1.48" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M6.319999999999999 1.43h3.36q1.05 0 1.05 1.05v1.7399999999999998q0 1.05 -1.05 1.05h-3.36q-1.05 0 -1.05 -1.05v-1.7399999999999998q0 -1.05 1.05 -1.05Z" fill="none" stroke="var(--paint-0,#bc5289)" stroke-width="1.48" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M2.4000000000000004 10.41h2.5599999999999996q1.06 0 1.06 1.06v1.73q0 1.06 -1.06 1.06h-2.5599999999999996q-1.06 0 -1.06 -1.06v-1.73q0 -1.06 1.06 -1.06Z" fill="none" stroke="var(--paint-0,#bc5289)" stroke-width="1.48" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M11.040000000000001 10.41h2.5599999999999996q1.06 0 1.06 1.06v1.73q0 1.06 -1.06 1.06h-2.5599999999999996q-1.06 0 -1.06 -1.06v-1.73q0 -1.06 1.06 -1.06Z" fill="none" stroke="var(--paint-0,#bc5289)" stroke-width="1.48" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M8 5.41V8H3.67V10.49M8 8H12.33V10.49" fill="none" stroke="var(--paint-0,#bc5289)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M6.319999999999999 1.43h3.36q1.05 0 1.05 1.05v1.7399999999999998q0 1.05 -1.05 1.05h-3.36q-1.05 0 -1.05 -1.05v-1.7399999999999998q0 -1.05 1.05 -1.05Z" fill="none" stroke="var(--paint-0,#bc5289)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M2.4000000000000004 10.41h2.5599999999999996q1.06 0 1.06 1.06v1.73q0 1.06 -1.06 1.06h-2.5599999999999996q-1.06 0 -1.06 -1.06v-1.73q0 -1.06 1.06 -1.06Z" fill="none" stroke="var(--paint-0,#bc5289)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M11.040000000000001 10.41h2.5599999999999996q1.06 0 1.06 1.06v1.73q0 1.06 -1.06 1.06h-2.5599999999999996q-1.06 0 -1.06 -1.06v-1.73q0 -1.06 1.06 -1.06Z" fill="none" stroke="var(--paint-0,#bc5289)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

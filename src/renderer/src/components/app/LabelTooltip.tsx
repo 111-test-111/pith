@@ -1,6 +1,8 @@
 import { Tooltip, type TooltipProps } from '@/components/motion/tooltip'
 import { cn } from '@/lib/utils'
 
+export const SESSION_ROW_TOOLTIP_DELAY = 100
+
 /**
  * beUI `Tooltip` for a label the app derives from data — a path, a cwd, a
  * prompt, a queued message — rather than a fixed interface string.

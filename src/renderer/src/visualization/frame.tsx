@@ -298,7 +298,8 @@ function Frame({ input, port }: { input: VisualizationFrameData; port: MessagePo
               aria-hidden="true">{format(state[node.bind])}</span>
           </div>
           <RangeSlider aria-label={node.label} value={state[node.bind] as number} min={node.min} max={node.max} step={node.step}
-            showTicks={false} onValueChange={value => update(node.bind, value)} formatValueText={format} />
+            className="[&>[aria-hidden=true]]:rounded-capsule" showTicks={false}
+            onValueChange={value => update(node.bind, value)} formatValueText={format} />
         </div>
         // The animated check mark must not change the baseline of an inline line box.
         case 'toggle': return <div key={index} className="flex min-w-0" data-visualization-toggle>
@@ -325,7 +326,7 @@ function Frame({ input, port }: { input: VisualizationFrameData; port: MessagePo
               </span>
             </div>
             {value !== undefined && <>
-              <div className="h-2 overflow-hidden rounded-detail bg-muted" role="meter" aria-label={node.label}
+              <div className="h-2 rounded-capsule bg-muted" role="meter" aria-label={node.label}
                 aria-valuemin={node.min} aria-valuemax={node.max} aria-valuenow={clamped} aria-valuetext={metric(value)}>
                 <div className="h-full rounded-inherit bg-primary motion-safe:transition-[width]"
                   style={{ width: `${(clamped - node.min) / (node.max - node.min) * 100}%` }} />

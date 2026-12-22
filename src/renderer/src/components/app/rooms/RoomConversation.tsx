@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Message, MessageAvatar, MessageBubble, MessageBubbleContent, MessageContent, MessageHeader, MessageScroller } from '@/components/agents/message'
 import { Button } from '@/components/motion/button'
 import { Tooltip } from '@/components/motion/tooltip'
@@ -87,7 +87,7 @@ const RoomBubble = memo(function RoomBubble({ message, cite, continuation, markd
 })
 
 export function RoomConversation({
-  room, models, draft, onDraftChange, botFilter, onBotFilterChange, onBack, onEdit, onArchive, onOpenBots, onCatalogChanged
+  room, models, draft, onDraftChange, botFilter, onBotFilterChange, listToggle, onBack, onEdit, onArchive, onOpenBots, onCatalogChanged
 }: {
   room: RoomSummary
   models: readonly ModelDTO[]
@@ -95,6 +95,7 @@ export function RoomConversation({
   onDraftChange: (update: (current: RoomDraft) => RoomDraft) => void
   botFilter: readonly string[] | null
   onBotFilterChange: (ids: string[] | null) => void
+  listToggle: ReactNode
   onBack: () => void
   onEdit: () => void
   onArchive: (trigger: HTMLButtonElement) => void
@@ -316,11 +317,12 @@ export function RoomConversation({
     <section className={cn('rooms-conversation min-h-0 min-w-0 flex-1', desktopMembersOpen && 'rooms-panel-open')}
       data-room-conversation={roomId} aria-labelledby="room-title">
       <header className="rooms-conversation-header flex min-w-0 items-center gap-2 border-b border-border/60 px-4 py-3 sm:px-5">
+        {listToggle}
         <Button variant="ghost" size="icon" aria-label={t('rooms.backToList')} className="rooms-back size-8 shrink-0" onClick={onBack}>
           <ChevronLeft className="size-4" aria-hidden="true" />
         </Button>
         <div className="min-w-0 flex-1">
-          <h2 id="room-title" className="truncate text-base font-semibold text-foreground" title={room.name}>{room.name}</h2>
+          <h2 id="room-title" className="truncate text-base font-medium text-foreground" title={room.name}>{room.name}</h2>
           <div className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground">
             <span className="shrink-0">{t('rooms.memberCount', { count: room.botIds.length })}</span>
             {room.projectPath && <span className="flex min-w-0 items-center gap-1" title={room.projectPath}>
@@ -442,7 +444,7 @@ export function RoomConversation({
       <CenterMorphModal open={clearAction !== null} onOpenChange={open => { if (!open) closeClear() }}>
         <CenterMorphModalContent ariaLabel={clearTitle} ariaDescribedBy="room-clear-description" initialFocusRef={clearCancel}
           showCloseButton={false} className="w-[min(23rem,calc(100vw-2rem))] p-5">
-          <h2 className="text-base font-semibold">{clearTitle}</h2>
+          <h2 className="text-base font-medium">{clearTitle}</h2>
           {clearAction && <div id="room-clear-description" className="mt-1.5 space-y-1 text-sm text-muted-foreground">
             <p>{t(`rooms.clearConfirm.${clearAction}`)}</p>
             {active && clearAction !== 'history' && <p>{t('rooms.clearStopsWork')}</p>}

@@ -7,14 +7,14 @@
 import {
   Braces,
   Check,
-  ChevronDown,
+  ChevronRight,
   Copy,
   RotateCcw,
   SquareTerminal,
   Wrench,
 } from "@/lib/icons";
 // local patch (pi-app): use the shared status artwork and labels.
-import { StatusRing, type StatusRingStatus } from "@/lib/status-ring";
+import type { StatusRingStatus } from "@/lib/status-ring";
 import { useI18n } from "@/i18n";
 import { motion, useReducedMotion } from "motion/react";
 import {
@@ -95,52 +95,28 @@ function getSwapKey(value: ReactNode, fallback: string) {
     : fallback;
 }
 
-function getStatusClass(status: ToolResultStatus) {
-  if (status === "running") {
-    return "text-blue-600 dark:text-blue-400";
-  }
-  if (status === "success") {
-    return "text-emerald-600 dark:text-emerald-400";
-  }
-  if (status === "error") {
-    return "text-rose-600 dark:text-rose-400";
-  }
-  return "text-muted-foreground";
-}
-
 function KindIcon({ kind }: { kind: ToolResultKind }) {
   if (kind === "terminal") return <SquareTerminal className="size-4" />;
   if (kind === "request") return <Braces className="size-4" />;
   return <Wrench className="size-4" />;
 }
 
-// local patch (pi-app): tool results and diff headers share their trailing indicators.
-export function ToolResultIndicators({
-  status,
-  label,
-  open,
-  reduce,
-  className,
-}: {
-  status: ToolResultStatus;
+// Keep the status accessible without adding another visible glyph.
+export function ToolResultIndicators({ label, open, reduce }: {
   label: string;
   open: boolean;
   reduce: boolean;
-  className?: string;
 }) {
   return (
-    <span className={cn("relative flex shrink-0 items-center gap-2", className)}>
-      <span className={getStatusClass(status)}>
-        <StatusRing status={status} reduce={reduce} className="size-3" />
-        <span className="sr-only">{label}</span>
-      </span>
+    <span className="relative flex shrink-0 items-center self-center">
+      <span className="sr-only">{label}</span>
       <motion.span
         aria-hidden="true"
-        animate={{ rotate: open ? 180 : 0 }}
+        animate={{ rotate: open ? 90 : 0 }}
         transition={reduce ? { duration: 0 } : SPRING_SWAP}
         className="shrink-0 text-muted-foreground/50 transition-colors group-hover:text-muted-foreground"
       >
-        <ChevronDown className="size-3.5" />
+        <ChevronRight className="size-3.5" />
       </motion.span>
     </span>
   );
@@ -377,8 +353,8 @@ export function ToolResult({
               )}
             </span>
           ) : null}
+          <ToolResultIndicators label={statusLabel} open={currentOpen} reduce={reduce} />
         </span>
-        <ToolResultIndicators status={status} label={statusLabel} open={currentOpen} reduce={reduce} />
       </button>
 
       <AgentDisclosure

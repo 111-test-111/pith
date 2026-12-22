@@ -36,7 +36,7 @@ export function ConfirmDialog({
           <AlertTriangle className="size-4.5" />
         </div>
         <div className="min-w-0">
-          <h2 className="text-base font-semibold text-foreground">{title}</h2>
+          <h2 className="text-base font-medium text-foreground">{title}</h2>
           <p className="mt-1 text-sm leading-ui text-muted-foreground">{message}</p>
         </div>
       </div>
@@ -48,7 +48,7 @@ export function ConfirmDialog({
         <Button
           variant="destructive"
           size="sm"
-          className="hover:bg-destructive hover:text-white"
+          className="bg-destructive/5 focus-visible:bg-destructive/10"
           onClick={() => {
             onClose()
             onConfirm()

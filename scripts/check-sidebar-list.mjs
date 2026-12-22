@@ -43,6 +43,9 @@ contextBridge.exposeInMainWorld('fixture',{
   resize:(width,height)=>ipcRenderer.invoke('fixture:resize',width,height),
   state:()=>ipcRenderer.invoke('fixture:state'),
   emit:(event)=>ipcRenderer.invoke('fixture:emit',event),
+  releaseStartup:()=>ipcRenderer.invoke('fixture:releaseStartup'),
+  delayDeletes:()=>ipcRenderer.invoke('fixture:delayDeletes'),
+  releaseDelete:(fail=false)=>ipcRenderer.invoke('fixture:releaseDelete',fail),
   dockBadge:()=>ipcRenderer.invoke('fixture:dockBadge'),
   focusWorkspace:()=>ipcRenderer.invoke('fixture:focusWorkspace'),
   nativeFocus:()=>ipcRenderer.invoke('fixture:nativeFocus')
@@ -86,6 +89,7 @@ app.whenReady().then(()=>{
      {role:'toolResult',toolName:'write',toolCallId,content:[],timestamp:timestamp+2,isError:false},
      {role:'assistant',content:[{type:'text',text:'Wrote '+name}],timestamp:timestamp+3,stopReason:'stop'}];
  });
+ let delayDeletes=false,pendingDelete;
  const snapshot=(path=activePath)=>{
    const session=sessions.find(s=>s.path===path);
    const child=rosterParent.subagents.find(agent=>agent.path===path);
@@ -93,13 +97,35 @@ app.whenReady().then(()=>{
    return {sessionId:child?.path===childRun.sessionPath?childRun.sessionId:'fixture',sessionPath:path,cwd:session?.cwd??rosterParent.cwd,projectless:session?.projectless??false,
      ...(child?{subagentChild:true,subagentParentPath:rosterParent.path,contextUsage:childUsage,
        subagentRun:{runId:childRun.runId,status:childRun.status,seq:childRun.seq,model:childRun.model}}:{}),
-     ...(parent?{subagents:[childRun]}:{}),messages:parent?[{role:'user',content:'Delegate the work',timestamp:1}]:child?.path===childRun.sessionPath?childMessages:[],
+     ...(parent?{subagents:[childRun]}:{}),messages:parent?[{role:'user',content:'Delegate the work',timestamp:1}]:child?.path===childRun.sessionPath?childMessages:
+       delayDeletes&&session?[{role:'user',content:'Transcript '+path,timestamp:1}]:[],
      model,thinkingLevel:'high',availableThinkingLevels:['off','high'],isStreaming:false};
  };
- ipcMain.handle('app:info',()=>({cwd:'/workspace/pi-app',folders:${JSON.stringify(['/workspace/pi-app', '/workspace/piws', '/workspace/desktop'])},version:'fixture',contextFiles:true,bashMaxWaitMs:10000,startup:'resume'}));
- ipcMain.handle('pi:init',()=>snapshot());
- ipcMain.handle('pi:newSession',(_,cwd)=>{newChats.push(cwd);return snapshot()});
- ipcMain.handle('pi:listSessions',()=>sessions);
+ // Only gate the first document's background reads. Boot needs app:info before
+ // init; after init the folder refresh must not race the cached-folder check.
+ let startup={...Promise.withResolvers(),initialized:false,listPending:false};
+ ipcMain.handle('app:info',async()=>{
+   if(startup?.initialized)await startup.promise;
+   return {cwd:'/workspace/pi-app',folders:projects,version:'fixture',contextFiles:true,bashMaxWaitMs:10000,startup:'resume'};
+ });
+ ipcMain.handle('pi:init',(_,cwd,includeSidebar)=>{
+   if(!startup||includeSidebar!==true||cwd!==projects[0])return snapshot();
+   startup.initialized=true;
+   return {...snapshot(),sidebar:{
+     sessions:[sessions[0],{...sessions[9],label:'Cached title'},summary('cached-only',projects[0],'Cached only',0)],
+     folders:[projects[0],'/workspace/cached-empty']
+   }};
+ });
+ ipcMain.handle('fixture:releaseStartup',()=>{startup.resolve();startup=undefined});
+ ipcMain.handle('pi:newSession',(_,cwd)=>{
+   newChats.push(cwd);
+   if(delayDeletes){activePath='/fixture/fresh';return {...snapshot(),cwd}}
+   return snapshot();
+ });
+ ipcMain.handle('pi:listSessions',async()=>{
+   if(startup){startup.listPending=true;await startup.promise}
+   return sessions;
+ });
  ipcMain.handle('pi:openSession',(_,path)=>{activePath=path;opened.push(path);return snapshot()});
  ipcMain.handle('pi:peekSession',(_,path)=>snapshot(path));
  ipcMain.handle('subagents:list',(_,path)=>path===rosterParent.path?[childRun]:[]);
@@ -114,7 +140,27 @@ app.whenReady().then(()=>{
  ipcMain.handle('files:recordRecent',()=>{});
  ipcMain.handle('pi:contextDetail',(_,path)=>{contextReads.push(path);return {request:null,breakdown:{user:100,assistant:200,toolResults:300,other:400,total:1000}}});
  ipcMain.handle('pi:renameSession',(_,path,name)=>{if(name==='reject rename')throw Error('fixture rename rejected');const session=sessions.find(s=>s.path===path);if(session)session.label=name;renamed.push(path);});
- ipcMain.handle('pi:deleteSession',(_,path)=>{deleted.push(path);const index=sessions.findIndex(s=>s.path===path);if(index>=0)sessions.splice(index,1);return snapshot()});
+ // Keep the old index and folders readable until cleanup finishes. Capture the
+ // reply before waiting, so it cannot follow a newer selection by accident.
+ ipcMain.handle('fixture:delayDeletes',()=>{delayDeletes=true});
+ ipcMain.handle('fixture:releaseDelete',(_,fail)=>pendingDelete.release(fail));
+ const remove=async (id,folder)=>{
+   const matches=s=>folder?s.cwd===id:s.path===id;
+   const current=sessions.find(s=>s.path===activePath);
+   const fallback=current&&matches(current)?sessions.find(s=>s.cwd===current.cwd&&!matches(s))?.path:activePath;
+   const reply=fallback?snapshot(fallback):{...snapshot('/fixture/fresh'),cwd:current.cwd};
+   if(delayDeletes){
+     const fail=await new Promise(release=>{pendingDelete={id,release}});
+     pendingDelete=undefined;
+     if(fail)throw Error('fixture Trash rejected');
+   }
+   for(let i=sessions.length-1;i>=0;i--)if(matches(sessions[i]))sessions.splice(i,1);
+   if(folder&&projects.includes(id))projects.splice(projects.indexOf(id),1);
+   if(activePath===current?.path)activePath=reply.sessionPath;
+   return reply;
+ };
+ ipcMain.handle('pi:deleteSession',(_,path)=>{deleted.push(path);return remove(path,false)});
+ ipcMain.handle('pi:deleteFolder',(_,cwd)=>remove(cwd,true));
  ipcMain.handle('pi:models',()=>[model,imageModel]);ipcMain.handle('bash:list',()=>[]);ipcMain.handle('pi:providers',()=>[]);
  ipcMain.handle('pi:setModel',(_,request)=>{modelChanges.push(request);return snapshot()});
  ipcMain.handle('pi:sideChatAsk',(_,request)=>{
@@ -135,7 +181,7 @@ app.whenReady().then(()=>{
  ipcMain.handle('fixture:resize',(_,width,height)=>win.setBounds({width,height}));
  const openedFolders=[];
  ipcMain.handle('shell:openPath',(_,path)=>{openedFolders.push(path);return ''});
- ipcMain.handle('fixture:state',()=>({sessions,opened,openedFolders,deleted,renamed,newChats,subagentMessages,contextReads,sideQuestions,sideAborts,modelChanges}));
+ ipcMain.handle('fixture:state',()=>({sessions,startupListPending:startup?.listPending,opened,openedFolders,deleted,pendingDelete:pendingDelete?.id,renamed,newChats,subagentMessages,contextReads,sideQuestions,sideAborts,modelChanges}));
  ipcMain.handle('fixture:emit',(_,event)=>{
    const session=sessions.find(s=>s.path===event.sessionPath);
    if(session){
@@ -260,9 +306,26 @@ app.whenReady().then(async()=>{
   // CDP owns keyboard and pointer input. The unread checks also exercise native focus.
   await send('Emulation.setFocusEmulationEnabled', { enabled: true })
   await waitFor(`window.fixture && document.readyState !== 'loading'`)
+  // An empty project cannot be inferred from session paths. Both it and the
+  // inactive session must be visible before the background list can reply.
+  const row = (id) => `document.querySelector(${JSON.stringify(`[data-resource-id="${id}"]`)})`
+  const cachedProject = row('folder:/workspace/cached-empty')
+  const cachedOnly = row('/fixture/cached-only')
+  const bootTitle = `${row('/fixture/chat-9')}?.querySelector('[data-resource-label]')`
+  await waitFor(`(await window.fixture.state()).startupListPending`)
+  await waitFor(`${bootTitle}?.textContent.trim()==='Cached title' &&
+    [${bootTitle},${cachedOnly},${cachedProject}].every(node=>node?.checkVisibility({visibilityProperty:true,opacityProperty:true}))`)
+  const startupState = await evaluate('window.fixture.state()')
+  assert.equal(startupState.startupListPending, true, 'init renders cached sessions and projects while listSessions is pending')
+  const refreshedTitle = startupState.sessions.find(session => session.path === '/fixture/chat-9').label
+  await evaluate('window.fixture.releaseStartup()')
+  await waitFor(`${bootTitle}?.textContent.trim()===${JSON.stringify(refreshedTitle)} &&
+    !${cachedOnly} && !${cachedProject} && ${row('/fixture/chat-3')} && ${row('folder:/workspace/piws')}`)
+
   await evaluate(`localStorage.setItem('pi-app:locale','zh-CN');localStorage.setItem('theme','light')`)
   await send('Page.reload')
-  await waitFor(`document.querySelector('[data-prompt-editor]') && document.querySelector('[role="tree"]')`)
+  await waitFor(`performance.getEntriesByType('navigation')[0]?.type==='reload' &&
+    document.querySelector('[data-prompt-editor]') && document.querySelector('[role="tree"]')`)
   await pause(600)
 
   /** The list, its content shell and the row at its foot, as the DOM has them. */
@@ -334,7 +397,6 @@ app.whenReady().then(async()=>{
   assert.equal(atTop.labelOverflows, true, 'the fixture\'s first title really is wider than its row')
 
   // Exercise the application sidebar through the production renderer/preload.
-  const row = (id) => `document.querySelector(${JSON.stringify(`[data-resource-id="${id}"]`)})`
   const preferences = `JSON.parse(localStorage.getItem('pi-app:session-sidebar:v1')||'{}')`
   const sessionIds = `[...document.querySelectorAll('.session-sidebar [data-session-row]')].map(node=>node.closest('[data-resource-id]').dataset.resourceId)`
   const button = (label, scope = '.session-sidebar') => `[...document.querySelectorAll(${JSON.stringify(scope + ' button')})].find(node=>!node.closest('[inert]')&&(node.getAttribute('aria-label')===${JSON.stringify(label)}||node.textContent.trim()===${JSON.stringify(label)}))`
@@ -636,6 +698,8 @@ app.whenReady().then(async()=>{
     await waitFor(`!${popover}`)
     await click(ring)
     await checkLines()
+    assert.deepEqual((await evaluate('window.fixture.state()')).contextReads, [],
+      'the compact summary shows the child snapshot without requesting the full context breakdown')
     await click(ring)
     await waitFor(`!${popover}`)
   }
@@ -676,8 +740,9 @@ app.whenReady().then(async()=>{
   await waitFor(`document.querySelector('${mainChildEditor}').innerText.trim()===''`)
   assert.equal((await evaluate('window.fixture.state()')).subagentMessages.at(-1).expectedRunId, 'run-settled', 'the open child follows the latest parent roster')
   await click(row(parentPath))
-  await waitFor(`document.querySelector('[data-task-trigger=agents]')`)
-  await click(`document.querySelector('[data-task-trigger=agents]')`)
+  const panelButton = `document.querySelector('[data-session-panel-toggle]')`
+  await waitFor(panelButton)
+  if (await evaluate(`${panelButton}.getAttribute('aria-expanded') === 'false'`)) await click(panelButton)
   await waitFor(`document.querySelector('[data-subagent-open=child-0]')`)
   await click(`document.querySelector('[data-subagent-open=child-0]')`)
   const rail = `[data-subagent-pane="${childPath}"]`
@@ -743,7 +808,6 @@ app.whenReady().then(async()=>{
     model: { providerId: 'deepseek', id: 'fixture-vision' },
     images: [{ type: 'image', mimeType: 'image/png', data: childImage }]
   })
-  assert.deepEqual(afterChildSend.contextReads, [childPath, childPath], 'both child composers read only their own session on click')
   assert.equal(afterChildSend.opened.at(-1), parentPath, 'sending from the rail leaves the parent active')
 
   await click(`document.querySelector('[data-sidebar-tabs] button[aria-label="新建标签页"]')`)
@@ -1132,14 +1196,28 @@ app.whenReady().then(async()=>{
   await leaveTitle()
   await renameInline(originalTitle)
   await shoot('projects-light', null)
+  await shoot('navigation-light', await evaluate(`(()=>{
+    const {width,height}=document.querySelector('[data-slot="sidebar"]').getBoundingClientRect()
+    return {x:0, y:0, width, height:Math.min(height,480), scale:1}
+  })()`))
   const sdkBefore = await evaluate('window.fixture.state()')
   // View, sorting and filtering remain in options; section toggling is a toolbar action.
   assert.equal(await evaluate(`document.querySelector('.session-sidebar input,[role="tablist"]')===null`), true)
   const navigation = await evaluate(`(()=>{
-    const nav=document.querySelector('[data-slot="sidebar-menu"]')
-    return {present:!!nav,labels:nav?[...nav.querySelectorAll('button')].map(button=>button.textContent.trim()):[]}
+    const sidebar=document.querySelector('.session-sidebar')
+    const nav=sidebar.closest('[data-slot="sidebar"]').querySelector('nav')
+    const rows=[...nav.querySelectorAll('button')]
+    const bounds=rows.map(row=>row.getBoundingClientRect())
+    return {
+      labels:rows.map(row=>row.innerText.trim()),
+      icons:rows.map(row=>row.querySelector('svg').getBoundingClientRect().left),
+      stacked:bounds.every((r,i)=>r.width>sidebar.clientWidth*0.8 && (!i || r.top>=bounds[i-1].bottom)),
+      above:bounds.at(-1).bottom<=sidebar.getBoundingClientRect().top
+    }
   })()`)
-  assert.deepEqual(navigation, { present: false, labels: [] }, 'the sidebar list starts directly with sessions, without a navigation row')
+  assert.deepEqual(navigation.labels, ['聊天室', '定时任务', '设置'])
+  assert(navigation.stacked && navigation.above, 'labelled navigation rows sit above the session list in the same sidebar')
+  assert(navigation.icons.every(x => Math.abs(x-folderIconLeft)<1), 'navigation icons line up with project folders')
   assert.equal(await evaluate(`(${button('查看归档会话')})===undefined`), true, 'archive management lives in Settings')
   const searchButton = button('搜索会话')
   assert(await evaluate(`(()=>{
@@ -1238,6 +1316,8 @@ app.whenReady().then(async()=>{
     assert.deepEqual(await evaluate(archivePaths), expected)
   }
   await openArchive()
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${archiveRow} button')].map(button => [button.innerText.trim(), !!button.querySelector('svg')])`),
+    [['打开会话', true], ['取消归档', true], ['删除会话', true]], 'archived sessions expose icon and text actions')
   await shoot('archive-light', null)
   const beforeTitleClick = (await evaluate('window.fixture.state()')).opened
   await click(`document.querySelector('${archiveRow} p')`)
@@ -1514,6 +1594,53 @@ app.whenReady().then(async()=>{
   await pause(250)
   assert(await evaluate(`(()=>{const sidebar=document.querySelector('.session-sidebar');return [...sidebar.querySelectorAll('button:not([data-resource-id] button)')].every(node=>node.getBoundingClientRect().right<=sidebar.getBoundingClientRect().right+1)})()`), 'toolbar controls stay within the sidebar at a smaller window size')
   await shoot('smaller-window', null)
+
+  // Hold real delete IPCs open, not the pointer or renderer. The old listings
+  // are still readable and the reply will describe an earlier selection.
+  await evaluate(`window.fixture.resize(1100,700)`)
+  await evaluate(`localStorage.setItem('pi-app:locale','zh-CN');window.fixture.delayDeletes()`)
+  await send('Page.reload')
+  await waitFor(`document.documentElement?.lang==='zh-CN' && ${row('/fixture/chat-4')}`)
+  const transcript = path => `[...document.querySelectorAll('[data-user-bubble-body]')].some(node=>node.innerText.trim()===${JSON.stringify('Transcript ' + path)})`
+  const viewing = path => `${row(path)}?.getAttribute('aria-selected')==='true' && ${transcript(path)}`
+  const visit = async path => {
+    await click(row(path))
+    await waitFor(`(${viewing(path)}) && (await window.fixture.state()).opened.at(-1)===${JSON.stringify(path)}`)
+  }
+  const checkPendingDelete = async (id, current, next) => {
+    const folder = id.startsWith('folder:')
+    const target = folder ? id.slice('folder:'.length) : id
+    const removed = folder ? fixtures.filter(s => s.cwd === target).map(s => s.path) : [id]
+    const hidden = (folder ? [id, ...removed] : removed).map(path => `!${row(path)}`).join(' && ')
+    const moving = removed.includes(current)
+    if (folder) assert((await visibleRoots(removed)).length > 1, 'the selected project also has unselected rows')
+    await menuAction(id, folder ? '删除项目' : '删除会话')
+    await click(button('删除', `[data-sidebar-resource-menu="${id}"]`))
+    await waitFor(`(await window.fixture.state()).pendingDelete===${JSON.stringify(target)}`)
+    await waitFor(`(${hidden}) && (${moving ? `!${transcript(current)}` : viewing(current)})`)
+    await visit(next)
+
+    // Observe a completed list refresh on each side of the gate. While the
+    // gate is closed that refresh still includes the rows being deleted.
+    for (const phase of ['pending', 'finished']) {
+      if (phase === 'finished') await evaluate('window.fixture.releaseDelete()')
+      const label = `${phase} ${next}`
+      await evaluate(`window.pi.renameSession(${JSON.stringify(next)},${JSON.stringify(label)})`)
+      await emit('session_info_changed', next)
+      await waitFor(`${titleLabel(next)}.textContent.trim()===${JSON.stringify(label)}`)
+      assert(await evaluate(hidden), `${id} remains absent during the ${phase} refresh`)
+      assert(await evaluate(viewing(next)), `${id} cleanup leaves the newly opened ${next} selected and visible (${phase})`)
+    }
+  }
+  await visit('/fixture/chat-4')
+  await menuAction('/fixture/chat-7', '删除会话')
+  await click(button('删除', '[data-sidebar-resource-menu="/fixture/chat-7"]'))
+  await waitFor(`!${row('/fixture/chat-7')} && (await window.fixture.state()).pendingDelete==='/fixture/chat-7'`)
+  await evaluate('window.fixture.releaseDelete(true)')
+  await waitFor(`${row('/fixture/chat-7')} && (${viewing('/fixture/chat-4')}) && document.body.innerText.includes('无法删除会话')`)
+  await checkPendingDelete('/fixture/chat-7', '/fixture/chat-4', '/fixture/chat-5')
+  await checkPendingDelete('/fixture/chat-5', '/fixture/chat-5', '/fixture/chat-10')
+  await checkPendingDelete('folder:/workspace/piws', '/fixture/chat-10', '/fixture/chat-8')
 
   assert.deepEqual(exceptions, [], 'no renderer exceptions: ' + JSON.stringify(exceptions.map((entry) => entry.exception?.description ?? entry)))
   console.log('check-sidebar-list: all assertions passed')

@@ -131,16 +131,7 @@ export function RoomsView({ open, models, onBack, onOpenBots }: {
         <WorkspacePage data-rooms-view>
           <WindowTitlebar className="gap-1.5 border-b border-border/50">
             <Button variant="ghost" size="icon" aria-label={t('rooms.back')} onClick={onBack}><ArrowLeft className="size-4" aria-hidden="true" /></Button>
-            {selected && (
-              <Tooltip content={t('rooms.toggleList')} wrapperClassName="rooms-list-toggle">
-                <Button ref={listToggle} variant="ghost" size="icon" className="size-8 text-muted-foreground"
-                  aria-label={t('rooms.toggleList')} aria-expanded={listOpen} aria-controls="room-list-sidebar"
-                  data-room-sidebar-toggle onClick={() => setListOpen(open => !open)}>
-                  {listOpen ? <PanelLeftClose className="size-4" aria-hidden="true" /> : <PanelLeftOpen className="size-4" aria-hidden="true" />}
-                </Button>
-              </Tooltip>
-            )}
-            <h1 className="flex min-w-0 items-center gap-2 px-1 text-sm font-semibold text-foreground">
+            <h1 className="flex min-w-0 items-center gap-2 px-1 text-sm font-medium text-foreground">
               <Discuss className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               <span className="truncate">{t('rooms.title')}</span>
             </h1>
@@ -200,6 +191,15 @@ export function RoomsView({ open, models, onBack, onOpenBots }: {
                 {selected && (
                   <RoomConversation key={selected.id} room={selected} models={models} draft={drafts[selected.id] ?? EMPTY_ROOM_DRAFT}
                     onDraftChange={onDraftChange} botFilter={botFilters[selected.id] ?? null} onBotFilterChange={onBotFilterChange}
+                    listToggle={
+                      <Tooltip content={t('rooms.toggleList')} wrapperClassName="rooms-list-toggle">
+                        <Button ref={listToggle} variant="ghost" size="icon" className="size-8 text-muted-foreground"
+                          aria-label={t('rooms.toggleList')} aria-expanded={listOpen} aria-controls="room-list-sidebar"
+                          data-room-sidebar-toggle onClick={() => setListOpen(open => !open)}>
+                          {listOpen ? <PanelLeftClose className="size-4" aria-hidden="true" /> : <PanelLeftOpen className="size-4" aria-hidden="true" />}
+                        </Button>
+                      </Tooltip>
+                    }
                     onBack={() => setMobileDetail(false)}
                     onEdit={() => setEditor({ room: selected })} onArchive={(trigger) => { archiveTrigger.current = trigger; setArchive(selected) }} onOpenBots={manageBots}
                     onCatalogChanged={refreshAfterChange} />
@@ -212,7 +212,7 @@ export function RoomsView({ open, models, onBack, onOpenBots }: {
           <CenterMorphModal open={archive !== null} onOpenChange={(open) => { if (!open) closeArchive() }}>
             <CenterMorphModalContent ariaLabel={t('rooms.archive')} initialFocusRef={archiveCancel}
               ariaDescribedBy="room-archive-description" showCloseButton={false} className="w-[min(23rem,calc(100vw-2rem))] p-5">
-                <h2 className="text-base font-semibold">{t('rooms.archive')}</h2>
+                <h2 className="text-base font-medium">{t('rooms.archive')}</h2>
                 <p id="room-archive-description" className="mt-1.5 text-sm text-muted-foreground">{t('rooms.archiveConfirm', { name: archive?.name ?? '' })}</p>
                 <div className="mt-5 flex justify-end gap-2">
                   <Button ref={archiveCancel} variant="outline" size="sm" onClick={closeArchive}>{t('common.cancel')}</Button>

@@ -28,11 +28,12 @@ import { ChatApp } from '@/components/agents/chat-app'
 import { SessionsSidebar } from './SessionsSidebar'
 import {
   AnimatedSidebar,
+  AnimatedSidebarClose,
   AnimatedSidebarContent,
+  AnimatedSidebarHeader,
   AnimatedSidebarInset,
   AnimatedSidebarTrigger
 } from '@/components/motion/animated-sidebar'
-import { ThemeButton } from './ThemeButton'
 import { useToast } from './ToastProvider'
 import { SandboxEscalationPanel } from './SandboxEscalationPanel'
 import { AskUserPanel } from './AskUserPanel'
@@ -40,6 +41,7 @@ import { WindowTitlebar } from './WindowTitlebar'
 import { WorkspaceNavigation, type WorkspaceDestination } from './WorkspaceNavigation'
 import { useSessionSidebarPreview } from './use-session-sidebar-preview'
 import { TitlebarOverflow } from './TitlebarOverflow'
+import { SessionPanel } from './SessionPanel'
 import { useOverflowFade } from '@/lib/hooks/use-overflow-fade'
 import { Button } from '@/components/motion/button'
 import { Tooltip } from '@/components/motion/tooltip'
@@ -56,12 +58,12 @@ import type {
   RewindMode,
   SessionSnapshotDTO,
   SessionSummaryDTO,
+  StartupSidebarDTO,
   ThinkingLevel,
   UserMsg
 } from '../../../../shared/types'
 import { PiStore } from '@/state/pi-store'
-import { useSidebarGlass } from '@/lib/sidebar-glass'
-import { SidebarGlassWash, sidebarGlassPanelClassName } from './SidebarGlass'
+import { useSidebarTint } from '@/lib/sidebar-tint'
 import type { StreamingBehavior } from '@/lib/streaming-behavior'
 import { ChatView, type ReviewPromptLocation } from './ChatView'
 import { Composer } from './Composer'
@@ -74,7 +76,7 @@ import { SettingsPage } from './settings/SettingsPage'
 import { ScheduledTasksView } from './scheduled-tasks/ScheduledTasksView'
 import { RoomsView } from './rooms/RoomsView'
 import { SidebarPanel } from './SidebarPanel'
-import { agentTabId, type SidebarTabKind, type SidebarTabId } from '@/lib/sidebar-tabs'
+import { agentTabId, type SidebarTabKind, type SidebarTabId, type WorkspaceTabId } from '@/lib/sidebar-tabs'
 import { SessionSearch } from './SessionSearch'
 import {
   dispatchGuestIdentity,
@@ -107,6 +109,7 @@ import type { AuthNotifyDTO, AuthPromptDTO } from '../../../../shared/types'
 
 interface WorkspaceProps {
   store: PiStore
+  startupSidebar?: StartupSidebarDTO
   accent: string
   onAccentChange: (accent: string) => void
 }
@@ -135,7 +138,7 @@ function snapshotHasResentUser(snapshot: SessionSnapshotDTO, targetTimestamp: nu
   return false
 }
 
-export function Workspace({ store, accent, onAccentChange }: WorkspaceProps) {
+export function Workspace({ store, startupSidebar, accent, onAccentChange }: WorkspaceProps) {
   const { t } = useI18n()
   const toast = useToast()
   const [continuingPaths, setContinuingPaths] = useState<ReadonlySet<string>>(new Set())
@@ -161,9 +164,7 @@ export function Workspace({ store, accent, onAccentChange }: WorkspaceProps) {
   const [sidebarPreferences, setSidebarPreferences] = useState(loadSidebarPreferences)
   const sidebarPreferencesRef = useRef(sidebarPreferences)
   const [sidebarSaveError, setSidebarSaveError] = useState(false)
-  /** Shared title-row/sidebar glass (Settings → Appearance, default on).
-   * WindowTitlebar subscribes separately; the setter lives in Settings. */
-  const [sidebarGlass] = useSidebarGlass()
+  const [sidebarTint] = useSidebarTint()
   const persistSidebarPreferences = useCallback((update: (current: SessionSidebarPreferences) => SessionSidebarPreferences): boolean => {
     try {
       const next = update(sidebarPreferencesRef.current)
@@ -190,11 +191,21 @@ export function Workspace({ store, accent, onAccentChange }: WorkspaceProps) {
   })
   const [models, setModels] = useState<ModelDTO[]>([])
   const roomModels = useMemo(() => models.filter(model => model.availableInRooms !== false), [models])
-  const [sessions, setSessions] = useState<SidebarSession[]>([])
-  const [sessionsLoaded, setSessionsLoaded] = useState(false)
+  // Seed only on mount: a later render must never reapply stale startup rows.
+  const [listedSessions, setSessions] = useState<SidebarSession[]>(startupSidebar?.sessions ?? [])
+  const [listedFolders, setFolders] = useState<string[]>(startupSidebar?.folders ?? [])
+  // Keep authoritative rows until Trash succeeds. An event-driven refresh can
+  // still see files that are being closed, and a failed deletion needs them back.
+  const [deleting, setDeleting] = useState<DeleteTarget[]>([])
+  const sessions = useMemo(() => deleting.length === 0 ? listedSessions : listedSessions.filter(session =>
+    !deleting.some(target => target.id === (target.kind === 'folder' ? session.cwd : session.path))
+  ), [listedSessions, deleting])
+  const folders = useMemo(() => listedFolders.filter(cwd =>
+    !deleting.some(target => target.kind === 'folder' && target.id === cwd)
+  ), [listedFolders, deleting])
+  const [sessionsLoaded, setSessionsLoaded] = useState(!!startupSidebar?.sessions.length)
   const sessionListRequest = useRef(0)
-  // Unread conversation marks feed both the macOS dock badge and the rail's
-  // Home dot, so the two never disagree about what still needs a look.
+  // Count only indexed conversations for the macOS Dock badge.
   const unreadSessionCount = useMemo(() => {
     if (!sessionsLoaded || sidebarPreferences.unread.length === 0) return 0
     const unread = new Set(sidebarPreferences.unread)
@@ -204,7 +215,7 @@ export function Workspace({ store, accent, onAccentChange }: WorkspaceProps) {
   useEffect(() => {
     if (dockUnreadCount !== null) window.pi.setDockUnreadCount?.({ count: dockUnreadCount })
   }, [dockUnreadCount])
-  const [folders, setFolders] = useState<string[]>([])
+  const folderListRequest = useRef(0)
   /** Settings → General decides whether the composer's model/permission
    * pickers stay usable during a run; main reads the same persisted value. */
   const [allowMidRunChanges, setAllowMidRunChanges] = useState(false)
@@ -226,7 +237,7 @@ export function Workspace({ store, accent, onAccentChange }: WorkspaceProps) {
   const [memoryLocation, setMemoryLocation] = useState<MemorySourceLocation | null>(null)
   const [reviewPrompt, setReviewPrompt] = useState<ReviewPromptLocation | null>(null)
   const clearReviewPrompt = useCallback(() => setReviewPrompt(null), [])
-const [alwaysOnTop, setAlwaysOnTop] = useState(false)
+  const [alwaysOnTop, setAlwaysOnTop] = useState(false)
   // Session search admits its own shortcut through the modal to toggle closed.
   const [sessionSearchOpen, setSessionSearchOpen] = useState(false)
   const [panes] = useState(() => new WorkspacePanes())
@@ -235,16 +246,20 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
   useLayoutEffect(() => {
     panes.identify(scope.key, { cwd: scopeCwd, sessionId: scopeSessionId, projectless, subagentParentPath })
   }, [panes, scope.key, scopeCwd, scopeSessionId, projectless, subagentParentPath])
-  const { mode: sidePanelMode, tabs: sidePanelTabs, active: sidePanelTab, pickerOpen, reviewTurnId, reviewWrapLines } =
+  const { mode: sidePanelMode, tabs: sidePanelTabs, active: lastPane, sessionSelected, pickerOpen, reviewTurnId, reviewWrapLines } =
     useSyncExternalStore(scope.subscribe, scope.getSnapshot)
   const sidePanelOpen = sidePanelMode !== 'closed'
   const sidePanelFullscreen = sidePanelMode === 'fullscreen'
+  const sessionActive = sessionSelected && !pickerOpen
+  const sidePanelTab = sessionSelected ? null : lastPane
+  const chatCovered = sidePanelFullscreen && !sessionActive
   const setSidePanelOpen = scope.setOpen
   const { files, git, terminals } = scope
   const { current: browserStore, hosts: browserHosts, open: openBrowser, close: closeBrowser, onEmpty: onBrowserEmpty, forget: forgetBrowser } =
     useWorkspaceBrowsers(store, panes, scope, sessions, sidePanelTabs.includes('browser'), sidePanelOpen, showHome)
   const sideChat = sidePanelTab === 'chat' ? scope.chat(shell.sessionPath) : null
-  const conversationVisible = homeOpen && !sidePanelFullscreen
+  const conversationVisible = homeOpen && !chatCovered
+  const [panelSlot, setPanelSlot] = useState<HTMLDivElement | null>(null)
   const conversationVisibleRef = useRef(conversationVisible)
   // The embedded browser's CDP connection can emulate Chromium page focus.
   const observeWindowFocus = window.pi.platform === 'darwin' ? window.pi.observeWindowFocus : undefined
@@ -279,6 +294,9 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     }
   }, [markFocusedSessionRead, observeWindowFocus])
   const panels = useWorkspacePanels(scope, sidePanelMode, homeOpen)
+  const railWidth = panels.dockedRightWidth
+  const sessionPanelTarget = useMemo(() => conversationVisible && panelSlot ? { element: panelSlot, scope, railWidth } : null,
+    [conversationVisible, panelSlot, scope, railWidth])
   const { sidebarOpen, toggleSidebar } = panels
   /** Resize strips that are hovered or dragging, so the panel border they sit
    * on can light up. */
@@ -286,7 +304,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     left: false,
     right: false
   })
-  const canPreviewSidebar = !sidebarOpen && !panels.mobile
+  const canPreviewSidebar = homeOpen && !sidebarOpen && !panels.mobile
   const [sidebarInteracting, setSidebarInteracting] = useState(false)
   const sidebarPreview = useSessionSidebarPreview(canPreviewSidebar, sidebarInteracting || sessionSearchOpen, panels.leftRef)
   const sidebarFloating = sidebarPreview.previewOpen !== undefined
@@ -376,12 +394,17 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
   /** Only the latest navigation may reconcile the shell or re-arm predictions. */
   const navigationRequest = useRef(0)
   const [navigationPending, setNavigationPending] = useState(false)
-  const beginNavigation = useCallback(() => {
+  const openingSession = useRef<{ path: string; cwd?: string } | null>(null)
+  const beginNavigation = useCallback((opening?: { path: string; cwd?: string }) => {
+    openingSession.current = opening ?? null
     setNavigationPending(true)
     return ++navigationRequest.current
   }, [])
   const finishNavigation = useCallback((request: number) => {
-    if (request === navigationRequest.current) setNavigationPending(false)
+    if (request === navigationRequest.current) {
+      openingSession.current = null
+      setNavigationPending(false)
+    }
   }, [])
   /** Latest model/thinking change still in flight, so an immediate Resend from
    * the edit dialog waits for it instead of re-prompting on the old model. */
@@ -437,7 +460,9 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
 
   const refreshFolders = useCallback(async () => {
     try {
-      setFolders((await window.pi.appInfo()).folders)
+      const request = ++folderListRequest.current
+      const info = await window.pi.appInfo()
+      if (request === folderListRequest.current) setFolders(info.folders)
     } catch {
       /* ignore */
     }
@@ -904,12 +929,12 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     setReviewPrompt({ sessionPath, sessionId, id })
   }, [scope, store])
 
-  /** Top-level action starts a chat without a project; project + passes cwd. */
+  /** Omit cwd to start a projectless chat. */
   const newSession = useCallback(
-    async (cwd?: string) => {
+    async (cwd?: string, afterProjectRemoval = false) => {
       const request = beginNavigation()
       try {
-        const snapshot = await window.pi.newSession(cwd)
+        const snapshot = await window.pi.newSession(cwd, afterProjectRemoval)
         if (request !== navigationRequest.current) return
         store.applySnapshot(snapshot)
         void refreshSessions()
@@ -925,7 +950,8 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
 
   const openSession = useCallback(
     async (path: string, cwd?: string) => {
-      const request = beginNavigation()
+      if (deleting.some(target => target.id === (target.kind === 'folder' ? cwd : path))) throw new Error('Session is being deleted')
+      const request = beginNavigation({ path, cwd })
       const sourcePath = store.getShell().sessionPath
       try {
         // Queue main-process activation first, then paint an already-visited
@@ -945,7 +971,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
         finishNavigation(request)
       }
     },
-    [store, refreshFolders, markFocusedSessionRead, beginNavigation, finishNavigation]
+    [store, refreshFolders, markFocusedSessionRead, beginNavigation, finishNavigation, deleting]
   )
 
   const openSidebarSession = useCallback((path: string, cwd?: string) => {
@@ -980,39 +1006,60 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
     }
   }, [openSession, store])
 
-  /** Runs after the sidebar menu's own inline Delete press; trash is reversible. */
+  /** The deletion promise owns cleanup, never navigation. Start a replacement
+   * immediately, using the same navigation guards as an ordinary row click. */
   const deleteTarget = useCallback(async (target: DeleteTarget) => {
-    const request = beginNavigation()
+    const folder = target.kind === 'folder'
+    const affected = sessions.filter(session => (folder ? session.cwd : session.path) === target.id)
+    const removed = new Set(affected.map(session => session.path))
+    if (!folder) removed.add(target.id)
+    const browsers = new Set(affected.map(session => session.id))
+    for (const [path, owner] of panes.ownedBy(target.kind, target.id)) {
+      removed.add(path)
+      if (owner.sessionId) browsers.add(owner.sessionId)
+    }
+    const active = store.getShell()
+    const leaving = folder ? active.cwd === target.id :
+      active.sessionPath === target.id || active.subagentParentPath === target.id
+    const opening = openingSession.current
+    const cancellingOpen = opening && (removed.has(opening.path) || (folder && opening.cwd === target.id))
+    setDeleting(current => [...current, target])
     try {
-      const snapshot =
-        target.kind === 'session'
-          ? await window.pi.deleteSession(target.id)
-          : await window.pi.deleteFolder(target.id)
-      const affected = sessions.filter(session => target.kind === 'session' ? session.path === target.id : session.cwd === target.id)
-      const removed = new Set(affected.map(session => session.path))
-      if (target.kind === 'session') removed.add(target.id)
-      const browsers = new Set(affected.map(session => session.id))
-      for (const [path, owner] of panes.ownedBy(target.kind, target.id)) {
-        removed.add(path)
-        if (owner.sessionId) browsers.add(owner.sessionId)
+      const cleanup = folder ? window.pi.deleteFolder(target.id) : window.pi.deleteSession(target.id)
+      if (leaving || (cancellingOpen && !active.sessionPath)) {
+        store.clearForNavigation()
+        if (!opening || cancellingOpen) {
+          // listSessions is newest first within a project. An independent chat
+          // has its own private workspace and must not inherit another's cwd.
+          const cwd = active.projectless ? undefined : active.cwd ?? opening?.cwd
+          const next = !folder && cwd && sessions.find(session =>
+            session.cwd === cwd && !removed.has(session.path) && !sidebarPreferencesRef.current.archived.includes(session.path))
+          if (next) void openSession(next.path, next.cwd).catch(() => newSession(cwd))
+          else void newSession(cwd, folder)
+        }
+      } else if (cancellingOpen && active.sessionPath) {
+        // A cold open has not painted yet. Keep the visible conversation and
+        // supersede its pending replacement in both processes.
+        void openSession(active.sessionPath, active.cwd ?? undefined).catch(() => newSession())
       }
+      await cleanup
       for (const path of removed) {
         panes.forget(path)
-        store.forgetComposerDraft(path)
+        store.forgetSession(path)
       }
       for (const id of browsers) forgetBrowser(id)
-      setSessions((current) => current.filter((session) => !removed.has(session.path)))
-      if (snapshot && request === navigationRequest.current) store.applySnapshot(snapshot)
-      persistSidebarPreferences((current) => forgetSidebarSessions(current, removed))
+      setSessions(current => current.filter(session => !removed.has(session.path) && (!folder || session.cwd !== target.id)))
+      if (folder) setFolders(current => current.filter(cwd => cwd !== target.id))
+      persistSidebarPreferences(current => forgetSidebarSessions(current, removed))
     } catch (error) {
       console.error('delete failed', error)
-      if (target.kind === 'session') toast.error({ title: t('workspace.deleteSessionFailed') })
+      toast.error({ title: t(folder ? 'workspace.deleteProjectFailed' : 'workspace.deleteSessionFailed') })
     } finally {
-      finishNavigation(request)
+      setDeleting(current => current.filter(item => item !== target))
       void refreshSessions()
       void refreshFolders()
     }
-  }, [store, refreshSessions, refreshFolders, sessions, persistSidebarPreferences, panes, forgetBrowser, beginNavigation, finishNavigation, t, toast])
+  }, [store, refreshSessions, refreshFolders, sessions, persistSidebarPreferences, panes, forgetBrowser, openSession, newSession, t, toast])
 
   const [directoryPickingFor, setDirectoryPickingFor] = useState<number | null>(null)
   const directoryPickerRequest = useRef(0)
@@ -1155,13 +1202,14 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
   /** ⌘⌥←/→ cycle the rail's tabs in strip order. */
   const cycleRailTab = useCallback(
     (direction: 1 | -1) => {
-      if (sidePanelTabs.length < 2) return
-      const index = sidePanelTab ? sidePanelTabs.indexOf(sidePanelTab) : -1
-      const next =
-        sidePanelTabs[(index + direction + sidePanelTabs.length) % sidePanelTabs.length]
+      const tabs: WorkspaceTabId[] = sidePanelFullscreen ? ['session', ...sidePanelTabs] : sidePanelTabs
+      if (tabs.length < 2) return
+      const active = sessionSelected ? 'session' : sidePanelTab
+      const index = active ? tabs.indexOf(active) : -1
+      const next = tabs[(index + direction + tabs.length) % tabs.length]
       if (next) selectSidePanelTab(next)
     },
-    [sidePanelTabs, sidePanelTab, selectSidePanelTab]
+    [sidePanelFullscreen, sidePanelTabs, sessionSelected, sidePanelTab, selectSidePanelTab]
   )
 
   // The shell's shortcut commands. The record is memoized; registration is a
@@ -1205,21 +1253,94 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
   )
   useShortcutHandlers(shortcutHandlers)
 
+  const conversationTitle = shell.scheduledTaskSession
+    ? t('scheduledTasks.run.conversationTitle')
+    : isNewSession ? t('workspace.newChat') : sessionsByPath.get(shell.sessionPath ?? '')?.label ?? t('workspace.newChat')
+  const conversationActions = (
+    <div className="flex shrink-0 items-center gap-1">
+      {/* The overflow expands to the left. Keep Rewind beside its chevron. */}
+      <TitlebarOverflow
+        actions={[
+          {
+            id: 'compact',
+            label: t('palette.compact'),
+            icon: <Minimize2 className="size-4" />,
+            disabled: !shell.sessionPath || shell.scheduledTaskSession,
+            onSelect: () => void handleCompact()
+          },
+          {
+            id: 'reload',
+            label: t('palette.reload'),
+            icon: <RefreshCw className="size-4" />,
+            disabled: !shell.sessionPath || shell.scheduledTaskSession,
+            onSelect: () => void handleReload()
+          },
+          // Scheduled runs have no rewind checkpoints.
+          ...(shell.scheduledTaskSession ? [] : [{
+            id: 'rewind',
+            label: t(rewindWarning ? 'rewind.captureWarning' : 'rewind.title'),
+            icon: rewindWarning ? <AlertTriangle className="size-4 text-destructive" /> : <Rewind className="size-4" />,
+            disabled: !shell.sessionPath,
+            onSelect: () => { if (shell.sessionPath) setRewindTarget({ path: shell.sessionPath }) }
+          }])
+        ]}
+      />
+      {/* The main conversation owns the activity data, even for the title button. */}
+      <div ref={setPanelSlot} className="contents" />
+      {/* Keep the window pin state visible when the overflow is closed. */}
+      <Tooltip content={t(alwaysOnTop ? 'workspace.unpinOnTop' : 'workspace.pinOnTop')}>
+        <Button
+          variant="ghost"
+          size="icon"
+          className={cn('size-8', alwaysOnTop && 'bg-muted text-foreground')}
+          aria-label={t(alwaysOnTop ? 'workspace.unpinOnTop' : 'workspace.pinOnTop')}
+          aria-pressed={alwaysOnTop}
+          data-titlebar-action="always-on-top"
+          onClick={() => void window.pi.setAlwaysOnTop(!alwaysOnTop).then(setAlwaysOnTop)}
+        >
+          {/* One glyph in both states: pinned reads from the accent-tinted
+              mark, so the toggle never swaps its silhouette under the
+              pointer. */}
+          <PinLocation className={cn('size-4', alwaysOnTop && 'text-primary/70')} />
+        </Button>
+      </Tooltip>
+    </div>
+  )
+  const conversationTitlebar = (
+    <WindowTitlebar className={cn(
+      'border-b border-border/50',
+      sessionActive && 'hidden',
+      sidebarOpen && 'pl-3',
+      sidePanelOpen ? 'pr-3' : 'pr-(--rail-toggle-inset)'
+    )}>
+      <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
+        {shell.cwd && !shell.projectless ? (
+          <>
+            <Tooltip content={shell.cwd} wrapperClassName="min-w-0 max-w-1/2">
+              <span data-window-interactive className="flex min-w-0 max-w-40 items-center gap-1.5 text-muted-foreground">
+                <Folder className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">{basename(shell.cwd)}</span>
+              </span>
+            </Tooltip>
+            <ChevronRight className="size-3 shrink-0 text-muted-foreground/50" aria-hidden="true" />
+          </>
+        ) : null}
+        <span ref={titleFade.viewportRef} className="min-w-0 overflow-hidden whitespace-nowrap text-foreground data-[overflow]:[mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)]">
+          <span ref={titleFade.textRef} className="inline-block">
+            {conversationTitle}
+          </span>
+        </span>
+      </div>
+      {!sessionActive && conversationActions}
+    </WindowTitlebar>
+  )
+
   return (
     <FileNavigationProvider cwd={shell.cwd ?? ''} openFile={openFile}>
     <SubagentAvatarProvider sessions={sessions}>
     <SessionSearch sessions={sessions} activePath={shell.sessionPath ?? null} runningPaths={runningPaths} onOpen={openSidebarSession} open={sessionSearchOpen} onOpenChange={setSessionSearchOpen}>
-    <div className="workspace-shell flex h-full">
-    <WorkspaceNavigation destination={destination} onNavigate={navigate} homePreviewOpen={sidebarPreview.open}
-      unreadChats={unreadSessionCount > 0} homeHover={canPreviewSidebar ? {
-      ref: sidebarPreview.triggerRef,
-      onPointerEnter: sidebarPreview.enterHome,
-      onPointerLeave: sidebarPreview.leave
-    } : undefined} />
     <ChatApp
-      // Let title-row/sidebar glass reach the native material through the
-      // shell; other platforms keep the body's opaque fallback background.
-      className="workspace-window relative h-full flex-1 flex-col rounded-none border-0 bg-transparent"
+      className="workspace-window relative h-full flex-1 flex-col rounded-none border-0"
       open={sidebarOpen}
       onOpenChange={panels.setSidebarOpen}
       openMobile={panels.mobileOpen}
@@ -1228,112 +1349,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
       keyboardShortcut={null}
     >
       <WebLinkViewContext.Provider value="conversation">
-      <WindowTitlebar className="border-b border-border/50" inert={!homeOpen}>
-        <Tooltip content={t('workspace.toggleSessions')}>
-          <AnimatedSidebarTrigger aria-label={t('workspace.toggleSessions')} className="size-8 text-muted-foreground hover:bg-muted hover:text-foreground">
-            {sidebarOpen || panels.mobileOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
-          </AnimatedSidebarTrigger>
-        </Tooltip>
-        <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-          {shell.cwd && !shell.projectless ? (
-            <>
-              <Tooltip content={shell.cwd}>
-                <span data-window-interactive className="flex max-w-40 items-center gap-1.5 text-muted-foreground">
-                  <Folder className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span className="truncate">{basename(shell.cwd)}</span>
-                </span>
-              </Tooltip>
-              <ChevronRight className="size-3 shrink-0 text-muted-foreground/50" aria-hidden="true" />
-            </>
-          ) : null}
-          <span ref={titleFade.viewportRef} className="min-w-0 overflow-hidden whitespace-nowrap font-medium text-foreground data-[overflow]:[mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)]">
-            <span ref={titleFade.textRef} className="inline-block">
-              {shell.scheduledTaskSession
-                ? t('scheduledTasks.run.conversationTitle')
-                : isNewSession ? t('workspace.newChat') : sessionsByPath.get(shell.sessionPath ?? '')?.label ?? t('workspace.newChat')}
-            </span>
-          </span>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          {/* Everything added to this row after its original toolbar lives in
-              here, so the controls that follow keep their places. The
-              checkpoint entry goes in last because the pocket unfolds
-              leftward: that keeps it next to the chevron, where it sat when it
-              led this group, instead of jumping a width to the left. */}
-          <TitlebarOverflow
-            actions={[
-              {
-                id: 'compact',
-                label: t('palette.compact'),
-                icon: <Minimize2 className="size-4" />,
-                disabled: !shell.sessionPath || shell.scheduledTaskSession,
-                onSelect: () => void handleCompact()
-              },
-              {
-                id: 'reload',
-                label: t('palette.reload'),
-                icon: <RefreshCw className="size-4" />,
-                disabled: !shell.sessionPath || shell.scheduledTaskSession,
-                onSelect: () => void handleReload()
-              },
-              // Scheduled runs have no rewind checkpoints.
-              ...(shell.scheduledTaskSession ? [] : [{
-                id: 'rewind',
-                label: t(rewindWarning ? 'rewind.captureWarning' : 'rewind.title'),
-                icon: rewindWarning ? <AlertTriangle className="size-4 text-destructive" /> : <Rewind className="size-4" />,
-                disabled: !shell.sessionPath,
-                onSelect: () => { if (shell.sessionPath) setRewindTarget({ path: shell.sessionPath }) }
-              }])
-            ]}
-          />
-          {/* Pin stays in the row rather than the pocket: a toggle whose only
-              visible state sits behind a collapsed chevron can never be read at
-              a glance, and whether the window is pinned is exactly the kind of
-              state a user checks without thinking. */}
-          <Tooltip content={t(alwaysOnTop ? 'workspace.unpinOnTop' : 'workspace.pinOnTop')}>
-            <Button
-              variant="ghost"
-              size="icon"
-              className={cn('size-8', alwaysOnTop && 'bg-muted text-foreground')}
-              aria-label={t(alwaysOnTop ? 'workspace.unpinOnTop' : 'workspace.pinOnTop')}
-              aria-pressed={alwaysOnTop}
-              data-titlebar-action="always-on-top"
-              onClick={() => void window.pi.setAlwaysOnTop(!alwaysOnTop).then(setAlwaysOnTop)}
-            >
-              {/* One glyph in both states: pinned reads from the accent-tinted
-                  mark, so the toggle never swaps its silhouette under the
-                  pointer. */}
-              <PinLocation className={cn('size-4', alwaysOnTop && 'text-primary/70')} />
-            </Button>
-          </Tooltip>
-          <ThemeButton />
-          {/* Fullscreen stays in the row, beside the rail toggle it belongs to,
-              and wears one of the two horizontal arrow pairs rather than the
-              diagonal `Minimize2` it used to share with the pocket's summarize
-              action — two controls, two readings. */}
-          <Tooltip content={t(sidePanelFullscreen ? 'workspace.exitSidebarFullscreen' : 'workspace.sidebarFullscreen')}>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-8"
-              aria-label={t(sidePanelFullscreen ? 'workspace.exitSidebarFullscreen' : 'workspace.sidebarFullscreen')}
-              aria-pressed={sidePanelFullscreen}
-              data-titlebar-action="sidebar-fullscreen"
-              disabled={!sidePanelOpen}
-              onClick={scope.toggleFullscreen}
-            >
-              {sidePanelFullscreen ? <ArrowsInLineHorizontal className="size-4" /> : <ArrowsOutLineHorizontal className="size-4" />}
-            </Button>
-          </Tooltip>
-          <Tooltip content={t('workspace.sidebar')}>
-            <Button variant="ghost" size="icon" aria-label={t('workspace.sidebar')} aria-pressed={sidePanelOpen}
-              onClick={() => setSidePanelOpen((open) => !open)} className={cn('size-8', sidePanelOpen && 'bg-muted text-foreground')}>
-              {sidePanelOpen ? <PanelRightClose className="size-4" /> : <PanelRightOpen className="size-4" />}
-            </Button>
-          </Tooltip>
-        </div>
-      </WindowTitlebar>
-      <div ref={panels.contentRef} className="flex min-h-0 flex-1" inert={!homeOpen && !sidebarPreview.open}>
+      <div ref={panels.contentRef} className="workspace-columns relative flex min-h-0 flex-1" inert={!homeOpen}>
       <AnimatedSidebar
         ref={panels.leftRef}
         ariaLabel={t('workspace.sessions')}
@@ -1347,21 +1363,37 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
         // ANY panel drag writes both width variables straight to the DOM, so
         // both panels read them — not just the one whose own strip is pulled.
         resizing={panels.resizing}
-        className={cn('min-h-0 data-[mobile=true]:left-(--workspace-navigation-width) data-[mobile=true]:pt-(--app-titlebar-height)', sidebarFloating && 'z-50')}
-        // The docked wash tints the native material. The floating wash and veil
-        // move with the panel over the conversation or the current page.
-        backdrop={sidebarGlass && !sidebarFloating ? <SidebarGlassWash /> : undefined}
+        // Keep the panel above the conversation as the underlying split grows
+        // to meet it. The resize handle still owns the shared edge.
+        className="min-h-0 data-[slot=sidebar]:block data-[slot=sidebar]:z-1"
         panelClassName={cn(
-          sidebarGlassPanelClassName(sidebarGlass),
+          'absolute inset-y-0 left-0 h-full border-border/50 motion-safe:transition-shadow',
           activeEdge.left && 'border-primary',
-          sidebarFloating && 'absolute inset-y-1.5 left-1.5 h-auto rounded-window border shadow-overlay',
-          sidebarFloating && sidebarGlass && 'window-glass-wash bg-background/85'
+          sidebarFloating && 'shadow-overlay'
         )}
       >
         {/* pb-0 overrides the vendored content's own py-2: the session list's
             last row must reach the panel's bottom line, not stop 8px above it
             (the row's own leading keeps the text off the edge). */}
-        <AnimatedSidebarContent className="gap-5 overflow-hidden px-2 pb-0 pt-2">
+        <AnimatedSidebarContent className={cn(
+          'relative gap-3 overflow-hidden px-0.5 pb-0 pt-[calc(var(--app-titlebar-height)+0.5rem)]',
+          sidebarTint && 'workspace-sidebar-tint'
+        )}>
+          <AnimatedSidebarHeader className="window-titlebar absolute inset-x-0 top-0 justify-center py-0 pl-(--window-titlebar-start)">
+            {panels.mobile && (
+              <AnimatedSidebarClose aria-label={t('workspace.toggleSessions')} className="size-8 text-muted-foreground">
+                <PanelLeftClose className="size-4" />
+              </AnimatedSidebarClose>
+            )}
+          </AnimatedSidebarHeader>
+          <WorkspaceNavigation
+            destination={destination}
+            onNavigate={next => {
+              if (sidebarPreview.open) sidebarPreview.close()
+              panels.setMobileOpen(false)
+              navigate(next)
+            }}
+          />
           <SessionsSidebar
             sessions={sessions}
             folders={folderGroups}
@@ -1398,6 +1430,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
       {sidebarOpen ? (
         <PanelResizeHandle
           grow="right"
+          className="block"
           label={t('workspace.resizeSessions')}
           {...panels.handle('left')}
           onToggle={toggleSidebar}
@@ -1406,31 +1439,43 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
       ) : null}
 
       {/* Offset the mounted resize strip's half-width to keep the pane on the
-          sidebar's right border. When the sidebar folds, the pane meets the navigation. */}
-      <AnimatedSidebarInset inert={!homeOpen} className={cn('isolate min-h-0 overflow-hidden bg-background', sidebarOpen && 'md:-ml-[3px]')}>
-        <div className="flex min-h-0 flex-1">
-          <div data-main-chat className="chat-layout flex min-h-0 flex-1 flex-col" style={{ minWidth: CHAT_MIN }} inert={sidePanelFullscreen} aria-hidden={sidePanelFullscreen || undefined}>
-            {!isNewSession || shell.goalUI.submitted ? (
-              <ChatView
-                reviewPrompt={reviewPrompt}
-                onReviewPromptHandled={clearReviewPrompt}
-                memoryLocation={memoryLocation}
-                onMemoryLocationHandled={clearMemoryLocation}
-                onRefinePlan={shell.scheduledTaskSession ? undefined : () => window.dispatchEvent(new CustomEvent('pith:refine-plan', { detail: { sessionPath: shell.sessionPath } }))}
-                store={store}
-                scrollResetKey={scrollResetKey}
-                onDismissError={dismissChatError}
-                onResend={shell.scheduledTaskSession ? undefined : handleResend}
-                onContinue={shell.scheduledTaskSession ? undefined : handleContinue}
-                continuing={shell.sessionPath !== null && continuingPaths.has(shell.sessionPath)}
-                onEditMessage={shell.scheduledTaskSession ? undefined : handleEditMessage}
-                onRewindMessage={shell.scheduledTaskSession ? undefined : rewindMessage}
-                onUndoFiles={shell.scheduledTaskSession ? undefined : undoFilesTurn}
-                onFork={shell.scheduledTaskSession ? undefined : handleFork}
-                onReview={openReview}
-                onOpenSession={openAgentPane}
-              />
-            ) : null}
+          sidebar's right border. When the sidebar folds, the pane meets the window edge. */}
+      <AnimatedSidebarInset className={cn('isolate min-h-0 overflow-hidden bg-background', sidebarOpen && '-ml-[3px]')}>
+        {/* Share the rail's actual header height, including wrapped native controls.
+            The transcript and editable draft stay in their original DOM nodes. */}
+        <div className={cn('min-h-0 flex-1', sessionActive ? 'grid grid-cols-1 grid-rows-[auto_minmax(0,1fr)]' : 'flex')}>
+          <div data-main-chat className={cn('chat-layout relative flex min-h-0 flex-1 flex-col',
+            sessionActive && 'col-start-1 row-start-2 z-10 bg-background')}
+            style={{ minWidth: CHAT_MIN }} inert={chatCovered} aria-hidden={chatCovered || undefined}>
+            {conversationTitlebar}
+            <div className={cn('session-stage grid min-h-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)]',
+              newSessionStart ? 'pointer-events-none absolute inset-x-0 bottom-0' : 'relative flex-1',
+              newSessionStart && (sessionActive ? 'top-0' : 'top-(--app-titlebar-height)'))}>
+              {newSessionStart ? (
+                sessionPanelTarget && <SessionPanel key={shell.sessionPath} target={sessionPanelTarget} cwd={shell.projectless ? null : shell.cwd} />
+              ) : (
+                <ChatView
+                  sessionPanelTarget={sessionPanelTarget}
+                  reviewPrompt={reviewPrompt}
+                  onReviewPromptHandled={clearReviewPrompt}
+                  memoryLocation={memoryLocation}
+                  onMemoryLocationHandled={clearMemoryLocation}
+                  onRefinePlan={shell.scheduledTaskSession ? undefined : () => window.dispatchEvent(new CustomEvent('pith:refine-plan', { detail: { sessionPath: shell.sessionPath } }))}
+                  store={store}
+                  scrollResetKey={scrollResetKey}
+                  onDismissError={dismissChatError}
+                  onResend={shell.scheduledTaskSession ? undefined : handleResend}
+                  onContinue={shell.scheduledTaskSession ? undefined : handleContinue}
+                  continuing={shell.sessionPath !== null && continuingPaths.has(shell.sessionPath)}
+                  onEditMessage={shell.scheduledTaskSession ? undefined : handleEditMessage}
+                  onRewindMessage={shell.scheduledTaskSession ? undefined : rewindMessage}
+                  onUndoFiles={shell.scheduledTaskSession ? undefined : undoFilesTurn}
+                  onFork={shell.scheduledTaskSession ? undefined : handleFork}
+                  onReview={openReview}
+                  onOpenSession={openAgentPane}
+                />
+              )}
+            </div>
 
             {/* A pending question set blocks the running turn on the user's
                 answer, so it lives where the next action is — above the
@@ -1451,6 +1496,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
 
             <Composer
               start={newSessionStart}
+              onOpenContext={() => openSidePanelTab('context')}
               approval={shell.escalations[0] ? (
                 <SandboxEscalationPanel
                   key={shell.escalations[0].requestId}
@@ -1495,6 +1541,8 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
                 !shell.pendingAskUser.length && !shell.escalations.length && !shell.compactionQueue.queued &&
                 !shell.queue.steering.length && !shell.queue.followUp.length ? shell.composerPredictionTurn : null}
               goalEnabled={shell.goalUI.enabled}
+              goalSetup={shell.goalUI.setup}
+              onGoalSetup={shell.canConfigureGoal && shell.sessionPath ? setup => store.configureGoal(shell.sessionPath!, setup) : undefined}
               goalPending={shell.goalUI.pending}
               goalError={shell.goalUI.error}
               onGoalModeChange={enabled => {
@@ -1527,6 +1575,23 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
           <SidebarPanel
             open={sidePanelOpen}
             fullscreen={sidePanelFullscreen}
+            sessionTitle={conversationTitle}
+            sessionActions={sessionActive && conversationActions}
+            titlebarActions={
+              <Tooltip content={t(sidePanelFullscreen ? 'workspace.exitSidebarFullscreen' : 'workspace.sidebarFullscreen')}>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-8"
+                  aria-label={t(sidePanelFullscreen ? 'workspace.exitSidebarFullscreen' : 'workspace.sidebarFullscreen')}
+                  aria-pressed={sidePanelFullscreen}
+                  data-titlebar-action="sidebar-fullscreen"
+                  onClick={scope.toggleFullscreen}
+                >
+                  {sidePanelFullscreen ? <ArrowsInLineHorizontal className="size-4" /> : <ArrowsOutLineHorizontal className="size-4" />}
+                </Button>
+              </Tooltip>
+            }
             panelRef={panels.rightRef}
             width={panels.rightWidth}
             // Any drag, not just this panel's own: a left-panel drag shrinks
@@ -1536,7 +1601,7 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
             resizing={panels.resizing}
             edgeActive={activeEdge.right}
             tabs={sidePanelTabs}
-            activeTab={sidePanelTab}
+            activeTab={sessionActive ? 'session' : sidePanelTab}
             scopeKey={scope.key}
             projectCwd={projectless ? null : scopeCwd}
             pickerOpen={pickerOpen}
@@ -1573,6 +1638,37 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
           />
         </div>
       </AnimatedSidebarInset>
+
+      {/* Electron applies drag regions in document order. Keep both exclusions
+          after every draggable header and outside the animated panels. */}
+      <div className="workspace-sidebar-toggles pointer-events-none absolute inset-x-0 top-0 z-20 flex h-(--app-titlebar-height) items-center justify-between pl-(--window-titlebar-start)">
+        <Tooltip content={t('workspace.toggleSessions')} openOnHover={!canPreviewSidebar} wrapperClassName="pointer-events-auto">
+          <AnimatedSidebarTrigger
+            ref={sidebarPreview.triggerRef}
+            aria-label={t('workspace.toggleSessions')}
+            onPointerEnter={canPreviewSidebar ? sidebarPreview.enterTrigger : undefined}
+            onPointerLeave={canPreviewSidebar ? sidebarPreview.leave : undefined}
+            onPointerCancel={canPreviewSidebar ? sidebarPreview.leave : undefined}
+            className="size-8 text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            {sidebarOpen || panels.mobileOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
+          </AnimatedSidebarTrigger>
+        </Tooltip>
+        <div className="mb-px flex w-(--rail-toggle-inset) items-center self-stretch bg-background pl-1">
+          <Tooltip content={t('workspace.sidebar')} wrapperClassName="pointer-events-auto">
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={t('workspace.sidebar')}
+              aria-pressed={sidePanelOpen}
+              onClick={() => setSidePanelOpen((open) => !open)}
+              className={cn('size-8', sidePanelOpen && 'bg-muted text-foreground')}
+            >
+              {sidePanelOpen ? <PanelRightClose className="size-4" /> : <PanelRightOpen className="size-4" />}
+            </Button>
+          </Tooltip>
+        </div>
+      </div>
       </div>
       </WebLinkViewContext.Provider>
 
@@ -1656,7 +1752,6 @@ const [alwaysOnTop, setAlwaysOnTop] = useState(false)
         onCancel={(providerId) => void window.pi.cancelLogin(providerId)}
       />
     </ChatApp>
-    </div>
     </SessionSearch>
     </SubagentAvatarProvider>
     </FileNavigationProvider>

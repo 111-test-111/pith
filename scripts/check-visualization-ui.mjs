@@ -1205,17 +1205,30 @@ try {
     const rail = slider.parentElement.querySelector('[aria-hidden="true"]');
     const meter = document.querySelector('[data-visualization-meter] [role=meter]');
     const ranking = document.querySelector('[data-visualization-chart=ranking] [data-visualization-mark]');
+    const ramp = document.querySelector('.visualization-heatmap-ramp');
+    const timing = document.querySelector('[data-visualization-diagnostics=timing] [data-diagnostics-bar]');
     const capsule = document.querySelector('[data-diagram-node="result"]');
     const matrix = document.querySelector('[data-diagram-matrix="samples"]');
+    const semicircularEnds = element => {
+      const style = getComputedStyle(element);
+      const { width, height } = element.getBoundingClientRect();
+      return width >= height && height > 0 && style.cornerShape === 'superellipse(1)' &&
+        [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomLeftRadius, style.borderBottomRightRadius]
+          .every(radius => parseFloat(radius) >= height / 2);
+    };
     const corner = element => {
       const style = getComputedStyle(element);
       return [style.borderTopLeftRadius, style.cornerShape];
     };
-    return { bars: [rail, rail.firstElementChild, meter, meter.firstElementChild, ranking.parentElement, ranking].map(corner),
+    return { slider: [rail, rail.firstElementChild].every(semicircularEnds),
+      meter: [meter, meter.firstElementChild].every(semicircularEnds),
+      ranking: [ranking.parentElement, ranking].every(semicircularEnds), ramp: semicircularEnds(ramp),
+      timingHasStraightSides: parseFloat(getComputedStyle(timing).rx) < timing.getBoundingClientRect().height / 2,
       thumb: corner(slider.firstElementChild), capsule: corner(capsule), matrix: corner(matrix) };
   })()`)
-  assert.deepEqual(shapes, { bars: Array(6).fill(['4px', 'superellipse(2)']), thumb: ['9999px', 'superellipse(1)'],
-    capsule: ['9999px', 'superellipse(1)'], matrix: ['14px', 'superellipse(2)'] }, `rails use continuous corners and explicit round shapes keep their geometry`)
+  assert.deepEqual(shapes, { slider: true, meter: true, ranking: true, ramp: true, timingHasStraightSides: true,
+    thumb: ['9999px', 'superellipse(1)'], capsule: ['9999px', 'superellipse(1)'], matrix: ['14px', 'superellipse(2)'] },
+  'thin tracks and fills have semicircular ends while timing spans and diagrams keep their geometry')
   if (screenshots) {
     const librarySections = [
       ...Object.keys(libraryCharts).map(kind => [kind, `[data-visualization-chart="${kind}"]`]),

@@ -3,7 +3,7 @@ import type { VisionErrorDTO } from './vision'
 
 /** Goal is a session fact, independent of permission/Plan mode and Todo. */
 export type GoalStatus = 'active' | 'verifying' | 'paused' | 'blocked' | 'completed' | 'cancelled'
-export type GoalReason = 'user' | 'stopped' | 'plan' | 'rewound' | 'interrupted' | 'runs' | 'tokens' | 'no_progress' | 'review' | 'error' | 'storage' | 'criteria' | 'evidence' | 'input' | 'accounting'
+export type GoalReason = 'user' | 'stopped' | 'plan' | 'rewound' | 'interrupted' | 'runs' | 'tokens' | 'no_progress' | 'error' | 'storage' | 'criteria' | 'evidence' | 'input' | 'accounting'
 export interface GoalLimits { maxAutoRuns: number; tokenBudget: number | null }
 export interface GoalInput { images?: ImageContent[]; files?: string[] }
 /** Frozen attribution, including the original pool owner across Fork. */
@@ -23,7 +23,6 @@ export function validGoalBillingOwner(value: unknown): value is GoalBillingOwner
 export interface GoalBillingDTO {
   parentTokens: number
   subagentTokens: number
-  jevTokens: number
   unresolved: number
 }
 export interface GoalPendingInputDTO { cwd: string; files: string[]; imageCount: number; available: boolean }
@@ -90,7 +89,7 @@ export type GoalActionRequest = {
   expectedSeq: number
   goalId: string | null
 } & (
-  ({ action: 'create'; objective: string; acceptance: string; limits: GoalLimits } & GoalInput) |
+  ({ action: 'create'; objective: string; acceptance: string; limits: GoalLimits; criteria?: GoalCriterionInput[] } & GoalInput) |
   { action: 'resume' | 'pause' | 'cancel' | 'dismiss' | 'inspect' } |
   { action: 'limits'; limits: GoalLimits } |
   { action: 'criteria'; criteriaRevision: number; criteria: GoalCriterionInput[] } |

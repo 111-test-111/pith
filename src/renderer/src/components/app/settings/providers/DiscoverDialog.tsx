@@ -104,7 +104,7 @@ export function DiscoverDialog({
       headerDivider={false}
       className="max-h-[min(760px,calc(100dvh-6rem))]"
       toolbar={<div className="space-y-2">
-        <Input ref={searchRef} value={query} onChange={setQuery} leftIcon={<Search />}
+        <Input ref={searchRef} value={query} onChange={setQuery} leftIcon={<Search />} classNames={{ input: 'text-sm' }}
           placeholder={t('settings.discoverSearch')} aria-label={t('settings.discoverSearch')} />
         {models.length > 0 ? <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs text-muted-foreground">{t('settings.providerModelCount', { count: matched.length })}</span>

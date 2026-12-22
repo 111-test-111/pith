@@ -55,7 +55,7 @@ export function CopyConfigDialog({
   return (
     <ProviderDialog open={open} onClose={onClose}
       title={t('settings.copyFromModel')} description={t('settings.copyFromModelHint')} initialFocusRef={searchRef}
-      toolbar={<Input ref={searchRef} value={query} onChange={setQuery} leftIcon={<Search />}
+      toolbar={<Input ref={searchRef} value={query} onChange={setQuery} leftIcon={<Search />} classNames={{ input: 'text-sm' }}
         placeholder={t('settings.copySearchPlaceholder', { count: models.length })} aria-label={t('settings.copyFromModel')} />}
       footer={<div className="flex items-center justify-between gap-3">
         <span className="text-xs text-muted-foreground">{t('settings.providerModelCount', { count: matched.length })}</span>
@@ -77,7 +77,7 @@ export function CopyConfigDialog({
           {shown.map((model, index) => (
             <div key={model.providerId + '/' + model.id}>
               {index === 0 || shown[index - 1].providerId !== model.providerId ? (
-                <div className="flex items-center gap-2 px-2 pb-1 pt-3 font-semibold text-foreground">
+                <div className="flex items-center gap-2 px-2 pb-1 pt-3 font-medium text-foreground">
                   <ProviderIcon providerId={model.providerId} name={model.providerName} size={16} /><span className="truncate">{model.providerName}</span>
                 </div>
               ) : null}

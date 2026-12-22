@@ -1,4 +1,4 @@
-// local patch (pi-app): shared scalable typography for UI annotations.
+// local patch (pi-app): use regular labels and scalable UI annotations.
 // local patch (pi-app): keep UI frames and focus rings in this component at 1px.
 "use client";
 // beui.dev/components/motion/context-menu
@@ -483,7 +483,7 @@ export function ContextMenuContent({
         className={cn(
           // local patch (pi-app): the shared row menu's own box — the sessions
           // sidebar's "…" menu uses this same surface, card radius and pad.
-          "min-w-56 overflow-hidden rounded-card border border-border bg-background p-1.5 text-foreground shadow-overlay outline-none",
+          "min-w-56 overflow-hidden rounded-card bg-background p-1.5 text-foreground shadow-overlay-menu outline-none",
           className,
         )}
       >
@@ -689,7 +689,7 @@ export function ContextMenuLabel({
   return (
     <div
       className={cn(
-        "px-2.5 pb-1 pt-1.5 text-micro font-semibold uppercase tracking-[0.12em] text-muted-foreground",
+        "px-2.5 pb-1 pt-1.5 text-micro font-medium uppercase tracking-[0.12em] text-muted-foreground",
         inset && "pl-8",
         className,
       )}
@@ -726,7 +726,7 @@ export function ContextMenuShortcut({
     <span
       aria-hidden="true"
       className={cn(
-        "ml-auto pl-4 text-micro font-medium tracking-wide text-muted-foreground",
+        "ml-auto pl-4 text-micro font-normal tracking-wide text-muted-foreground",
         className,
       )}
     >

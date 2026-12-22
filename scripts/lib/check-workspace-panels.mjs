@@ -1,17 +1,27 @@
 import assert from 'node:assert/strict'
 import {
-  CHAT_MIN, LEFT_PANEL_MIN, RIGHT_PANEL_MIN, WINDOW_MIN_WIDTH, WORKSPACE_NAV_WIDTH, PANEL_SNAP_DISTANCE
+  CHAT_MIN, LEFT_PANEL_MIN, RIGHT_PANEL_MIN, WINDOW_MIN_WIDTH, PANEL_SNAP_DISTANCE
 } from '../../src/shared/workspace-layout.ts'
 
 /** Use the real window, both native anchoring directions and CDP pointer events.
  * All geometry is sampled on the rendered columns, including before mouseup. */
 export async function checkWorkspacePanels({ evaluate, send, pause, waitFor, click, railToggle, fullAction, screenshot }) {
   const sidebar = '[data-slot="sidebar-trigger"]'
+  const triggerLeft = await evaluate(`document.querySelector('${sidebar}').getBoundingClientRect().left`)
+  const triggerRight = await evaluate(`innerWidth - document.querySelector('${railToggle}').getBoundingClientRect().right`)
   const read = () => evaluate(`(() => {
     const width = selector => Math.round(document.querySelector(selector)?.getBoundingClientRect().width ?? 0)
     const rail = document.querySelector('[data-panel="right"]')
     const chat = document.querySelector('[data-main-chat]')
+    const title = chat.querySelector('[data-window-titlebar]').getBoundingClientRect()
+    const toggle = document.querySelector('${railToggle}').getBoundingClientRect()
+    const expand = document.querySelector('${fullAction}')
     return {
+      title: [title.top, Math.round(title.left), Math.round(title.right)],
+      trigger: document.querySelector('${sidebar}').getBoundingClientRect().left,
+      toggleRight: innerWidth - toggle.right,
+      hasFullscreen: !!expand,
+      fullscreenFits: expand && rail.contains(expand) && expand.getBoundingClientRect().right <= toggle.left,
       left: width('aside[data-slot="sidebar"]'), right: width('[data-panel="right"]'),
       chat: Math.round(chat.getBoundingClientRect().width), full: !!rail?.dataset.panelFullscreen,
       inert: chat.inert, window: innerWidth, x: screenX, handle: !!document.querySelector('[data-panel-handle="left"]')
@@ -19,7 +29,12 @@ export async function checkWorkspacePanels({ evaluate, send, pause, waitFor, cli
   })()`)
   const expect = async (left, right, label) => {
     const g = await read()
-    const chat = g.window - WORKSPACE_NAV_WIDTH - left - right
+    const chat = g.window - left - right
+    assert.deepEqual(g.title, [0, left, g.window - right], label + ': the title tracks the conversation edges')
+    assert.equal(g.trigger, triggerLeft, label + ': the sessions toggle stays fixed')
+    assert.equal(g.toggleRight, triggerRight, label + ': the rail toggle stays fixed')
+    assert.equal(g.hasFullscreen, !!right, label + ': fullscreen is available only with the rail open')
+    if (right) assert.ok(g.fullscreenFits, label + ': fullscreen fits beside the rail toggle')
     assert.ok(chat >= CHAT_MIN && g.chat === chat && g.left === left && g.right === right &&
       !g.full && !g.inert && g.handle === !!right, label + ' ' + JSON.stringify(g))
   }
@@ -49,7 +64,7 @@ export async function checkWorkspacePanels({ evaluate, send, pause, waitFor, cli
   for (const over of [0, 1, PANEL_SNAP_DISTANCE - 1, PANEL_SNAP_DISTANCE]) {
     assert.equal(await evaluate(`fixture.probeResize(${stop - over})`), over > 0 && over < PANEL_SNAP_DISTANCE)
   }
-  await size(1320)
+  await size(1268)
   await click(railToggle)
   await expect(280, 400, 'both panels docked')
   await evaluate(`window.beforeResize = {rail: document.querySelector('[data-panel="right"]'), editor: document.querySelector('[data-prompt-editor]')};void 0`)
@@ -71,11 +86,11 @@ export async function checkWorkspacePanels({ evaluate, send, pause, waitFor, cli
   await click(fullAction)
   await expect(280, 400, 'leaving drag fullscreen restores the pre-drag width')
   assert.ok(await evaluate(`beforeResize.rail===document.querySelector('[data-panel="right"]') && beforeResize.editor===document.querySelector('[data-prompt-editor]')`))
-  await size(1300)
+  await size(1248)
   await expect(280, 400, 'the transcript gives up its spare room first')
-  await size(1240)
+  await size(1188)
   await expect(228, 400, 'shrinking the right window edge takes width from sessions')
-  await size(1200, 'left')
+  await size(1148, 'left')
   await expect(228, 360, 'switching to the left edge takes only the new deficit from the rail')
   pointer = await press('left')
   await pointer.move(-32)
@@ -83,8 +98,8 @@ export async function checkWorkspacePanels({ evaluate, send, pause, waitFor, cli
   assert.ok((await read()).full, 'an already constrained rail expands without taking space from sessions')
   await click(fullAction)
   await expect(228, 360, 'leaving fullscreen restores a temporarily constrained split exactly')
-  await size(1240, 'left')
-  await size(1320)
+  await size(1188, 'left')
+  await size(1268)
   await expect(280, 400, 'window growth restores the preferred split')
   for (const edge of ['left', 'right']) {
     const stop = WINDOW_MIN_WIDTH + (edge === 'left' ? 280 + RIGHT_PANEL_MIN : LEFT_PANEL_MIN + 400)
@@ -108,7 +123,7 @@ export async function checkWorkspacePanels({ evaluate, send, pause, waitFor, cli
   await click(railToggle)
   await expect(280, 400, 'reopening retains the last docked preference')
 
-  await size(1192)
+  await size(1140)
   await expect(LEFT_PANEL_MIN, 400, 'the right edge brings sessions to their floor before the drag')
   await evaluate("window.addEventListener('pointerdown', e => { window.resizePointerId = e.pointerId }, { once: true })")
   pointer = await press('right')
@@ -125,12 +140,12 @@ export async function checkWorkspacePanels({ evaluate, send, pause, waitFor, cli
   await pointer.move(184)
   await pointer.release(184)
   await expect(364, 0, 'the same drag continues after the rail folds')
-  await size(920)
+  await size(868)
   pointer = await press('right')
   await pointer.move(80)
   await expect(308, 0, 'without a rail the divider stops below the sessions maximum')
   await pointer.release(80)
-  await size(1320)
+  await size(1268)
   await expect(364, 0, 'an ineffective drag never saves an incidental fit')
   pointer = await press('right')
   await pointer.move(-196)
@@ -144,9 +159,12 @@ export async function checkWorkspacePanels({ evaluate, send, pause, waitFor, cli
   await screenshot('minimum-workspace')
   await click(railToggle)
   assert.ok((await read()).full && (await read()).inert, 'a tab explicitly opened in a very narrow window remains usable')
+  await click('[data-sidebar-tab="session"] [role="tab"]')
+  assert.ok((await read()).full && !(await read()).inert, 'the minimum window can switch to its session in place')
+  await screenshot('minimum-fullscreen-session')
   await click(fullAction)
   await expect(0, 0, 'exit fullscreen returns to chat when a dock cannot fit')
-  await size(1440)
+  await size(1388)
   await expect(0, 0, 'manual folds stay closed after growing the window')
   await click(railToggle)
   pointer = await press('left')
@@ -168,7 +186,7 @@ export async function checkWorkspacePanels({ evaluate, send, pause, waitFor, cli
   await pointer.move(380)
   await pointer.release(380)
   await click(railToggle)
-  await size(1320)
+  await size(1268)
   await click(sidebar)
   await waitFor(`document.querySelector('aside[data-slot="sidebar"]').getBoundingClientRect().width === 364`)
   await expect(364, 0, 'the manual fold preserved its preference')

@@ -3,5 +3,5 @@
   <rect x="1.68" y="1.66" width="9.21" height="10.05" rx="2" fill="var(--paint-0,#f1bb50)"/>
   <rect x="5" y="4.31" width="9.39" height="10.03" rx="2" fill="var(--paint-1,#ffe6aa)"/>
   <rect x="5" y="4.31" width="9.39" height="10.03" rx="2" fill="var(--paint-1,#ffe6aa)"/>
-  <path d="M7.43 9.35H11.96M9.46 7.39L7.43 9.35L9.46 11.31" fill="none" stroke="var(--paint-2,#b47a0d)" stroke-width="1.44" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M7.43 9.35H11.96M9.46 7.39L7.43 9.35L9.46 11.31" fill="none" stroke="var(--paint-2,#b47a0d)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

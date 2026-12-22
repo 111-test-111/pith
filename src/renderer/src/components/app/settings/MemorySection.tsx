@@ -126,7 +126,7 @@ export function MemorySection({ active, onOpenSource }: {
     </div>
     <div className="flex items-center gap-2">
       <Input value={query} onChange={value => { setQuery(value); setOffset(0) }} leftIcon={<Search className="size-4" />} className="min-w-0 flex-1"
-        maxLength={MEMORY_QUERY_LIMIT} aria-label={t('memory.find')} placeholder={t('memory.find')} />
+        classNames={{ input: 'text-sm' }} maxLength={MEMORY_QUERY_LIMIT} aria-label={t('memory.find')} placeholder={t('memory.find')} />
       <Button ref={add} size="sm" onClick={event => setEditor({ trigger: event.currentTarget })}>
         <Plus className="size-4" />{t('memory.add')}
       </Button>
@@ -169,7 +169,7 @@ export function MemorySection({ active, onOpenSource }: {
       onSaved={() => refresh(value => value + 1)} onClose={() => setEditor(null)} />}
     <CenterMorphModal open={Boolean(forget && active)} onOpenChange={open => { if (!open && !forgetBusy) closeForget() }}>
       <CenterMorphModalContent ariaLabel={t('memory.forget')} initialFocusRef={cancel} dismissible={!forgetBusy} showCloseButton={false} className="p-5">
-        <h2 className="text-base font-semibold">{t('memory.forgetTitle', { title: forget?.record.title ?? '' })}</h2>
+        <h2 className="text-base font-medium">{t('memory.forgetTitle', { title: forget?.record.title ?? '' })}</h2>
         <p className="mt-2 text-sm text-muted-foreground">{t('memory.forgetHint')}</p>
         {forgetError && <p role="alert" className="mt-2 text-xs text-destructive">{t('memory.forgetError')}</p>}
         <div className="mt-4 flex justify-end gap-2">

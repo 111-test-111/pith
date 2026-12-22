@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./sidebar-pane-layout.css";
+@import "./session-panel.css";
 
 /* Same gold/orange palette as browser find. Dark ink keeps every highlighted
  * glyph readable regardless of its original syntax color or the app accent. */
@@ -55,8 +56,9 @@ svg[data-optical-size="auto"] {
 
 :root {
   --app-titlebar-height: 52px;
-  --workspace-navigation-width: 52px;
-  --chat-column-width: 44rem;
+  --window-titlebar-start: 12px;
+  --window-titlebar-end: 12px;
+  --chat-column-width: 43rem;
   --chat-gutter: 0.75rem;
   --transcript-divider-gap: 1.5rem;
   --transcript-actions-gap: 0.75rem;
@@ -80,12 +82,13 @@ svg[data-optical-size="auto"] {
   --image-preview-header: 4rem;
   --image-preview-footer: 3.5rem;
 
-  /* One elevation family for menus, previews and dialogs. Real borders and
-   * focus rings remain separate; no second hairline is hidden in the shadow. */
+  /* Previews and dialogs keep their depth independent of menu outlines. */
   --app-elevation-contact: oklch(0.15 0.015 264 / 0.10);
   --app-elevation-ambient: oklch(0.15 0.015 264 / 0.12);
   --app-shadow-overlay: 0 2px 6px -2px var(--app-elevation-contact),
     0 12px 32px -8px var(--app-elevation-ambient);
+  --app-frame-width: 1px;
+  --app-shadow-frame: 0 3px 8px rgb(0 0 0 / 3%), 0 0 16px rgb(0 0 0 / 2%);
 
   /* Typefaces. The defaults below are what the app ships with; Settings →
    * Appearance overwrites them at runtime (inline style on <html>) through
@@ -125,11 +128,28 @@ svg[data-optical-size="auto"] {
   --app-line-content: 24px;
   --app-line-content-tight: 20px;
   --app-line-code: 20px;
-  /* Round the line once and include both input edges in the shared height.
-   * Borderless pickers still align with their neighbouring text fields. */
+  /* Round the line once and include both edges in the shared field height. */
   --app-field-line: round(nearest, 4em / 3, 1px);
   --app-field-padding-y: 0.5rem;
-  --app-field-height: calc(var(--app-field-line) + 2 * var(--app-field-padding-y) + 2px);
+  --app-field-height: calc(var(--app-field-line) + 2 * (var(--app-field-padding-y) + var(--app-frame-width)));
+}
+
+/* Keep structural dividers on the pixel grid. Enclosed surfaces can use
+ * a finer stroke when the display can resolve half a CSS pixel. */
+@media (min-resolution: 2dppx) {
+  :root { --app-frame-width: 0.5px; }
+}
+
+@layer utilities {
+  .border { border-width: var(--app-frame-width); }
+}
+
+/* Give framed cards a little separation. Explicit overlay shadows and
+ * interactive rings in the utilities layer still take precedence. */
+@layer components {
+  .border:is(.rounded-card, .rounded-xl, .rounded-2xl):where(.bg-card, .bg-background) {
+    box-shadow: var(--app-shadow-frame);
+  }
 }
 
 /* Transcript, composer and requests share the conversation's own measure.
@@ -149,7 +169,7 @@ svg[data-optical-size="auto"] {
   .chat-gutter { --chat-gutter: 1.25rem; }
 }
 
-:where(.chat-gutter, .chat-turn-navigation) {
+:where(.chat-gutter, .chat-turn-navigation, .session-panel-probe) {
   --chat-turn-rail-width: 2.5rem;
   --chat-turn-rail-gap: 1.25rem;
   --chat-turn-rail-inset: 0.5rem;
@@ -163,13 +183,13 @@ svg[data-optical-size="auto"] {
   );
 }
 @container chat (max-width: 33rem) {
-  :where(.chat-gutter, .chat-turn-navigation) {
+  :where(.chat-gutter, .chat-turn-navigation, .session-panel-probe) {
     --chat-turn-rail-width: 2rem;
     --chat-turn-rail-gap: 1rem;
   }
 }
 @container chat (min-width: 40rem) {
-  :where(.chat-gutter, .chat-turn-navigation) {
+  :where(.chat-gutter, .chat-turn-navigation, .session-panel-probe) {
     --chat-turn-rail-width: 3rem;
     --chat-turn-rail-gap: 1.5rem;
     --scrubber-tick-rest: 0.875rem;
@@ -210,11 +230,10 @@ svg[data-optical-size="auto"] {
   color: var(--primary);
 }
 
-/* The editor has its own fill so muted hover fills remain visible inside it.
- * Focusing the native editor keeps the same frame, color and geometry. */
+/* The editor has its own fill so muted hover fills remain visible inside it. */
 .composer-surface {
   background: var(--composer-background);
-  box-shadow: none;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 3%), 0 0 24px rgb(0 0 0 / 3%);
   transition: none;
 }
 
@@ -233,7 +252,7 @@ svg[data-optical-size="auto"] {
 
 [data-queue-panel] {
   background: color-mix(in oklab, var(--composer-background) 65%, var(--background));
-  border: 1px solid color-mix(in oklab, var(--foreground) 9%, transparent);
+  border: var(--app-frame-width) solid var(--input);
   border-bottom: 0; /* The composer supplies the shared edge. */
   border-start-start-radius: var(--app-radius-card);
   border-start-end-radius: var(--app-radius-card);
@@ -262,6 +281,7 @@ svg[data-optical-size="auto"] {
   --card: oklch(1 0 0);
   --card-foreground: #000000;
   --popover: oklch(1 0 0);
+  --menu-stroke: rgb(0 0 0 / 4%);
   --popover-foreground: #000000;
   --muted: oklch(0.955 0.006 264);
   --composer-background: oklch(0.93 0.006 264);
@@ -276,8 +296,8 @@ svg[data-optical-size="auto"] {
   --accent: oklch(0.945 0.01 264);
   --accent-foreground: #000000;
   --destructive: oklch(0.577 0.215 27);
-  --border: oklch(0.9 0.008 264);
-  --input: oklch(0.9 0.008 264);
+  --border: rgb(0 0 0 / 8%);
+  --input: rgb(0 0 0 / 10%);
 
   /* Git colors carry the same meanings across accent presets. */
   --git-tree-modified: #0064cf;
@@ -324,6 +344,7 @@ svg[data-optical-size="auto"] {
   --card: #282828;
   --card-foreground: #ffffff;
   --popover: #323232;
+  --menu-stroke: rgb(255 255 255 / 16%);
   --popover-foreground: #ffffff;
   --muted: #2c2c2c;
   --composer-background: #2a2a2a;
@@ -337,8 +358,8 @@ svg[data-optical-size="auto"] {
   --accent: #3a3a3a;
   --accent-foreground: #ffffff;
   --destructive: oklch(0.65 0.19 25);
-  --border: #454545;
-  --input: #454545;
+  --border: rgb(255 255 255 / 10%);
+  --input: rgb(255 255 255 / 12%);
 
   --git-tree-modified: #67b2ff;
   --git-tree-added: #4fd57c;
@@ -441,141 +462,109 @@ svg[data-optical-size="auto"] {
   color: oklch(from var(--agent-code-dark) max(l, 0.92) c h / 1);
 }
 
-/* Accent presets: indigo (default) / violet / pink / rose / orange / amber /
- * green / emerald / teal / cyan / sky / blue.
- * Chroma is deliberately kept a notch below the pure hue: these colors fill
- * buttons, badges and links app-wide, and full saturation read as too loud. */
-
-:root {
+/* The root and the settings swatches share each preset. Light chips are
+ * slightly brighter than the ink. Dark chips show the primary directly. */
+:root, [data-accent='indigo'] {
   --primary: oklch(0.52 0.185 275);
   --primary-foreground: oklch(0.985 0.002 264);
-  --ring: oklch(0.52 0.185 275);
+  --primary-dark: oklch(0.78 0.125 275);
+  --primary-foreground-dark: oklch(0.14 0.02 275);
+  --accent-swatch: oklch(0.59 0.18 275);
 }
-.dark {
-  --primary: oklch(0.685 0.145 275);
-  --primary-foreground: oklch(0.14 0.02 275);
-  --ring: oklch(0.685 0.145 275);
-}
-
-[data-accent='blue'] {
-  --primary: oklch(0.53 0.17 255);
-  --primary-foreground: oklch(0.985 0.002 255);
-  --ring: oklch(0.53 0.17 255);
-}
-.dark[data-accent='blue'] {
-  --primary: oklch(0.695 0.135 255);
-  --primary-foreground: oklch(0.14 0.02 255);
-  --ring: oklch(0.695 0.135 255);
-}
-
 [data-accent='violet'] {
   --primary: oklch(0.51 0.21 300);
   --primary-foreground: oklch(0.985 0.002 300);
-  --ring: oklch(0.51 0.21 300);
+  --primary-dark: oklch(0.79 0.135 300);
+  --primary-foreground-dark: oklch(0.15 0.03 300);
+  --accent-swatch: oklch(0.59 0.2 300);
 }
-.dark[data-accent='violet'] {
-  --primary: oklch(0.715 0.15 300);
-  --primary-foreground: oklch(0.15 0.03 300);
-  --ring: oklch(0.715 0.15 300);
-}
-
-[data-accent='emerald'] {
-  --primary: oklch(0.52 0.125 163);
-  --primary-foreground: oklch(0.985 0.002 163);
-  --ring: oklch(0.52 0.125 163);
-}
-.dark[data-accent='emerald'] {
-  --primary: oklch(0.715 0.125 163);
-  --primary-foreground: oklch(0.14 0.03 163);
-  --ring: oklch(0.715 0.125 163);
-}
-
-[data-accent='amber'] {
-  --primary: oklch(0.61 0.135 65);
-  --primary-foreground: oklch(0.18 0.03 65);
-  --ring: oklch(0.61 0.135 65);
-}
-.dark[data-accent='amber'] {
-  --primary: oklch(0.795 0.135 75);
-  --primary-foreground: oklch(0.19 0.04 75);
-  --ring: oklch(0.795 0.135 75);
-}
-
 [data-accent='pink'] {
   --primary: oklch(0.56 0.18 345);
   --primary-foreground: oklch(0.985 0.002 345);
-  --ring: oklch(0.56 0.18 345);
+  --primary-dark: oklch(0.8 0.15 345);
+  --primary-foreground-dark: oklch(0.15 0.03 345);
+  --accent-swatch: oklch(0.62 0.17 345);
 }
-.dark[data-accent='pink'] {
-  --primary: oklch(0.72 0.145 345);
-  --primary-foreground: oklch(0.15 0.03 345);
-  --ring: oklch(0.72 0.145 345);
-}
-
 [data-accent='rose'] {
   --primary: oklch(0.55 0.175 15);
   --primary-foreground: oklch(0.985 0.002 15);
-  --ring: oklch(0.55 0.175 15);
+  --primary-dark: oklch(0.795 0.13 15);
+  --primary-foreground-dark: oklch(0.15 0.03 15);
+  --accent-swatch: oklch(0.61 0.165 15);
 }
-.dark[data-accent='rose'] {
-  --primary: oklch(0.705 0.15 15);
-  --primary-foreground: oklch(0.15 0.03 15);
-  --ring: oklch(0.705 0.15 15);
-}
-
-[data-accent='cyan'] {
-  --primary: oklch(0.54 0.115 215);
-  --primary-foreground: oklch(0.985 0.002 215);
-  --ring: oklch(0.54 0.115 215);
-}
-.dark[data-accent='cyan'] {
-  --primary: oklch(0.735 0.105 215);
-  --primary-foreground: oklch(0.14 0.03 215);
-  --ring: oklch(0.735 0.105 215);
-}
-
 [data-accent='orange'] {
   --primary: oklch(0.57 0.16 50);
   --primary-foreground: oklch(0.985 0.002 50);
-  --ring: oklch(0.57 0.16 50);
+  --primary-dark: oklch(0.805 0.14 55);
+  --primary-foreground-dark: oklch(0.16 0.03 55);
+  --accent-swatch: oklch(0.64 0.15 50);
 }
-.dark[data-accent='orange'] {
-  --primary: oklch(0.74 0.14 55);
-  --primary-foreground: oklch(0.16 0.03 55);
-  --ring: oklch(0.74 0.14 55);
+[data-accent='amber'] {
+  --primary: oklch(0.61 0.135 65);
+  --primary-foreground: oklch(0.18 0.03 65);
+  --primary-dark: oklch(0.85 0.14 75);
+  --primary-foreground-dark: oklch(0.19 0.04 75);
+  --accent-swatch: oklch(0.67 0.13 68);
 }
-
 [data-accent='green'] {
   --primary: oklch(0.53 0.13 148);
   --primary-foreground: oklch(0.985 0.002 148);
-  --ring: oklch(0.53 0.13 148);
+  --primary-dark: oklch(0.795 0.155 148);
+  --primary-foreground-dark: oklch(0.14 0.03 148);
+  --accent-swatch: oklch(0.6 0.12 148);
 }
-.dark[data-accent='green'] {
-  --primary: oklch(0.72 0.12 148);
-  --primary-foreground: oklch(0.14 0.03 148);
-  --ring: oklch(0.72 0.12 148);
+[data-accent='emerald'] {
+  --primary: oklch(0.52 0.125 163);
+  --primary-foreground: oklch(0.985 0.002 163);
+  --primary-dark: oklch(0.795 0.15 163);
+  --primary-foreground-dark: oklch(0.14 0.03 163);
+  --accent-swatch: oklch(0.59 0.12 163);
 }
-
 [data-accent='teal'] {
   --primary: oklch(0.53 0.105 190);
   --primary-foreground: oklch(0.985 0.002 190);
-  --ring: oklch(0.53 0.105 190);
+  --primary-dark: oklch(0.79 0.12 190);
+  --primary-foreground-dark: oklch(0.14 0.03 190);
+  --accent-swatch: oklch(0.6 0.1 190);
 }
-.dark[data-accent='teal'] {
-  --primary: oklch(0.725 0.095 190);
-  --primary-foreground: oklch(0.14 0.03 190);
-  --ring: oklch(0.725 0.095 190);
+[data-accent='cyan'] {
+  --primary: oklch(0.54 0.115 215);
+  --primary-foreground: oklch(0.985 0.002 215);
+  --primary-dark: oklch(0.8 0.125 215);
+  --primary-foreground-dark: oklch(0.14 0.03 215);
+  --accent-swatch: oklch(0.61 0.105 215);
 }
-
 [data-accent='sky'] {
   --primary: oklch(0.55 0.13 235);
   --primary-foreground: oklch(0.985 0.002 235);
-  --ring: oklch(0.55 0.13 235);
+  --primary-dark: oklch(0.79 0.13 235);
+  --primary-foreground-dark: oklch(0.14 0.03 235);
+  --accent-swatch: oklch(0.62 0.12 235);
 }
-.dark[data-accent='sky'] {
-  --primary: oklch(0.72 0.11 235);
-  --primary-foreground: oklch(0.14 0.03 235);
-  --ring: oklch(0.72 0.11 235);
+[data-accent='blue'] {
+  --primary: oklch(0.53 0.17 255);
+  --primary-foreground: oklch(0.985 0.002 255);
+  --primary-dark: oklch(0.78 0.12 255);
+  --primary-foreground-dark: oklch(0.14 0.02 255);
+  --accent-swatch: oklch(0.59 0.16 255);
+}
+
+:root, [data-accent] {
+  --ring: var(--primary);
+}
+.dark, .dark [data-accent] {
+  --primary: var(--primary-dark);
+  --primary-foreground: var(--primary-foreground-dark);
+  --accent-swatch: var(--primary);
+}
+
+/* Keep the sentence legible between passes, including when motion stops. */
+.turn-status-label {
+  --edge: color-mix(in oklch, var(--primary) 40%, transparent);
+  background-image: linear-gradient(110deg, var(--edge) 25%, var(--primary) 50%, var(--edge) 75%);
+}
+.dark .turn-status-label {
+  --edge: color-mix(in oklch, var(--primary) 76%, transparent);
 }
 
 @theme inline {
@@ -629,6 +618,10 @@ svg[data-optical-size="auto"] {
   --radius-card: var(--app-radius-card);
   --radius-window: var(--app-radius-window);
   --shadow-overlay: var(--app-shadow-overlay);
+  /* Paint the half-pixel outline outside the menu so it never rounds up
+   * to a full layout pixel or doubles up with a solid border. */
+  --shadow-overlay-menu: 0 0 0 0.5px var(--menu-stroke),
+    0 3px 8px rgb(0 0 0 / 4%), 0 0 20px rgb(0 0 0 / 5%);
 }
 
 /* corner-shape does not inherit. Cover portals and pseudo-elements as well as
@@ -683,9 +676,14 @@ svg[data-optical-size="auto"] {
     calc(100% * (var(--app-radius-window) / var(--natural-height)) / var(--preview-fit));
 }
 
-.app-input-field {
-  border: 1px solid var(--input);
+.app-input-field,
+.app-picker-trigger:not(:where(.app-picker-hover-frame, .new-session-project-link, .composer-surface *)) {
+  border: var(--app-frame-width) solid var(--input);
   background-color: transparent;
+  /* Keyboard focus rings in the utilities layer take precedence. */
+  @layer components {
+    box-shadow: var(--app-shadow-frame);
+  }
 }
 
 /* Single-line inputs and value pickers use the same font-relative box.
@@ -701,17 +699,15 @@ svg[data-optical-size="auto"] {
   line-height: var(--app-field-line);
 }
 
-.app-picker-trigger {
-  border-width: 0;
-  background-color: var(--muted);
-}
-
 .app-picker-trigger:not(.app-single-line) {
   padding-block: 0.25em;
 }
 
-.app-picker-trigger:where(:hover, [aria-expanded='true'], [data-state='open']) {
-  background-color: color-mix(in oklab, var(--muted), var(--foreground) 5%);
+/* Only focus in the text editor should accent the frame, not its action buttons. */
+.app-input-field:where(:has(input:focus, textarea:focus)),
+.composer-surface:where(:has([data-prompt-editor]:focus)),
+.app-picker-trigger:not(:where(.app-picker-hover-frame, .new-session-project-link, .composer-surface *)):where(:hover, [aria-expanded='true'], [data-state='open'], :has(input:focus)) {
+  border-color: color-mix(in oklab, var(--input), var(--foreground) 10%);
 }
 
 /* Inline links and the model and permission controls in the composer
@@ -734,14 +730,10 @@ svg[data-optical-size="auto"] {
   letter-spacing: inherit;
 }
 
-.app-input-field:where(
+:is(.app-input-field, .app-picker-trigger):where(
   [data-state='error'], [aria-invalid='true'], :has(:is(input, textarea)[aria-invalid='true'])
 ) {
   border-color: var(--destructive);
-}
-
-.app-picker-trigger:where([aria-invalid='true'], :has(input[aria-invalid='true'])) {
-  background-color: color-mix(in oklab, var(--muted), var(--destructive) 10%);
 }
 
 /* Small UI annotations inherit their parent's leading, just like the former
@@ -769,10 +761,8 @@ svg[data-optical-size="auto"] {
 [data-file-json] [data-json-value='number'] { color: var(--terminal-cyan); }
 [data-file-json] [data-json-value='boolean'] { color: var(--terminal-magenta); }
 
-/* Action surfaces do not paint their own border. Selection controls and
- * attachment tiles keep one whenever they draw it: both read as objects rather
- * than as actions. */
-:where(button:not([role='checkbox']):not([role='radio']):not([data-attachment-frame]), a[href], [role='button'], [role='tab'], [role='option'], [role='menuitem'], [role='treeitem']) {
+/* Keep frames on selection controls and attachment tiles. */
+:where(button:not([role='checkbox'], [role='radio'], [data-attachment-frame]), a[href], [role='button'], [role='tab'], [role='option'], [role='menuitem'], [role='treeitem']) {
   border-color: transparent;
 }
 
@@ -783,30 +773,16 @@ body,
 }
 
 body {
-  @apply bg-background text-foreground;
+  @apply bg-background text-foreground antialiased;
   font-family: var(--app-font-ui);
   font-size: var(--app-text-ui-base);
   overflow: hidden;
 }
 
-/* On macOS the native vibrancy surface shows through the shared glass title
- * row and sidebar. Content regions keep their own opaque backgrounds. Only the
- * translucent preference leaves the page background clear: with it off, the
- * window paints the theme background, so the title row behind a page transition
- * (a full page keeps its own top strip clear) can never flash the system
- * material. A missing flag keeps today's default, translucent. */
-html[data-platform='darwin']:not([data-chrome-glass='off']) body {
-  background: transparent;
-}
-
-/* Full pages leave the title row clear for native glass, including while their
- * motion container enters/exits. Keep the covered workspace title mounted but
- * invisible until the page has left, so its text and controls cannot show
- * through or accumulate another layer of the glass material. */
-.window-page {
-  background: linear-gradient(to bottom, transparent var(--app-titlebar-height), var(--background) var(--app-titlebar-height));
-}
-.workspace-window:has(> .window-page:not([hidden])) > .window-titlebar {
+/* A covered title must also release its native drag regions. */
+.workspace-window:has(> .window-page:not([hidden])) > .workspace-columns :is(.window-titlebar, .workspace-sidebar-toggles),
+.workspace-columns [inert] .window-titlebar,
+.workspace-columns .window-titlebar[inert] {
   visibility: hidden;
 }
 
@@ -816,34 +792,34 @@ html[data-platform='darwin']:not([data-chrome-glass='off']) body {
   user-select: none;
 }
 
-/* A single title row shared by the workspace, Settings and startup. Keep the
- * macOS traffic lights clear even in fullscreen; the native controls return
- * there when the pointer reaches the top edge. Windows/Linux expose their
- * actual caption-button width through the Window Controls Overlay API. */
-.window-titlebar,
-.workspace-navigation-titlebar {
-  height: var(--app-titlebar-height);
+/* Native insets belong to whichever column reaches that window edge. */
+:root[data-platform="darwin"] {
+  --window-titlebar-start: 92px;
+}
+:root:is([data-platform="win32"], [data-platform="linux"]) {
+  --window-titlebar-end: max(148px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px));
+}
+.window-titlebar {
+  min-height: var(--app-titlebar-height);
   -webkit-app-region: drag;
   user-select: none;
 }
-.window-titlebar {
-  padding-inline: 12px;
+/* Allow for the fixed right toggle and its gap next to the native controls. */
+.workspace-columns {
+  --rail-toggle-inset: calc(var(--window-titlebar-end) + 2.25rem);
 }
-:root[data-platform="darwin"] .window-titlebar {
-  padding-left: 92px;
+/* The fixed sessions trigger occupies 2rem plus the usual title gap. */
+.workspace-window[data-state="collapsed"] :is([data-main-chat], [data-panel-fullscreen]) .window-titlebar {
+  padding-left: calc(var(--window-titlebar-start) + 2.75rem);
 }
-:root[data-platform="darwin"] .workspace-shell .window-titlebar {
-  padding-left: max(12px, calc(92px - var(--workspace-navigation-width)));
-}
-:root:is([data-platform="win32"], [data-platform="linux"]) .window-titlebar {
-  padding-right: max(148px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px));
-}
+.workspace-sidebar-toggles button,
+.workspace-columns [data-panel-handle],
 .window-titlebar :is(button, a, input, [role="button"], [data-window-interactive]) {
   -webkit-app-region: no-drag;
 }
 /* Portalled beUI dialogs own the entire window while open, including the
  * strip behind their backdrop. A press there must dismiss, never drag. */
-body:has([aria-modal="true"]:not([aria-hidden="true"])) :is(.window-titlebar, .workspace-navigation-titlebar) {
+body:has([aria-modal="true"]:not([aria-hidden="true"])) .window-titlebar {
   -webkit-app-region: no-drag;
 }
 
@@ -852,24 +828,24 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) :is(.window-titlebar, .w
   background: color-mix(in oklch, var(--primary) 25%, transparent);
 }
 
-/* Window chrome glass (Settings → Appearance, default on): native vibrancy
- * and the panel's neutral translucent veil carry the material. A faint accent
- * wash only touches the corners, leaving the middle clear. Mixing the accent
- * with transparent lets the macOS material and window backdrop show through.
- * The wash is static, so the sidebar costs nothing per frame at rest. */
-.window-glass-wash {
-  background-image:
-    radial-gradient(110% 65% at 0% 0%, color-mix(in oklch, var(--primary) 6%, transparent) 0%, transparent 48%),
-    radial-gradient(100% 60% at 100% 100%, color-mix(in oklch, var(--primary) 3%, transparent) 0%, transparent 48%);
-}
-.dark .window-glass-wash {
-  background-image:
-    radial-gradient(110% 65% at 0% 0%, color-mix(in oklch, var(--primary) 8%, transparent) 0%, transparent 48%),
-    radial-gradient(100% 60% at 100% 100%, color-mix(in oklch, var(--primary) 4%, transparent) 0%, transparent 48%);
+/* Keep the center neutral for the session list. The same opaque surface
+ * travels with the sidebar when it floats or opens as a narrow-window sheet. */
+.workspace-sidebar-tint {
+  --sidebar-base: color-mix(in oklab, var(--secondary) 70%, var(--background));
+  --muted: color-mix(in oklab, var(--foreground) 7%, transparent);
+  --accent: color-mix(in oklab, var(--foreground) 10%, transparent);
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--primary) 9%, var(--sidebar-base)),
+    var(--sidebar-base) 35%,
+    var(--sidebar-base) 68%,
+    color-mix(in oklab, var(--primary) 5%, var(--sidebar-base))
+  );
 }
 
 /* Align the heading and standalone-task column with the leading edge of
  * a project's folder glyph. Tree depth doesn't affect those text insets. */
+.workspace-navigation,
 .session-sidebar {
   --session-gutter-inset: 8px;
   --session-gutter-size: 20px;
@@ -891,7 +867,6 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) :is(.window-titlebar, .w
 }
 .sessions-tree [role="treeitem"][aria-selected="true"] {
   background: var(--accent);
-  font-weight: 500;
 }
 .sessions-tree [data-resource-label]:not(.session-row-title) {
   mask-image: none;
@@ -918,7 +893,6 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) :is(.window-titlebar, .w
 }
 .sessions-tree [role="treeitem"][aria-level="1"] {
   color: var(--muted-foreground);
-  font-weight: 500;
 }
 .sessions-tree [role="treeitem"][aria-level="1"]:not(.session-sidebar-leading) {
   --ai-sidebar-row-inset: 28px;
@@ -1160,6 +1134,12 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) :is(.window-titlebar, .w
   margin-block-start: calc(0.45 * var(--app-text-content));
 }
 
+/* A table's painted edge lacks the half-leading of the text line it replaces. */
+[data-markdown] :where(p, h1, h2, h3, h4, h5, h6) + [data-markdown-table],
+[data-markdown] [data-markdown-table] + p {
+  margin-block-start: calc(var(--markdown-block-gap) + (1lh - 1em) / 2);
+}
+
 [data-markdown-table] {
   container-type: inline-size;
   min-inline-size: 0;
@@ -1180,38 +1160,47 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) :is(.window-titlebar, .w
   line-height: 1.6;
   font-variant-numeric: tabular-nums;
 }
+/* Resolve sibling-count() on the cell, before its child inherits the length.
+ * Leave one share for the columns that would otherwise wrap the most. */
+@property --markdown-column-share {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
 [data-markdown-table] > table :is(th, td) {
   --markdown-cell-padding: clamp(3px, 1.25cqi, 12px);
-  --markdown-cell-readable-width: 3.5em;
+  --markdown-column-share: calc(100cqi / (sibling-count() + 1));
   padding-block: 8px;
   padding-inline: var(--markdown-cell-padding);
-  /* GFM gives each row the same column count. Capping the preferred width
-   * of each long cell leaves room for short labels at their natural width. */
-  max-inline-size: clamp(
-    calc(var(--markdown-cell-readable-width) + 2 * var(--markdown-cell-padding)),
-    calc(75cqi / max(1, sibling-count() - 1)),
-    36rem
-  );
   overflow-wrap: anywhere;
   text-align: start;
   vertical-align: baseline;
 }
 [data-markdown-table] > table :is(th, td) > div {
-  /* Keep compact values at their natural width and give longer cells enough
-   * space to read when many columns push the table into horizontal scrolling. */
-  min-inline-size: calc-size(max-content, min(size, var(--markdown-cell-readable-width)));
+  --share-content: max(0px, var(--markdown-column-share) - 2 * var(--markdown-cell-padding));
+  /* Keep a readable floor in dense tables. Prefer up to two shares for cells
+   * with more than four lines of content at the base width. The 100% lets
+   * shorter cells still fill their final column for center/end alignment. */
+  min-inline-size: calc-size(max-content, min(size, max(3.5em, var(--share-content))));
+  max-inline-size: calc-size(max-content, max(100%, clamp(
+    var(--share-content), size / 4, var(--share-content) + var(--markdown-column-share)
+  )));
 }
 [data-markdown-table] > table th {
-  font-weight: 600;
+  font-weight: var(--font-weight-medium);
 }
-[data-markdown-table] > table > thead {
-  background-color: color-mix(in oklab, var(--foreground) 6%, transparent);
-}
-[data-markdown-table] > table > tbody > tr:nth-child(even) {
-  background-color: color-mix(in oklab, var(--foreground) 2.5%, transparent);
-}
-[data-markdown] hr {
+[data-markdown] hr,
+[data-markdown-table] > table > tbody > tr:first-child > td {
   border-block-start: 1px solid var(--border);
+}
+[data-markdown-table] > table > tbody > tr + tr > td {
+  border-block-start: var(--app-frame-width) solid var(--border);
+}
+/* On displays that cannot resolve a half-pixel, reduce the ink instead. */
+@media (resolution < 2dppx) {
+  [data-markdown-table] > table > tbody > tr + tr > td {
+    border-block-start-color: color-mix(in oklab, var(--border) 50%, transparent);
+  }
 }
 
 [data-markdown] .task-list-item {
@@ -1268,23 +1257,36 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) :is(.window-titlebar, .w
   font-weight: inherit;
   text-decoration: none;
 }
+/* Raise chroma on interaction in both modes. Limit lightness on white
+ * backgrounds and leave room for a brighter highlight on dark ones. */
+.dark [data-markdown-link] {
+  color: oklch(from var(--primary) calc(l - 0.02) calc(c * 0.8) h);
+}
 [data-markdown-link]:is(:hover, :focus-visible) {
-  color: color-mix(in oklab, var(--primary) 65%, var(--foreground));
+  color: oklch(from var(--primary) min(l, 0.52) calc(c * 1.12) h);
+}
+.dark [data-markdown-link]:is(:hover, :focus-visible) {
+  color: oklch(from var(--primary) calc(l + 0.03) calc(c * 1.2) h);
+}
+[data-markdown-link] [data-inline-code] {
+  color: inherit;
+  background-color: color-mix(in oklab, var(--primary) 6%, var(--background));
 }
 [data-markdown-link]:focus-visible {
   outline: 1px solid var(--ring);
   outline-offset: 2px;
 }
-/* Keep decorated links together and preserve the surrounding text baseline. */
+/* Keep the icon joined to the start of the label. Let the rest wrap at
+ * spaces first, including before a line number, then within long names. */
 [data-markdown-link]:has(> [data-markdown-link-icon]) {
-  display: inline-block;
-  max-inline-size: 100%;
-  overflow-inline: clip;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
+[data-markdown-link-label] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 /* Align inline artwork to the text's cap height and include its trailing gap. */
-[data-markdown-link-icon] > img,
+[data-markdown-link-icon] > :is(img, svg, [data-favicon-mask]),
 .transcript-label [data-file-link] > [data-file-icon] {
   --inline-link-icon-size: 1em;
   display: inline;
@@ -1294,6 +1296,14 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) :is(.window-titlebar, .w
   object-fit: contain;
   padding-inline-end: 0.25em;
   vertical-align: calc((1cap - var(--inline-link-icon-size)) / 2);
+}
+[data-markdown-link-icon] > [data-favicon-mask] { display: inline-block; }
+[data-favicon-mask] {
+  background-color: var(--foreground);
+  mask-origin: content-box;
+  mask-position: center;
+  mask-size: contain;
+  mask-repeat: no-repeat;
 }
 /* The truncated title trims its line box. Fit the compact artwork to the text. */
 .transcript-label [data-file-link] > [data-file-icon] {
@@ -1305,7 +1315,7 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) :is(.window-titlebar, .w
 }
 [data-markdown] kbd {
   padding: 0.1em 0.35em;
-  border: 1px solid var(--border);
+  border: var(--app-frame-width) solid var(--border);
   border-radius: var(--radius-detail);
   background: var(--muted);
   font-family: var(--font-mono);
@@ -1346,7 +1356,7 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) :is(.window-titlebar, .w
   align-items: center;
   gap: 0.45em;
   color: color-mix(in oklab, var(--markdown-callout-color) 86%, var(--foreground));
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
 }
 [data-markdown-alert] > [data-markdown-alert-title] + * {
   margin-block-start: 0.32em;
@@ -1470,13 +1480,12 @@ html[data-compact-tools='true'] [data-transcript-rows] {
  * `::view-transition-*` reveal).
  *
  * Running-state motion is the ONE exception, because "this is still running" is
- * information rather than decoration: `animate-spin` (every busy glyph in the
- * app and in vendored beUI), `animate-pulse` (the dither Loader's particles,
- * which re-add their own stagger in `components/motion/loader.tsx`) and
- * `beui-text-shimmer` (the waiting row's sentence sweep) stay animated — the
- * spinner's particles and its sentence are the row's whole signal. Only those
- * three are exempt: a decorative keyframe cannot survive by being a Tailwind
- * animation.
+ * information rather than decoration: `animate-spin` (including the OS-aware
+ * `motion-safe:` variant), `animate-pulse` (the dither Loader's particles,
+ * which re-add their own stagger in `components/motion/loader.tsx`),
+ * `beui-text-shimmer` (the waiting row's sentence sweep) and the session
+ * button's running border stay animated. The button itself still changes
+ * size and colour instantly.
  *
  * Both pseudo-elements are matched, since a component's own `::before`/`::after`
  * animation is otherwise untouched. `!important` is required: a vendored
@@ -1485,10 +1494,12 @@ html[data-compact-tools='true'] [data-transcript-rows] {
  * thing that stops it. `transition-delay` is zeroed with the duration, so a
  * staggered reveal appears at once instead of sitting in its initial state.
  */
-html[data-reduce-motion='true'] *:not(.animate-spin):not(.animate-pulse):not(.beui-text-shimmer),
-html[data-reduce-motion='true'] *:not(.animate-spin):not(.animate-pulse):not(.beui-text-shimmer)::before,
-html[data-reduce-motion='true'] *:not(.animate-spin):not(.animate-pulse):not(.beui-text-shimmer)::after {
-  animation: none !important;
+html[data-reduce-motion='true'] :not(.animate-spin, .motion-safe\:animate-spin, .animate-pulse, .beui-text-shimmer) {
+  &,
+  &::after,
+  &:not([data-session-panel-toggle][data-running])::before {
+    animation: none !important;
+  }
 }
 html[data-reduce-motion='true'] *,
 html[data-reduce-motion='true'] *::before,
@@ -1498,11 +1509,4 @@ html[data-reduce-motion='true'] *::after {
    * frame (padding, gaps and heights jump again after an instant disclosure). */
   transition-duration: 0s !important;
   transition-delay: 0s !important;
-}
-/* The theme switch animates the document's own view-transition snapshots, which
- * are pseudo-elements of <html> and so are not reached by the rules above. No
- * animation leaves the new theme's snapshot in place immediately. */
-html[data-reduce-motion='true']::view-transition-old(root),
-html[data-reduce-motion='true']::view-transition-new(root) {
-  animation: none !important;
 }

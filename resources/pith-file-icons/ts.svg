@@ -2,6 +2,6 @@
   <style>@media(prefers-color-scheme:dark){:root{--paint-0:#3a5983;--paint-1:#89bdff}}</style>
   <rect x="1" y="1.2" width="14" height="13.6" rx="3.8" fill="var(--paint-0,#c5defd)"/>
   <g transform="translate(8 8) scale(0.815) translate(-8 -8)">
-    <path d="M1.9 4.15H6.95M4.43 4.15V11.95M13.6 4.7C12 3.45 9.25 3.9 9.25 5.9C9.25 8.6 13.9 7 13.9 10.1C13.9 12.3 10.82 12.62 9.08 11.18" fill="none" stroke="var(--paint-1,#3978c9)" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M1.9 4.15H6.95M4.43 4.15V11.95M13.6 4.7C12 3.45 9.25 3.9 9.25 5.9C9.25 8.6 13.9 7 13.9 10.1C13.9 12.3 10.82 12.62 9.08 11.18" fill="none" stroke="var(--paint-1,#3978c9)" stroke-width="1.431" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
 </svg>

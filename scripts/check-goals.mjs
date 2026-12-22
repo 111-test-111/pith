@@ -569,43 +569,23 @@ try {
   assert.notEqual(goal(todo).status, 'completed')
   assert.equal(todo.managed.todos.snapshot.items[0].status, 'pending')
 
-  const reviewed = await fixture()
-  let reviews = 0
-  const reviewGoals = []
-  reviewed.app.jevService.options.fetch = async (_url, init) => {
-    const input = JSON.parse(init.body)
-    if (input.questions.review) { reviews++; reviewGoals.push(JSON.parse(input.state).goal) }
-    const answers = Object.fromEntries(Object.entries(input.questions).map(([id, question]) => {
-      const choice = id === 'route' ? 'act' : 'complete'
-      return [id, { type: 'choice', choice, confidence: 1, probabilities: Object.fromEntries(Object.keys(question.criteria).map(key => [key, key === choice ? 1 : 0])) }]
-    }))
-    return new Response(JSON.stringify({ model: 'jev-1.13.0', answers, usage: { input_tokens: 30, output_tokens: 5 } }), { status: 200 })
-  }
-  assert.equal((await reviewed.app.updateJevSettings({ apiKey: 'goal-fixture' })).ok, true)
-  assert.equal((await reviewed.app.updateJevSettings({ preferences: { mode: 'workflow', choice: true, score: true, noul: true } })).ok, true)
-  reviewed.setRespond(n => n === 1 ? [tool('reviewed-write', 'write', { path: join(reviewed.project, 'reviewed.txt'), content: 'verified change\n' })] :
-    n === 2 ? [tool('reviewed-complete', 'update_goal', completion(reviewed, 'The requested file was written and verified.'))] : [text('Implemented and verified.')])
-  await create(reviewed)
-  await until(() => goal(reviewed)?.status === 'completed' && idle(reviewed), 'Goal waits for Jev review')
-  assert(reviews > 0)
-  assert.equal(reviewed.managed.jevWorkflow.snapshot.phase, 'completed')
-  assert.equal(goal(reviewed).billing.jevTokens, reviewed.managed.jevWorkflow.snapshot.jevInput + reviewed.managed.jevWorkflow.snapshot.jevOutput, 'workflow router/review service usage joins the owned Goal pool independently of primary SDK tokens')
-  assert.equal(goal(reviewed).billing.parentTokens, reviewed.requests.length * 2)
-  assert.equal(goal(reviewed).tokens, goal(reviewed).billing.parentTokens + goal(reviewed).billing.jevTokens)
-  assert(reviewGoals.every(g => g?.id === goal(reviewed).id && g.criteriaRevision === 1 && g.criteria.length === 1), 'Jev reviews the explicit Goal criteria')
-  assert.equal(reviewed.managed.jevWorkflow.snapshot.goalReviewKey, reviewGoals.at(-1).key)
-  const reviewedKey = reviewGoals.at(-1).key, reviewedTokens = goal(reviewed).tokens
-  const reviewedAvailable = reviewed.managed.goals.host.available
-  reviewed.managed.goals.host.available = () => false
-  const criterion = goal(reviewed).criteria[0]
-  assert.equal((await call(reviewed, 'criteria', { criteriaRevision: 1, criteria: [{ id: criterion.id, text: 'Verify the revised requested file' }] })).ok, true)
-  assert.equal(goal(reviewed).criteria[0].proof, null)
-  assert.equal(goal(reviewed).tokens, reviewedTokens)
-  assert.equal(reviewed.managed.jevWorkflow.snapshot, null, 'criteria edits invalidate the old independent review')
-  assert.equal((await call(reviewed, 'resume')).ok, true)
-  assert.notEqual(reviewed.managed.goals.reviewKey(), reviewedKey)
-  assert.equal(reviewed.managed.goals.host.review(), 'waiting', 'an old completed Jev phase cannot certify edited criteria')
-  await call(reviewed, 'pause'); reviewed.managed.goals.host.available = reviewedAvailable
+  const migrated = await fixture()
+  migrated.managed.goals.host.available = () => false
+  await create(migrated)
+  const previous = goal(migrated)
+  migrated.manager.appendCustomEntry('pith_goal_v1', { ...migrated.managed.goals.goal, status: 'paused', reason: 'review',
+    reviewPolicy: 'criteria', reviewRecord: { private: 'old verdict' } })
+  const leaf = migrated.manager.getLeafId()
+  migrated.managed.goals.restore('interrupted')
+  await migrated.managed.goals.inspect()
+  assert.equal(goal(migrated).status, 'paused')
+  assert.equal(goal(migrated).reason, 'interrupted')
+  assert.equal(migrated.manager.getLeafId(), leaf)
+  assert.equal(migrated.requests.length, 0)
+  assert(!JSON.stringify(goal(migrated)).includes('old verdict'))
+  for (const key of ['id', 'limits', 'autoRuns', 'tokens', 'criteria']) assert.deepEqual(goal(migrated)[key], previous[key])
+  assert.equal((await call(migrated, 'resume')).ok, true)
+  await call(migrated, 'pause')
 
   const plan = await fixture()
   assert.equal((await plan.app.setSessionMode({ sessionPath: plan.managed.path, mode: 'plan' })).ok, true)

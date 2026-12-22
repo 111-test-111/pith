@@ -11,6 +11,8 @@ import {
 } from 'react'
 import { Check, Target, Loader2, NotebookPen, X } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
+import { Input } from '@/components/motion/input'
+import type { GoalSetup } from '@/state/pi-store'
 import type { PromptEditorHandle } from '@/lib/hooks/use-prompt-editor'
 import { useComposerPrediction } from '@/lib/hooks/use-composer-prediction'
 import { hasShortcutLayer } from '@/lib/shortcuts/shortcut-dispatcher'
@@ -77,6 +79,7 @@ interface ComposerProps {
    * overlay owns the surface, so Esc there does not abort a background run. */
   escapeStopsRun?: boolean
   contextUsage?: ContextUsageDTO | null
+  onOpenContext?: () => void
   /** This session's DSH file-sandbox mode, and what the host can enforce. */
   plan?: PlanStateDTO | null
   onPlanState?: (path: string, state: PlanStateDTO) => void
@@ -87,6 +90,8 @@ interface ComposerProps {
   predictionTurn?: string | null
   predictionText?: string | null
   goalEnabled?: boolean
+  goalSetup?: GoalSetup
+  onGoalSetup?: (setup: GoalSetup) => void
   goalPending?: boolean
   goalError?: GoalErrorCode | null
   onGoalModeChange?: (enabled: boolean) => void
@@ -133,6 +138,7 @@ export function Composer({
   allowMidRunChanges = false,
   escapeStopsRun = true,
   contextUsage,
+  onOpenContext,
   plan = null,
   onPlanState,
   sandboxMode = DEFAULT_SANDBOX_MODE,
@@ -142,6 +148,8 @@ export function Composer({
   predictionTurn = null,
   predictionText = null,
   goalEnabled = false,
+  goalSetup = { open: false, criteria: '' },
+  onGoalSetup,
   goalPending = false,
   goalError = null,
   onGoalModeChange,
@@ -476,6 +484,13 @@ export function Composer({
         {approval}
         <div>
           {modeError && <p role="alert" className="mb-2 text-xs text-destructive">{t(planErrorKey(modeError))}</p>}
+          {goalEnabled && onGoalSetup && goalSetup.open && (
+            <div className="mb-3 flex flex-col gap-2" data-goal-setup>
+              <Input multiline rows={2} maxRows={5} maxLength={8000} aria-label={t('goal.criteria')}
+                placeholder={t('goal.criteriaHint')} readOnly={readOnly || goalPending} value={goalSetup.criteria}
+                onChange={criteria => onGoalSetup({ ...goalSetup, criteria })} />
+            </div>
+          )}
           {goalEnabled && goalError && <p role="alert" data-goal-error="" className="mb-2 text-xs text-destructive">{t(`goal.error.${goalError}`)}</p>}
           {plan?.mode === 'plan' && plan.shellEnforcement !== 'full' && <p className="mb-2 text-xs text-muted-foreground">{t('plan.shellUnavailable')}</p>}
           <ComposerInput
@@ -603,6 +618,11 @@ export function Composer({
                   </span>
                   <span>{t('goal.title')}</span>
                 </Button> : null}
+                {goalEnabled && onGoalSetup && <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs"
+                  data-goal-setup-trigger disabled={readOnly || goalPending} aria-expanded={goalSetup.open}
+                  onClick={() => onGoalSetup({ ...goalSetup, open: !goalSetup.open })}>
+                  {t('goal.criteria')}
+                </Button>}
               </>
             }
             contextIndicator={
@@ -627,7 +647,7 @@ export function Composer({
                       <Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
                     </span>
                   </LabelTooltip>
-                ) : <ContextRing key={sessionPath} usage={contextUsage ?? null} sessionPath={sessionPath} compact={child !== undefined} />}
+                ) : <ContextRing key={sessionPath} usage={contextUsage ?? null} onOpenContext={onOpenContext} compact={child !== undefined} />}
               </span>
             }
           />

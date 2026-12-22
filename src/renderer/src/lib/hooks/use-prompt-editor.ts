@@ -200,7 +200,18 @@ export function usePromptEditor({ value, onValueChange, inputRef, editorKey, min
     if (viewport.style.height !== height) viewport.style.height = height
   }, [minRows, maxRows])
 
-  useLayoutEffect(resize, [resize, value])
+  useLayoutEffect(() => {
+    resize()
+    const editor = editorRef.current
+    const viewport = viewportRef.current
+    if (!value || !editor || !viewport || document.activeElement !== editor) return
+    if (viewport.scrollHeight <= viewport.clientHeight) return
+    // Chromium reveals the caret, but can leave the last line under the scroll fade.
+    const selection = selectionOffsets(editor)
+    if (selection && selection[0] === value.length && selection[1] === value.length) {
+      viewport.scrollTop = viewport.scrollHeight
+    }
+  }, [resize, value])
   useLayoutEffect(() => {
     const content = contentRef.current
     if (!content) return

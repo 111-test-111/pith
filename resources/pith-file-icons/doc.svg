@@ -6,5 +6,5 @@
   <path fill="var(--c0,#2552ae)" d="M4.1 11.4H15.08V12.44Q15.08 14.8 12.72 14.8H6.46Q4.1 14.8 4.1 12.44Z"/>
   <defs><linearGradient id="tile" x2="0.55" y2="1"><stop stop-color="var(--c1,#3976d6)"/><stop offset="1" stop-color="var(--c0,#2552ae)"/></linearGradient></defs>
   <rect x="0.76" y="3.35" width="9.82" height="9.82" rx="2.48" fill="url(#tile)"/>
-  <g transform="translate(5.67 8.24) scale(0.795)"><path d="M-3.75 -3.18L-2.12 3.18Q-2 3.6 -1.82 3.18L0 -1.14L1.82 3.18Q2 3.6 2.12 3.18L3.75 -3.18" fill="none" stroke="var(--c5,#ffffff)" stroke-width="1.68" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g transform="translate(5.67 8.24) scale(0.795)"><path d="M-3.75 -3.18L-2.12 3.18Q-2 3.6 -1.82 3.18L0 -1.14L1.82 3.18Q2 3.6 2.12 3.18L3.75 -3.18" fill="none" stroke="var(--c5,#ffffff)" stroke-width="1.509" stroke-linecap="round" stroke-linejoin="round"/></g>
 </svg>

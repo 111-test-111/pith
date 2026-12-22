@@ -83,6 +83,25 @@ try {
   runtime.checkAuth = async () => undefined // isolated fixture: never consult real credentials
   const providerRows = await f.app.providers()
   assert(providerRows.some(row => row.id === 'google-ai-ultra' && row.canLogin && row.authTypes.includes('oauth')))
+  assert(!providerRows.some(row => row.id === 'typesafe'), 'a retired classifier-only provider has no settings row')
+  const router = 'typesafe/jev-router'
+  assert.equal(runtime.getModel('openrouter', router), undefined)
+  assert.equal(runtime.getPhysicalModel('openrouter', router), undefined)
+  assert(!(await f.app.providerModels('openrouter')).some(model => model.id === router))
+  assert(runtime.getModels('openrouter').length > 0, 'other models on the gateway remain usable')
+  await assert.rejects(f.app.setDefaultModel('openrouter', router))
+  const appFile = join(f.userData, 'app-settings.json')
+  const previous = JSON.parse(await readFile(appFile, 'utf8'))
+  const selection = { providerId: 'openrouter', modelId: router }
+  await writeFile(appFile, JSON.stringify({ ...previous, jev: { enabled: true }, sessionNamingModel: selection,
+    visionModel: selection, memoryEnabled: false, customSetting: 'keep' }))
+  assert.equal(f.app.sessionNamingModel(), null)
+  assert.equal(f.app.visionModel(), null)
+  f.app.setComposerPredictions(true)
+  const saved = JSON.parse(await readFile(appFile, 'utf8'))
+  assert(!Object.hasOwn(saved, 'jev'))
+  assert.equal(saved.customSetting, 'keep')
+  assert.equal(saved.memoryEnabled, false)
   const openaiRow = providerRows.find(row => row.id === 'openai')
   const radiusRow = providerRows.find(row => row.id === 'radius')
   assert(openaiRow?.authTypes.includes('oauth') && openaiRow.canLogin, 'Settings exposes OpenAI OAuth')

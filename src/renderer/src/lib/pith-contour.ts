@@ -1,19 +1,24 @@
-import type { PITH_SOFT, SoftGlyph } from './pith-soft'
+import { pithCut } from './icon-family'
+import type { PithGlyphSet } from './icons'
+import type { PithGlyph } from './pith-glyph'
 
 // Pith Contour. The 24-unit canvas stays fixed. Broad shapes run to
 // x=2/22, with longer tangents leading into the corners. Open marks can
 // carry more weight than a frame with another symbol inside it.
-type Mark = SoftGlyph['paths'][number]
-type Drawing = SoftGlyph['paths']
-type ContourSet = Partial<Record<keyof typeof PITH_SOFT, SoftGlyph>>
+type Mark = PithGlyph['paths'][number]
+type Drawing = PithGlyph['paths']
+type ContourSet = Partial<PithGlyphSet>
 
-// Keep optical corrections proportional to the main stroke. On a 16px
-// canvas the standard 2.25-unit stroke paints at 1.5px.
-const weight = (width: number) => width * (2.25 / 2.4)
+// Match Minimal file strokes while preserving the original 2.4-unit
+// drawings' optical corrections. Filled dots scale by area.
+const ink = pithCut === 'contour-ink'
+const strokeScale = (ink ? 2.25 : 1.75) / 2.4
+const dotScale = ink ? .96 : Math.sqrt(strokeScale)
+const weight = (width: number) => width * strokeScale
 const line = (d: string, strokeWidth?: number): Mark =>
   ['path', strokeWidth === undefined ? { d } : { d, strokeWidth: weight(strokeWidth) }]
 const circle = (cx: number, cy: number, r: number, solid = false): Mark =>
-  ['circle', solid ? { cx, cy, r: r * .96, fill: 'currentColor', stroke: 'none' } : { cx, cy, r }]
+  ['circle', solid ? { cx, cy, r: r * dotScale, fill: 'currentColor', stroke: 'none' } : { cx, cy, r }]
 const solid = (d: string): Mark => ['path', { d, fill: 'currentColor', stroke: 'none', fillRule: 'evenodd' }]
 const transform = (drawing: Drawing, value: string): Drawing =>
   drawing.map(([tag, attrs]) => [tag, {
@@ -21,7 +26,7 @@ const transform = (drawing: Drawing, value: string): Drawing =>
   }])
 const rotate = (drawing: Drawing, angle: number) => transform(drawing, 'rotate(' + angle + ' 12 12)')
 const flip = (drawing: Drawing) => transform(drawing, 'translate(24 0) scale(-1 1)')
-const glyph = (paths: Drawing, strokeWidth = 2.4, compact?: Drawing): SoftGlyph =>
+const glyph = (paths: Drawing, strokeWidth = 2.4, compact?: Drawing): PithGlyph =>
   ({ paths, strokeWidth: weight(strokeWidth), compact })
 const outline = (d: string, strokeWidth = 2.4, compact?: string) =>
   glyph([line(d)], strokeWidth, compact ? [line(compact)] : undefined)
@@ -35,19 +40,40 @@ const tile = line('M2.25 6.03c0-3.17.61-3.78 3.78-3.78s3.78.61 3.78 3.78-.61 3.7
 const searchBadge = [circle(16.29, 16.07, 4.54), line('m19.54 19.32 2.19 2.19', 2.53)]
 const penTip = 'M10.76 17.9c.12-.72.36-1.12.9-1.66l5.49-5.49a2.63 2.63 0 0 1 3.72 3.72l-5.49 5.49c-.54.54-.94.78-1.66.9l-3.48.52Z'
 
-// Single bubbles share the same shoulders and downward tip on x=12.
-// The open cut leaves space for a badge without moving the tail.
-const tail = 'c-.62.04-.93.2-1.32.69l-1.56 1.99q-.84 1.07-1.68 0L9.6 18.92c-.39-.49-.7-.65-1.32-.69'
-const bubbleBottom = tail + 'C3.32 17.92 2.14 16.44 2.14 10.5'
-const bubble = 'M2.14 10.5C2.14 4.15 3.74 2.65 12 2.65S21.86 4.15 21.86 10.5C21.86 16.44 20.68 17.92 15.72 18.23' + bubbleBottom + 'Z'
-const slot = 'M21.8 12.43C21.56 16.71 20.07 17.96 15.72 18.23' + bubbleBottom + ' 2.14 4.39 3.43 2.76 10.41 2.66'
-const chats = 'M5.58 3.09C6.9 2.47 8.95 2.26 12 2.26s5.1.21 6.42.83' +
-  'M2.14 12.34C2.14 7.37 3.81 6.29 12 6.29s9.86 1.08 9.86 6.05' +
-  'C21.86 16.55 20.68 17.92 15.72 18.23' + tail + 'C3.32 17.92 2.14 16.55 2.14 12.34Z'
+const addBadge = line('M18.25 2v7.5m-3.75-3.75H22', 2.55)
+const restoreArrow = line('M8 11.45h4.57c2.55 0 3.68 1 3.68 3.54M10.68 8.55l-2.52 2.45q-.49.47 0 .94l2.52 2.45', 2.1)
 
-// The rear bubble ends at the front outline so both interiors stay transparent.
-const doubleBubble = 'M18.35 9.63C18.35 5.57 14.71 2.47 10.08 2.47S1.8 5.57 1.8 9.53c0 2.1 1.05 3.96 2.73 5.27l-.76 2.73q-.18.64.4.31l2.99-1.72q.75.22 1.57.33' +
-  'M22.2 14.91c0-3.25-3.06-5.87-6.84-5.87s-6.84 2.62-6.84 5.87 3.06 5.87 6.84 5.87c.73 0 1.47-.1 2.15-.29l2.81 1.5q.51.28.37-.28l-.62-2.45q2.13-1.78 2.13-4.35Z'
+function bubbleGlyphs() {
+  // Match the larger bubble in MessageMultiple. Open the same ellipse at
+  // the upper right for badges, keeping the lower-left tail in place.
+  const open = 'M10.9 2.45A10.05 8.55 0 0 0 5.26 17.29l-.98 3.53q-.18.67.43.32l3.8-2.17A10.05 8.55 0 0 0 21.85 12.65'
+  const bubble = open + 'A10.05 8.55 0 0 0 10.9 2.45Z'
+  const stacked = [line('M5.42 4.1Q12-.05 18.58 4.1', 2.24), ...transform([line(bubble)], 'translate(1.92 4.04) scale(.84)')]
+
+  // The rear bubble ends at the front outline so both interiors stay transparent.
+  const doubleBubble = 'M18.35 9.63C18.35 5.57 14.71 2.47 10.08 2.47S1.8 5.57 1.8 9.53c0 2.1 1.05 3.96 2.73 5.27l-.76 2.73q-.18.64.4.31l2.99-1.72q.75.22 1.57.33' +
+    'M22.2 14.91c0-3.25-3.06-5.87-6.84-5.87s-6.84 2.62-6.84 5.87 3.06 5.87 6.84 5.87c.73 0 1.47-.1 2.15-.29l2.81 1.5q.51.28.37-.28l-.62-2.45q2.13-1.78 2.13-4.35Z'
+
+  const note = outline(bubble + 'M7.59 8.79h8.82M9.36 13.11h5.28', 2.3)
+  const add = outline(bubble + 'M8.02 10.95h7.96M12 6.97v7.96')
+  const incoming = [line('M12 7.08v7.74M8.62 11.68l2.68 2.69q.7.7 1.4 0l2.68-2.69')]
+  return {
+    MessageSquare: outline(bubble),
+    Chat01: glyph([line(bubble), ...[7.22, 12, 16.78].map(x => dot(x, 10.95, 1.48))], 2.34),
+    Chats: glyph(stacked, 2.68),
+    MessageMultiple: outline(doubleBubble, 2.12),
+    MessageSquarePlus: glyph([line(open), addBadge]),
+    MessageSquareDashed: glyph([line(open), dot(18.4, 5.58, 3.83)]),
+    SideChat: outline(open + 'M18 1.95Q18.7 5.36 21.95 6 18.7 6.64 18 10.05 17.3 6.64 14.05 6 17.3 5.36 18 1.95Z', 2.23),
+    MessageSquareText: note,
+    TextAlignCenter: note,
+    ChatAdd: add,
+    MessageCirclePlus: add,
+    MessageIncoming: glyph([line(bubble), ...incoming], 2.29),
+    MessageOutgoing: glyph([line(bubble), ...transform(incoming, 'translate(0 21.9) scale(1 -1)')], 2.29),
+    RestoreConversation: glyph([line(bubble), ...transform([restoreArrow], 'translate(-.94 -1.66) scale(1.08)')], 2.28)
+  } satisfies ContourSet
+}
 
 // Both heads share a radius. Leave the shoulder open for the heart.
 const discuss = glyph([
@@ -59,7 +85,7 @@ const discuss = glyph([
 const flap = 'M1.74 10.84C1.74 4.68 2.76 3.22 7 3.22c2 0 2.78.32 4.03 1.54l.74.72C12.79 6.47 13.47 6.5 15.75 6.5'
 const folder = flap + 'C21.32 6.5 22.26 7.82 22.26 13.3c0 6.43-1.33 7.48-7.8 7.48H9.54c-6.47 0-7.8-1.05-7.8-7.48Z'
 
-function baseGlyphs(ink: boolean) {
+function baseGlyphs() {
   const face = (d: string): Mark => ink ? ['path', { d, fill: 'currentColor', fillRule: 'evenodd' }] : line(d)
 
   // The door is cut into the baseline so the same opening survives a solid fill.
@@ -73,16 +99,14 @@ function baseGlyphs(ink: boolean) {
     ? [face(gear + 'M17.1 12a5.1 5.1 0 1 0-10.2 0 5.1 5.1 0 1 0 10.2 0Z')]
     : [line(gear), circle(12, 12, 3.55)]
 
-  const add = line('M18.25 2v7.5m-3.75-3.75H22', 2.55)
   const tab = line('M2 16.31C1.75 14.97 1.74 12.97 1.74 10.15 1.74 4.57 2.82 3.22 7.08 3.22c2.05 0 2.75.36 4.03 1.9 1.11 1.32 1.6 1.32 3.46 1.32h4.36')
   const cover = 'M2.21 17.2l1.58-3.45c1.19-2.61 2.05-3.04 5.85-3.04h8.29c4.3 0 5.15.83 3.88 4.12l-.82 2.13c-1.27 3.27-2.32 3.82-7.06 3.82H8.17c-3.62 0-5.32-.82-5.96-3.58Z'
-  const pin = 'M9.6 2.1h4.8c1.77 0 2.08.53 1.94 2.3l-.26 3.31c-.11 1.38.17 2 1.31 2.91 1.5 1.19 2.18 2.18 2.18 3.48 0 1.18-.63 1.57-2.39 1.57H6.82c-1.76 0-2.39-.39-2.39-1.57 0-1.3.68-2.29 2.18-3.48 1.14-.91 1.42-1.53 1.31-2.91L7.66 4.4c-.14-1.77.17-2.3 1.94-2.3Z'
-  const pinned: Drawing = [face(pin), line('M12 15.67v6.5')]
+  const pin = 'M8.75 2.1h6.5q2.9 0 2.36 2.75l-1.32 4.4q-.28.93.82 1.76Q19 12.87 19 14.2q0 1.7-2.2 1.7H7.2Q5 15.9 5 14.2q0-1.33 1.89-3.19 1.1-.83.82-1.76l-1.32-4.4Q5.85 2.1 8.75 2.1Z'
+  const pinned: Drawing = [face(pin), line('M12 15.9v6.2')]
   const chevron = (angle: number) => glyph(rotate([line('M5.78 14.82 10.86 9.78q1.14-1.13 2.28 0l5.08 5.04')], angle), 2.65)
   const pair = (d: string) => glyph([line(d), ...rotate([line(d)], 180)], 2.5)
 
-  // The split and terminal share one continuous-corner frame. In compact
-  // panels the divider sits further out to leave air around the chevron.
+  // In compact panels the divider sits further out to leave air around the chevron.
   const panel = (open: boolean, right: boolean, small: boolean): Drawing => {
     const split = small ? 7.5 : 8.15
     const drawing = [
@@ -94,10 +118,10 @@ function baseGlyphs(ink: boolean) {
   }
   const pane = (open: boolean, right: boolean) =>
     glyph(panel(open, right, false), 2.25, panel(open, right, true))
-  const prompt = line('m6.8 8.6 2.99 2.72q.75.68 0 1.36L6.8 15.4m6.85 0h3.7', 2.4)
-  const terminal = ink
-    ? [line(frame), solid(frame + 'M5.94 7.68q.85-.94 1.8-.08l3.55 3.23q1.26 1.17 0 2.34L7.74 16.4q-.95.86-1.8-.08-.85-.94.1-1.8L8.8 12 6.04 9.48q-.95-.86-.1-1.8ZM13.65 14.1h3.7a1.3 1.3 0 0 1 0 2.6h-3.7a1.3 1.3 0 0 1 0-2.6Z')]
-    : [line(frame), prompt]
+  const terminalFrame = 'M1.72 12c0-7.85 1.49-9.22 10.28-9.22s10.28 1.37 10.28 9.22-1.49 9.22-10.28 9.22S1.72 19.85 1.72 12Z'
+  const prompt = ink
+    ? solid(terminalFrame + 'M5.6 7.42q.85-.94 1.8-.08l3.84 3.49q1.26 1.17 0 2.34L7.4 16.66q-.95.86-1.8-.08-.85-.94.1-1.8L8.76 12 5.7 9.22q-.95-.86-.1-1.8ZM13.71 14.36h4.03a1.3 1.3 0 0 1 0 2.6h-4.03a1.3 1.3 0 0 1 0-2.6Z')
+    : line('m6.46 8.34 3.22 2.92q.81.74 0 1.48L6.46 15.66m7.25 0h4.03', 2.4)
   const bot = line('M2 13.65C2 7.3 3.68 6 12 6s10 1.3 10 7.65-1.68 7.65-10 7.65-10-1.3-10-7.65ZM12 6V2.4')
   const linkHalf = line('M9.9 6.15 12.04 4a5.63 5.63 0 0 1 7.96 7.96l-2.15 2.14')
   const link = glyph([linkHalf, ...rotate([linkHalf], 180), line('M8.45 15.55 15.55 8.45', 2.7)], 2.48)
@@ -117,15 +141,13 @@ function baseGlyphs(ink: boolean) {
   const firstSet = {
     Home: glyph([face(house)]),
     Discuss: discuss,
-    Chats: outline(chats, 2.28),
+    ...bubbleGlyphs(),
     CalendarCheck: glyph([line(date + 'M7.8 2.2v4.05M16.2 2.2v4.05'), tick], 2.35),
     Settings: glyph(settings, 2.3),
     Search: glyph(lens, 2.5),
     ListFilter: glyph([line('M2.75 5.6h18.5M5.75 12h12.5M9 18.4h6')], 2.65),
     Folder: glyph([line(folder), ink ? solid(flap + 'C20.32 6.5 22 7.4 22.2 10.96H1.74Z') : line('M1.74 10.96h20.4', 2.12)], 2.3),
     FolderOpen: glyph([tab, face(cover)], 2.25),
-    Chat01: glyph([line(bubble), ...[7.1, 12, 16.9].map(x => dot(x, 10.55, 1.48))], 2.34),
-    MessageSquarePlus: glyph([line(slot), add]),
     Pin: glyph(pinned),
     PinLocation: glyph(rotate(pinned, 45)),
     Plus: outline('M3.82 12h16.36M12 3.82v16.36', 2.7),
@@ -141,7 +163,7 @@ function baseGlyphs(ink: boolean) {
     PanelLeftClose: pane(false, false),
     PanelRightOpen: pane(true, true),
     PanelRightClose: pane(false, true),
-    SquareTerminal: glyph(terminal, 2.32),
+    SquareTerminal: glyph([line(terminalFrame), prompt], 2.32),
     Globe: glyph([circle(12, 12, 9.94), line('M2.25 12h19.5M12 2.06c-5.61 4.45-5.61 15.43 0 19.88 5.61-4.45 5.61-15.43 0-19.88Z', 2.04)], 2.26),
     GitFork: glyph([circle(5.3, 5.25, 3.05), circle(18.7, 5.25, 3.05), circle(12, 18.75, ink ? 4.08 : 3.05, ink), line('M5.3 8.3c0 3 1.2 3.7 6.7 3.7s6.7-.7 6.7-3.7M12 12v3.7')], 2.28),
     Monitor: glyph([line('M2 10c0-5.98 1.22-7 10-7s10 1.02 10 7-1.22 7-10 7S2 15.98 2 10ZM12 17v4.2M7.5 21.2h9')]),
@@ -150,7 +172,7 @@ function baseGlyphs(ink: boolean) {
     Bot: glyph([bot, line('M8.4 12v3.2m7.2 0V12', 2.82), circle(12, 2.65, 1.95, true)], 2.4, [bot, line('M8.35 12.15v3.1m7.3 0v-3.1', 3)]),
     NotebookPen: glyph([book, pen], 2.25),
     Target: glyph([line('M12 2.2a9.8 9.8 0 1 0 9.8 9.8M12 12l5.1-5.1'), circle(12, 12, 4.65, ink), solid('M15.96 7.8V5.27q0-.72.55-1.27l2.63-2.63q1.25-1.25 1.25.52v1.72h1.72q1.77 0 .52 1.25L20 7.49q-.55.55-1.27.55H16.2Z')], 2.32),
-    ImagePlus: glyph([picture, ...landscape, add, circle(7.9, 7.72, 1.67, true)], 2.22, [picture, ...landscape, add]),
+    ImagePlus: glyph([picture, ...landscape, addBadge, circle(7.9, 7.72, 1.67, true)], 2.22, [picture, ...landscape, addBadge]),
     LinkSimple: link,
     Link2: link,
     Send: glyph([line(plane), ink ? solid(wing) : line('m10.02 13.98 5.8-5.8')])
@@ -159,22 +181,16 @@ function baseGlyphs(ink: boolean) {
   return { firstSet, lens }
 }
 
-/** The optional Ink study covers the original subset only. */
-export function createContourInkGlyphs() {
-  return baseGlyphs(true).firstSet
-}
-
+// Ink changes the base drawings while keeping the rest of the Contour set.
 export function createContourGlyphs() {
-  const { firstSet, lens } = baseGlyphs(false)
+  const { firstSet, lens } = baseGlyphs()
   return {
     ...firstSet,
     LicensePin: firstSet.Pin,
-    MessageMultiple: outline(doubleBubble, 2.12),
     ...conversationGlyphs(),
     ...settingsGlyphs(),
     ...toolGlyphs(),
     ...fileGlyphs(),
-    ...restoreGlyphs(),
     ...browserGlyphs(lens),
     ...controlGlyphs(),
     ...statusGlyphs(),
@@ -189,14 +205,11 @@ function conversationGlyphs() {
   // Match Copy's vertical bounds while keeping the wider Markdown frame.
   const markdownFrame = line('M2.2 12c0-8.17 1.42-9.6 9.8-9.6s9.8 1.43 9.8 9.6-1.42 9.6-9.8 9.6S2.2 20.17 2.2 12Z')
   const rewind = outline('M3.17 8.27 9.7 2.95q1.73-1.41 1.73.89v3.01c6.5.18 10.42 3.88 10.42 13.38-2.5-3.87-5.12-6.47-10.42-6.47v3.03q0 2.26-1.73.85l-6.53-5.32q-2.46-2.03 0-4.05Z', 2.32)
-  const note = outline(bubble + 'M7.45 8.42h9.1M9.33 12.68h5.34', 2.3)
-  const add = outline(bubble + 'M8.15 10.55h7.7M12 6.7v7.7')
-  const incoming = [line('M12 6.79v7.52M8.74 11.3l2.56 2.57q.7.7 1.4 0l2.56-2.57')]
   const clip = outline('M21.7 10.25 12.8 19.15a6.08 6.08 0 0 1-8.6-8.6L11.45 3.3a4 4 0 0 1 5.66 5.66l-7.26 7.26a1.92 1.92 0 0 1-2.72-2.72l6.13-6.13', 2.15)
   const pencil = 'M2.61 19.85 3.35 16c.15-.79.34-1.27 1.02-1.95L14.9 3.52c1.96-1.96 3.56-1.94 5.48-.02s1.94 3.52-.02 5.48L9.83 19.51c-.68.68-1.16.87-1.95 1.02l-3.85.74q-1.77.34-1.42-1.42Z'
   const cap = line('M12.7 5.72q1.51 3.94 5.46 5.46', 2.15)
   const bin = 'M2.85 6.2h18.3M8.6 6.2C8.6 3.02 9.18 2.1 12 2.1s3.4.92 3.4 4.1M4.5 6.2l.55 8.5c.4 6.07 1.39 6.95 6.95 6.95s6.55-.88 6.95-6.95l.55-8.5'
-  const pinOff = 'M9.4 2.2q.6-.1 1.25-.1h3.75c1.77 0 2.08.53 1.94 2.3l-.26 3.31c-.11 1.38.17 2 1.31 2.91q1.56 1.24 1.96 2.5M7.9 8.12q0 1.42-1.29 2.5c-1.5 1.19-2.18 2.18-2.18 3.48 0 1.18.63 1.57 2.39 1.57h8.85M12 15.67v6.5M2.96 2.96l18.08 18.08'
+  const pinOff = 'M8.5 2.2Q9 2.1 9.5 2.1h5.75q2.9 0 2.36 2.75l-1.32 4.4q-.28.93.82 1.76 1.34 1.21 1.69 2.37M7.5 8.55l.21.7q.28.93-.82 1.76Q5 12.87 5 14.2q0 1.7 2.2 1.7h8.7M12 15.9v6.2M2.96 2.96l18.08 18.08'
   const refresh = line('M21.4 3.7v4.75q0 1.35-1.35 1.35H15.3M21.1 9.35A9.55 9.55 0 0 0 3.57 7.6')
   const undo = 'M8.35 3.6 3.18 8.52q-1.04.98 0 1.96l5.17 4.92M2.86 9.5h10.58'
   const back = [line(undo + 'c5.83 0 8.16 1.55 8.16 5.6s-2.33 5.6-8.16 5.6h-2')]
@@ -215,15 +228,6 @@ function conversationGlyphs() {
     Undo2: outline(undo + 'q8.17 0 8.17 7.78v2.68', 2.55),
     LinkBackward: glyph(back),
     LinkForward: glyph(flip(back)),
-    MessageSquare: outline(bubble),
-    MessageSquareDashed: glyph([line(slot), dot(18.4, 5.58, 3.83)]),
-    MessageIncoming: glyph([line(bubble), ...incoming], 2.29),
-    MessageOutgoing: glyph([line(bubble), ...transform(incoming, 'translate(0 21.1) scale(1 -1)')], 2.29),
-    SideChat: outline(slot + 'M18 1.95Q18.7 5.36 21.95 6 18.7 6.64 18 10.05 17.3 6.64 14.05 6 17.3 5.36 18 1.95Z', 2.23),
-    MessageSquareText: note,
-    TextAlignCenter: note,
-    ChatAdd: add,
-    MessageCirclePlus: add,
     AttachFile: clip,
     Paperclip: clip,
     User: glyph([avatar, line('M3.16 21c.47-4.62 3.05-6.35 8.84-6.35s8.37 1.73 8.84 6.35')]),
@@ -327,6 +331,7 @@ function toolGlyphs() {
     HourglassCog: glyph([hourglass, line('M8.64 21.71H6.86c-2 0-2.59-.81-2.05-2.74.77-2.75 2.83-5.05 7.19-6.97'), circle(17.22, 17.05, 3.47), ...cog], 2.19, sand),
     Layers: outline(stack + 'M2.64 12.7l7.4 3.63q1.96.96 3.92 0l7.4-3.63M2.64 17.24l7.4 3.64q1.96.96 3.92 0l7.4-3.64', 2.23,
       stack + 'M2.49 15.8l7.47 4.18q2.04 1.14 4.08 0l7.47-4.18'),
+    FlatList: glyph([dot(3.5, 5), dot(3.5, 12), dot(3.5, 19), line('M9 5h12M9 12h12M9 19h12')]),
     ListChecks: outline('m2.27 6.58 1.97 2.03q.66.68 1.3-.01l3.58-3.91M13.15 6.71h8.53M2.27 16.58l1.97 2.03q.66.68 1.3-.01l3.58-3.91M13.15 16.71h8.53', 2.46),
     ListTodo: outline('M2.16 6.65c0-2.68.58-3.2 3.33-3.2s3.33.52 3.33 3.2-.58 3.2-3.33 3.2-3.33-.52-3.33-3.2ZM2.16 17.35c0-2.68.58-3.2 3.33-3.2s3.33.52 3.33 3.2-.58 3.2-3.33 3.2-3.33-.52-3.33-3.2ZM13.48 6.65h8.27M13.48 17.35h8.27', 2.31),
     CoPresent: glyph([board, line('M7.16 7.04h9.68M7.16 11.33h5.13', 2.06)], 2.25, [board, line('M7.71 9.19h8.58')]),
@@ -363,6 +368,7 @@ function fileGlyphs() {
     FolderTree: tree,
     ListTree: tree,
     FileText: fileText,
+    RestoreFiles: glyph([page, restoreArrow], 2.29),
     ScrollText: fileText,
     FileCode2: glyph([page, ...mirror(line('M10.05 9.01 7.09 12l2.96 2.99', 2.13))], 2.29),
     FileDiff: glyph([page, line('M7.67 9.68h5.86M10.6 6.75v5.86M11.17 16.36h5.12', 2.17)], 2.29),
@@ -383,14 +389,6 @@ function fileGlyphs() {
     SquareDot: glyph([line(square), dot(12, 12, 3.11)]),
     XSquare: outline(square + 'M8.83 8.83l6.34 6.34m0-6.34-6.34 6.34'),
     CheckSquareOffset: outline('M12.6 2.54C3.91 2.54 2.48 3.51 2.48 12c0 8.04 1.39 9.52 9.52 9.52s9.52-1.48 9.52-9.52M7.47 11.12l3.32 3.32q.95.95 1.83-.04l8.97-10.03')
-  } satisfies ContourSet
-}
-
-function restoreGlyphs() {
-  const back = line('M8 11.45h4.57c2.55 0 3.68 1 3.68 3.54M10.68 8.55l-2.52 2.45q-.49.47 0 .94l2.52 2.45', 2.1)
-  return {
-    RestoreFiles: glyph([page, back], 2.29),
-    RestoreConversation: glyph([line(bubble), ...transform([back], 'translate(-.94 -2.05) scale(1.08)')], 2.28)
   } satisfies ContourSet
 }
 
@@ -573,6 +571,8 @@ function statusGlyphs() {
   const dashed = (count: number, arc: Mark) => Array.from({ length: count }, (_, i) =>
     rotate([arc], i * 360 / count)).flat()
   const bulb = line('M9.1 21.43q2.9.66 5.8 0M12 2.05c-5.03 0-7.88 2.92-7.88 7.04 0 2.74 1.11 4.14 2.82 5.88 1.63 1.66.48 2.45 5.06 2.45s3.43-.79 5.06-2.45c1.71-1.74 2.82-3.14 2.82-5.88 0-4.12-2.85-7.04-7.88-7.04Z')
+  const warningTriangle = glyph([line('M8.51 5.54c2.23-4.11 4.75-4.11 6.98 0l5.47 10.09c1.99 3.67.83 5.39-3.25 5.39H6.29c-4.08 0-5.24-1.72-3.25-5.39ZM12 8.82v3.73'), dot(12, 16.66, 1.36)], 2.31)
+  const prohibited = glyph([ring, line('M5.63 5.63l12.74 12.74')])
   return {
     LoaderCircle: loader,
     Loader2: loader,
@@ -580,7 +580,8 @@ function statusGlyphs() {
     CheckCircle2: check,
     CircleX: cancel,
     XCircle: cancel,
-    Ban: glyph([ring, line('M5.63 5.63l12.74 12.74')]),
+    Ban: prohibited,
+    Stop: prohibited,
     Circle: glyph([dial]),
     CircleOff: outline('M7.96 3.04a9.83 9.83 0 0 1 13 13M16.04 20.96a9.83 9.83 0 0 1-13-13M3.02 3.02l17.96 17.96'),
     CircleDashed: glyph(dashed(8, line('M10.38 3.15a9 9 0 0 1 3.24 0')), 2.34,
@@ -589,7 +590,8 @@ function statusGlyphs() {
     CircleAlert: alert,
     AlertCircle: alert,
     Info: glyph([dial, line('M12 11.5v5.55', 2.58), dot(12, 7.04, 1.57)]),
-    AlertTriangle: glyph([line('M8.51 5.54c2.23-4.11 4.75-4.11 6.98 0l5.47 10.09c1.99 3.67.83 5.39-3.25 5.39H6.29c-4.08 0-5.24-1.72-3.25-5.39ZM12 8.82v3.73'), dot(12, 16.66, 1.36)], 2.31),
+    AlertTriangle: warningTriangle,
+    FullAccess: warningTriangle,
     ShieldCheck: outline('M12 2.1c2.38 0 4.2 1.8 7.66 2.73 1.23.33 1.51.96 1.51 2.88 0 6.82-3.19 11.57-8.09 13.87q-1.08.51-2.16 0c-4.9-2.3-8.09-7.05-8.09-13.87 0-1.92.28-2.55 1.51-2.88C7.8 3.9 9.62 2.1 12 2.1ZM8.05 11.49l2.23 2.28q.69.7 1.4-.03l4.41-4.56'),
     Clock: glyph([dial, hands]),
     Clock3: glyph([dial, line('M12 6.61v3.93q0 1.62 1.62 1.62h3.45')]),

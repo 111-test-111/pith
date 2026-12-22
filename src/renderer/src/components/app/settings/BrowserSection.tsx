@@ -409,7 +409,7 @@ export function BrowserSection() {
           size="sm"
           data-browser-clear-import={confirmingClearImport ? 'confirm' : 'idle'}
           disabled={clearingImport || !importStatus.present}
-          className={confirmingClearImport ? 'hover:bg-destructive hover:text-white' : undefined}
+          className={confirmingClearImport ? 'bg-destructive/5 focus-visible:bg-destructive/10' : undefined}
           onClick={clearImported}
         >
           {confirmingClearImport
@@ -426,7 +426,7 @@ export function BrowserSection() {
           size="sm"
           data-browser-clear={confirmingClear ? 'confirm' : 'idle'}
           disabled={clearing}
-          className={confirmingClear ? 'hover:bg-destructive hover:text-white' : undefined}
+          className={confirmingClear ? 'bg-destructive/5 focus-visible:bg-destructive/10' : undefined}
           onClick={clearData}
         >
           {confirmingClear ? t('settings.browserClearDataConfirm') : t('settings.browserClearData')}

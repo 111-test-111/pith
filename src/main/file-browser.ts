@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { open, readdir, stat, realpath } from 'node:fs/promises'
 import { dirname, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
-import type { FileBrowserError, FileBrowserRequest, FileDirectoryDTO, FileDocumentDTO, FileGitDiffDTO, FileTreeSearchDTO, FileTreeSearchRequest } from '../shared/types'
+import type { FileBrowserError, FileBrowserRequest, FileDirectoryDTO, FileDocumentDTO, FileGitDiffDTO, FilePathKind, FileTreeSearchDTO, FileTreeSearchRequest } from '../shared/types'
 import { fileSearchExpression, hasWholeWordBoundaries, pathWildcardMatcher, unescapeFileWildcards } from '../shared/file-search'
 import { previewKindOf, readsAsText, textReadLimit } from '../shared/preview'
 import { resolveFilePath } from './file-path'
@@ -77,6 +77,18 @@ export async function readFileText(path: string, limit: number, encoding: TextEn
     const decoded = decodeFileText(bytes, truncated, encoding)
     return decoded ? { ...decoded, size: info.size, truncated } : { size: info.size, truncated: false, error: 'binary' }
   } finally { await handle.close() }
+}
+
+/** Resolve a path solely to pick the folder vs file icon for links. */
+export async function filePathKind(request: FileBrowserRequest): Promise<FilePathKind> {
+  try {
+    const info = await stat(resolveFilePath(request))
+    if (info.isDirectory()) return 'directory'
+    if (info.isFile()) return 'file'
+    return 'other'
+  } catch {
+    return 'other'
+  }
 }
 
 export async function listFileDirectory(request: FileBrowserRequest, offset = 0): Promise<FileDirectoryDTO> {

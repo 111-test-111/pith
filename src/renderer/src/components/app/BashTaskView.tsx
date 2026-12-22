@@ -35,7 +35,7 @@ export function BashCommandHeader({ command }: { command: string }) {
   )
 }
 
-function BashOutput({ task }: { task: BashTaskDTO }) {
+export function BashOutput({ task, compact = false }: { task: BashTaskDTO; compact?: boolean }) {
   const { t } = useI18n()
   const [output, setOutput] = useState('')
   const [truncated, setTruncated] = useState(false)
@@ -50,7 +50,7 @@ function BashOutput({ task }: { task: BashTaskDTO }) {
       try {
         const next = await window.pi.bashTaskOutput({ sessionPath: task.sessionPath, taskId: task.id, cursor: cursor.current })
         if (!active) return
-        setNow(Date.now())
+        if (!compact) setNow(Date.now())
         const initial = cursor.current === undefined
         cursor.current = next.cursor
         setOutput((prev) => (initial || next.truncated ? next.output : prev + next.output).slice(-65_536))
@@ -63,7 +63,7 @@ function BashOutput({ task }: { task: BashTaskDTO }) {
     }
     void read()
     return () => { active = false; clearTimeout(timer) }
-  }, [task.id, task.sessionPath, task.status])
+  }, [task.id, task.sessionPath, task.status, compact])
 
   const stop = async () => {
     setStopping(true)
@@ -74,14 +74,13 @@ function BashOutput({ task }: { task: BashTaskDTO }) {
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span>{t('bashTask.id', { id: task.id })}</span>
-        {/* Whole seconds: the row is a readout, not a timer with precision — a
-            decimal flickered between samples and read as noise beside the
-            minute-resolution rows around it. */}
-        <span>{t('bashTask.elapsed', { seconds: Math.max(0, Math.round(((task.endedAt ?? now) - task.startedAt) / 1000)) })}</span>
+        {!compact && <>
+          <span>{t('bashTask.id', { id: task.id })}</span>
+          <span>{t('bashTask.elapsed', { seconds: Math.max(0, Math.round(((task.endedAt ?? now) - task.startedAt) / 1000)) })}</span>
+        </>}
         {task.exitCode != null ? <span>{t('bashTask.exitCode', { code: task.exitCode })}</span> : null}
-        {bashTaskLive(task) ? <Button variant="destructive" size="sm" disabled={stopping || task.status === 'stopping'} onClick={() => void stop()}>{t('bashTask.stop')}</Button> : null}
-        <Button variant="ghost" size="sm" data-bash-open-log="" className="hover:bg-transparent" onClick={() => void window.pi.openPath(task.logPath).then((message) => { if (message) setError(true) }).catch(() => setError(true))}>{t('bashTask.openLog')}</Button>
+        {!compact && bashTaskLive(task) ? <Button variant="destructive" size="sm" disabled={stopping || task.status === 'stopping'} onClick={() => void stop()}>{t('bashTask.stop')}</Button> : null}
+        <Button variant="ghost" size="sm" data-bash-open-log="" className={compact ? 'h-6 px-1.5' : 'hover:bg-transparent'} onClick={() => void window.pi.openPath(task.logPath).then((message) => { if (message) setError(true) }).catch(() => setError(true))}>{t('bashTask.openLog')}</Button>
       </div>
       {error ? <p className="text-xs text-destructive" role="status">{t('bashTask.operationFailed')}</p> : null}
       {truncated || task.logTruncated ? <p className="text-xs text-muted-foreground">{t(task.logTruncated ? 'bashTask.logCapped' : 'bashTask.outputTruncated')}</p> : null}

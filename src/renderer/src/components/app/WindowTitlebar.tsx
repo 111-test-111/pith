@@ -1,17 +1,12 @@
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
-import { useSidebarGlass } from '@/lib/sidebar-glass'
-import { windowGlassSurfaceClassName } from './SidebarGlass'
 
-/** Shared chrome material and layout. Native window buttons occupy the safe
- * area; all app controls are beUI components supplied by the caller. */
-export function WindowTitlebar({ children, className, inert }: { children?: ReactNode; className?: string; inert?: boolean }) {
-  const [glass] = useSidebarGlass()
+/** A full-page title reserves both native edges. In a split workspace
+ * the conversation only reserves the edges it actually touches. */
+export function WindowTitlebar({ children, className }: { children?: ReactNode; className?: string }) {
   return (
-    <header data-window-titlebar inert={inert} className={cn(
-      'window-titlebar flex shrink-0 items-center gap-3',
-      windowGlassSurfaceClassName(glass),
-      glass && 'window-glass-wash',
+    <header data-window-titlebar className={cn(
+      'window-titlebar flex shrink-0 items-center gap-3 bg-background pl-(--window-titlebar-start) pr-(--window-titlebar-end)',
       className
     )}>
       {children}

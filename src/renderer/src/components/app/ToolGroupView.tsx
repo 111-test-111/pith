@@ -102,7 +102,7 @@ export const ToolGroupView = memo(function ToolGroupView({
         externalContentIds={contentId}
         collapseOnComplete={false}
         items={[]}
-        className="[&>[data-agent-trigger]]:w-full [&>[data-agent-trigger]]:justify-between [&>[data-agent-trigger]]:rounded-control [&>[data-agent-trigger]>:last-child]:text-muted-foreground/50"
+        className="[&>[data-agent-trigger]]:w-full [&>[data-agent-trigger]]:rounded-control [&>[data-agent-trigger]>:last-child]:text-muted-foreground/50"
       />
       <AgentDisclosure id={contentId} open={open} data-agent-body>
         {/* Group children share the transcript stack, including its gap. */}

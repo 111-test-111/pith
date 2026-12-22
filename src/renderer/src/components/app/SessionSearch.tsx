@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft, ChevronRight, Folder, Info, LoaderCircle, MessageSquare, Search, SearchX, X } from '@/lib/icons'
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft, ChevronRight, Folder, FolderOpen, LoaderCircle, MessageSquare, Search, SearchX, X } from '@/lib/icons'
 import { Input } from '@/components/motion/input'
 import { Button } from '@/components/motion/button'
 import { AgentDisclosure } from '@/components/agents/agent-disclosure'
@@ -56,6 +56,7 @@ function SearchFolderGroup({ cwd, projectless, open, onToggle, items, showCount,
   const [pages, setPages] = useState(1)
   const { sessions: visible, hasMore } = sidebarGroupPage({ sessions: items }, pages, null)
   const name = projectless ? t('workspace.projectlessSessions') : basename(cwd)
+  const FolderIcon = open ? FolderOpen : Folder
   return (
     <section aria-label={projectless ? name : cwd} data-search-folder={projectless ? 'projectless' : cwd}>
       <h3 className="sticky top-0 z-10 bg-background">
@@ -64,8 +65,8 @@ function SearchFolderGroup({ cwd, projectless, open, onToggle, items, showCount,
           aria-label={t(open ? 'sessionSearch.collapseGroup' : 'sessionSearch.expandGroup', { name: projectless ? name : cwd })}
           className="h-10 w-full min-w-0 justify-start gap-2 rounded-lg px-2 text-left focus-visible:ring-inset">
           <ChevronRight aria-hidden="true" className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none', open && 'rotate-90')} />
-          {projectless ? <MessageSquare aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" /> : <Folder aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}
-          <span className="max-w-[45%] shrink-0 truncate text-sm font-semibold text-foreground">{name}</span>
+          {projectless ? <MessageSquare aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" /> : <FolderIcon aria-hidden="true" className="size-4 shrink-0 text-foreground" />}
+          <span className="max-w-[45%] shrink-0 truncate text-sm text-foreground">{name}</span>
           <span className="min-w-0 truncate text-caption font-normal text-muted-foreground/70">{projectless ? null : cwd}</span>
           {showCount ? <span className="ml-auto shrink-0 text-caption font-normal tabular-nums text-muted-foreground/70">{items.length}</span> : null}
         </Button>
@@ -85,13 +86,18 @@ function SearchFolderGroup({ cwd, projectless, open, onToggle, items, showCount,
 }
 
 /** Keep whole-folder ordering consistent with the index, including on pages
- * beginning halfway through a folder. Full cwd is the identity, not basename. */
+ * beginning halfway through a folder. Only projectless chats share a group key. */
+function folderKey(hit: SessionSearchHitDTO): string {
+  return hit.projectless ? '' : hit.cwd
+}
+
 function groupHits(hits: SessionSearchHitDTO[]) {
   const groups = new Map<string, SessionSearchHitDTO[]>()
   for (const hit of hits) {
-    const group = groups.get(hit.cwd) ?? []
+    const key = folderKey(hit)
+    const group = groups.get(key) ?? []
     group.push(hit)
-    groups.set(hit.cwd, group)
+    groups.set(key, group)
   }
   return [...groups].map(([cwd, items]) => ({ cwd, items, projectless: !!items[0]?.projectless }))
 }
@@ -180,7 +186,7 @@ export function SessionSearch({ sessions, activePath, runningPaths, onOpen, open
   }, [isOpen, sessions])
   const hits = active ? value?.hits ?? [] : allSessions
   const groups = useMemo(() => groupHits(hits), [hits])
-  const firstVisibleHit = hits.find((hit) => !collapsedFolders.has(hit.cwd))
+  const firstVisibleHit = hits.find((hit) => !collapsedFolders.has(folderKey(hit)))
   const toggleFolder = (cwd: string) => setCollapsedFolders((previous) => {
     const next = new Set(previous)
     if (next.has(cwd)) next.delete(cwd)
@@ -342,7 +348,7 @@ export function SessionSearch({ sessions, activePath, runningPaths, onOpen, open
         }}>
           <div className="flex h-14 shrink-0 items-center gap-2 px-5 pr-16">
             <Search aria-hidden="true" className="size-4 text-primary" />
-            <h2 className="text-base font-semibold text-foreground">{t('sessionSearch.label')}</h2>
+            <h2 className="text-base font-medium text-foreground">{t('sessionSearch.label')}</h2>
             <p id={descriptionId} className="sr-only">{t('sessionSearch.description')}</p>
           </div>
           <div className="shrink-0 px-3 pb-1">
@@ -377,24 +383,7 @@ export function SessionSearch({ sessions, activePath, runningPaths, onOpen, open
             </div>
           </div>
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border px-4 pb-2">
-            {/* Info, its text, then the mark — three equal gaps. The text is
-                its own label (not the control's `label` slot) so it can sit
-                between the two controls; the checkbox's `id` is what keeps the
-                click-to-toggle association. The icon button's `-mr` cancels
-                its own 7px inset so the gap the eye sees (glyph → text) equals
-                the layout gap (text → box). */}
             <div className="flex items-center gap-2">
-              {/* The vendored tooltip is whitespace-nowrap, and app classes
-                  cannot override it (Tailwind emits whitespace-nowrap after
-                  whitespace-normal), so the wrapping declaration lives on the
-                  content itself — inheritance does what specificity won't. */}
-              <Tooltip side="bottom" openOnClick openOnHover={false} className="px-3 py-2 text-xs" content={
-                <span className="block w-72 whitespace-normal text-left leading-relaxed">{t('sessionSearch.hint')}</span>
-              }>
-                <Button variant="ghost" size="icon" className="size-7 -mr-1.75" aria-label={t('sessionSearch.help')}>
-                  <Info aria-hidden="true" className="size-3.5" />
-                </Button>
-              </Tooltip>
               <label htmlFor={detailsCheckboxId} className="cursor-pointer text-xs text-muted-foreground">
                 {t('sessionSearch.excludeDetails')}
               </label>
@@ -463,15 +452,15 @@ export function SessionSearch({ sessions, activePath, runningPaths, onOpen, open
                           <span className="flex min-w-0 flex-1 items-center gap-1.5">
                             <SessionTitle value={hit.title} />
                             {count ? (
-                              <span data-search-subagents className="shrink-0 whitespace-nowrap rounded-capsule bg-muted px-1.5 py-0.5 text-micro font-medium tabular-nums text-muted-foreground">
+                              <span data-search-subagents className="shrink-0 whitespace-nowrap rounded-capsule bg-muted px-1.5 py-0.5 text-micro tabular-nums text-muted-foreground">
                                 {t(count === 1 ? 'sessionSidebar.oneSubagent' : 'sessionSidebar.subagentCount', { count })}
                               </span>
                             ) : null}
                           </span>
-                          {current ? <span className="shrink-0 text-micro font-medium text-primary">{t('sessionSearch.current')}</span> : null}
+                          {current ? <span className="shrink-0 text-micro text-primary">{t('sessionSearch.current')}</span> : null}
                           {active && Number.isFinite(date.getTime()) ? <time className="hidden shrink-0 text-caption tabular-nums text-muted-foreground/70 sm:block" dateTime={hit.modified}>{dateFormat.format(date)}</time> : null}
                         </span>
-                        {active && hit.snippet ? <span className="mt-0.5 line-clamp-2 break-words text-xs leading-ui text-muted-foreground [overflow-wrap:anywhere]">{hit.snippetSource ? <span className="mr-1.5 text-micro font-medium text-muted-foreground/70">{t(SOURCE_LABELS[hit.snippetSource])}{hit.snippetToolName ? ` · ${hit.snippetToolName}` : ''}</span> : null}<Highlight value={hit.snippet} /></span> : null}
+                        {active && hit.snippet ? <span className="mt-0.5 line-clamp-2 break-words text-xs leading-ui text-muted-foreground [overflow-wrap:anywhere]">{hit.snippetSource ? <span className="mr-1.5 text-micro text-muted-foreground/70">{t(SOURCE_LABELS[hit.snippetSource])}{hit.snippetToolName ? ` · ${hit.snippetToolName}` : ''}</span> : null}<Highlight value={hit.snippet} /></span> : null}
                       </span>
                     </Button>
                   )

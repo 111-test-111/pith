@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { Plus, Search } from '@/lib/icons'
-import { Input } from '@/components/motion/input'
+import { useRef } from 'react'
+import { Plus } from '@/lib/icons'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/motion/select'
 import { useI18n } from '@/i18n'
 import type { ProviderDTO } from '../../../../../../shared/types'
@@ -9,7 +8,7 @@ import { ProviderIcon } from '../../ProviderIcon'
 
 const CUSTOM_PROVIDER = '$custom'
 
-/** Searchable provider chooser, followed by the same connection editor for every provider. */
+/** Provider chooser, followed by the same connection editor for every provider. */
 export function AddProviderMenu({
   providers, onSelect, onCustom
 }: {
@@ -18,36 +17,18 @@ export function AddProviderMenu({
   onCustom: () => void
 }) {
   const { t } = useI18n()
-  const [open, setOpen] = useState(false)
-  const [query, setQuery] = useState('')
-  const searchRef = useRef<HTMLInputElement>(null)
-  const keyword = query.trim().toLocaleLowerCase()
-  const shown = providers.filter(provider =>
-    !keyword || (provider.name + ' ' + provider.id).toLocaleLowerCase().includes(keyword)
-  )
-
-  useEffect(() => {
-    if (!open) return
-    // The portalled select becomes visible after its placement is measured.
-    const frame = requestAnimationFrame(() => searchRef.current?.focus({ preventScroll: true }))
-    return () => cancelAnimationFrame(frame)
-  }, [open])
+  const triggerRef = useRef<HTMLButtonElement>(null)
 
   return (
-    <Select value="" open={open} onOpenChange={next => { if (next) setQuery(''); setOpen(next) }}
+    <Select value="" onOpenChange={open => { if (open) triggerRef.current?.focus({ preventScroll: true }) }}
       onValueChange={value => value === CUSTOM_PROVIDER ? onCustom() : onSelect(value)} textClassName="text-sm">
-      <SelectTrigger aria-label={t('settings.addProvider')}>
+      <SelectTrigger ref={triggerRef} aria-label={t('settings.addProvider')}>
         <span className="flex items-center gap-1.5"><Plus className="size-4" />{t('settings.addProvider')}</span>
       </SelectTrigger>
       <SelectContent portal portalAlign="end" portalWidth={320}>
-        <div className="border-b border-border/60 px-2 pb-2 pt-1">
-          <Input ref={searchRef} value={query} onChange={setQuery}
-            placeholder={t('settings.addProviderSearch')} aria-label={t('settings.addProviderSearch')}
-            leftIcon={<Search />} />
-        </div>
-        <FadeScroll className="max-h-[min(20rem,calc(100dvh-12rem))] p-1">
-          {shown.map(provider => (
-            <SelectItem key={provider.id} value={provider.id}>
+        <FadeScroll className="max-h-[clamp(2rem,round(down,100dvh_-_12rem,2rem),20rem)] px-1">
+          {providers.map(provider => (
+            <SelectItem key={provider.id} value={provider.id} className="h-8">
               <span data-provider-option={provider.id} className="flex min-w-0 flex-1 items-center gap-2">
                 <ProviderIcon providerId={provider.id} name={provider.name} size={18} />
                 <span className="min-w-0 flex-1 truncate text-foreground">{provider.name}</span>
@@ -57,13 +38,13 @@ export function AddProviderMenu({
               </span>
             </SelectItem>
           ))}
-          {shown.length === 0 ? (
+          {providers.length === 0 ? (
             <p className="px-2 py-6 text-center text-xs text-muted-foreground">
-              {t(providers.length === 0 ? 'settings.allProvidersConfigured' : 'settings.addProviderEmpty')}
+              {t('settings.allProvidersConfigured')}
             </p>
           ) : null}
         </FadeScroll>
-        <div className="border-t border-border/60 pt-1">
+        <div className="border-t border-border/60 pl-1 pr-2 pt-1">
           <SelectItem value={CUSTOM_PROVIDER}>
             <span className="flex items-center gap-2"><Plus className="size-4" />{t('settings.addCustomProvider')}</span>
           </SelectItem>

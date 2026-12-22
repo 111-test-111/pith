@@ -1,4 +1,3 @@
-import { JEV_ERROR_CODES } from '../../../../shared/types'
 import { visionToolError } from '../../../../shared/vision'
 import { WAIT_TOOL, waitReceipt } from '../../../../shared/wait'
 import { submittedPlanRef } from '@/lib/plan-submissions'
@@ -234,25 +233,6 @@ function readResultRange(result: ToolResultMsg | undefined): ReadRangeDTO | unde
 }
 
 /**
- * The row label for a Jev judgment: the brand, then the raw question TYPES the
- * model actually sent (`Jev choice · score · noul`). Those are the parameters of
- * the judgment, so they are shown raw and never as the localized capability
- * names Settings → Jev uses; repeated types collapse to one, so five yes/no
- * questions still read `Jev noul`. The tool's schema constrains every type to
- * the three literals, so this label is bounded.
- */
-function jevToolLabel(args: Record<string, unknown>): string {
-  const questions = args.questions
-  if (!questions || typeof questions !== 'object' || Array.isArray(questions)) return 'Jev'
-  const types = new Set<string>()
-  for (const question of Object.values(questions as Record<string, unknown>)) {
-    const type = (question as { type?: unknown } | null)?.type
-    if (typeof type === 'string' && type) types.add(type)
-  }
-  return types.size ? `Jev ${[...types].join(' · ')}` : 'Jev'
-}
-
-/**
  * `overflow-wrap: anywhere` (unlike `break-words`) lowers the intrinsic
  * min-content width, so unbroken tool output (e.g. minified JSON) wraps
  * instead of blowing out the conversation's width.
@@ -300,10 +280,10 @@ function LazyDiff({ file, diff, status, tool }: LazyDiffProps) {
       layout={layout}
       wrap={wrap}
       {...controls.body}
-      headerAction={open ? <div className="flex items-center gap-1">
-        {status === 'complete' ? <DiffChangeButtons controls={controls} /> : null}
-        <DiffLayoutButton className="size-6" layout={layout} onChange={setLayout} />
-        <DiffWrapButton className="size-6" wrap={wrap} onChange={setWrap} />
+      headerAction={open ? <div className="flex items-center gap-1 [&_svg]:size-3">
+        {status === 'complete' ? <DiffChangeButtons controls={controls} className="[&_button]:size-5" /> : null}
+        <DiffLayoutButton className="size-5" layout={layout} onChange={setLayout} />
+        <DiffWrapButton className="size-5" wrap={wrap} onChange={setWrap} />
       </div> : null}
       additions={changes.added}
       deletions={changes.removed}
@@ -548,14 +528,6 @@ export const ToolCallView = memo(function ToolCallView({ call, result, run, cwd 
         <ImageGenerationResult call={call} result={result} run={run} images={images}
           initialFailure={status === 'error' ? !result && neverRan(status, run) ? 'notRun' : 'error' : undefined} />
       </ToolResult>
-    case 'jev_decide': {
-      const error = JEV_ERROR_CODES.find(code => output.trim() === `JEV_${code}` || output.trim() === `Error: JEV_${code}`)
-      return <ToolResult animateChanges={false} lazyContent open={open} onOpenChange={setOpen}
-        title={jevToolLabel(args)} status={status} icon={<ToolIcon name="jev_decide" />} meta={meta}
-        collapseOnComplete={false} contentClassName={WRAP_OUTPUT}>
-        {renderOutput(error ? t(`jev.error.${error}`) : output || placeholder(t('tool.noOutput')))}
-      </ToolResult>
-    }
     case 'ask_user_question':
       // The row names the question instead of the bare tool name — the first
       // question is what the user needs to recognize while it waits for them —

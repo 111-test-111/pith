@@ -4,7 +4,7 @@ import {
   DEFAULT_PANEL_LAYOUT, LEFT_PANEL_MAX, dragDivider, fitPanelLayout, resizeWindow
 } from '../src/renderer/src/lib/panel-layout.ts'
 import {
-  CHAT_MIN, LEFT_PANEL_MIN, RIGHT_PANEL_MIN, WORKSPACE_NAV_WIDTH, WINDOW_MIN_WIDTH,
+  CHAT_MIN, LEFT_PANEL_MIN, RIGHT_PANEL_MIN, WINDOW_MIN_WIDTH,
   PANEL_SNAP_DISTANCE, resizeEdge, windowResizeStop
 } from '../src/shared/workspace-layout.ts'
 
@@ -20,7 +20,7 @@ assert.equal(windowResizeStop({ left: 0, right: 0 }, 'right'), WINDOW_MIN_WIDTH)
 for (const edge of ['left', 'right']) {
   const opposite = edge === 'left' ? 'right' : 'left'
   const min = opposite === 'left' ? LEFT_PANEL_MIN : RIGHT_PANEL_MIN
-  const stop = windowResizeStop(start.panels, edge) - WORKSPACE_NAV_WIDTH
+  const stop = windowResizeStop(start.panels, edge)
   const pinned = resize(start, stop, edge)
   assert.deepEqual(pinned.panels, { ...prefer, [opposite]: min })
   const folded = resize(pinned, stop - PANEL_SNAP_DISTANCE, edge)

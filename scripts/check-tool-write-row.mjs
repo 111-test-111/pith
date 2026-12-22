@@ -7,7 +7,7 @@
  * This check pins the four states apart from each other:
  *
  *   denied write    -> error row, the denial text, never a diff or a "+n" count
- *   applied write   -> diff row with its counts and the shared success mark
+ *   applied write   -> diff row with its counts and an accessible success label
  *   running write   -> plain "Writing file…" row, no diff (content is not a file
  *                      until the result says so)
  *   denied edit     -> error row, even if the live run had a partial patch
@@ -171,7 +171,6 @@ app.on('window-all-closed',()=>app.quit());`)
       busy:!!c.querySelector('[aria-busy="true"]'),
       diff:!!c.querySelector('[data-slot="file-diff-viewport"]'),
       mark:mark?.dataset.statusRing ?? null,
-      glyph:mark?.dataset.appIcon ?? null,
       counts:(c.textContent.match(/\\+\\d+/)||[])[0] ?? null,
       status:c.querySelector('.sr-only')?.textContent ?? null,
       expanded:c.querySelector('button[aria-expanded]')?.getAttribute('aria-expanded') ?? null,
@@ -185,7 +184,8 @@ app.on('window-all-closed',()=>app.quit());`)
   const deniedCollapsed = await row('denied-write')
   assert.equal(deniedCollapsed.state, 'error', 'a denied write is an error row')
   assert.equal(deniedCollapsed.diff, false, 'a denied write shows no diff body')
-  assert.equal(deniedCollapsed.mark, 'error', 'a denied write shows the error mark')
+  assert.equal(deniedCollapsed.mark, null, 'no visible error ring')
+  assert.equal(deniedCollapsed.status, 'Failed')
   assert.equal(deniedCollapsed.counts, null, 'a denied write shows no +n count for a file it never wrote')
   assert.equal(deniedCollapsed.expanded, 'false', 'the denied write starts collapsed')
   assert.deepEqual(deniedCollapsed.diff && deniedCollapsed.text.includes('const value = 1;'), false,
@@ -200,14 +200,13 @@ app.on('window-all-closed',()=>app.quit());`)
   assert.equal(deniedOpen.destructive, true, 'the denial renders in the destructive color')
   assert.equal(deniedOpen.busy, false, 'a settled denial is not busy')
 
-  // 2. A successful write keeps the synthesized diff, its counts and the glyph.
+  // 2. A successful write keeps the synthesized diff, its counts and the status label.
   const appliedCollapsed = await row('applied-write')
   // An applied write IS its diff row — there is no ToolResult wrapper — so its
   // state is the diff's own settled one, and never `streaming`.
   assert.equal(appliedCollapsed.state, 'complete', 'an applied write is a settled diff row')
-  assert.equal(appliedCollapsed.mark, 'success', 'an applied write shows the success mark')
-  assert.equal(appliedCollapsed.glyph, 'CircleCheck', 'the success mark uses the shared circled check')
-  assert.equal(appliedCollapsed.status, 'Completed', 'the success mark has a readable label')
+  assert.equal(appliedCollapsed.mark, null, 'no visible success ring')
+  assert.equal(appliedCollapsed.status, 'Completed', 'the success state has a readable label')
   assert.equal(appliedCollapsed.counts, '+1', 'an applied write counts its inserted line')
   await expand('applied-write')
   await pause(240)
@@ -220,7 +219,8 @@ app.on('window-all-closed',()=>app.quit());`)
   //    streaming diff artifacts (auto-open, auto-scroll, deferred colors).
   const runningCollapsed = await row('running-write')
   assert.equal(runningCollapsed.diff, false, 'a running write shows no diff body')
-  assert.equal(runningCollapsed.mark, 'running', 'a running write shows the waiting mark')
+  assert.equal(runningCollapsed.mark, null, 'no visible running ring')
+  assert.equal(runningCollapsed.status, 'Running')
   assert.equal(runningCollapsed.counts, null, 'a running write shows no +n count')
   assert.equal(runningCollapsed.busy, true, 'a running write still reports itself as busy')
   await expand('running-write')
@@ -233,7 +233,8 @@ app.on('window-all-closed',()=>app.quit());`)
   // 4. A failed `edit` can retain a partial patch from the live run.
   const deniedEdit = await row('denied-edit')
   assert.equal(deniedEdit.state, 'error', 'a denied edit is an error row')
-  assert.equal(deniedEdit.mark, 'error', 'the partial patch does not claim success')
+  assert.equal(deniedEdit.mark, null, 'no visible error ring')
+  assert.equal(deniedEdit.status, 'Failed')
   assert.equal(deniedEdit.diff, false, 'a denied edit shows no diff body')
   assert.equal(deniedEdit.counts, null, 'a denied edit shows no changed-line count')
   await expand('denied-edit')

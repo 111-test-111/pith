@@ -20,7 +20,7 @@ import { registerResourceIpc } from './resources/service'
 import { installImageSkill } from './pi/image-skill'
 import { installVisualizationSkill } from './pi/visualization-skill'
 import { ScheduledTaskError } from './pi/scheduled-tasks/service'
-import type { JevSettingsUpdate, ScheduledTaskResult } from '../shared/types'
+import type { ScheduledTaskResult } from '../shared/types'
 import { TerminalManager } from './terminal/manager'
 import { registerSshIpc } from './ssh/ipc'
 import { buildDebugCommandLine } from './debug/terminal'
@@ -45,7 +45,7 @@ import { BROWSER_PARTITION, humanBrowserOwner, isBrowserSearchEngine } from '../
 import type { BrowserFocusGuestPayload, BrowserSeenPayload } from '../shared/browser'
 import { sandboxStatus } from './sandbox/broker'
 import { registerDockUnreadCountIpc, setWindowTheme } from './window-chrome'
-import { listFileDirectory, readFileDocument, readFileGitDiff } from './file-browser'
+import { filePathKind, listFileDirectory, readFileDocument, readFileGitDiff } from './file-browser'
 import { readAttachmentPreview } from './attachment-preview'
 import { registerFileTreeSearchIpc } from './file-tree-search'
 import { registerRecentFilesIpc } from './recent-files'
@@ -175,7 +175,7 @@ export function registerIpc(pi: PiManager): () => boolean {
   })
   const git = registerGitIpc(pi)
   const resources = registerResourceIpc()
-  const terminals = new TerminalManager(pi.checkoutCoordinator)
+  const terminals = new TerminalManager(pi.checkoutCoordinator, isDefaultWorkspace)
   ipcMain.handle('terminal:create', (event, payload) => terminals.create(event.sender, payload))
   ipcMain.on('terminal:command', (event, command) => terminals.command(event.sender, command))
   registerSshIpc(pi)
@@ -239,7 +239,7 @@ export function registerIpc(pi: PiManager): () => boolean {
       requestId, title: input.title, cwd: input.cwd, sessionPath: input.sessionPath
     } satisfies DebugTerminalRequest)
   })
-  const closeRecentFiles = registerRecentFilesIpc(() => broadcast('files:recentChanged', undefined))
+  const closeRecentFiles = registerRecentFilesIpc(() => broadcast('files:recentChanged', undefined), isDefaultWorkspace)
   const isQuitting = registerQuitHandler(app, [async () => { pi.stopScheduledTasks() }, () => resources.dispose(), () => git.dispose(), () => terminals.dispose(), () => pi.dispose(), async () => getBrowserService()?.dispose(), () => htmlPreviews.dispose(), () => filePreviews.dispose(), () => officePreviews.dispose(), () => texPreviews.dispose(), closeRecentFiles])
 
   // Embedded browser singleton: one per app, owned here and by the quit
@@ -509,12 +509,7 @@ export function registerIpc(pi: PiManager): () => boolean {
   ipcMain.handle('debug:source', (_event, request: import('../shared/types').DebugSourceRequest) => pi.debugSource(request))
   ipcMain.handle('debug:list', (_event, sessionPath: string) => pi.listDebugSessions(sessionPath))
   ipcMain.handle('debug:action', (_event, request: DebugPanelRequest) => pi.debugPanelAction(request))
-  ipcMain.handle('jev:settings', () => pi.jevSettings())
-  ipcMain.handle('jev:updateSettings', (_event, update: JevSettingsUpdate) => pi.updateJevSettings(update))
-  ipcMain.handle('jev:test', () => pi.testJev())
   registerTrajectoryIpc(pi)
-  ipcMain.handle('jev:traces', (_event, path: string, cursor?: string) => pi.jevTraces(path, cursor))
-  ipcMain.handle('jev:trace', (_event, path: string, id: string) => pi.jevTrace(path, id))
   // The live mode belongs to a session, not to the app: the composer switches
   // this session's mode and gets the refreshed snapshot back.
   registerPlanIpc(pi)
@@ -595,8 +590,9 @@ export function registerIpc(pi: PiManager): () => boolean {
     return { cwd }
   })
 
-  ipcMain.handle('pi:init', (_event, cwd?: string): Promise<SessionSnapshotDTO> => pi.init(cwd))
-  ipcMain.handle('pi:newSession', (_event, cwd?: string): Promise<SessionSnapshotDTO> => pi.newSession(cwd))
+  ipcMain.handle('pi:init', (_event, cwd?: string, includeSidebar?: boolean) => pi.init(cwd, includeSidebar))
+  ipcMain.handle('pi:newSession', (_event, cwd?: string, afterProjectRemoval?: boolean): Promise<SessionSnapshotDTO> =>
+    pi.newSession(cwd, afterProjectRemoval))
   ipcMain.handle('pi:openSession', (_event, path: string, cwd?: string) => pi.openSession(path, cwd))
   ipcMain.handle('pi:listSessions', () => pi.listSessions())
   ipcMain.handle('pi:searchSessions', (_event, request: SessionSearchRequest) => pi.searchSessions(request))
@@ -730,6 +726,7 @@ export function registerIpc(pi: PiManager): () => boolean {
 
   ipcMain.handle('files:search', (_event, query: string) => pi.searchFiles(query))
   ipcMain.handle('files:resolvePath', (_event, request: FileBrowserRequest) => resolveFilePath(request))
+  ipcMain.handle('files:pathKind', (_event, request: FileBrowserRequest) => filePathKind(request))
   ipcMain.handle('files:read', (_event, path: string, mode?: 'metadata') => pi.readFile(path, mode))
   ipcMain.handle('files:directory', (_event, request: FileBrowserRequest, offset?: number) => listFileDirectory(request, offset))
   registerFileTreeSearchIpc(new URL('./file-tree-search-worker.mjs', import.meta.url))

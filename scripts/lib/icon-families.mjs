@@ -5,19 +5,28 @@ const materialMap = JSON.parse(readFileSync(new URL('../../src/renderer/src/lib/
 export function interfaceIconFamily() {
   const family = process.env.VITE_PITH_UI_ICON_FAMILY
   if (family === 'legacy') return 'hugeicons'
-  return family === 'remix' || family === 'lucide' || family === 'tabler' ? family : 'pith'
+  return family === 'dsh' || family === 'remix' || family === 'lucide' || family === 'tabler' ? family : 'pith'
 }
 
 export function pithIconCut() {
   const family = process.env.VITE_PITH_UI_ICON_FAMILY
-  return family === 'soft' || family === 'contour-ink' ? family : 'contour'
+  return family === 'minimal' || family === 'contour' || family === 'contour-ink' ? family : 'facet'
 }
 
 export function fileIconFamily(path) {
-  if (process.env.VITE_PITH_FILE_ICON_FAMILY === 'pierre') return 'pierre'
-  if (process.env.VITE_PITH_FILE_ICON_FAMILY === 'unfancy') return 'unfancy-lucide'
-  if (process.env.VITE_PITH_FILE_ICON_FAMILY === 'tabler') return 'tabler'
-  if (process.env.VITE_PITH_FILE_ICON_FAMILY !== 'untitled-ui') return 'pith'
+  const family = process.env.VITE_PITH_FILE_ICON_FAMILY
+  const ui = interfaceIconFamily()
+  if (!family && ui === 'dsh') return 'minimal-dsh'
+  if (!family && ui === 'pith') {
+    const cut = pithIconCut()
+    if (cut === 'facet') return 'minimal-dsh'
+    if (cut === 'minimal') return 'minimal'
+  }
+  if (family === 'minimal' || family === 'minimal-contour' || family === 'minimal-dsh') return family
+  if (family === 'pierre') return 'pierre'
+  if (family === 'unfancy') return 'unfancy-lucide'
+  if (family === 'tabler') return 'tabler'
+  if (family !== 'untitled-ui') return 'pith'
   if (path) {
     const name = path.split(/[\\/]/).at(-1).toLowerCase()
     const parts = name.split('.')

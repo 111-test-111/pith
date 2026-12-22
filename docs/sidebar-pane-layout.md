@@ -32,7 +32,11 @@ Audio and video previews share beUI playback controls (Button, Range Slider and 
 
 ## Workspace width and divider behaviour
 
-The permanent navigation strip sits outside the width shared by sessions, conversation and the right rail. The native minimum content width is the navigation strip plus the conversation floor. `src/shared/workspace-layout.ts` defines these limits and the distance the pointer must travel through a stop. `lib/panel-layout.ts` fits the visible split, and `use-workspace-panels.ts` applies it to the panels.
+The session sidebar, conversation and right rail are full-height columns. The conversation title tracks the width of the chat. The rail has its own tab strip and shows the fullscreen action while open. Both sidebar toggles stay fixed at the window edges throughout panel transitions, including fullscreen. They follow the draggable headers in document order so Electron applies their input exclusions last.
+
+In fullscreen the first tab shows the current conversation name, with the full name available on hover. Selecting it brings the original transcript and composer forward under the tabs. The conversation actions share the tab row. This tab participates in keyboard navigation and stays open for the duration of fullscreen. Returning to split view restores the last rail pane beside the conversation.
+
+The native minimum content width equals the conversation floor. `src/shared/workspace-layout.ts` defines these limits and the distance the pointer must travel through a stop. `lib/panel-layout.ts` fits the visible split, and `use-workspace-panels.ts` applies it to the panels.
 
 The conversation gives up spare width first. Once it reaches its floor, the result depends on the gesture.
 
@@ -48,6 +52,16 @@ Main reads the native origin and width together, including corner resizes. Manua
 When sessions cannot dock, their trigger opens the existing sheet. A requested right tab that cannot dock even on its own opens over the conversation. Exiting that overlay returns to chat. The conversation’s pane session owns the right rail mode throughout.
 
 Direct resizing writes each panel’s own width variable. Only a deliberate divider adjustment saves a preferred width, leaving the other preference intact. The `panel-layout` suite covers the fitting rules. The built `window-chrome` fixture measures live divider movement, native bounds changes from both sides, the narrowest window and fullscreen transitions.
+
+## Session panel
+
+The button immediately to the left of the window pin controls the main conversation’s session panel. It summarizes running work and pending questions whether the panel is open or closed. Its activity border and the running indicators in the panel keep moving when interface animations are disabled. Both respect the system preference for reduced motion. The main conversation hides the old task strip. Embedded transcripts without a titlebar keep their existing controls.
+
+The 320px panel docks by default when the full reading column and turn navigation fit beside it. Its outer edge mirrors the inset of session rows in the left sidebar, including when the right rail is open. The 43rem transcript, requests and composer stay centered while the panel fits in the margin. They shift together when space is tighter. Narrower chats use a temporary overlay that shrinks to fit. Escape or an outside press closes it. Switching sessions or leaving the conversation clears the overlay. Only the dock preference persists across sessions.
+
+When opening or closing the right rail crosses the docking threshold, the transcript and composer follow the rail’s actual width between the two resting positions. Reversing the rail retraces the same path. Manual resizing and reduced motion use the fitted layout directly.
+
+Environment shows the project directory or a localized “No project” label. Git projects also show the current branch or detached HEAD and a [local change summary](git-workbench.md). The changes row opens the Git pane. Nonempty groups follow in this fixed order — goal, subagents, tasks, background tasks and Q&A. The task list keeps its completed/total count visible when collapsed. Completed items use strikethrough. Selecting a goal opens its existing editor. The entire subagent row opens its session in the right rail. A background task shows its time at the right edge until hover reveals the disclosure arrow. Expanding it shows the full command, live output, exit code when available and an action to open the log. Stopping a background task requires a second press and addresses the displayed task.
 
 ## Conversation ownership
 

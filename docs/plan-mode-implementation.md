@@ -15,7 +15,7 @@ Plan bash requires DSH `full` enforcement. Partial/unavailable enforcement disab
 Mode changes and approvals take the synchronous lock before any await. Prompt/background/branch preparation reserves admission and releases it in `finally`. Busy blockers include SDK work, initialization, processes, starting/running children, deliveries, questions, escalation requests and user queues. No transition discards queues to manufacture idle state.
 
 - Replace `read` with the trusted app paged-read definition and `grep`, `find`, `ls` with complete SDK read-only definitions.
-- Admit reviewed app-owned bash/task inspection, questions, Todo, Jev and constrained delegation/communication by exact definition identity; root-only `submit_plan` is special.
+- Admit reviewed app-owned bash/task inspection, questions, Todo and constrained delegation/communication by exact definition identity; root-only `submit_plan` is special.
 - `REVIEWED_EXTENSION_TOOLS` is empty. Unreviewed extensions, MCP, browser actions and write/edit stay unavailable.
 - Preserve the app's active base separately from the filtered set; lazy registration/reload cannot widen Plan or erase Normal tools.
 - Extension tool selection reads and updates that Normal base, while Plan still filters model declarations and execution. Explicitly inactive definitions retained for historical rendering stay inactive across app settings changes and reloads.

@@ -5,14 +5,14 @@ import { useOverflowFade } from '@/lib/hooks/use-overflow-fade'
 import { Ban, ChevronDown, ChevronRight, CircleCheck, CircleX, Folder, FolderOpen, LoaderCircle, type IconComponent } from '@/lib/icons'
 import { cn } from '@/lib/utils'
 import type { SessionSidebarSubagentDTO, SessionSummaryDTO, SubagentRunStatus } from '../../../../shared/types'
-import { LabelTooltip } from './LabelTooltip'
+import { LabelTooltip, SESSION_ROW_TOOLTIP_DELAY } from './LabelTooltip'
 import { SubagentAvatar } from './SubagentAvatar'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 const AVATAR_LIMIT = 12
-const TOOLTIP_CLASS = 'max-w-[min(20rem,calc(100vw-16px))] font-normal leading-ui shadow-overlay [overflow-wrap:anywhere]'
+const TOOLTIP_CLASS = 'max-w-[min(20rem,calc(100vw-16px))] font-normal leading-ui [overflow-wrap:anywhere]'
 
 export function useSidebarTimeFormat() {
   const { locale, t } = useI18n()
@@ -105,7 +105,7 @@ export function SessionSidebarRowTooltip({ session, projectCount, title, time, d
     <span data-session-group-tooltip className="block truncate">{title}</span>
     <span data-session-group-count className="mt-1 block text-caption text-muted-foreground">{t('sessionSidebar.projectCount', { count: projectCount })}</span>
   </span>
-  return <LabelTooltip content={content} wrap side="right" align="start" delay={100} disabled={disabled}
+  return <LabelTooltip content={content} wrap side="right" align="start" delay={SESSION_ROW_TOOLTIP_DELAY} disabled={disabled}
     wrapperClassName={cn('block w-full min-w-0', !session && 'session-project-anchor')} className={TOOLTIP_CLASS}>{children}</LabelTooltip>
 }
 
@@ -147,7 +147,7 @@ function SubagentAvatars({ agents, activePath, onOpen }: {
     {visible.map((agent) => {
       const { Icon, tone } = STATUS_MARKS[agent.status]
       const label = `${agent.description} · ${t(`subagent.${agent.status}`)}`
-      return <LabelTooltip key={agent.path} content={label} wrap side="right" delay={100} className={TOOLTIP_CLASS}>
+      return <LabelTooltip key={agent.path} content={label} wrap side="right" delay={SESSION_ROW_TOOLTIP_DELAY} className={TOOLTIP_CLASS}>
         <Button variant="ghost" size="icon" className="size-6 shrink-0 aria-[current=true]:bg-accent" aria-label={label}
           aria-current={agent.path === activePath || undefined} data-sidebar-subagent={agent.path} onClick={(event) => { event.stopPropagation(); onOpen(agent.path) }}>
           <span className="relative grid size-6 place-items-center">

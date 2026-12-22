@@ -313,8 +313,8 @@ export function Tooltip({
   // Everything else the tooltip needs is read off the anchor below instead of
   // cloned on: a handler written onto the child is the child's handler as far
   // as that child can tell, and a component that owns its activation —
-  // hard-wiring onClick and spreading the rest of its props over it, as
-  // ThemeToggle does — then runs the tooltip's instead of its own. Composing
+  // hard-wiring onClick and spreading the rest of its props over it —
+  // then runs the tooltip's instead of its own. Composing
   // with `props.onClick` cannot save it either, because a component element's
   // props hold nothing the component does internally.
   const trigger = cloneElement(children as ReactElement<Record<string, unknown>>, {
@@ -394,8 +394,8 @@ export function Tooltip({
                     transformOrigin: originFor(placement),
                   }}
                   className={cn(
-                    // local patch (pi-app): trigger and chart tooltips use the card radius.
-                    "pointer-events-none fixed z-[9999] block whitespace-nowrap rounded-card border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground shadow-overlay",
+                    // local patch (pi-app): trigger and chart tooltips share the card radius and regular weight.
+                    "pointer-events-none fixed z-[9999] block whitespace-nowrap rounded-card bg-background px-2.5 py-1 text-xs font-normal text-foreground shadow-overlay-menu",
                     className,
                   )}
                 >

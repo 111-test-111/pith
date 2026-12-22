@@ -1,27 +1,29 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { RoomError, RoomSummary } from '../../../../../shared/rooms'
 import { Button } from '@/components/motion/button'
-import { Tooltip } from '@/components/motion/tooltip'
 import { useI18n } from '@/i18n'
-import { Archive, ArchiveRestore, Trash2 } from '@/lib/icons'
+import { Archive } from '@/lib/icons'
 import { ConfirmDialog } from '../ConfirmDialog'
-import { SettingsList, SettingsRow } from './SettingsRow'
+import { ArchiveList } from './ArchiveList'
 
-export function ArchivedRooms() {
-  const { t, locale } = useI18n()
+export function ArchivedRooms({ active }: { active: boolean }) {
+  const { t } = useI18n()
   const [rooms, setRooms] = useState<RoomSummary[] | null>(null)
   const [refresh, setRefresh] = useState(0)
   const [loadFailed, setLoadFailed] = useState(false)
   const [error, setError] = useState<RoomError | null>(null)
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState<RoomSummary | null>(null)
-  const date = useMemo(() => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }), [locale])
-
-  useEffect(() => window.pi.onRoomsEvent(event => {
-    if (event.type === 'catalog') setRefresh(n => n + 1)
-  }), [])
 
   useEffect(() => {
+    if (!active) return
+    return window.pi.onRoomsEvent(event => {
+      if (event.type === 'catalog') setRefresh(n => n + 1)
+    })
+  }, [active])
+
+  useEffect(() => {
+    if (!active) return
     let current = true
     setLoadFailed(false)
     window.pi.roomsListArchivedRooms().then(result => {
@@ -30,7 +32,7 @@ export function ArchivedRooms() {
       else setLoadFailed(true)
     }).catch(() => { if (current) setLoadFailed(true) })
     return () => { current = false }
-  }, [refresh])
+  }, [active, refresh])
 
   const apply = async (room: RoomSummary, action: 'restore' | 'delete') => {
     if (busy) return
@@ -51,33 +53,17 @@ export function ArchivedRooms() {
 
   return <div className="space-y-4">
     {error && <p role="alert" className="text-sm text-destructive">{t(`rooms.error.${error}`)}</p>}
-    <SettingsList>
-      {loadFailed ? <div role="alert" className="flex items-center justify-center gap-3 py-8 text-sm">
-        {t('rooms.catalogError')}
-        <Button variant="outline" size="sm" onClick={() => setRefresh(n => n + 1)}>{t('rooms.retry')}</Button>
-      </div> : !rooms?.length ? <div role="status" className="flex flex-col items-center gap-3 py-12 text-sm text-muted-foreground">
-        <Archive aria-hidden="true" className="size-5" />
-        {t(rooms ? 'rooms.archiveEmpty' : 'rooms.loading')}
-      </div> : rooms.map(room => (
-        <SettingsRow key={room.id} data-archived-room={room.id} label={<span className="block truncate">{room.name}</span>}
-          description={<span className="flex flex-wrap gap-x-3">
-            {room.projectPath && <span className="truncate">{room.projectPath}</span>}
-            <time dateTime={new Date(room.updatedAt).toISOString()}>{date.format(room.updatedAt)}</time>
-          </span>}>
-          <Tooltip content={t('rooms.restoreRoom')}>
-            <Button variant="ghost" size="icon" disabled={busy} aria-label={t('rooms.restoreRoom')} onClick={() => void apply(room, 'restore')}>
-              <ArchiveRestore aria-hidden="true" className="size-4" />
-            </Button>
-          </Tooltip>
-          <Tooltip content={t('rooms.deletePermanently')}>
-            <Button variant="ghost" size="icon" disabled={busy} aria-label={t('rooms.deletePermanently')}
-              className="hover:bg-destructive/10 hover:text-destructive" onClick={() => setPending(room)}>
-              <Trash2 aria-hidden="true" className="size-4" />
-            </Button>
-          </Tooltip>
-        </SettingsRow>
-      ))}
-    </SettingsList>
+    <ArchiveList kind="rooms" busy={busy} entries={(rooms ?? []).map(room => ({
+      id: room.id, title: room.name, modified: room.updatedAt, projectPath: room.projectPath,
+      onRestore: () => void apply(room, 'restore'),
+      onDelete: () => setPending(room)
+    }))} status={loadFailed ? <div role="alert" className="flex items-center justify-center gap-3 py-8 text-sm">
+      {t('rooms.catalogError')}
+      <Button variant="outline" size="sm" onClick={() => setRefresh(n => n + 1)}>{t('rooms.retry')}</Button>
+    </div> : !rooms ? <div role="status" className="flex flex-col items-center gap-3 py-12 text-sm text-muted-foreground">
+      <Archive aria-hidden="true" className="size-5" />
+      {t('rooms.loading')}
+    </div> : null} />
     <ConfirmDialog open={!!pending} title={t('rooms.deleteTitle', { name: pending?.name ?? '' })}
       message={t('rooms.deleteMessage')} confirmLabel={t('rooms.deletePermanently')}
       onClose={() => setPending(null)} onConfirm={() => { if (pending) void apply(pending, 'delete') }} />

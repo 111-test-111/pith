@@ -327,7 +327,12 @@ export async function checkPromptEditor(page, locale) {
     const viewport = node.closest('[data-prompt-viewport]').getBoundingClientRect()
     return caret.top >= viewport.top && caret.bottom <= viewport.bottom + 1
   }), 'typing beyond the row cap keeps the native caret visible')
-  await viewport.evaluate(node => { node.scrollTop = node.scrollHeight })
+  const atBottom = () => viewport.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop <= 1)
+  assert.ok(await atBottom(), 'a new line clears the bottom fade')
+  const previousHeight = await viewport.evaluate(node => node.scrollHeight)
+  await page.keyboard.insertText('自动换行'.repeat(40))
+  assert.ok(await viewport.evaluate(node => node.scrollHeight) > previousHeight)
+  assert.ok(await atBottom(), 'soft wrapping at the end reveals the full last line')
   assert.ok(await viewport.evaluate(node => node.scrollTop > 0 && getComputedStyle(node).scrollbarWidth === 'none'))
   assert.ok(await page.locator('[data-plan-mode-control]').isVisible(), 'the plan control stays visible while the draft scrolls')
 

@@ -241,10 +241,7 @@ export { CheckoutCoordinator } from './src/main/rewind/coordinator';`, resolveDi
     // active list missed duplicate bash entries in PiManager.buildSession.
     const app = Object.create(PiManager.prototype)
     app.bundledSkills = {}
-    // This constructor-free fixture keeps Jev explicitly off and network-free.
-    app.jevPreferences = { mode: 'off', choice: true, score: true, noul: true }
     app.trajectory = { write: async () => {}, settle: async () => {}, dispose: async () => {} }
-    app.jevService = { enabledQuestionTypes: () => [], cancel() {}, dispose() {} }
     app.checkoutCoordinator = new CheckoutCoordinator()
     app.rewindClient = { call: async () => { throw new Error('Checkpoint storage is outside this fixture') } }
     const routed = []

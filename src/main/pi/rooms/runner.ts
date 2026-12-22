@@ -1,3 +1,4 @@
+import { filterRetiredSkills } from '../retired-resources'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstatSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs'
 import { mkdir, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
@@ -66,7 +67,7 @@ interface CachedSession {
 
 interface RoomRunnerOptions {
   directory: string
-  workspace: () => Promise<string>
+  workspace: (roomId: string) => Promise<string>
   runtime: () => Promise<ModelRuntime>
   checkoutCoordinator?: CheckoutCoordinator
   hiddenModels?: () => ReadonlySet<string>
@@ -277,6 +278,7 @@ async function makeSession(options: RoomRunnerOptions, input: RoomExecution, cwd
   const services = await createAgentSessionServices({ cwd, agentDir: profile.agentDir, modelRuntime, modelRuntimeSignal: signal,
     settingsManager,
     resourceLoaderOptions: {
+      skillsOverride: filterRetiredSkills,
       agentsFilesOverride: base => profile.includeContextFiles ? base : { agentsFiles: [] },
       extensionFactories: [
         { name: 'pith-room-codemode', hidden: true, factory: roomCodemode(turn) },
@@ -507,7 +509,7 @@ export function createRoomRunner(options: RoomRunnerOptions): RoomRunner {
           const model = input.model ? resolveRoomModel(runtime, canonicalPiProvider(input.model.providerId), input.model.id)
             : selectAutomaticRoomModel(runtime, input.bot.presetId, input.fallbackModel ?? null, options.hiddenModels?.())
           if (!model) return { kind: 'error', code: 'model-unavailable' }
-          const cwd = input.projectPath ?? await realpath(await options.workspace())
+          const cwd = input.projectPath ?? await realpath(await options.workspace(input.roomId))
           if (await realpath(cwd) !== cwd || !(await stat(cwd)).isDirectory()) throw new Error('Invalid room workspace')
           cancel.throwIfAborted()
           const profile = options.profile(cwd)

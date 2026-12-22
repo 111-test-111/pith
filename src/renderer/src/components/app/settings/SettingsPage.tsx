@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { AnimatePresence, PresenceContext } from 'motion/react'
-import { Appearance, Archive, ArrowLeft, Bot, Brain, ChartAnalysis, Gavel, Globe, Keyboard, Mcp, Monitor, Notifications, Palette, Providers, Puzzle, Settings2, SkillsMark, Subagent, TextAlignCenter, Tools } from '@/lib/icons'
+import { Archive, ArrowLeft, Bot, Brain, ChartAnalysis, Globe2, Keyboard, Mcp, Monitor, Notifications, Palette, Providers, Puzzle, Settings2, SkillsMark, Subagent, TextAlignCenter, Tools } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/motion/tabs'
 import type { MessageKey } from '@/i18n/locales/en'
@@ -19,7 +19,6 @@ import { McpSection } from './McpSection'
 import { SkillsSection } from './SkillsSection'
 import { BrowserSection } from './BrowserSection'
 import { UsageSection } from './UsageSection'
-import { JevSection } from './JevSection'
 import { FadeScroll } from '../FadeScroll'
 import { WindowTitlebar } from '../WindowTitlebar'
 import { WorkspacePage } from '../WorkspacePage'
@@ -68,7 +67,6 @@ const SECTIONS: {
   labelKey: MessageKey
   descriptionKey: MessageKey
   /** Optional rail tag (e.g. Beta) shown at the end of the tab row. */
-  badgeKey?: MessageKey
   /** A section with sub-pages supplies its own current heading. */
   ownsHeading?: boolean
   icon: ReactNode
@@ -87,7 +85,7 @@ const SECTIONS: {
     id: 'appearance',
     labelKey: 'settings.appearance',
     descriptionKey: 'settings.appearanceDesc',
-    icon: <Appearance className="size-[18px]" />,
+    icon: <Palette className="size-[18px]" />,
     render: (props) => (
       <AppearanceSection
         accent={props.accent}
@@ -134,7 +132,7 @@ const SECTIONS: {
     id: 'browser',
     labelKey: 'settings.browserTitle',
     descriptionKey: 'settings.browserDesc',
-    icon: <Globe className="size-[18px]" />,
+    icon: <Globe2 className="size-[18px]" />,
     render: () => <BrowserSection />
   },
   {
@@ -201,14 +199,6 @@ const SECTIONS: {
     descriptionKey: 'resources.description',
     icon: <Monitor className="size-[18px]" />,
     render: (props) => <ResourcesSection active={props.active} />
-  },
-  {
-    id: 'jev',
-    labelKey: 'jev.title',
-    descriptionKey: 'jev.description',
-    badgeKey: 'settings.beta',
-    icon: <Gavel className="size-[18px]" />,
-    render: () => <JevSection />
   }
 ]
 
@@ -222,7 +212,7 @@ interface SettingsPageProps extends Omit<SectionProps, 'active' | 'selectSection
  * Full-page Settings — back button top-left, beUI Tabs turned into a vertical
  * rail (the pill indicator glides between sections). Rendered above the
  * workspace instead of unmounting it, so composer drafts and scroll positions
- * survive the round-trip; content stays opaque below the shared glass title row.
+ * survive the round-trip.
  */
 export function SettingsPage({ open, onBack, requestedSection, ...sectionProps }: SettingsPageProps) {
   const { t } = useI18n()
@@ -257,7 +247,7 @@ export function SettingsPage({ open, onBack, requestedSection, ...sectionProps }
             <Button variant="ghost" size="icon" aria-label={t('settings.back')} onClick={onBack}>
               <ArrowLeft className="size-4" />
             </Button>
-            <h1 className="px-1 text-sm font-semibold text-foreground">{t('settings.title')}</h1>
+            <h1 className="px-1 text-sm font-medium text-foreground">{t('settings.title')}</h1>
           </WindowTitlebar>
 
           <Tabs
@@ -278,15 +268,6 @@ export function SettingsPage({ open, onBack, requestedSection, ...sectionProps }
                     >
                       {entry.icon}
                       <span className="@max-[56rem]/settings:sr-only">{t(entry.labelKey)}</span>
-                      {entry.badgeKey ? (
-                        // Keep the tag readable on the selected tab's theme tint.
-                        <span
-                          data-tab-badge
-                          className="ml-auto shrink-0 rounded-control bg-muted px-1.5 py-px text-micro font-medium leading-3.5 text-muted-foreground group-aria-selected:bg-muted-foreground/10 group-aria-selected:text-foreground @max-[56rem]/settings:hidden"
-                        >
-                          {t(entry.badgeKey)}
-                        </span>
-                      ) : null}
                     </TabsTrigger>
                   ))}
                 </TabsList>

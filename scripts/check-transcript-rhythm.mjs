@@ -1071,6 +1071,13 @@ app.on('window-all-closed',()=>app.quit());`
   //     the row's box removes the slack, so the expansion has nothing to move.
   await load('?case=reasoning')
   await pause(300)
+  const reasoningStyle = await evaluate(`(() => {
+    const row = window.findRow('Reasoning').firstElementChild;
+    const label = getComputedStyle(row.querySelector('.transcript-label'));
+    const tool = getComputedStyle(document.querySelector('[data-tool-result-title]'));
+    return [!!row.querySelector('[data-app-icon="Lightbulb"]'), label.fontWeight, label.color === tool.color];
+  })()`)
+  assert.deepEqual(reasoningStyle, [true, '400', true], 'reasoning uses the lightbulb and regular tool title styling')
   const beforeOpen = await evaluate(`window.triggerGeometry('Reasoning')`)
   assert.equal(beforeOpen.state, 'closed', 'the reasoning row starts collapsed')
   assert.equal(beforeOpen.triggerHeight, ROW_HEIGHT, `the collapsed trigger is the row's own ${ROW_HEIGHT}px box: ${JSON.stringify(beforeOpen)}`)
@@ -1429,30 +1436,30 @@ app.on('window-all-closed',()=>app.quit());`
     const headers = `(() => {
       const trigger = name => window.findRow(name).firstElementChild;
       const read = trigger('tool-runs.ts'), edit = trigger('edit'), group = trigger('Exploration');
-      const chrome = row => {
-        const ring = row.querySelector('[data-status-ring]');
-        return { right: ring.getBoundingClientRect().right, glyph: ring.dataset.appIcon, color: getComputedStyle(ring).color };
+      const inlineArrow = row => {
+        const arrow = row.querySelector('[data-app-icon="ChevronRight"]');
+        const label = [...row.querySelectorAll('.transcript-label, [data-diff-counts]')].at(-1);
+        const gap = arrow.getBoundingClientRect().left - label.getBoundingClientRect().right;
+        return !row.querySelector('[data-status-ring]') && gap >= -1 && gap <= 10;
       };
-      const chevronRight = row => Math.round(row.querySelector('[data-app-icon="ChevronDown"]').getBoundingClientRect().right);
       const titleStyle = row => getComputedStyle(row.querySelector('[data-file-link]').closest('.transcript-label'));
       const actions = Array.from(edit.parentElement.querySelectorAll('[data-diff-layout-toggle], button[aria-label="Wrap lines"]'));
       const reachableActions = actions.filter(button => {
         const { x, y, width, height } = button.getBoundingClientRect();
         return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
       }).length;
-      return { read: chrome(read), edit: chrome(edit), readChevron: chevronRight(read), groupChevron: chevronRight(group),
+      return { inline: [read, edit, group].map(inlineArrow),
         matchingTitleColors: titleStyle(read).color === titleStyle(edit).color, reachableActions,
         groupUsesUiFont: Array.from(group.querySelectorAll('.transcript-label')).every(label => getComputedStyle(label).fontFamily === titleStyle(read).fontFamily) };
     })()`
     const collapsedHeaders = await evaluate(headers)
-    assert.deepEqual(collapsedHeaders.edit, collapsedHeaders.read, 'read and edit share the same right-aligned success mark')
-    assert.equal(collapsedHeaders.groupChevron, collapsedHeaders.readChevron, 'a tool group chevron aligns with its children')
+    assert.deepEqual(collapsedHeaders.inline, [true, true, true], 'collapsed arrows follow the row labels without status rings')
     assert.ok(collapsedHeaders.matchingTitleColors, 'read and edit titles share the same foreground color')
     assert.ok(collapsedHeaders.groupUsesUiFont, 'the grouped tool names use the same interface font as the row titles')
     await evaluate(`window.openRow('edit')`)
     await pause(300)
     const expandedHeaders = await evaluate(headers)
-    assert.deepEqual(expandedHeaders.edit, collapsedHeaders.edit, 'showing the diff controls keeps the status mark in place')
+    assert.deepEqual(expandedHeaders.inline, [true, true, true], 'diff controls leave the arrow beside the change counts')
     assert.equal(expandedHeaders.reachableActions, 2, 'both expanded diff controls remain reachable by pointer')
     frame = await evaluate(`window.openBodyFrame('edit')`)
     assert.equal(frame.insetTop, gap, 'diff header → card')
@@ -1503,11 +1510,11 @@ app.on('window-all-closed',()=>app.quit());`
       });
       const notices = [incoming, outgoing, ...document.querySelectorAll('[data-subagent-completion] [data-agent-trigger], [data-bash-task-id] [data-agent-trigger]')];
       return { incoming: describe(incoming), outgoing: describe(outgoing),
-        statusEdges: notices.map(trigger => trigger.querySelector('[data-status-ring]').getBoundingClientRect().right) };
+        rings: notices.map(trigger => !!trigger.querySelector('[data-status-ring]')) };
     })()`)
     assert.deepEqual(messaging.incoming, { title: 'Subagent message · explore', icon: 'MessageIncoming' }, 'incoming subagent message trigger')
     assert.deepEqual(messaging.outgoing, { title: 'Message parent agent', icon: 'MessageOutgoing' }, 'outgoing message_parent trigger')
-    assert.deepEqual(messaging.statusEdges, Array(4).fill(messaging.statusEdges[0]), 'subagent and bash notices align with the full-width tool rows')
+    assert.deepEqual(messaging.rings, Array(4).fill(false), 'notices omit status rings like the tool rows')
     await assertInstantToggle('Subagent message')
     await assertInstantToggle('Subagent message')
     for (const needle of ['Subagent completed', 'Task finished']) {

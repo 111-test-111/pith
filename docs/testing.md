@@ -33,7 +33,7 @@ The catalog and reports describe behavioral coverage, not a line-coverage percen
 
 ## Isolation and prerequisites
 
-Non-live suites receive temporary home, Pi configuration, cache, data and temp directories. The runner strips provider credentials and optional environment variables that enable live Jev, external extensions or Claude execution. Individual fixtures continue to isolate their Electron profiles. Local loopback servers and synthetic providers are allowed; standard tests need no external account.
+Non-live suites receive temporary home, Pi configuration, cache, data and temp directories. The runner strips provider credentials and optional environment variables that enable external extensions or Claude execution. Individual fixtures continue to isolate their Electron profiles. Local loopback servers and synthetic providers are allowed; standard tests need no external account.
 
 Electron requires a desktop display. On headless Linux, use `xvfb-run --auto-servernum npm run test:ui`; Xvfb and Electron's system libraries must already be installed. Media seeking uses `ffmpeg` to generate a short video. Missing tooling is recorded as skipped coverage; install it before using `--strict-skips`.
 
@@ -60,7 +60,7 @@ npm test -- --suite context-live     # DeepSeek Flash, synthetic text attachment
 npm test -- --suite image-live       # OpenRouter only, two billed image requests
 ```
 
-The live group borrows the configured Pi provider and can incur model charges. It is never selected by standard/all tests or CI. Optional live Jev, extension and Claude experiments remain direct script invocations with their documented environment variables; they are not prerequisites for a repository regression pass.
+The live group borrows the configured Pi provider and can incur model charges. It is never selected by standard/all tests or CI. Optional extension and Claude experiments remain direct script invocations with their documented environment variables; they are not prerequisites for a repository regression pass.
 
 The offline `context-policy` suite uses Pi's threshold checks and cache warmer with synthetic usage and local transport. The opt-in `context-accuracy-live` suite uses one synthetic release history, three matching questions and twelve exact fields, including corrected decisions, missing information and authorization. It compares the full transcript with Pi's default and tuned recent tails at a fixed manual boundary. The input totals include both history and split-turn summary calls. The follow-up prefix comparisons start after each boundary. The 32K window is a controlled fixture limit.
 

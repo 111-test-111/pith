@@ -2,6 +2,6 @@
   <style>@media(prefers-color-scheme:dark){:root{--paint-0:#43507a;--paint-1:#a5b7ff}}</style>
   <path fill="var(--paint-0,#cfdafa)" d="M7 1.82Q8 1.23 9 1.82L13.1 4.14Q14 4.65 14 5.8V10.2Q14 11.35 13.1 11.86L9 14.18Q8 14.77 7 14.18L2.9 11.86Q2 11.35 2 10.2V5.8Q2 4.65 2.9 4.14Z"/>
   <g transform="translate(8.3 8) scale(0.85 0.85) translate(-3 -4)">
-    <path d="M0 8V0H3.3C6.95 0 6.95 4.7 3.3 4.7H0" fill="none" stroke="var(--paint-1,#5669b8)" stroke-width="2.09" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M0 8V0H3.3C6.95 0 6.95 4.7 3.3 4.7H0" fill="none" stroke="var(--paint-1,#5669b8)" stroke-width="1.373" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
 </svg>

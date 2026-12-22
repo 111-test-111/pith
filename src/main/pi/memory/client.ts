@@ -97,7 +97,9 @@ export class MemoryClient {
   save(...args: Parameters<MemoryStore['save']>) { return this.request(['save', ...args]) }
   forget(ref: MemoryRef) { return this.request(['forget', ref]) }
   search(query: string | undefined, limit: number, offset = 0) { return this.request(['search', query, limit, offset], 250) }
-  select(query: string, refs: MemoryRef[], includeTotal: boolean) { return this.request(['select', query, refs, includeTotal], 100) }
+  select(query: string, refs: MemoryRef[], includeTotal: boolean) {
+    return this.request(['select', query, refs, includeTotal], 100)
+  }
   lastOrganization() { return this.exists() ? this.request(['lastOrganization']) : Promise.resolve(null) }
   backupForOrganization(path: string) { return this.exists() ? this.request(['backupForOrganization', path], null) : Promise.resolve(null) }
   // Once posted, await the commit receipt rather than reporting a timeout that could still commit.

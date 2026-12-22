@@ -181,7 +181,6 @@ export function ShortcutsSection() {
 
   return (
     <div className="space-y-6">
-      <p className="text-xs leading-ui text-muted-foreground">{t('shortcuts.intro')}</p>
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
           <Input
@@ -190,6 +189,7 @@ export function ShortcutsSection() {
               setQuery(value)
               if (recording) finish()
             }}
+            classNames={{ input: 'text-sm' }}
             placeholder={t('shortcuts.search')}
             aria-label={t('shortcuts.search')}
             leftIcon={<Search aria-hidden="true" />}
@@ -226,7 +226,7 @@ export function ShortcutsSection() {
                     <div className="min-w-0 flex-1 basis-44">
                       <p
                         className={cn(
-                          'text-sm font-medium text-foreground',
+                          'text-sm text-foreground',
                           isDisabled && 'text-muted-foreground line-through'
                         )}
                       >

@@ -28,6 +28,34 @@ export interface GitRepository {
   operation: string | null
   blocked: GitErrorCode | null
 }
+/** Read-only checkout facts for the session panel, without paths or file contents. */
+export interface GitSummary extends GitChangeTotals {
+  branch: string | null
+  head: string | null
+  linked: boolean
+}
+interface GitChangeTotals {
+  count: number
+  added: number
+  removed: number
+  excluded: number
+}
+
+/** Match the changes pane: a path can contribute both index and working layers. */
+export function gitChangeTotals(files: readonly GitChange[]): GitChangeTotals {
+  let added = 0, removed = 0, excluded = 0
+  const countLayer = (stats?: GitLineStats | null) => {
+    if (!stats || stats.binary) { excluded++; return }
+    added += stats.added
+    removed += stats.removed
+  }
+  for (const file of files) {
+    if (!file.conflict && !file.untracked && file.index !== '.') countLayer(file.stagedStats)
+    if (file.conflict || file.untracked || file.worktree !== '.') countLayer(file.worktreeStats)
+  }
+  return { count: new Set(files.map(file => file.path)).size, added, removed, excluded }
+}
+
 export interface GitWorkspaceRequest { cwd: string }
 export interface GitDiffRequest extends GitWorkspaceRequest {
   revision: string

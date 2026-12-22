@@ -3,7 +3,7 @@ import { estimateTokens, SessionManager, type AgentSession } from '@earendil-wor
 import type { CacheWarmingReason, ChatMessage, ContextDetailDTO, ContextUsageDTO, ContextWarmingDTO, ThinkingLevel } from '../../shared/types'
 import { buildContextDetail, cacheHitRate, costsReported, statsFromEntries, type ContextDetailInput, type ContextStatsLike } from './context-detail'
 import { compactedContextTokens } from './context-estimate'
-import { isDefaultWorkspace } from './default-workspace'
+import { isDefaultWorkspace, sessionWorkspace } from './default-workspace'
 import type { TrajectoryClient } from './trajectory/client'
 import type { TrajectoryRecorder } from './trajectory/recorder'
 
@@ -182,7 +182,7 @@ export async function diskContextDetail(path: string, readRequest: TrajectoryCli
   const assistant = branch.findLast(entry => entry.type === 'message' && entry.message.role === 'assistant')
   const last = assistant?.type === 'message' && assistant.message.role === 'assistant' ? assistant.message : null
   const stats = statsFromEntries(entries)
-  const cwd = manager.getCwd()
+  const cwd = sessionWorkspace(manager)
   const input: ContextDetailInput = {
     messages: projection.messages,
     entries,

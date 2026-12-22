@@ -6,7 +6,7 @@ import { AgentCode } from '@/components/agents/agent-code'
 import { Button } from '@/components/motion/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/motion/tabs'
 import { Tooltip } from '@/components/motion/tooltip'
-import { AttachFile, Check, Copy, Download, ExternalLink, FileDiff, FileText, FolderOpen, FolderTree, Globe, LoaderCircle, RefreshCw, Search, WrapText, type IconComponent } from '@/lib/icons'
+import { AttachFile, Check, Copy, Download, ExternalLink, FileDiff, FileText, FolderOpen, FolderTree, Globe2, LoaderCircle, RefreshCw, Search, WrapText, type IconComponent } from '@/lib/icons'
 import { nextAttachmentId, readAttachmentTarget } from '@/lib/attachments'
 import { basename, formatBytes } from '@/lib/format'
 import { fileDirname, FileBaseDirectory, FileNavigationProvider } from '@/lib/file-navigation'
@@ -453,13 +453,13 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
       }} />
       <LabelTooltip content={tab?.path ?? (projectless ? t('files.workspace') : root)} wrap wrapperClassName="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap px-1 text-xs" data-file-breadcrumb>
-          {tab ? displayName ? <MiddleEllipsis name={displayName} className="font-medium" /> : <><span className="min-w-0 truncate text-muted-foreground">{shownDirectory}</span>{pathParts.length > 1 ? <span className="text-muted-foreground/40">/</span> : null}<MiddleEllipsis name={basename(tab.path)} className="shrink-[0.3] font-medium" /></> : <span className="truncate text-muted-foreground">{projectless ? t('files.workspace') : basename(root)}</span>}
+          {tab ? displayName ? <MiddleEllipsis name={displayName} /> : <><span className="min-w-0 truncate text-muted-foreground">{shownDirectory}</span>{pathParts.length > 1 ? <span className="text-muted-foreground/40">/</span> : null}<MiddleEllipsis name={basename(tab.path)} className="shrink-[0.3]" /></> : <span className="truncate text-muted-foreground">{projectless ? t('files.workspace') : basename(root)}</span>}
         </div>
       </LabelTooltip>
       {gitChanges ? <ToolButton label={t('files.gitChanges')} icon={FileDiff} active={showGitChanges} onClick={() => files.toggleGitChanges()} /> : null}
       <ToolButton label={t('files.refresh')} icon={RefreshCw} onClick={refreshFiles} />
       {tab && !tab.gitDeletion ? <>
-        {kind === 'html' ? <ToolButton label={t('files.html.openBrowser')} icon={Globe} onClick={() => void openInBrowser()} /> : null}
+        {kind === 'html' ? <ToolButton label={t('files.html.openBrowser')} icon={Globe2} onClick={() => void openInBrowser()} /> : null}
         <ToolButton label={t('files.openDefault')} icon={ExternalLink} iconImage={defaultApp?.path === tab.path ? defaultApp.icon : undefined} onClick={() => void openDefault()} />
         <ToolButton label={t('files.showInFolder')} icon={FolderOpen} onClick={showInFolder} />
         <ToolButton label={saveCopyAction?.label ?? t('files.saveAs')} icon={Download} onClick={saveCopyAction?.onClick ?? (() => void saveCopy())} />

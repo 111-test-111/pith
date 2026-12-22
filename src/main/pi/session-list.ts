@@ -1,7 +1,7 @@
 import { createInterface } from 'node:readline'
 import { createReadStream } from 'node:fs'
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { getAgentDir } from '@earendil-works/pi-coding-agent'
 import type { SessionManager } from '@earendil-works/pi-coding-agent'
 import type { SessionSidebarSubagentDTO, SubagentRunStatus } from '../../shared/types'
@@ -41,9 +41,9 @@ import {
  * - Child run identity/status and selected-branch dispatch ownership, joined
  *   across indexed rows without opening or re-scanning child files.
  *
- * Rows survive restarts through a small JSON cache in userData, so a launch
- * serves the sidebar after one stat pass and re-parses only the files that
- * changed since the app last ran.
+ * Rows survive restarts through a small JSON cache in userData. Startup may
+ * paint these before the stat pass; live rows are always verified from disk
+ * or the current SDK rather than trusted as persisted branch state.
  */
 
 /** Fields the sidebar reads from the cached session index. */
@@ -371,6 +371,14 @@ const CACHE_VERSION = 4
 /** Session-file reads run concurrently, bounded like the SDK's own list scan. */
 const MAX_CONCURRENT_READS = 10
 
+async function forEachBounded<T>(items: T[], visit: (item: T) => Promise<void>): Promise<void> {
+  let next = 0
+  const worker = async () => {
+    while (next < items.length) await visit(items[next++])
+  }
+  await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENT_READS, items.length) }, worker))
+}
+
 export class SessionListIndex {
   private rows = new Map<string, CachedRow>()
   private readonly loaded: Promise<void>
@@ -388,10 +396,14 @@ export class SessionListIndex {
         rows?: CachedRow[]
       }
       if (parsed.version !== CACHE_VERSION || !Array.isArray(parsed.rows)) return
+      // The Electron profile can outlive a change of Pi agent directory. Do
+      // not expose a different profile's cached titles before the first scan.
+      const root = join(getAgentDir(), 'sessions')
       for (const row of parsed.rows) {
-        if (typeof row?.path === 'string' && row.stamp && typeof row.stamp.mtimeMs === 'number') {
-          this.rows.set(row.path, row)
-        }
+        if (typeof row?.path !== 'string' || !row.path.endsWith('.jsonl') || dirname(dirname(row.path)) !== root ||
+            typeof row.cwd !== 'string' || typeof row.stamp?.mtimeMs !== 'number' ||
+            !Number.isFinite(row.created) || !Number.isFinite(row.modified)) continue
+        this.rows.set(row.path, row)
       }
       this.lastPersisted = JSON.stringify(parsed)
     } catch {
@@ -418,24 +430,20 @@ export class SessionListIndex {
       const dirs = rootEntries
         .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
         .map((entry) => join(root, entry.name))
-      for (const dir of dirs) {
-        let names: string[]
+      const paths: string[] = []
+      await forEachBounded(dirs, async dir => {
         try {
-          names = await readdir(dir)
-        } catch {
-          continue
-        }
-        for (const name of names) {
-          if (!name.endsWith('.jsonl')) continue
-          const path = join(dir, name)
-          try {
-            const stats = await stat(path)
-            present.set(path, { mtimeMs: stats.mtimeMs, size: stats.size })
-          } catch {
-            /* vanished between readdir and stat: not present */
+          for (const name of await readdir(dir)) {
+            if (name.endsWith('.jsonl')) paths.push(join(dir, name))
           }
-        }
-      }
+        } catch { /* unreadable directory */ }
+      })
+      await forEachBounded(paths, async path => {
+        try {
+          const stats = await stat(path)
+          present.set(path, { mtimeMs: stats.mtimeMs, size: stats.size })
+        } catch { /* vanished between readdir and stat */ }
+      })
     } catch {
       // Sessions root missing/unreadable: nothing to list.
     }
@@ -450,19 +458,12 @@ export class SessionListIndex {
       }
     }
     const stalePaths = new Set(stale.map((item) => item.path))
-    let index = 0
-    const worker = async (): Promise<void> => {
-      while (index < stale.length) {
-        const { path, stamp } = stale[index++]
-        const live = liveDerive?.(path)
-        const row = live ?? (await readSessionRow(path, stamp))
-        if (row) this.rows.set(path, { ...row, stamp, ...(live ? { live: true as const } : {}) })
-        else this.rows.delete(path)
-      }
-    }
-    await Promise.all(
-      Array.from({ length: Math.min(MAX_CONCURRENT_READS, stale.length) }, () => worker())
-    )
+    await forEachBounded(stale, async ({ path, stamp }) => {
+      const live = liveDerive?.(path)
+      const row = live ?? (await readSessionRow(path, stamp))
+      if (row) this.rows.set(path, { ...row, stamp, ...(live ? { live: true as const } : {}) })
+      else this.rows.delete(path)
+    })
     // Live sessions that were NOT stale still get refreshed from memory: an
     // open session's state can move (leaf navigation) without a disk write.
     for (const [path, stamp] of present) {
@@ -473,14 +474,14 @@ export class SessionListIndex {
     void this.persist()
   }
 
-  /** Best-effort persistence of disk rows only: navigation without a disk
-   * write must not replace a restart's view of the last persisted branch. */
+  /** Keep live rows for first paint only. Their live flag forces refresh()
+   * to re-derive them even if the file's fingerprint has not changed. */
   private async persist(): Promise<void> {
     if (!this.cacheFile) return
     try {
       const payload = JSON.stringify({
         version: CACHE_VERSION,
-        rows: [...this.rows.values()].filter((row) => !row.live)
+        rows: [...this.rows.values()]
       })
       if (payload === this.lastPersisted) return
       this.lastPersisted = payload

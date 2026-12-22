@@ -1,4 +1,4 @@
-import { SIDEBAR_TAB_KINDS, filePathForTab, fileTabId, type SidebarTabId } from '@/lib/sidebar-tabs'
+import { SIDEBAR_TAB_KINDS, filePathForTab, fileTabId, type SidebarTabId, type WorkspaceTabId } from '@/lib/sidebar-tabs'
 import { FileBrowserStore, type FileBrowserState, type FileTab } from './file-browser-store'
 import { GitStore } from './git-store'
 import { SideChatStore } from './side-chat-store'
@@ -17,13 +17,15 @@ interface PaneLayout {
   mode: PanelMode
   tabs: SidebarTabId[]
   active: SidebarTabId | null
+  /** Keep the last rail pane selected for the return to split view. */
+  sessionSelected: boolean
   pickerOpen: boolean
   reviewTurnId: number | null
   reviewWrapLines: boolean
 }
 type SavedPanes = PaneLayout & { files?: FileBrowserState; gitWrapLines: boolean }
 type PaneOwner = Pick<PiShellState, 'sessionId' | 'cwd' | 'projectless' | 'subagentParentPath'>
-const emptyLayout: SavedPanes = { mode: 'closed', tabs: [], active: null, pickerOpen: false, reviewTurnId: null, reviewWrapLines: true, gitWrapLines: true }
+const emptyLayout: SavedPanes = { mode: 'closed', tabs: [], active: null, sessionSelected: false, pickerOpen: false, reviewTurnId: null, reviewWrapLines: true, gitWrapLines: true }
 
 /** A saved session file has its own execution directory. The SDK ID also
  * distinguishes sessions that have not acquired a file yet. */
@@ -75,6 +77,7 @@ function readLayouts(): Map<string, SavedPanes> {
       saved.set(path, {
         files, tabs, active: value.active && tabs.includes(value.active) ? value.active : tabs[0] ?? null,
         mode: value.mode,
+        sessionSelected: value.mode === 'fullscreen' && value.sessionSelected === true,
         pickerOpen: value.pickerOpen === true,
         reviewTurnId: Number.isFinite(value.reviewTurnId) ? value.reviewTurnId : null,
         reviewWrapLines: value.reviewWrapLines !== false,
@@ -126,11 +129,12 @@ export class WorkspacePaneSession {
   }
   private update(patch: Partial<PaneLayout>): void {
     this.layout = { ...this.layout, ...patch }
+    if (this.layout.mode !== 'fullscreen') this.layout.sessionSelected = false
     this.remember()
     for (const listener of this.listeners) listener()
   }
   private show(patch: Partial<PaneLayout>): void {
-    this.update({ mode: this.layout.mode === 'closed' ? 'docked' : this.layout.mode, pickerOpen: false, ...patch })
+    this.update({ mode: this.layout.mode === 'closed' ? 'docked' : this.layout.mode, pickerOpen: false, sessionSelected: false, ...patch })
   }
   setOpen = (value: boolean | ((open: boolean) => boolean)): void => {
     const open = this.layout.mode !== 'closed'
@@ -140,18 +144,26 @@ export class WorkspacePaneSession {
   toggleFullscreen = (): void => {
     if (this.layout.mode !== 'closed') this.update({ mode: this.layout.mode === 'fullscreen' ? 'docked' : 'fullscreen' })
   }
-  togglePicker = (): void => this.update({ pickerOpen: !this.layout.pickerOpen })
+  togglePicker = (): void => {
+    const { mode, tabs, sessionSelected, pickerOpen } = this.layout
+    if (mode === 'fullscreen' && !tabs.length && !sessionSelected) this.select('session')
+    else this.update({ pickerOpen: !pickerOpen })
+  }
   open(id: SidebarTabId, foreground = true): void {
     const { tabs, active } = this.layout
     const next = tabs.includes(id) ? tabs : [...tabs, id]
     if (foreground) this.show({ tabs: next, active: id })
     else if (next !== tabs) this.update({ tabs: next, active: active ?? id })
   }
-  select = (id: SidebarTabId): void => {
+  select = (id: WorkspaceTabId): void => {
+    if (id === 'session') {
+      if (this.layout.mode === 'fullscreen') this.update({ sessionSelected: true, pickerOpen: false })
+      return
+    }
     if (!this.layout.tabs.includes(id)) return
     const path = filePathForTab(id)
     if (path) this.files.select(path)
-    this.update({ active: id, pickerOpen: false })
+    this.update({ active: id, pickerOpen: false, sessionSelected: false })
   }
   review = (id: number | null): void => {
     if (id !== this.layout.reviewTurnId) this.update({ reviewTurnId: id })

@@ -14,7 +14,13 @@ export function useComposerPrediction(sessionPath: string | null, turnId: string
   // hides it. Clearing that draft should not need the generation debounce.
   const text = restored ?? (reply?.sessionPath === sessionPath && reply.turnId === turnId ? reply.text : null)
   useLayoutEffect(() => {
-    if (!visible || !blank || !sessionPath || !turnId || text) return
+    if (!sessionPath || !turnId) return
+    const report = (reason: string) => console.debug('[Pith] composer-prediction', turnId, reason)
+    if (!visible || !blank) {
+      report(!visible ? 'background' : 'composer-busy')
+      return
+    }
+    if (text) return
     const request = { sessionPath, turnId, requestId: crypto.randomUUID() }
     let pending = false
     let active = true
@@ -26,13 +32,18 @@ export function useComposerPrediction(sessionPath: string | null, turnId: string
         pending = false
         // Main can refuse temporarily. Don't retry in a loop or memoize a
         // refusal across the next genuine eligibility change.
-        if (active && text) setReply({ sessionPath, turnId, text })
-      }, () => { pending = false })
+        if (!active) return
+        if (text) setReply({ sessionPath, turnId, text })
+        else report('no-suggestion')
+      }, () => {
+        pending = false
+        if (active) report('request-failed')
+      })
     }, 200)
     return () => {
       active = false
       window.clearTimeout(timer)
-      if (pending) void window.pi.cancelComposerPrediction(request).catch(() => {})
+      if (pending) void window.pi.cancelComposerPrediction(request).catch(() => report('cancel-failed'))
     }
   }, [sessionPath, turnId, blank, visible, text])
 

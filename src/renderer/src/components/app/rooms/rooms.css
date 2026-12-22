@@ -57,7 +57,8 @@
   .rooms-members-mobile-button { display: none; }
 }
 
-@container rooms (max-width: 37rem) {
+/* A side-by-side room list needs LEFT_PANEL_MIN plus CHAT_MIN. */
+@container rooms (width < 740px) {
   .rooms-list,
   .rooms-list[data-collapsed] {
     flex: 1 1 auto;
@@ -112,12 +113,12 @@
 
 [data-room-message] .room-bubble > span[aria-hidden="true"] {
   background: color-mix(in oklab, var(--room-member-color) 15%, var(--background));
-  border: 1px solid color-mix(in oklab, var(--room-member-color) 26%, var(--border));
+  border: var(--app-frame-width) solid color-mix(in oklab, var(--room-member-color) 26%, var(--border));
 }
 
 [data-room-mention] {
   color: color-mix(in oklab, var(--primary) 75%, var(--foreground));
-  font-weight: 600;
+  font-weight: var(--font-weight-medium);
 }
 
 ::highlight(pith-room-mention) {

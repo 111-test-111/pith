@@ -1,4 +1,4 @@
-import type { GitBranch, GitCommit, GitCommitDetails, GitCommitFile, GitDiff, GitDiffRequest, GitDiscardPreview, GitGraph, GitHistory, GitMutation, GitRepository, GitResult, GitMutationReceipt } from '../../../shared/git'
+import type { GitBranch, GitCommit, GitCommitDetails, GitCommitFile, GitDiff, GitDiffRequest, GitDiscardPreview, GitGraph, GitHistory, GitMutation, GitRepository, GitResult, GitMutationReceipt, GitSummary } from '../../../shared/git'
 
 type Failure = Extract<GitResult<unknown>, { ok: false }>
 export interface GitSelection { path: string; area: GitDiffRequest['area']; commit?: string }
@@ -50,6 +50,7 @@ export class GitStore {
   private cache = new Map<string, GitState>()
   private listeners = new Set<() => void>()
   private refreshing = new Map<string, Promise<void>>()
+  private summary?: { cwd: string; value?: GitSummary | null; pending?: Promise<GitSummary | null> }
   private readVersions = new Map<string, number>()
   private diffVersion = 0
   private historyVersion = 0
@@ -71,6 +72,27 @@ export class GitStore {
 
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener) }
   getState = () => this.state
+
+  // The session panel can remount without opening or rebinding the Git pane.
+  // Keep its last snapshot during refresh and share an outstanding first read.
+  cachedSummary(cwd: string) {
+    return this.summary?.cwd === cwd ? this.summary.value : undefined
+  }
+  readSummary(cwd: string): Promise<GitSummary | null> {
+    if (this.summary?.cwd !== cwd) this.summary = { cwd }
+    const entry = this.summary
+    if (entry.pending) return entry.pending
+    entry.pending = (async () => {
+      try {
+        const result = await window.pi.gitSummary({ cwd })
+        if (result.ok) entry.value = result.value
+        else if (result.code === 'not-repository' || result.code === 'missing') entry.value = null
+      } catch { /* A transient read failure leaves the last successful snapshot intact. */ }
+      return entry.value ?? null
+    })().finally(() => { entry.pending = undefined })
+    return entry.pending
+  }
+
   private clearDiffCache(cwd?: string): void {
     for (const [key, entry] of this.diffs) if (!cwd || entry.cwd === cwd) { this.diffs.delete(key); this.diffBytes -= entry.bytes }
   }

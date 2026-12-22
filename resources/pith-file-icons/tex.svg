@@ -2,6 +2,6 @@
   <style>@media(prefers-color-scheme:dark){:root{--paint-0:#2b5d5a;--paint-1:#70d9d0}}</style>
   <circle cx="8" cy="8" r="7.26" fill="var(--paint-0,#b4e8e3)"/>
   <g transform="translate(8 8) scale(0.8) translate(-8 -8)">
-    <path d="M11.47 3.09H4.12L8.11 8L4.12 12.91H11.88" fill="none" stroke="var(--paint-1,#148a84)" stroke-width="2.03" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M11.47 3.09H4.12L8.11 8L4.12 12.91H11.88" fill="none" stroke="var(--paint-1,#148a84)" stroke-width="1.458" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
 </svg>

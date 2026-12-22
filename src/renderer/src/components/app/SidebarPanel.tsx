@@ -6,7 +6,8 @@ import {
   Chart,
   CheckSquareOffset,
   Folder,
-  Globe,
+  Globe2,
+  MessageSquare,
   Plus,
   SquareTerminal,
   Bug,
@@ -54,7 +55,7 @@ import type { SideChatStore } from '@/state/side-chat-store'
 import type { PiStore } from '@/state/pi-store'
 import type { ChildComposerDraft } from '@/state/composer-draft'
 import type { BrowserStore } from '@/lib/browser/store'
-import { agentPathForTab, filePathForTab, scheduledPathForTab, type SidebarTabKind, type SidebarTabId } from '@/lib/sidebar-tabs'
+import { agentPathForTab, filePathForTab, scheduledPathForTab, type SidebarTabKind, type SidebarTabId, type WorkspaceTabId } from '@/lib/sidebar-tabs'
 import { getOpenBrowserPagesRevision } from '@/lib/browser/session'
 import type { ModelDTO, SubagentRunDTO } from '../../../../shared/types'
 
@@ -145,7 +146,7 @@ export const SIDEBAR_TABS: SidebarTabSpec[] = [
     id: 'browser',
     labelKey: 'sidebar.browser',
     shortcutId: 'openBrowser',
-    icon: Globe,
+    icon: Globe2,
     // Browser guests are hosted in the retained layers below.
     render: () => null
   },
@@ -175,10 +176,17 @@ function specFor(kind: SidebarTabKind): SidebarTabSpec {
   return spec
 }
 
-/** Horizontal tab strip: beUI Tabs' underline indicator, one close button per
- * tab and the add button that re-opens the picker. */
+function tabClass(active: boolean) {
+  return cn(
+    'h-8 max-w-[calc(100cqw-3rem)] gap-2 pl-2.5 pr-8 duration-100 ease-out motion-reduce:transition-none',
+    // Fade in on the target only. A departing fill must not trail across the gap.
+    active ? 'bg-muted' : 'transition-[color] hover:bg-muted/50 motion-safe:hover:transition-colors'
+  )
+}
+
+/** The add button follows the last tab and stays outside the scrollport. */
 function SidebarTabStrip({
-  presented,
+  sessionTitle,
   tabs,
   active,
   pickerOpen,
@@ -189,12 +197,12 @@ function SidebarTabStrip({
   onCloseAll,
   onTogglePicker
 }: {
-  presented: boolean
   tabs: SidebarTabId[]
-  active: SidebarTabId | null
+  sessionTitle?: string
+  active: WorkspaceTabId | null
   pickerOpen: boolean
   agentRuns: ReadonlyMap<string, SubagentRunDTO>
-  onSelect: (kind: SidebarTabId) => void
+  onSelect: (kind: WorkspaceTabId) => void
   onClose: (kind: SidebarTabId) => void
   onCloseOthers: (kind: SidebarTabId) => void
   onCloseAll: () => void
@@ -210,91 +218,108 @@ function SidebarTabStrip({
     const viewport = scroll.current
     const selected = viewport?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
     if (!viewport || !selected) return
-    const tab = selected.getBoundingClientRect(), bounds = viewport.getBoundingClientRect()
-    if (tab.left < bounds.left) viewport.scrollLeft += tab.left - bounds.left - 4
-    else if (tab.right > bounds.right) viewport.scrollLeft += tab.right - bounds.right + 4
-  }, [active, tabs])
+    const reveal = () => {
+      const tab = selected.getBoundingClientRect(), bounds = viewport.getBoundingClientRect()
+      if (tab.left < bounds.left) viewport.scrollLeft += tab.left - bounds.left - 4
+      else if (tab.right > bounds.right) viewport.scrollLeft += tab.right - bounds.right + 4
+    }
+    reveal()
+    const observer = new ResizeObserver(reveal)
+    observer.observe(viewport)
+    return () => observer.disconnect()
+  }, [active, tabs, sessionTitle])
   return (
-    // Height is content-driven (6px + its 32px tab list + 6px = 44px) plus the
-    // 1px rule, i.e. exactly the recipe of the transcript's task strip above
-    // (`px-4 py-1.5` + its 32px buttons). A fixed `h-11` would make this rule
-    // 1px higher than that one, because the height would then be border-box —
-    // 44 including the border the other strip adds on top. The tab box is 32px
-    // for the same reason: it is the hover fill the other strips' tabs paint,
-    // so hovering here no longer draws a 36px block around a 16px label.
     <ContextMenu>
       <ContextMenuTrigger>
-        <div inert={!presented} data-sidebar-tabs className="flex shrink-0 items-center gap-1 border-b border-border bg-background pr-1.5"
+        <div className="@container flex min-w-0 flex-[1_1_10rem] items-center gap-1"
           onContextMenu={(event) => {
             const wrapper = (event.target as HTMLElement).closest<HTMLElement>('[data-sidebar-tab]')
             menuTab.current = (wrapper?.getAttribute('data-sidebar-tab') as SidebarTabId | null) ?? null
           }}>
-      <div ref={scroll} className="min-w-0 flex-1 overflow-x-auto px-1 py-1.5">
-        <Tabs
-          value={active ?? ''}
-          onValueChange={(value) => onSelect(value as SidebarTabId)}
-          variant="underline"
-          className="w-max"
-        >
-          <TabsList className="h-8 border-b-0 gap-0.5">
-            {tabs.map((kind) => {
-              const path = filePathForTab(kind)
-              const agentPath = agentPathForTab(kind)
-              const scheduledPath = scheduledPathForTab(kind)
-              // `specFor` only knows the fixed kinds: an agent/scheduled tab
-              // (like a file tab) takes its own label and icon, and must NOT
-              // be resolved through the registry.
-              const spec = agentPath || scheduledPath ? null : specFor(path ? 'files' : kind as SidebarTabKind)
-              const label = agentPath
-                ? agentRuns.get(agentPath)?.description ?? t('subagent.sessionTab')
-                : scheduledPath ? t('scheduledTasks.pane.title') : path ? basename(path) : t(spec!.labelKey)
-              // A JSX tag name cannot carry a non-null assertion, so the icon
-              // component is bound here where the union still narrows.
-              const TabIcon = spec?.icon
-              const isActive = active === kind
-              return (
-                <div key={kind} data-sidebar-tab={kind} className="group/tab relative flex items-center">
-                  <LabelTooltip content={path ?? (agentPath ?? scheduledPath ? label : '')}><TabsTrigger value={kind} className="h-8 min-h-0 gap-2 pl-2.5 pr-8">
-                    {agentPath ? <SubagentAvatar path={agentPath} className="size-4 shrink-0" /> : scheduledPath ? <CalendarCheck aria-hidden="true" className="size-4 shrink-0" /> : path ? <FileTypeIcon path={path} variant="tab" className="size-4 shrink-0" /> : TabIcon ? <TabIcon aria-hidden="true" className="size-4 shrink-0" /> : null}
-                    <MiddleEllipsis name={label} className="max-w-32 text-xs" />
-                  </TabsTrigger></LabelTooltip>
-                  <Tooltip
-                    content={t('sidebar.closeTab', { label })}
-                    wrapperClassName="absolute right-1 z-10"
-                  >
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={t('sidebar.closeTab', { label })}
-                      onClick={() => onClose(kind)}
-                      className={cn(
-                        'size-5 rounded-md focus-visible:opacity-100 group-hover/tab:opacity-100',
-                        // The active tab keeps its close button visible; the others
-                        // reveal it on hover, so the strip stays quiet.
-                        isActive ? 'opacity-100' : 'opacity-0'
-                      )}
-                    >
-                      <X aria-hidden="true" className="size-3" />
-                    </Button>
-                  </Tooltip>
-                </div>
-              )
-            })}
-          </TabsList>
-        </Tabs>
-      </div>
-      <Tooltip content={t('sidebar.newTab')}>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={t('sidebar.newTab')}
-          aria-pressed={pickerOpen}
-          onClick={onTogglePicker}
-          className={cn('shrink-0', pickerOpen && 'bg-muted text-foreground')}
-        >
-          <Plus aria-hidden="true" className="size-4" />
-        </Button>
-      </Tooltip>
+          <div ref={scroll} data-window-interactive className="min-w-0 overflow-x-auto px-1 py-1.5">
+            <Tabs
+              value={active ?? ''}
+              onValueChange={(value) => onSelect(value as WorkspaceTabId)}
+              variant="pill"
+              className="flex w-max"
+            >
+              <TabsList className="h-8 gap-0.5 bg-transparent p-0">
+                {sessionTitle !== undefined && (
+                  <div data-sidebar-tab="session" className="flex items-center"
+                    onContextMenu={event => event.preventDefault()}
+                    onPointerDown={event => { if (event.pointerType !== 'mouse') event.stopPropagation() }}
+                    onKeyDown={event => {
+                      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) event.preventDefault()
+                    }}>
+                    <LabelTooltip content={sessionTitle} wrap>
+                      <TabsTrigger value="session" showIndicator={false} className={cn(tabClass(active === 'session'), 'pr-2.5')}>
+                        <MessageSquare aria-hidden="true" className="size-3.5 shrink-0" />
+                        <MiddleEllipsis name={sessionTitle} className="max-w-32 text-sm" />
+                      </TabsTrigger>
+                    </LabelTooltip>
+                  </div>
+                )}
+                {tabs.map((kind) => {
+                  const path = filePathForTab(kind)
+                  const agentPath = agentPathForTab(kind)
+                  const scheduledPath = scheduledPathForTab(kind)
+                  // `specFor` only knows the fixed kinds: an agent/scheduled tab
+                  // (like a file tab) takes its own label and icon, and must NOT
+                  // be resolved through the registry.
+                  const spec = agentPath || scheduledPath ? null : specFor(path ? 'files' : kind as SidebarTabKind)
+                  const label = agentPath
+                    ? agentRuns.get(agentPath)?.description ?? t('subagent.sessionTab')
+                    : scheduledPath ? t('scheduledTasks.pane.title') : path ? basename(path) : t(spec!.labelKey)
+                  // A JSX tag name cannot carry a non-null assertion, so the icon
+                  // component is bound here where the union still narrows.
+                  const TabIcon = spec?.icon
+                  const isActive = active === kind
+                  return (
+                    <div key={kind} data-sidebar-tab={kind} className="group/tab relative flex items-center">
+                      <LabelTooltip content={path ?? (agentPath ?? scheduledPath ? label : '')}>
+                        <TabsTrigger value={kind} showIndicator={false}
+                          className={tabClass(isActive)}>
+                          {agentPath ? <SubagentAvatar path={agentPath} className="size-4 shrink-0" /> : scheduledPath ? <CalendarCheck aria-hidden="true" className="size-4 shrink-0" /> : path ? <FileTypeIcon path={path} variant="tab" className="size-4 shrink-0" /> : TabIcon ? <TabIcon aria-hidden="true" className="size-4 shrink-0" /> : null}
+                          <MiddleEllipsis name={label} className="max-w-32 text-sm" />
+                        </TabsTrigger>
+                      </LabelTooltip>
+                      <Tooltip
+                        content={t('sidebar.closeTab', { label })}
+                        wrapperClassName="absolute right-1 z-10"
+                      >
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={t('sidebar.closeTab', { label })}
+                          onClick={() => onClose(kind)}
+                          className={cn(
+                            'size-5 rounded-md focus-visible:opacity-100 group-hover/tab:opacity-100',
+                            // The active tab keeps its close button visible; the others
+                            // reveal it on hover, so the strip stays quiet.
+                            isActive ? 'opacity-100' : 'opacity-0'
+                          )}
+                        >
+                          <X aria-hidden="true" className="size-3" />
+                        </Button>
+                      </Tooltip>
+                    </div>
+                  )
+                })}
+              </TabsList>
+            </Tabs>
+          </div>
+          <Tooltip content={t('sidebar.newTab')}>
+            <Button
+              variant={pickerOpen ? 'primary' : 'ghost'}
+              size="icon"
+              aria-label={t('sidebar.newTab')}
+              aria-pressed={pickerOpen}
+              onClick={onTogglePicker}
+              className={cn('shrink-0', pickerOpen && 'hover:bg-transparent')}
+            >
+              <Plus aria-hidden="true" className="size-4" />
+            </Button>
+          </Tooltip>
         </div>
       </ContextMenuTrigger>
       {/* One menu for the whole strip; the tab comes from the row under the
@@ -319,6 +344,7 @@ function SidebarTabStrip({
 interface SidebarPanelProps {
   panelRef?: Ref<HTMLElement>
   open: boolean
+  titlebarActions: ReactNode
   /** Cover the chat within the inset, leaving the session sidebar accessible. */
   fullscreen?: boolean
   /** Panel width in px, owned by the workspace (it shares one budget with the
@@ -334,13 +360,15 @@ interface SidebarPanelProps {
    * own border line instead of drawing a second one. */
   edgeActive?: boolean
   tabs: SidebarTabId[]
-  activeTab: SidebarTabId | null
+  activeTab: WorkspaceTabId | null
+  sessionTitle: string
+  sessionActions: ReactNode
   scopeKey: string
   projectCwd: string | null
   pickerOpen: boolean
   onTogglePicker: () => void
   browserHosts: readonly BrowserStore[]
-  onSelectTab: (kind: SidebarTabId) => void
+  onSelectTab: (kind: WorkspaceTabId) => void
   onOpenTab: (kind: SidebarTabKind) => void
   onCloseTab: (kind: SidebarTabId) => void
   onCloseOtherTabs: (keep: SidebarTabId) => void
@@ -419,20 +447,22 @@ const FilePreviewLayer = memo(function FilePreviewLayer({ active, files, path, s
 })
 
 /**
- * Right rail below the app header: a horizontal tab strip over the active
- * pane, or the picker while nothing is open. Normally docked beside the chat;
- * fullscreen anchors to the workspace inset, so its bounds follow window and
- * session-sidebar resizing directly in CSS without remounting the active pane.
+ * Full-height rail with its own title row above the active pane or picker.
+ * Fullscreen anchors to the workspace inset so it follows the session
+ * sidebar during resizing without remounting the active pane.
  */
 export function SidebarPanel({
   panelRef,
   open,
+  titlebarActions,
   fullscreen = false,
   width,
   resizing = false,
   edgeActive = false,
   tabs,
-  activeTab,
+  activeTab: selected,
+  sessionTitle,
+  sessionActions,
   scopeKey,
   projectCwd = null,
   pickerOpen,
@@ -447,6 +477,8 @@ export function SidebarPanel({
 }: SidebarPanelProps) {
   const { t } = useI18n()
   const reduce = useReducedMotion()
+  const sessionActive = selected === 'session'
+  const activeTab = sessionActive ? null : selected
   const hasTabs = tabs.length > 0
   const browserPaneLive = open && !pickerOpen && activeTab === 'browser'
   const filePath = open && !pickerOpen ? filePathForTab(activeTab) : null
@@ -478,7 +510,8 @@ export function SidebarPanel({
           }
           className={cn(
             'shrink-0 overflow-hidden bg-background',
-            fullscreen ? 'absolute inset-y-0 right-0 z-30' : 'relative',
+            sessionActive ? 'col-start-1 row-start-1 row-span-2 grid grid-rows-subgrid' :
+              fullscreen ? 'absolute inset-y-0 right-0 z-30' : 'relative',
             !open && 'pointer-events-none'
           )}
         >
@@ -508,29 +541,42 @@ export function SidebarPanel({
               the pane a pixel wider in fullscreen than when docked. */}
           <div
             className={cn(
-              'flex h-full flex-col border-l',
+              'border-l',
+              sessionActive ? 'row-span-2 grid grid-rows-subgrid min-w-0' : 'flex h-full flex-col',
               fullscreen
                 ? 'border-l-transparent'
                 : edgeActive ? 'border-primary' : 'border-border'
             )}
             style={{ width: fullscreen ? '100%' : resizing ? 'var(--panel-right)' : width }}
           >
+            {/* A narrow rail can share its top edge with native caption
+                buttons. Wrap the tabs below the controls when necessary. */}
             <PresentedContent>
-              {hasTabs ? (
-                <SidebarTabStrip
-                  key={scopeKey}
-                  presented={open}
-                  tabs={tabs}
-                  active={activeTab}
-                  pickerOpen={pickerOpen}
-                  agentRuns={pane.agentRuns}
-                  onSelect={onSelectTab}
-                  onClose={onCloseTab}
-                  onCloseOthers={onCloseOtherTabs}
-                  onCloseAll={onCloseAllTabs}
-                  onTogglePicker={onTogglePicker}
-                />
-              ) : null}
+              <header data-sidebar-tabs inert={!open}
+                className={cn('window-titlebar flex min-w-0 shrink-0 flex-wrap-reverse items-center gap-x-1 border-b border-border/50 pl-1.5',
+                  sessionActive && '@container/chat')}>
+                {hasTabs || fullscreen ? (
+                  <SidebarTabStrip
+                    key={scopeKey}
+                    tabs={tabs}
+                    sessionTitle={fullscreen ? sessionTitle : undefined}
+                    active={pickerOpen ? null : selected}
+                    pickerOpen={pickerOpen || (!hasTabs && !sessionActive)}
+                    agentRuns={pane.agentRuns}
+                    onSelect={onSelectTab}
+                    onClose={onCloseTab}
+                    onCloseOthers={onCloseOtherTabs}
+                    onCloseAll={onCloseAllTabs}
+                    onTogglePicker={onTogglePicker}
+                  />
+                ) : (
+                  <span className="min-w-0 flex-1 truncate pl-2 text-sm text-muted-foreground">{t('sidebar.newTab')}</span>
+                )}
+                <div className="ml-auto flex min-h-[calc(var(--app-titlebar-height)-1px)] shrink-0 items-center pr-(--rail-toggle-inset)">
+                  {open && sessionActions}
+                  {open && titlebarActions}
+                </div>
+              </header>
             </PresentedContent>
 
             <div className="sidebar-pane-container relative min-h-0 min-w-0 flex-1">
@@ -544,7 +590,7 @@ export function SidebarPanel({
                   active={entry.deadline === null && entry.files === pane.files && entry.path === filePath} />
               ))}
               <PresentedContent key={scopeKey}>
-                {open && (!hasTabs || pickerOpen ? (
+                {open && !sessionActive && (!hasTabs || pickerOpen ? (
                   <SidebarTabPicker choices={PICKER_CHOICES} projectCwd={projectCwd} files={pane.files} onOpen={onOpenTab} />
                 ) : activeTab && activeTab !== 'browser' && !filePath && (() => {
                   const agentPath = agentPathForTab(activeTab)

@@ -393,9 +393,8 @@ export function SessionsSidebar(props: Props) {
   return <AnimatedSidebarGroup className="session-sidebar min-h-0 flex-1 px-1 py-0">
     <div className="flex h-8 shrink-0 items-center justify-between gap-1 pr-1">
       <div className="flex min-w-0 items-center">
-        <AnimatedSidebarGroupLabel className="session-sidebar-heading mb-0 flex h-8 min-w-0 items-center gap-2 pr-2 text-sm font-medium normal-case tracking-normal">
+        <AnimatedSidebarGroupLabel className="session-sidebar-heading mb-0 flex h-8 min-w-0 items-center gap-2 pr-2 text-sm normal-case tracking-normal">
           <span className="truncate">{t('workspace.sessions')}</span>
-          <span className="text-micro font-normal tabular-nums text-muted-foreground" aria-label={t('sessionSidebar.count', { count })}>{count}</span>
         </AnimatedSidebarGroupLabel>
       </div>
       <div className="flex shrink-0 items-center gap-0.5">
@@ -411,19 +410,19 @@ export function SessionsSidebar(props: Props) {
           {/* Match the row tooltip gap (8px) plus the header's pr-1 inset (4px). */}
           <MorphPopoverContent side="right" align="start" sideOffset={12} radius="var(--app-radius-card)" className="w-56 max-h-[calc(100dvh-24px)] overflow-y-auto p-3">
             <div className="space-y-4" data-session-options>
-              <fieldset><legend className="mb-2 text-xs font-medium text-muted-foreground">{t('sessionSidebar.view')}</legend>
+              <fieldset><legend className="mb-2 text-xs text-muted-foreground">{t('sessionSidebar.view')}</legend>
                 <RadioGroup value={preferences.view} onValueChange={(view) => changeView(view as SidebarView)} className="gap-2">
                   {(['groups', 'projects', 'timeline'] as const).map((view) => <RadioGroupItem key={view} value={view} label={t(`sessionSidebar.${view}`)} />)}
                 </RadioGroup>
               </fieldset>
-              <fieldset><legend className="mb-2 text-xs font-medium text-muted-foreground">{t('sessionSidebar.sort')}</legend>
+              <fieldset><legend className="mb-2 text-xs text-muted-foreground">{t('sessionSidebar.sort')}</legend>
                 <RadioGroup value={preferences.sort === 'manual' && preferences.view === 'timeline' ? 'updated' : preferences.sort} onValueChange={(sort) => { update((current) => ({ ...current, sort: sort as SidebarSort })) }} className="gap-2">
                   <RadioGroupItem value="updated" label={t('sessionSidebar.sortUpdated')} />
                   <RadioGroupItem value="created" label={t('sessionSidebar.sortCreated')} />
                   <RadioGroupItem value="manual" label={t('sessionSidebar.sortManual')} disabled={preferences.view === 'timeline'} />
                 </RadioGroup>
               </fieldset>
-              <fieldset><legend className="mb-2 text-xs font-medium text-muted-foreground">{t('sessionSidebar.filter')}</legend>
+              <fieldset><legend className="mb-2 text-xs text-muted-foreground">{t('sessionSidebar.filter')}</legend>
                 <RadioGroup value={preferences.filter} onValueChange={(filter) => { update((current) => ({ ...current, filter: filter as SidebarFilter })) }} className="gap-2">
                   <RadioGroupItem value="all" label={t('sessionSidebar.all')} /><RadioGroupItem value="running" label={t('sessionSidebar.running')} /><RadioGroupItem value="unread" label={t('sessionSidebar.unread')} />
                 </RadioGroup>
@@ -442,7 +441,7 @@ export function SessionsSidebar(props: Props) {
     <AnimatedSidebarGroupContent className="relative min-h-0 flex-1 overflow-hidden">
       <ContextMenu open={contextOpen} onOpenChange={(open) => setContextOpen(open && contextTargetRef.current !== null)}>
         <ContextMenuTrigger>
-          <div ref={listRef} style={maskImage ? { maskImage, WebkitMaskImage: maskImage } : undefined} className="h-full overflow-y-auto overscroll-contain [overflow-anchor:none]"
+          <div ref={listRef} style={maskImage ? { maskImage, WebkitMaskImage: maskImage } : undefined} className="flex h-full flex-col overflow-y-auto overscroll-contain [overflow-anchor:none]"
             onContextMenu={(event) => {
               const id = resolveContextTarget(event.target)
               if (!id) { event.preventDefault(); return }
@@ -458,7 +457,7 @@ export function SessionsSidebar(props: Props) {
               setContextId(id)
             }}>
             <AISidebar items={items} activeId={activePath} expandedIds={expandedIds} onExpandedIdsChange={setExpanded} allowNesting={false} ariaLabel={t('workspace.sessions')}
-              className="sessions-tree group-data-[state=collapsed]/sidebar:flex" labels={labels}
+              className="sessions-tree flex-none group-data-[state=collapsed]/sidebar:flex" labels={labels}
               onInteractionChange={setTreeInteracting}
               canDrag={(item) => item.id.startsWith('folder:') || item.id.startsWith('group:') || item.id === 'section:projects' || item.id === 'section:chats' || sessionsByPath.has(item.id) && (pinnedPaths.has(item.id) || preferences.view !== 'timeline' && preferences.sort === 'manual')}
               canMove={(request) => canMoveSidebarResource(preferences, sessionsByPath, request)}
@@ -512,7 +511,7 @@ export function SessionsSidebar(props: Props) {
                 return <Tooltip content={label} wrapperClassName="absolute right-11 top-1/2 z-10 -translate-y-1/2"><Button variant="ghost" size="icon" aria-label={label} onClick={(event) => { event.stopPropagation(); if (group.kind === 'projects') props.onOpenFolder(); else props.onNewSession(group.cwd) }} className="session-group-action size-7 rounded-control hover:bg-transparent"><Icon aria-hidden="true" className="size-4" /></Button></Tooltip>
               }}
             />
-            {!count && (!sessions.length || preferences.filter !== 'all' || preferences.view === 'timeline') ? <div className="flex flex-col items-center gap-2 px-4 py-8 text-center text-xs text-muted-foreground"><Chat01 className="size-5" aria-hidden="true" /><p>{t(preferences.filter !== 'all' ? 'sessionSidebar.noMatches' : 'sessionSidebar.noSessions')}</p></div> : null}
+            {!count && (!sessions.length || preferences.filter !== 'all' || preferences.view === 'timeline') ? <div className="flex grow flex-col items-center justify-center gap-2 px-4 py-4 text-center text-xs text-muted-foreground"><Chat01 className="size-5" aria-hidden="true" /><p>{t(preferences.filter !== 'all' ? 'sessionSidebar.noMatches' : 'sessionSidebar.noSessions')}</p></div> : null}
           </div>
         </ContextMenuTrigger>
         {/* The right-click surface must match the row's "…" popover (w-52);

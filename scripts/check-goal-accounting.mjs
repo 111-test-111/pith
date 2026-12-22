@@ -1,6 +1,5 @@
-/** Real managed SDK children and the official Jev client over an offline transport. */
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -11,15 +10,13 @@ async function until(predicate, label) { for (let i = 0; i < 900; i++) { if (pre
 const text = text => ({ type: 'text', text })
 const tool = (name, args) => ({ type: 'toolCall', id: randomUUID(), name, arguments: args })
 const usage = (n = 7) => ({ input: 2, output: n - 2, cacheRead: 0, cacheWrite: 0, totalTokens: n, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } })
-const question = { state: 'Committed fixture evidence.', questions: { verified: { type: 'noul', instructions: 'Does this evidence establish the requirement?' } } }
-const reply = { model: 'jev-1', answers: { verified: { type: 'noul', noul: 0.9 } }, usage: { input_tokens: 3, output_tokens: 5 } }
 const call = (f, action, data = {}, m = f.managed) => f.app.goalAction({ sessionPath: m.path, expectedSeq: m.goals.seq, goalId: m.goals.snapshot?.id ?? null, action, ...data })
 const idle = m => m.session.isIdle && !m.goals.preparing
 const fixtures = []
 async function fixture() {
   const f = await createPlanFixture({ withRewind: true, prepareAgentDir: async dir => {
     await mkdir(join(dir, 'agents'), { recursive: true })
-    await writeFile(join(dir, 'agents', 'billing-child.md'), '---\ndescription: Isolated billing child\ntools: read,jev_decide\n---\nBILLING_CHILD: report committed evidence.\n')
+    await writeFile(join(dir, 'agents', 'billing-child.md'), '---\ndescription: Isolated billing child\ntools: read\n---\nBILLING_CHILD: report committed evidence.\n')
   } })
   fixtures.push(f)
   await f.managed.lifecyclePromise
@@ -34,14 +31,7 @@ async function fixture() {
     return createChild({ ...options, mode: 'reopen', sessionPath: child.getSessionFile() })
   }
   f.app.subagentReuseFlag = true
-  f.app.jevCredentials.key = async () => 'offline-fixture'
-  let jevCalls = 0
-  f.app.jevService.options.fetch = async () => {
-    jevCalls++
-    return new Response(JSON.stringify(reply), { headers: { 'Content-Type': 'application/json', 'x-typesafe-request-id': 'offline-provider-id' } })
-  }
-  assert.equal((await f.app.updateJevSettings({ preferences: { mode: 'tools', choice: true, score: true, noul: true } })).ok, true)
-  return Object.assign(f, { modules, jevCalls: () => jevCalls })
+  return Object.assign(f, { modules })
 }
 async function records(f) {
   const dirs = join(f.userData, 'goals', 'charges')
@@ -50,25 +40,22 @@ async function records(f) {
 }
 try {
   const f = await fixture()
+  await writeFile(join(f.project, 'owned.txt'), 'Fixture evidence.')
   let parentRounds = 0, childRounds = 0
   f.setRespond((_n, context) => {
-    if (JSON.stringify(context.messages.find(m => m.role === 'system')).includes('BILLING_CHILD:')) return ++childRounds === 1 ? [tool('jev_decide', question)] : [text('Child verified the evidence.')]
+    if (JSON.stringify(context.messages.find(m => m.role === 'system')).includes('BILLING_CHILD:')) return ++childRounds === 1 ? [tool('read', { path: 'owned.txt' })] : [text('Child verified the evidence.')]
     if (++parentRounds === 1) return [tool('agent', { subagent_type: 'billing-child', prompt: 'Verify the bounded fixture.', description: 'Verify fixture evidence', run_in_background: false })]
-    if (parentRounds === 2) return [tool('jev_decide', question)]
     return [text('More goal work remains.')]
   })
   assert.equal((await call(f, 'create', { objective: 'Account for owned work', acceptance: 'All owned usage is retained', limits: { maxAutoRuns: 1, tokenBudget: null } })).ok, true)
-  try { await until(() => f.managed.goals.snapshot?.reason === 'runs' && idle(f.managed), 'managed child and Jev goal') }
+  try { await until(() => f.managed.goals.snapshot?.reason === 'runs' && idle(f.managed), 'managed child goal') }
   catch (error) { console.error(JSON.stringify({ goal: f.managed.goals.snapshot, rounds: { parentRounds, childRounds }, messages: f.session.messages.filter(m => m.role !== 'system'), events: f.events.filter(e => e.type === 'pi_error') })); throw error }
   const g = f.managed.goals.snapshot
   assert.equal(childRounds, 2, JSON.stringify(f.session.messages))
-  assert.equal(f.jevCalls(), 2, 'parent and child each use the official Jev service')
-  assert.equal(g.tokens, parentRounds * 2 + childRounds * 2 + 16)
-  assert.deepEqual(g.billing, { parentTokens: parentRounds * 2, subagentTokens: 4, jevTokens: 16, unresolved: 0 })
+  assert.equal(g.tokens, parentRounds * 2 + childRounds * 2)
+  assert.deepEqual(g.billing, { parentTokens: parentRounds * 2, subagentTokens: 4, unresolved: 0 })
   assert(f.events.filter(e => e.type === 'goal_update').every(e => e.eventSequence === undefined))
   const charges = await records(f)
-  assert.equal(charges.filter(c => c.kind === 'jev').length, 2, 'Jev result metadata does not create a nested SDK charge')
-  assert(charges.filter(c => c.kind === 'jev').every(c => c.providerRequestId === 'offline-provider-id'))
   assert.equal(charges.filter(c => c.kind === 'subagent').length, 2, 'private response and committed SDK entries share request identity')
   const book = f.app.goalAccounting, owner = f.managed.goals.billingOwner()
   book.recover(owner); book.recover(owner); f.managed.goals.syncAccounting()
@@ -76,7 +63,6 @@ try {
 
   // Human continuation after the parent pauses retains the originating pool.
   const child = [...f.managed.subagents.roster.values()][0]
-  assert.equal(charges.find(c => c.kind === 'jev' && c.sessionId === child.sessionId).subagentRunId, child.runId, 'child Jev provenance pins the actual child run, independently of its parent dispatch')
   f.setRespond(() => [text('A fresh child continuation.')])
   await f.app.subagentAction({ childPath: child.sessionPath, expectedRunId: child.runId, action: 'send', message: 'Continue the owned child.' })
   await until(() => !f.managed.subagents.runs.size, 'resumed child settles')
@@ -104,14 +90,14 @@ try {
   assert.deepEqual(forked.goals.snapshot.billing, f.managed.goals.snapshot.billing)
   assert.equal(forked.goals.snapshot.tokens, retained)
   const forkOwner = forked.goals.billingOwner()
-  book.jev(forkOwner, forked.session.sessionId, randomUUID(), 'fork-review').record({ input: 2, output: 1, cacheRead: 0, cacheWrite: 0 })
+  book.providerRequest(forkOwner, forked.session.sessionId, 'vision').record({ usage: usage(3), stopReason: 'stop' })
   await sleep(0)
   assert.equal(f.managed.goals.snapshot.tokens, retained + 3)
   assert.equal(forked.goals.snapshot.tokens, retained + 3)
   await call(f, 'limits', { limits: { maxAutoRuns: 8, tokenBudget: retained + 3 } }, forked)
-  assert.throws(() => book.jev(forked.goals.billingOwner(), forked.session.sessionId, randomUUID()), e => e.code === 'quota')
+  assert.throws(() => book.providerRequest(forked.goals.billingOwner(), forked.session.sessionId, 'vision'), e => e.code === 'quota')
   assert.equal((await call(f, 'resume', {}, forked)).code, 'quota')
-  console.log('PASS goal-accounting: managed child/tool Jev attribution, child Resume/deletion, Rewind, Fork shared cap and idempotent recovery')
+  console.log('PASS goal-accounting: managed child attribution, child Resume/deletion, Rewind, Fork shared cap and idempotent recovery')
 
   // SDK standalone, summary, cache and tool billing uses component totals.
   const sdk = f.modules.SessionManager.create(f.project, join(f.temporary, 'sessions'), { parentSession: f.managed.path })
@@ -129,29 +115,8 @@ try {
   assert.equal(f.managed.goals.snapshot.billing.subagentTokens, 6 + 23, 'reasoning and totalTokens are not double-added')
   console.log('PASS goal-accounting: cache, standalone, summary and tool costs without total/reasoning duplication')
 
-  // Known response usage must be charged before cancellation/semantic rejection.
-  let allowed = true, serviceCalls = 0
-  const service = new f.modules.JevService({ preferences: () => ({ mode: 'tools', choice: true, score: true, noul: true }), apiKey: async () => 'fixture',
-    accounting: () => (id, callId) => book.jev(manualOwner, f.session.sessionId, id, callId), fetch: async () => {
-      serviceCalls++; allowed = false
-      return new Response(JSON.stringify(reply), { headers: { 'Content-Type': 'application/json' } })
-    } })
-  const beforeLate = new f.modules.GoalStorage(f.userData, owner.ownerSessionId).read(owner.goalId, true).tokens
-  await assert.rejects(service.evaluate(question, { owner: f.managed.path, canStart: () => allowed }), e => e.code === 'cancelled')
-  assert.equal(new f.modules.GoalStorage(f.userData, owner.ownerSessionId).read(owner.goalId, true).tokens, beforeLate + 8)
-  service.options.fetch = async () => new Response(JSON.stringify({ ...reply, answers: {} }), { headers: { 'Content-Type': 'application/json' } })
-  await assert.rejects(service.evaluate(question, { owner: f.managed.path }), e => e.code === 'invalid_response')
-  assert.equal(new f.modules.GoalStorage(f.userData, owner.ownerSessionId).read(owner.goalId, true).tokens, beforeLate + 16)
-  service.options.apiKey = async () => { allowed = false; return 'fixture' }
-  allowed = true
-  const beforeKeySources = new f.modules.GoalStorage(f.userData, owner.ownerSessionId).read(owner.goalId, true).independent.sources.length
-  await assert.rejects(service.evaluate(question, { owner: f.managed.path, canStart: () => allowed }), e => e.code === 'cancelled')
-  assert.equal(serviceCalls, 1, 'Stop during key lookup never claims or calls the provider')
-  assert.equal(new f.modules.GoalStorage(f.userData, owner.ownerSessionId).read(owner.goalId, true).independent.sources.length, beforeKeySources)
   const beforeUnknown = new f.modules.GoalStorage(f.userData, owner.ownerSessionId).read(owner.goalId, true).tokens
-  service.options.apiKey = async () => 'fixture'
-  service.options.fetch = async () => { throw new Error('Lost remote response') }
-  await assert.rejects(service.evaluate(question, { owner: f.managed.path }), e => e.code === 'network')
+  book.providerRequest(manualOwner, f.session.sessionId, 'vision').uncertain()
   f.managed.goals.syncAccounting()
   assert.equal(f.managed.goals.snapshot.tokens, beforeUnknown)
   assert.equal(f.managed.goals.snapshot.accountingAvailable, false)
@@ -161,7 +126,7 @@ try {
   assert.equal((await call(f, 'limits', { limits: { maxAutoRuns: 99, tokenBudget: null } })).ok, true)
   assert.equal(f.managed.goals.snapshot.tokens, beforeUnknown)
   assert.equal(f.managed.goals.snapshot.billing.unresolved, 1, 'raising limits cannot clear unknown usage')
-  console.log('PASS goal-accounting: cancelled/invalid Jev responses retain known usage; unreported usage blocks dispatch instead of becoming zero')
+  console.log('PASS goal-accounting: unreported usage blocks dispatch instead of becoming zero')
 
   // A zero-usage aborted SDK placeholder cannot mask a lost child request.
   const q = await fixture()
@@ -235,11 +200,36 @@ try {
   assert.equal(capped.managed.goals.snapshot.billing.subagentTokens, 0)
   console.log('PASS goal-accounting: primary spend checks the shared cap before child provider admission')
 
+  // Reopening a previous profile must neither erase fees nor attribute them to a chat model.
+  const historical = await fixture()
+  const goals = historical.managed.goals
+  goals.host.available = () => false
+  await call(historical, 'create', { objective: 'Retain previous fees', acceptance: 'Preserve the pool', limits: { maxAutoRuns: 3, tokenBudget: 7 } })
+  const oldOwner = goals.billingOwner(), sessionId = historical.session.sessionId
+  const hash = text => createHash('sha256').update(text).digest('hex')
+  const directory = join(historical.userData, 'goals', 'charges', hash(oldOwner.ownerSessionId + '\0' + oldOwner.goalId))
+  await mkdir(directory, { recursive: true })
+  const oldRun = randomUUID(), sourceId = hash('jev\0' + sessionId + '\0' + oldRun), chargeId = hash(sourceId + '\0' + oldRun)
+  const common = { version: 1, kind: 'jev', sessionId, runId: oldRun }
+  await writeFile(join(directory, sourceId + '.source.json'), JSON.stringify({ ...common, id: sourceId, owner: oldOwner }))
+  await writeFile(join(directory, chargeId + '.charge.json'), JSON.stringify({ ...common, id: chargeId, sourceId, entryId: oldRun, usage: usage(7) }))
+  const storage = new historical.modules.GoalStorage(historical.userData, sessionId)
+  storage.update(oldOwner.goalId, ledger => {
+    ledger.tokens = 7
+    ledger.independent = { sources: [sourceId], billed: [chargeId], subagentTokens: 0, jevTokens: 7, unresolved: [] }
+  })
+  for (let i = 0; i < 2; i++) {
+    goals.restore('interrupted')
+    assert.deepEqual(goals.snapshot.billing, { parentTokens: 0, subagentTokens: 0, unresolved: 0 })
+    assert.equal(goals.snapshot.tokens, 7)
+    assert.equal((await call(historical, 'resume')).code, 'quota')
+  }
+
   const broken = await fixture()
   broken.managed.goals.host.available = () => false
   await call(broken, 'create', { objective: 'Keep provenance', acceptance: 'Missing charge evidence fails closed', limits: { maxAutoRuns: 2, tokenBudget: null } })
   const brokenOwner = broken.managed.goals.billingOwner()
-  broken.app.goalAccounting.jev(brokenOwner, broken.session.sessionId, randomUUID()).record({ input: 2, output: 3, cacheRead: 0, cacheWrite: 0 })
+  broken.app.goalAccounting.providerRequest(brokenOwner, broken.session.sessionId, 'vision').record({ usage: usage(5), stopReason: 'stop' })
   broken.managed.goals.syncAccounting()
   const charged = (await records(broken))[0], leaf = broken.manager.getLeafId()
   await unlink(charged.path)
@@ -271,7 +261,7 @@ try {
   } finally { release() }
   await until(() => idle(managed), 'stopped primary request drained')
   assert.equal(managed.goals.snapshot.reason, 'stopped')
-  assert.deepEqual(managed.goals.snapshot.billing, { parentTokens: 7, subagentTokens: 0, jevTokens: 0, unresolved: 0 })
+  assert.deepEqual(managed.goals.snapshot.billing, { parentTokens: 7, subagentTokens: 0, unresolved: 0 })
   assert.equal((await call(late, 'resume', {}, managed)).code, 'quota')
   late.app.goalAccounting.recover(managed.goals.billingOwner())
   managed.goals.syncAccounting()

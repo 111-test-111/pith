@@ -1,3 +1,4 @@
+import { isWorkspacePath, type WorkspacePaths } from './workspace-paths'
 import { createReadStream, type Dirent } from 'node:fs'
 import { chmod, mkdir, readdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -8,7 +9,7 @@ import { highlightSearchText, normalizeSearchText, searchGrams, searchTerms } fr
 import { contentPassages, isConversationPassage, messagePassages, passageSnippet, type SearchPassage } from './session-search-passages'
 
 const PAGE_SIZE = 40
-const INDEX_VERSION = 4
+const INDEX_VERSION = 5
 
 interface DocumentRow {
   rowid: number
@@ -31,9 +32,9 @@ class ScheduledTaskSessionFile extends Error {}
 export class SessionSearchIndex {
   private incomplete = 0
 
-  private constructor(private db: DatabaseSync, private sessionsDir: string) {}
+  private constructor(private db: DatabaseSync, private sessionsDir: string, private workspaces?: WorkspacePaths) {}
 
-  static async open(sessionsDir: string, databasePath: string): Promise<SessionSearchIndex> {
+  static async open(sessionsDir: string, databasePath: string, workspaces?: WorkspacePaths): Promise<SessionSearchIndex> {
     if (databasePath !== ':memory:') await mkdir(dirname(databasePath), { recursive: true })
     const db = new DatabaseSync(databasePath)
     if (databasePath !== ':memory:') await chmod(databasePath, 0o600)
@@ -45,7 +46,7 @@ export class SessionSearchIndex {
     db.exec(`
       CREATE TABLE IF NOT EXISTS documents (
         rowid INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, fingerprint TEXT NOT NULL,
-        id TEXT NOT NULL, cwd TEXT NOT NULL, title TEXT NOT NULL, title_normalized TEXT NOT NULL,
+        id TEXT NOT NULL, cwd TEXT NOT NULL, folder TEXT NOT NULL, title TEXT NOT NULL, title_normalized TEXT NOT NULL,
         modified TEXT NOT NULL, body TEXT NOT NULL, body_normalized TEXT NOT NULL,
         conversation_normalized TEXT NOT NULL, conversation_body TEXT NOT NULL, incomplete INTEGER NOT NULL DEFAULT 0
       );
@@ -54,7 +55,7 @@ export class SessionSearchIndex {
       CREATE VIRTUAL TABLE IF NOT EXISTS conversation_grams USING fts5(tokens, content='', detail=none);
       PRAGMA user_version = ${INDEX_VERSION};
     `)
-    return new SessionSearchIndex(db, sessionsDir)
+    return new SessionSearchIndex(db, sessionsDir, workspaces)
   }
 
   /** A metadata scan per request catches app/CLI appends, same-size rewrites,
@@ -172,9 +173,10 @@ export class SessionSearchIndex {
     try {
       this.remove(path)
       const row = this.db.prepare(`INSERT INTO documents
-        (path, fingerprint, id, cwd, title, title_normalized, modified, body, body_normalized, conversation_normalized, conversation_body, incomplete)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING rowid`).get(
-          path, fingerprint, header.id, header.cwd, title, normalizedTitle,
+        (path, fingerprint, id, cwd, folder, title, title_normalized, modified, body, body_normalized, conversation_normalized, conversation_body, incomplete)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING rowid`).get(
+          path, fingerprint, header.id, header.cwd,
+          this.workspaces && isWorkspacePath(header.cwd, this.workspaces) ? '' : header.cwd, title, normalizedTitle,
           modified ? new Date(modified).toISOString() : fallbackTime, body, normalized, conversation, JSON.stringify(blocks.filter(isConversationPassage)), Number(incomplete)
         ) as { rowid: number }
       this.db.prepare('INSERT INTO grams(rowid, tokens) VALUES (?, ?)').run(row.rowid, tokens)
@@ -231,9 +233,9 @@ export class SessionSearchIndex {
     // pages. Folders use their newest (or oldest) matching session; ties use
     // stable paths.
     const rows = this.db.prepare(`SELECT rowid, path, id, cwd, title, modified,
-      ${oldest ? 'MIN' : 'MAX'}(modified) OVER (PARTITION BY cwd) AS folderModified
+      ${oldest ? 'MIN' : 'MAX'}(modified) OVER (PARTITION BY folder) AS folderModified
       FROM documents WHERE ${filter}
-      ORDER BY folderModified ${direction}, cwd ASC, modified ${direction}, path ASC LIMIT ? OFFSET ?`).all(
+      ORDER BY folderModified ${direction}, folder ASC, modified ${direction}, path ASC LIMIT ? OFFSET ?`).all(
         gramQuery, ...matchValues, PAGE_SIZE, offset
       ) as unknown as DocumentRow[]
     return {

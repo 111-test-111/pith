@@ -145,6 +145,20 @@ try {
   assert.equal(initial.sourceHeight,20)
   assert.equal(initial.diffHeight,20)
 
+  const weights = await evaluate(`(() => {
+    const weight = selector => Number(getComputedStyle(document.querySelector(selector)).fontWeight)
+    return {
+      button: weight('#ui button'), setting: weight('#settings [data-settings-row] p'),
+      editor: weight('#composer [contenteditable]'), prose: weight('#markdown p'),
+      strong: weight('#markdown strong'), heading: weight('#markdown h1')
+    }
+  })()`)
+  assert.equal(weights.prose, 400)
+  for (const role of ['button', 'setting', 'editor']) {
+    assert.equal(weights[role], weights.prose, role + ' uses the same regular weight as prose')
+  }
+  assert.ok(weights.strong > weights.prose && weights.heading > weights.prose, 'Markdown emphasis remains distinct')
+
   const fieldSamples=await evaluate(`(() => {
     const samples=[]
     for(let ui=12;ui<=20;ui++){
@@ -153,7 +167,7 @@ try {
         const values=[...row.querySelectorAll('input,button[aria-haspopup="listbox"]')].map(el=>{
           const frame=el.closest('[data-state]') ?? el
           const style=getComputedStyle(frame)
-          return {font:getComputedStyle(el).fontSize,height:frame.getBoundingClientRect().height,border:style.borderWidth,fill:style.backgroundColor}
+          return {font:getComputedStyle(el).fontSize,height:frame.getBoundingClientRect().height,border:style.border,fill:style.backgroundColor,shadow:style.boxShadow}
         })
         samples.push({ui,values})
       }
@@ -164,9 +178,10 @@ try {
   for(const {ui,values} of fieldSamples){
     assert.ok(values.length>=3 && values[0].height>0 && values.every(v=>v.font===values[0].font && v.height===values[0].height),
       'same-size text, numeric and picker controls align at '+ui+': '+JSON.stringify(values))
-    assert.ok(values.slice(0,2).every(v=>parseFloat(v.border)>0),'text and numeric inputs retain their borders')
-    assert.ok(values.slice(2).every(v=>v.border==='0px' && v.fill!=='rgba(0, 0, 0, 0)'),
-      'plain and searchable pickers have only a fill at '+ui+': '+JSON.stringify(values))
+    const field=values[0]
+    assert.ok(parseFloat(field.border)>0 && field.shadow!=='none' && field.fill==='rgba(0, 0, 0, 0)')
+    assert.ok(values.every(v=>v.border===field.border && v.shadow===field.shadow && v.fill===field.fill),
+      'text, numeric, plain and searchable pickers share the field frame at '+ui+': '+JSON.stringify(values))
   }
 
   if(process.env.PI_FONT_SIZES_SCREENSHOT_DIR){

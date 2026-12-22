@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
   <style>@media(prefers-color-scheme:dark){:root{--paint-0:#e48758;--paint-1:#ffac82}}</style>
-  <path d="M4.35 2.9H2.05V13.1H4.35M11.65 2.9H13.95V13.1H11.65" fill="none" stroke="var(--paint-0,#f29e72)" stroke-width="2.22" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M4.35 2.9H2.05V13.1H4.35M11.65 2.9H13.95V13.1H11.65" fill="none" stroke="var(--paint-0,#f29e72)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
   <g transform="translate(8 8) scale(0.8 0.8) translate(-3 -4)">
-    <path d="M0 0H6M3 0V8" fill="none" stroke="var(--paint-1,#c86434)" stroke-width="2.16" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M0 0H6M3 0V8" fill="none" stroke="var(--paint-1,#c86434)" stroke-width="1.458" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
 </svg>

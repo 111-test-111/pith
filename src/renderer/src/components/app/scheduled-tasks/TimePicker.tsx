@@ -45,7 +45,7 @@ export function TimeGrid({
             <TabsTrigger value="minute" className="h-7 min-h-0 px-2 text-xs">{t('scheduledTasks.editor.minute')}</TabsTrigger>
           </TabsList>
         </Tabs>
-        <span className="text-xs font-medium tabular-nums text-foreground">{padTimePart(hour)}:{padTimePart(minute)}</span>
+        <span className="text-xs tabular-nums text-foreground">{padTimePart(hour)}:{padTimePart(minute)}</span>
       </div>
       <div className={cn('grid min-h-48 gap-1', phase === 'hour' ? 'grid-cols-6 content-center' : 'grid-cols-10 content-start')} data-time-picker-grid={phase}>
         {Array.from({ length: count }, (_, value_) => (

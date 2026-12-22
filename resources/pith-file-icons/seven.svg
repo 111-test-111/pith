@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
   <style>@media(prefers-color-scheme:dark){:root{--paint-0:#bfaeff}}</style>
   <g transform="translate(4.4 8) scale(0.71 1) translate(-3 -4)">
-    <path d="M0 0H6L2 8" fill="none" stroke="var(--paint-0,#735dc4)" stroke-width="2.08" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M0 0H6L2 8" fill="none" stroke="var(--paint-0,#735dc4)" stroke-width="1.385" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
   <g transform="translate(11.72 8) scale(0.71 1) translate(-3 -4)">
-    <path d="M.8 2.5H5.2L.8 8H5.2" fill="none" stroke="var(--paint-0,#735dc4)" stroke-width="2.08" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M.8 2.5H5.2L.8 8H5.2" fill="none" stroke="var(--paint-0,#735dc4)" stroke-width="1.385" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
 </svg>

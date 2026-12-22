@@ -475,8 +475,9 @@ $$x^2$$
   const longProse = '这段较长的中文说明可以自动换行。' + ' Long prose can wrap at word boundaries.'.repeat(2)
   const longCode = `\`${'longidentifier'.repeat(8)}\``
   const tableSource = [
-    'Table layout', '',
+    '## Table layout', '',
     '| Details | Status |', '| --- | ---: |', `| ${longProse} | Ready |`, `| ${longCode} | Ready |`, '',
+    'First paragraph.', '', 'Second paragraph.', '',
     '| 小问 | 说明 | 阶段 | 公式 | 产出 |', '| --- | --- | :---: | --- | --- |',
     `| 1(a) | ${longProse} | **已完成** | ${String.raw`$\frac{1+x^2}{1+y^2}$`} | ${longProse} |`, '',
     '---'
@@ -489,6 +490,12 @@ $$x^2$$
         return new Set([...range.getClientRects()].map(rect => rect.top)).size
       }
       const [first, second] = tables
+      const top = first.parentElement
+      const bottom = second.parentElement
+      const before = top.nextElementSibling
+      const after = bottom.previousElementSibling
+      const gap = (a, b) => b.getBoundingClientRect().top - a.getBoundingClientRect().bottom
+      const halfLeading = (before.getBoundingClientRect().height - parseFloat(getComputedStyle(before).fontSize)) / 2
       const [prose, code] = first.tBodies[0].rows
       const mathCells = [...second.tBodies[0].rows[0].cells]
       const baselines = mathCells.map(cell => {
@@ -501,6 +508,8 @@ $$x^2$$
       })
       const rule = getComputedStyle(first.closest('[data-markdown]').querySelector('hr'))
       return {
+        paragraphGap: gap(before, after) + 2 * halfLeading,
+        tableGaps: [gap(top.previousElementSibling, top), gap(top, before), gap(after, bottom)].map(g => g + halfLeading),
         widths: tables.map(table => [table.parentElement.scrollWidth, table.parentElement.clientWidth]),
         fontSteps: tables.map(table => parseFloat(getComputedStyle(table.closest('[data-markdown]')).fontSize) - parseFloat(getComputedStyle(table).fontSize)),
         proseLines: lineCount(prose.cells[0].firstElementChild),
@@ -509,13 +518,24 @@ $$x^2$$
         alignments: [getComputedStyle(prose.cells[1]).textAlign, getComputedStyle(mathCells[2]).textAlign],
         baselineVariation: Math.max(...baselines) - Math.min(...baselines),
         ruleWidth: rule.borderBlockStartWidth,
-        shading: [first.tHead, prose, code].map(node => getComputedStyle(node).backgroundColor),
+        shading: [...first.querySelectorAll('thead, tbody, tr, th, td')].map(node => getComputedStyle(node).backgroundColor),
+        headerMatchesRule: [...prose.cells].every(cell => getComputedStyle(cell).borderBlockStart === rule.borderBlockStart),
+        fineRows: [...code.cells].every(cell => {
+          const style = getComputedStyle(cell)
+          return style.borderBlockStartStyle === 'solid' && (window.devicePixelRatio >= 2
+            ? parseFloat(style.borderBlockStartWidth) < parseFloat(rule.borderBlockStartWidth)
+            : style.borderBlockStartColor !== rule.borderBlockStartColor)
+        }),
         frameWidths: [first, first.parentElement, ...first.querySelectorAll('th, td')].map(node => {
           const style = getComputedStyle(node)
-          return [style.borderInlineStartWidth, style.borderInlineEndWidth, style.borderBlockStartWidth, style.borderBlockEndWidth]
+          const widths = [style.borderInlineStartWidth, style.borderInlineEndWidth, style.borderBlockEndWidth]
+          if (!node.matches('td')) widths.push(style.borderBlockStartWidth)
+          return widths
         })
       }
     })
+    assert.ok(geometry.tableGaps.every(gap => Math.abs(gap - geometry.paragraphGap) < 1),
+      `${surface}: heading/table and prose/table gaps ${geometry.tableGaps} match paragraph spacing ${geometry.paragraphGap}`)
     assert.ok(geometry.widths.every(([width, available]) => width <= available + 1), `${surface}: tables fit ${JSON.stringify(geometry.widths)}`)
     assert.deepEqual(geometry.fontSteps, [1, 1], `${surface}: table text tracks prose one pixel smaller`)
     assert.ok(geometry.proseLines > 1 && geometry.codeLines > 1, `${surface}: prose and unbroken code wrap`)
@@ -523,8 +543,10 @@ $$x^2$$
     assert.deepEqual(geometry.alignments, ['right', 'center'], `${surface}: GFM alignments survive`)
     assert.ok(geometry.baselineVariation < 0.5, `${surface}: tall math and text share the first baseline`)
     assert.equal(geometry.ruleWidth, '1px', `${surface}: standalone Markdown rule stays visible`)
-    assert.equal(new Set(geometry.shading).size, 3, `${surface}: header and alternating rows have distinct backgrounds`)
-    assert.ok(geometry.frameWidths.flat().every(width => width === '0px'), `${surface}: no table frame or cell borders`)
+    assert.ok(geometry.shading.every(color => color === 'rgba(0, 0, 0, 0)'), `${surface}: no header or row shading`)
+    assert.ok(geometry.headerMatchesRule, `${surface}: header separator matches the Markdown rule`)
+    assert.ok(geometry.fineRows, `${surface}: body rows have finer separators`)
+    assert.ok(geometry.frameWidths.flat().every(width => width === '0px'), `${surface}: no outer frame or vertical separators`)
   }
   await render(tableSource, true, 320)
   await count(1)
@@ -591,7 +613,7 @@ $$x^2$$
     node.style.removeProperty('height')
     node.style.removeProperty('overflow-y')
   })
-  console.log('PASS: responsive Markdown tables, short columns, typography, baselines, borderless row shading and overflow navigation')
+  console.log('PASS: responsive Markdown tables, short columns, typography, baselines, horizontal separators and overflow navigation')
 
   await render('X<sup>2</sup> H<sub>2</sub>O <mark>**key** <sup>3</sup></mark> <kbd>Ctrl</kbd> <ins>new</ins> <del>old</del> <u>under</u> <s>gone</s>')
   assert.equal(await page.locator('#fixture sup').first().textContent(), '2')
@@ -750,39 +772,84 @@ $$x^2$$
     return document.querySelector('#fixture a img')?.getAttribute('src')?.startsWith('data:image/svg+xml;base64,')
   }, streamingUrl), 'a warm icon renders with the first streamed text')
 
-  const label = 'ExtensionsSection.tsx:106'
-  const fileLink = `[${label}](${label})`
-  const websiteLink = `[${label}](${delimitedUrl})`
+  const locations = [
+    ['Select', '</src/select.tsx#L416>', 'Select (line 416)'],
+    ['**ModelPicker**', 'src/ModelPicker.tsx#L404', 'ModelPicker (line 404)'],
+    ['任务编辑器', 'src/Editor.tsx:229:3', '任务编辑器 (line 229)'],
+    ['styles.css:621', 'styles.css#L619-L622', 'styles.css (lines 619-622)'],
+    ['`select.tsx:343–357`', 'select.tsx#L343-L357', 'select.tsx (lines 343-357)'],
+    ['**Editor**: 18 – 24', 'Editor.tsx:18-24', 'Editor (lines 18-24)'],
+    ['View#L12', 'View.tsx#L12', 'View (line 12)'],
+    ['File（line 8）', 'File.ts#L8', 'File (line 8)'],
+    ['main.ts:15', 'src/main.ts', 'main.ts (line 15)'],
+    ['Issue #12', 'notes.md', 'Issue #12'],
+    ['Guide', 'notes.md#overview', 'Guide'],
+    ['Section', '#L12', 'Section'],
+    ['Website', delimitedUrl + '#L12', 'Website']
+  ]
+  const locationLinks = locations.map(([text, href]) => `[${text}](${href})`).join('、')
+  for (const [locale, streaming] of [['en', true], ['zh-CN', false], ['zh-TW', false]]) {
+    await page.evaluate(locale => window.setFixtureLocale(locale), locale)
+    await render(`| Location |\n| --- |\n| ${locationLinks} |`, streaming, 220)
+    assert.deepEqual(await page.locator('td a').allTextContents(), locations.map(([, , text]) => text),
+      `${locale}: local links show the target line or range once, with consistent English notation`)
+    assert.deepEqual(await page.locator('td a strong').allTextContents(), ['ModelPicker', 'Editor'])
+    assert.equal(await page.locator('td a code').textContent(), 'select.tsx')
+  }
+  await page.evaluate(() => window.setFixtureLocale('en'))
+
+  const details = '说明文字可以在单元格中自然折行。'
+  for (const content of [locationLinks, details.repeat(10)]) {
+    await render(`| Severity | Location | Before | After | Why |\n| --- | --- | --- | --- | --- |\n| MEDIUM | ${content} | ${details} | ${details} | ${details} |`, false, 752)
+    const widths = await page.locator('td').evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().width))
+    assert.ok(widths[1] > 1.5 * Math.max(...widths.slice(2)), `dense links and prose receive more room: ${widths}`)
+    assert.ok(widths.slice(2).every(width => width > widths[1] / 3), `neighboring columns retain readable widths: ${widths}`)
+  }
+
+  const fileLink = '[Select](select.tsx#L416)'
+  const websiteLink = `[Select website](${delimitedUrl})`
   for (const [first, second] of [[fileLink, websiteLink], [websiteLink, fileLink]]) {
     const links = `${first}、${second}`
     await render(`${links}\n\n| Links |\n| --- |\n| ${links} |`)
     await page.waitForFunction(() => document.querySelectorAll('#fixture a img').length === 4)
     const layout = await page.locator('#fixture p, #fixture td > div').evaluateAll(blocks => blocks.map(block => {
       const [firstIcon, secondIcon] = block.querySelectorAll('a img')
-      // Leave enough room for only the second icon at the end of the first line.
-      block.style.inlineSize = `${Math.ceil(secondIcon.getBoundingClientRect().right - block.getBoundingClientRect().left) + 1}px`
-      const icon = secondIcon.getBoundingClientRect()
-      const labelRange = document.createRange()
-      labelRange.selectNode(secondIcon.closest('a').lastChild)
-      const labels = [...labelRange.getClientRects()]
-      const lineEnd = block.getBoundingClientRect().right
-      const staysTogether = icon.top >= firstIcon.getBoundingClientRect().bottom &&
-        labels.length > 0 && labels.every(rect => rect.top < icon.bottom && rect.bottom > icon.top && rect.right <= lineEnd)
+      const link = secondIcon.closest('a')
+      const start = document.createTreeWalker(link, NodeFilter.SHOW_TEXT).nextNode()
+      const firstLetter = document.createRange()
+      firstLetter.setStart(start, 0)
+      firstLetter.setEnd(start, 1)
+      const together = () => {
+        const icon = secondIcon.getBoundingClientRect()
+        const letter = firstLetter.getBoundingClientRect()
+        return letter.top < icon.bottom && letter.bottom > icon.top
+      }
+      const iconEnd = secondIcon.getBoundingClientRect().right - block.getBoundingClientRect().left
+      block.style.minInlineSize = '0'
+      // With room for just the icon, the label and icon start on the next line.
+      block.style.inlineSize = `${Math.ceil(iconEnd) + 1}px`
+      const movesTogether = together() && secondIcon.getBoundingClientRect().top >= firstIcon.getBoundingClientRect().bottom
+      // With room for the name after 、, use it and continue the label below.
+      block.style.inlineSize = `${Math.ceil(iconEnd) + 55}px`
+      const usesRemainder = together() && secondIcon.getBoundingClientRect().top < firstIcon.getBoundingClientRect().bottom &&
+        link.getClientRects().length > 1 && block.scrollWidth <= block.clientWidth
       block.style.removeProperty('inline-size')
-      return staysTogether
+      block.style.removeProperty('min-inline-size')
+      return movesTogether && usesRemainder
     }))
-    assert.deepEqual(layout, [true, true], 'a decorated link wraps with its icon and full label in prose and tables')
+    assert.deepEqual(layout, [true, true], 'links use the remaining space without stranding an icon in prose or tables')
   }
-  const longLabel = `src/${'nested/'.repeat(20)}${label}`
-  await render(`[${longLabel}](${longLabel})`, false, 240)
-  assert.ok(await page.getByRole('link', { name: longLabel }).evaluate(link => {
+  const longLabel = `src/${'nested/'.repeat(20)}ExtensionsSection.tsx`
+  await render(`[${longLabel}:106](${longLabel}:106)`, false, 240)
+  assert.ok(await page.getByRole('link', { name: longLabel + ' (line 106)' }).evaluate(link => {
     const icon = link.querySelector('img').getBoundingClientRect()
     const labelRange = document.createRange()
-    labelRange.selectNode(link.lastChild)
+    labelRange.setStartAfter(link.querySelector('[data-markdown-link-icon]'))
+    labelRange.setEndAfter(link.lastChild)
     const labels = [...labelRange.getClientRects()]
-    return link.scrollWidth > link.clientWidth && link.getBoundingClientRect().right <= link.parentElement.getBoundingClientRect().right &&
-      labels.length > 0 && labels.every(rect => rect.top < icon.bottom && rect.bottom > icon.top)
-  }), 'a label wider than the line stays with its icon within the reader width')
+    return labels[0].top < icon.bottom && labels.at(-1).top > icon.bottom &&
+      labels.every(rect => rect.right <= link.parentElement.getBoundingClientRect().right + 1)
+  }), 'a long path wraps within the reader and its line number remains visible')
   console.log('PASS: Markdown file and website links wrap with their icons in prose and tables')
 
   for (const delimiter of ['$$', '\\[']) {

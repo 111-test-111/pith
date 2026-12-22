@@ -371,7 +371,7 @@ export function FileDiff({
       data-state={status}
       data-diff-layout={layout}
       aria-busy={streaming}
-      className={cn("w-full text-sm", hasHeaderAction && "grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-2", className)}
+      className={cn("w-full text-sm", hasHeaderAction && "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2", className)}
     >
       {headerless ? null : (
         <>
@@ -384,7 +384,7 @@ export function FileDiff({
           aria-controls={contentId}
           onClick={() => setOpen(!currentOpen)}
           // local patch (pi-app): leave a track for independent controls while
-          // keeping the status and chevron at the trailing edge in both states.
+          // keeping the chevron next to the file and change counts.
           className={cn(
             "group min-h-9 w-full min-w-0 items-center gap-2 rounded-control py-1 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
             hasHeaderAction ? "col-span-full row-start-1 grid grid-cols-subgrid" : "flex",
@@ -405,9 +405,8 @@ export function FileDiff({
                 <ChangeCount value={deletions} type="removed" />
               </span> : null}
             </span>
+            <ToolResultIndicators label={t(`tool.status.${toolStatus}`)} open={currentOpen} reduce={reduce} />
           </span>
-          <ToolResultIndicators status={toolStatus} label={t(`tool.status.${toolStatus}`)} open={currentOpen} reduce={reduce}
-            className={hasHeaderAction ? "col-start-3" : undefined} />
         </button>
         {hasHeaderAction ? <div className="relative col-start-2 row-start-1">{headerAction}</div> : null}
         </>

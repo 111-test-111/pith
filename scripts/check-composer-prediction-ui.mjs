@@ -55,10 +55,11 @@ const provider = createServer(async (request, response) => {
   if (proposal) assert.ok(proposal.every(part => ['user', 'assistant', 'summary'].includes(part.role) && typeof part.text === 'string'))
   requests.push(proposal ? 'prediction' : 'chat')
   const number = requests.length
+  const suggestionReply = text => JSON.stringify({ kind: 'ask', userQuote: proposal.findLast(part => part.role === 'user').text, text })
   if (proposal?.findLast(part => part.role === 'user')?.text === second) {
     response.on('close', () => { lateClosed = true })
-    release = () => finish(response, late, number)
-  } else finish(response, proposal ? suggestion : '现有编辑器支持原生输入和撤销，可以在实际窗口里验证。', number)
+    release = () => finish(response, suggestionReply(late), number)
+  } else finish(response, proposal ? suggestionReply(suggestion) : '现有编辑器支持原生输入和撤销，可以在实际窗口里验证。', number)
 })
 
 async function waitFor(check, label) {

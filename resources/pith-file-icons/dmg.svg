@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
   <style>@media(prefers-color-scheme:dark){:root{--paint-0:#89bdff}}</style>
-  <path d="M1.54 10.3L3.3 3.62Q3.62 2.27 5.1 2.27H10.9Q12.38 2.27 12.7 3.62L14.46 10.3Z" fill="none" stroke="var(--paint-0,#3978c9)" stroke-width="1.58" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M3.36 9.22h9.280000000000001q1.89 0 1.89 1.89v0.6600000000000006q0 1.89 -1.89 1.89h-9.280000000000001q-1.89 0 -1.89 -1.89v-0.6600000000000006q0 -1.89 1.89 -1.89Z" fill="none" stroke="var(--paint-0,#3978c9)" stroke-width="1.48" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="11.4" cy="11.44" r="0.91" fill="var(--paint-0,#3978c9)"/>
+  <path d="M1.54 10.3L3.3 3.62Q3.62 2.27 5.1 2.27H10.9Q12.38 2.27 12.7 3.62L14.46 10.3Z" fill="none" stroke="var(--paint-0,#3978c9)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M3.36 9.22h9.280000000000001q1.89 0 1.89 1.89v0.6600000000000006q0 1.89 -1.89 1.89h-9.280000000000001q-1.89 0 -1.89 -1.89v-0.6600000000000006q0 -1.89 1.89 -1.89Z" fill="none" stroke="var(--paint-0,#3978c9)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="11.4" cy="11.44" r="0.79" fill="var(--paint-0,#3978c9)"/>
 </svg>

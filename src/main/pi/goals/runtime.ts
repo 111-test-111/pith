@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { AgentSession, AgentSessionEvent } from '@earendil-works/pi-coding-agent'
 import type { GoalCriterionInput, GoalInput, GoalLimits, GoalRecord, GoalReason, GoalSnapshotDTO, GoalPendingInputDTO, GoalBillingOwner } from '../../../shared/goal'
 import { statsFromEntries } from '../context-detail'
-import { jevExcerpt } from '../jev/evidence'
+import { goalExcerpt } from './evidence-index'
 import { BASH_COMPLETION_TYPE } from '../task-notifications'
 import { SUBAGENT_COMPLETION_TYPE } from '../subagents/protocol'
 import { ASK_USER_ANSWER_TYPE } from '../../../shared/ask-user'
@@ -28,7 +28,6 @@ interface Host {
   pending(): boolean
   unfinishedTodos(): boolean
   completedTodos(): string[]
-  review(): 'ready' | 'waiting' | 'paused'
   reserve(): () => void
   stop(reason: GoalReason): void
   run(content: string, initial: boolean, dispatchId: string, signal: AbortSignal, accepted: (ownStartingPrompt?: boolean) => boolean, input?: GoalInput & { fileBlocks?: string }): Promise<void>
@@ -66,7 +65,6 @@ export class GoalRuntime {
   private proofState: GoalEvidenceState | null = null
   private proofEpoch = 0
   private observedProofEpoch = 0
-  private workflowObservation: ReturnType<GoalRuntime['reviewContext']> = null
   private beforeVersions = new Map<string, Record<string, string>>()
   private disposeProofGuard: (() => void) | null = null
   private disposeFinishGuard: (() => void) | null = null
@@ -80,8 +78,8 @@ export class GoalRuntime {
   }
   get preparing(): boolean { return !!this.job || !!this.inputController }
   get continuesAtSettled(): boolean {
-    return this.live && !this.quota() && this.host.review() !== 'paused' &&
-      (this.goal?.status !== 'verifying' || this.host.pending() || this.host.unfinishedTodos() || this.host.review() !== 'ready' ||
+    return this.live && !this.quota() &&
+      (this.goal?.status !== 'verifying' || this.host.pending() || this.host.unfinishedTodos() ||
         this.snapshot?.criteria.some(c => c.state !== 'verified') || !!this.snapshot?.evidenceBlocked)
   }
   get live(): boolean { return !this.failed && goalLive(this.goal) }
@@ -97,14 +95,15 @@ export class GoalRuntime {
   private snapshotWithProof(proofState: GoalEvidenceState | null): GoalSnapshotDTO | null {
     const record = this.goal && structuredClone(this.goal)
     const view = record && proofState && goalEvidenceView(proofState, record)
-    return record ? { ...record, criteria: view?.criteria ?? record.criteria.map(c => ({ ...c, state: c.proof ? 'stale' as const : 'pending' as const })),
+    if (!record) return null
+    return { ...record, criteria: view?.criteria ?? record.criteria.map(c => ({ ...c, state: c.proof ? 'stale' as const : 'pending' as const })),
       evidenceResults: view?.results ?? [], evidenceOmitted: proofState?.evidence.omitted ?? 0, evidenceBlocked: view?.blocked ?? false,
       seq: this.seq, autoRuns: this.ledger?.autoRuns ?? 0,
       tokens: this.ledger?.tokens ?? 0, accountingAvailable: !this.failed && !!this.ledger && !this.ledger.independent?.unresolved.length,
-      ...(this.ledger ? { billing: { parentTokens: this.ledger.tokens - (this.ledger.independent?.subagentTokens ?? 0) - (this.ledger.independent?.jevTokens ?? 0),
-        subagentTokens: this.ledger.independent?.subagentTokens ?? 0, jevTokens: this.ledger.independent?.jevTokens ?? 0, unresolved: this.ledger.independent?.unresolved.length ?? 0 } } : {}),
+      ...(this.ledger ? { billing: { parentTokens: this.ledger.tokens - (this.ledger.independent?.subagentTokens ?? 0) - (this.ledger.independent?.archivedTokens ?? 0),
+        subagentTokens: this.ledger.independent?.subagentTokens ?? 0, unresolved: this.ledger.independent?.unresolved.length ?? 0 } } : {}),
       executing: !this.host.session.isIdle || this.preparing, waiting: this.live && this.host.pending(),
-      ...(this.pendingInput ? { pendingInput: structuredClone(this.pendingInput) } : {}) } : null
+      ...(this.pendingInput ? { pendingInput: structuredClone(this.pendingInput) } : {}) }
   }
   private publish(force = false): void {
     const snapshot = this.snapshot
@@ -141,7 +140,6 @@ export class GoalRuntime {
     this.inputController?.abort()
     this.scheduled = false
     this.beforeVersions.clear()
-    this.workflowObservation = null
   }
   private inputAcceptedAnywhere(id: string): boolean {
     const owners = new Map<string, string | null>()
@@ -212,7 +210,8 @@ export class GoalRuntime {
     this.publish(true)
     void this.inspect()
   }
-  create(objective: string, acceptance: string, limits: GoalLimits, input: GoalInput = {}): Promise<boolean> {
+  create(objective: string, acceptance: string, limits: GoalLimits, input: GoalInput = {},
+    criteria: GoalCriterionInput[] = [{ text: acceptance }]): Promise<boolean> {
     this.invalidate()
     const id = randomUUID()
     const controller = this.inputController = new AbortController(), generation = this.generation
@@ -221,8 +220,8 @@ export class GoalRuntime {
       try {
         const prepared = await this.inputs.capture(id, this.host.cwd, input, controller.signal)
         if (controller.signal.aborted || generation !== this.generation || this.disposed) return false
-        const next: GoalRecord = { version: 2, id, objective, acceptance, criteriaRevision: 1,
-          criteria: [{ id: randomUUID(), text: acceptance, revision: 1, proof: null }], limits: structuredClone(limits),
+        const next: GoalRecord = { version: 2, id, objective, acceptance: criteria.map(c => c.text.trim()).join('\n'), criteriaRevision: 1,
+          criteria: criteria.map(c => ({ id: randomUUID(), text: c.text.trim(), revision: 1, proof: null })), limits: structuredClone(limits),
           status: 'active', reason: null, evidence: null, createdAt: Date.now(), updatedAt: Date.now(), inputReceipt: true }
         const ledger = this.store.update(id, () => {}, true)
         try { this.host.storage.append(GOAL_ENTRY, next) }
@@ -304,31 +303,6 @@ export class GoalRuntime {
   async inspect(): Promise<GoalSnapshotDTO | null> {
     return this.snapshotWithProof(await this.refreshEvidence())
   }
-  private reviewContext(state = this.proofState) {
-    const goal = this.snapshotWithProof(state)
-    if (!goal || !goalLive(goal)) return null
-    const context = { id: goal.id, criteriaRevision: goal.criteriaRevision, objective: goal.objective, evidenceBlocked: goal.evidenceBlocked,
-      criteria: goal.criteria.map(c => ({ id: c.id, revision: c.revision, text: c.text, state: c.state,
-        ...(c.proof ? { summary: c.proof.summary, evidenceIds: c.proof.sources.map(s => s.id) } : {}) })) }
-    return { ...context, key: createHash('sha256').update(JSON.stringify({ context, revision: state?.evidence.revision,
-      results: state?.evidence.items.map(i => [i.id, i.status]) })).digest('hex') }
-  }
-  reviewKey(): string | null { return this.reviewContext()?.key ?? null }
-  workflowReviewContext() { return this.live ? this.workflowObservation : null }
-  async workflowEvidence() {
-    this.workflowObservation = null
-    if (!this.live) return undefined
-    const state = await this.refreshEvidence()
-    if (!state || !this.live) return undefined
-    // Jev's request and review key use the same observation. A concurrent
-    // panel inspection can publish newer UI metadata without changing either.
-    this.workflowObservation = this.reviewContext(state)
-    const items = new Map([...(state.evidence.references ?? []), ...state.evidence.items].map(item => {
-      const stamp = state.stamps.get(item.id)
-      return [item.id, { ...item, current: !!stamp && currentGoalSource(state, { id: item.id, stampId: stamp.stampId, hash: stamp.hash }, false) }] as const
-    }))
-    return { ...state.evidence, items: [...items.values()] }
-  }
   async receipt(input: GoalUpdateInput, signal?: AbortSignal): Promise<GoalReceipt> {
     const goal = this.goal, generation = this.generation, epoch = ++this.proofEpoch
     if (!goal || !this.live || goal.id !== input.goalId || goal.criteriaRevision !== input.criteriaRevision) throw new Error('Goal or acceptance criteria changed. Read get_goal again.')
@@ -344,13 +318,13 @@ export class GoalRuntime {
         return ref
       })
       if (!goalChecksBoundToFiles(state, sources)) throw new Error('Command checks need a current file inspection or change from the same observed version. Inspect the deliverable and rerun the check.')
-      return { criterionId: criterion.id, revision: criterion.revision, summary: jevExcerpt(claim.evidence.trim(), 1000), sources }
+      return { criterionId: criterion.id, revision: criterion.revision, summary: goalExcerpt(claim.evidence.trim(), 1000), sources }
     })
     if (new Set(claims.map(c => c.criterionId)).size !== claims.length) throw new Error('Duplicate criterion proof')
     const view = goalEvidenceView(state, goal)
     if (input.status === 'complete' && (view.blocked || view.criteria.some(c => !claims.some(claim => claim.criterionId === c.id) && c.state !== 'verified'))) throw new Error('Every criterion needs current committed evidence and all checks must succeed.')
     this.publishObservation(state, epoch)
-    return { kind: 'pith-goal-result-v2', goalId: goal.id, criteriaRevision: goal.criteriaRevision, status: input.status, evidence: jevExcerpt(input.evidence.trim(), 8000), claims }
+    return { kind: 'pith-goal-result-v2', goalId: goal.id, criteriaRevision: goal.criteriaRevision, status: input.status, evidence: goalExcerpt(input.evidence.trim(), 8000), claims }
   }
   quota(): GoalReason | null {
     if (!this.goal || !this.ledger) return null
@@ -576,8 +550,6 @@ export class GoalRuntime {
   private start(): void {
     const initial = this.initialInput !== null
     if (!this.live || this.disposed || this.job || !this.host.available() || this.host.pending()) return
-    const review = this.host.review()
-    if (review === 'paused') { this.pause('review'); return }
     const quota = this.quota()
     // Final validation spends no new dispatch. Exhausted allowance may still
     // settle a fully proven candidate, but cannot admit another model request.
@@ -600,7 +572,7 @@ export class GoalRuntime {
         if (this.goal?.status === 'verifying') {
           if (inspected?.id === this.goal.id && inspected.criteriaRevision === this.goal.criteriaRevision &&
             !inspected.evidenceBlocked && inspected.criteria.every(c => c.state === 'verified')) {
-            if (!this.host.unfinishedTodos() && this.host.review() === 'ready') { this.save({ status: 'completed', reason: null }); return }
+            if (!this.host.unfinishedTodos()) { this.save({ status: 'completed', reason: null }); return }
           } else this.save({ status: 'active', reason: null, evidence: null })
         }
         const quota = this.quota()
@@ -720,7 +692,7 @@ export class GoalRuntime {
     agent.streamFunction = stream
     return () => { if (agent.streamFunction === stream) agent.streamFunction = previous }
   }
-  /** Bound every primary model request, including SDK/Jev continuations within a run. */
+  /** Bound every primary model request, including SDK continuations within a run. */
   installStreamGuard(): void {
     const agent = this.host.session.agent
     const previousFinish = agent.finishTurn
@@ -731,7 +703,9 @@ export class GoalRuntime {
       // The completion receipt and its tool results are already committed.
       // Settle normally and let the idle Goal owner recheck files from disk.
       if (!snapshot.evidenceBlocked && snapshot.criteria.every(criterion => criterion.state === 'verified') &&
-        !this.host.pending() && !this.host.unfinishedTodos() && this.host.review() === 'ready' && this.tokenCapReached) return { action: 'end' }
+        !this.host.pending() && !this.host.unfinishedTodos() && this.tokenCapReached) {
+        return { action: 'end' }
+      }
       return prior
     }
     agent.finishTurn = finish

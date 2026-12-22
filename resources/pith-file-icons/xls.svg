@@ -8,5 +8,5 @@
   <path fill="var(--c1,#1b926c)" d="M10.5 5.75H15V10.25H10.5Z"/>
   <defs><linearGradient id="tile" x2="0.55" y2="1"><stop stop-color="var(--c1,#1b926c)"/><stop offset="1" stop-color="var(--c0,#10684f)"/></linearGradient></defs>
   <rect x="0.76" y="3.35" width="9.82" height="9.82" rx="2.48" fill="url(#tile)"/>
-  <g transform="translate(5.67 8.24) scale(0.835)"><path d="M-2.67 -3.32L2.67 3.32M2.67 -3.32L-2.67 3.32" fill="none" stroke="var(--c5,#ffffff)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <g transform="translate(5.67 8.24) scale(0.835)"><path d="M-2.67 -3.32L2.67 3.32M2.67 -3.32L-2.67 3.32" fill="none" stroke="var(--c5,#ffffff)" stroke-width="1.437" stroke-linecap="round" stroke-linejoin="round"/></g>
 </svg>

@@ -6,18 +6,9 @@ import type { DockUnreadCountDTO, WindowFocusDTO, WindowTheme } from '../shared/
 export function windowChromeOptions(): BrowserWindowConstructorOptions {
   return {
     titleBarStyle: 'hidden',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1e1e' : '#ffffff',
     ...(process.platform === 'darwin'
-      ? {
-          trafficLightPosition: { x: 16, y: 19 },
-          // Real under-window transparency for the glass title row/sidebar:
-          // the whole window is a vibrancy surface, and content regions paint
-          // their own opaque backgrounds. The material shows through the two
-          // translucent chrome regions (styles.css gates the page
-          // background on data-platform='darwin'). 'active' keeps the effect
-          // from dimming when the window loses focus.
-          vibrancy: 'under-window',
-          visualEffectState: 'active'
-        }
+      ? { trafficLightPosition: { x: 16, y: 19 } }
       : { titleBarOverlay: { color: '#00000000', symbolColor: symbolColor(), height: 52 } }),
     autoHideMenuBar: true
   }

@@ -14,7 +14,8 @@ import {
 } from "react";
 import { AgentDisclosure } from "@/components/agents/agent-disclosure";
 import { EASE_OUT, SPRING_LAYOUT, SPRING_SWAP } from "@/lib/ease";
-import { useFavicon } from "@/lib/hooks/use-favicon";
+// local patch (pi-app): share adaptive website artwork with browser chrome and Markdown.
+import { WebsiteFavicon } from "@/components/app/WebsiteFavicon";
 import { cn } from "@/lib/utils";
 
 export interface CitationItem {
@@ -86,8 +87,6 @@ export function CitationFavicon({
   url?: string;
   className?: string;
 }) {
-  const favicon = useFavicon(url);
-
   return (
     <span
       aria-hidden="true"
@@ -96,20 +95,7 @@ export function CitationFavicon({
         className,
       )}
     >
-      {favicon.src ? (
-        // biome-ignore lint/performance/noImgElement: Dynamic cross-site favicons keep this framework-agnostic registry component portable.
-        <img
-          ref={favicon.ref}
-          src={favicon.src}
-          alt=""
-          width={16}
-          height={16}
-          referrerPolicy="no-referrer"
-          className="size-4 rounded-sm object-contain"
-        />
-      ) : (
-        <Globe2 className="size-3.5" />
-      )}
+      <WebsiteFavicon url={url} fallback={<Globe2 className="size-3.5" />} />
     </span>
   );
 }

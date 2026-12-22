@@ -1,7 +1,7 @@
 /** Real SVG adapter/interaction checks in isolated Electron. No SDK or user data.
  * PI_ICONS_SCREENSHOT_DIR retains the light/dark icon and control galleries.
  *
- * Exercises Pith Contour and alternate UI glyphs, Pith file artwork and the retained file packs. */
+ * Exercises Pith Facet and alternate UI glyphs, Pith file artwork and the retained file packs. */
 import assert from 'node:assert/strict'
 import { fileIconFamily, interfaceIconFamily as familyFor, pithIconCut } from './lib/icon-families.mjs'
 import { spawn } from 'node:child_process'
@@ -114,13 +114,21 @@ const pithSamples = [
   ['package-lock.json', 'lock'], ['tsconfig.json', 'tsconfig'], ['vite.config.ts', 'vite'], ['.env.local', 'env'],
   ['Dockerfile', 'docker'], ['docker-compose.dev.yml', 'compose'], ['.gitignore', 'git'], ['.gitkeep', 'git'],
   ['README.md', 'md'], ['AGENTS.md', 'agents'], ['CHANGELOG.md', 'changes'], ['LICENSE', 'license'], ['notes.md', 'md'],
-  ['report.pdf', 'pdf'], ['proposal.docx', 'doc'], ['budget.xlsx', 'xls'], ['slides.pptx', 'ppt'], ['deck.key', 'keynote'],
-  ['private.key', 'key'], ['site.crt', 'cert'], ['state.db', 'db'], ['archive.tar.gz', 'tar'], ['data.gz', 'gz'],
+  ['report.pdf', 'pdf'], ['proposal.docx', 'doc'], ['budget.xlsx', 'xls'], ['slides.pptx', 'ppt'], ['notes.rtf', 'rtf'], ['deck.key', 'keynote'],
+  ['release.zip', 'zip'], ['private.key', 'key'], ['site.crt', 'cert'], ['state.db', 'db'], ['archive.tar.gz', 'tar'], ['data.gz', 'gz'],
   ['photo.png', 'png'], ['drawing.svg', 'svg'], ['font.woff2', 'font'], ['recording.mp3', 'mp3'], ['clip.mp4', 'mp4'],
   ['graph.dot', 'mmd'], ['module.erl', 'code'], ['unknown.custom', 'file'], ['constructor', 'file'], ['file.__proto__', 'file']
 ]
+const minimalColorSamples = [
+  ['index.js', ['#a26b0b'], ['#ffd477']],
+  ['release.zip', ['#a26b0b'], ['#ffd477']],
+  ['demo.ipynb', ['#b8521e'], ['#ffb368']],
+  ['report.pdf', ['#ce5057'], ['#ff9899']],
+  ['unknown.custom', ['#667889'], ['#afc0d1']]
+]
 const pithColorSamples = [
   ['index.js', ['#ffe6aa', '#b47a0d'], ['#6d542b', '#ffd477']],
+  ['release.zip', ['#f1bb50', '#a5620d'], ['#d8a53c', '#ffd477']],
   ['report.pdf', ['#ce5057'], ['#ff9899']],
   ['unknown.custom', ['#dce4ed', '#667889'], ['#4a535f', '#afc0d1']]
 ]
@@ -168,8 +176,9 @@ const pierreColorSamples = [
 ]
 const filePack = fileIconFamily()
 const usesSplitPacks = filePack === 'untitled-ui'
-const compositedColors = filePack === 'pith' ? pithColorSamples : usesSplitPacks ? untitledColorSamples : null
-const activeFileSamples = filePack === 'pith' ? pithSamples : usesSplitPacks ? [...materialSamples, ...untitledSamples] : fileSamples.map(([path, pierre, unfancy, tabler]) => [
+const usesPithMap = filePack === 'pith' || filePack.startsWith('minimal')
+const compositedColors = filePack.startsWith('minimal') ? minimalColorSamples : filePack === 'pith' ? pithColorSamples : usesSplitPacks ? untitledColorSamples : null
+const activeFileSamples = usesPithMap ? pithSamples : usesSplitPacks ? [...materialSamples, ...untitledSamples] : fileSamples.map(([path, pierre, unfancy, tabler]) => [
   path, filePack === 'tabler' ? tabler : filePack === 'unfancy-lucide' ? unfancy : pierre
 ])
 if(filePack === 'tabler') activeFileSamples.push(...tablerSamples)
@@ -189,8 +198,9 @@ const themeColorSamples = compositedColors ? [] : filePack === 'pierre' ? pierre
 })
 const uiFamily = familyFor()
 const cut = pithIconCut()
-const uiPackNames = { pith: cut === 'contour-ink' ? 'Pith Contour Ink' : cut === 'soft' ? 'Pith Soft' : 'Pith Contour', tabler: 'Tabler Outline', lucide: 'Lucide', remix: 'Remix', hugeicons: 'Hugeicons Stroke Rounded' }
-const filePackNames = { pith: 'Pith Soft Geometry', 'untitled-ui': 'Untitled UI + Material File Icons', tabler: 'Tabler Outline', 'unfancy-lucide': 'Unfancy file icons (Lucide)', pierre: 'Pierre Icons' }
+const pithNames = { contour: 'Pith Contour', 'contour-ink': 'Pith Contour Ink', facet: 'Pith Facet', minimal: 'Pith Minimal' }
+const uiPackNames = { dsh: 'DSH Icon', pith: pithNames[cut], tabler: 'Tabler Outline', lucide: 'Lucide', remix: 'Remix', hugeicons: 'Hugeicons Stroke Rounded' }
+const filePackNames = { 'minimal-contour': 'Minimal for Contour', 'minimal-dsh': 'Minimal for Facet and DSH', minimal: 'Pith Minimal', pith: 'Pith Soft Geometry', 'untitled-ui': 'Untitled UI + Material File Icons', tabler: 'Tabler Outline', 'unfancy-lucide': 'Unfancy file icons (Lucide)', pierre: 'Pierre Icons' }
 
 // Each pack keeps its optical scale on the 24-unit canvas.
 const ICON_VIEW_BOX = '0 0 24 24'
@@ -384,7 +394,7 @@ app.on('window-all-closed',()=>app.quit());`)
         assert.equal(icon.viewBox,ICON_VIEW_BOX,icon.name+": preserves Remix's native canvas")
         assert.equal(icon.fill,'currentColor',icon.name+': preserves filled outlines')
         assert.equal(icon.stroke,'none',icon.name+': does not double-outline filled geometry')
-      }else if(family==='pith'){
+      }else if(family==='pith'||family==='dsh'){
         assert.equal(icon.viewBox,ICON_VIEW_BOX,icon.name+': common canvas')
         assert.equal(icon.fill,'none',icon.name+': stroke drawing')
         assert.ok(Number(icon.weight)>0,icon.name+': visible stroke')
@@ -416,19 +426,55 @@ app.on('window-all-closed',()=>app.quit());`)
   assert.equal(await evaluate('document.querySelector("#default-icon").getBoundingClientRect().width'),18,'normal UI defaults to 18px')
   for(const size of [16,18,20])assert.equal(await evaluate(`Array.from(document.querySelectorAll('#gallery svg[data-size="${size}"]')).every(svg=>svg.getBoundingClientRect().width===${size}&&svg.getBoundingClientRect().height===${size})`),true,size+'px gallery uses the actual canvas size')
   if(uiFamily === 'pith'){
-    // Contour opens the base of the house. Only Ink fills its body.
-    // Probe painted geometry so a silent fallback to Soft is visible here.
+    if (cut === 'facet') {
+      const filled = await evaluate(`Array.from(document.querySelectorAll('#gallery [data-icon-family="pith"] :is(path,rect,circle)'))
+        .filter(mark => getComputedStyle(mark).fill !== 'none').map(mark => mark.closest('svg').dataset.sample)`)
+      assert.deepEqual(filled.sort(), [...Array(9).fill('MoreHorizontal'), ...Array(9).fill('MoreVertical'), ...Array(3).fill('SquareDot')],
+        'only Facet ellipses and the modified-file dot are filled at all three sizes')
+    }
+    // Ink fills the entire house and Minimal
+    // closes the base. Probe the painted areas to detect a fallback.
     const homes = await evaluate(`Array.from(document.querySelectorAll('#gallery [data-sample="Home"]'), svg => {
-      const painted = y => Array.from(svg.querySelectorAll('path')).some(path => {
-        const point = new DOMPoint(12, y)
+      const painted = (x,y) => Array.from(svg.querySelectorAll('path')).some(path => {
+        const point = new DOMPoint(x, y)
         const style = getComputedStyle(path)
         return path.getClientRects().length && (
           (style.stroke !== 'none' && path.isPointInStroke(point)) ||
           (style.fill !== 'none' && path.isPointInFill(point)))
       })
-      return [painted(9), painted(20.5)]
+      return [painted(12,9), painted(7,16), painted(12,20.5)]
     })`)
-    for (const home of homes) assert.deepEqual(home, [cut === 'contour-ink', cut === 'soft'], uiPackNames.pith + ' body and doorway')
+    for (const home of homes) assert.deepEqual(home, [cut === 'contour-ink', cut === 'contour-ink', cut === 'minimal'], uiPackNames.pith + ' body and doorway')
+    if (cut === 'minimal' || cut === 'facet') {
+      // Both packs use rigid transforms, so stroke radii stay in viewBox units.
+      const clipped = await evaluate(`Array.from(document.querySelectorAll('#gallery [data-icon-family="pith"]')).flatMap(svg => {
+        const {x,y,width,height} = svg.getBBox()
+        const r = Number(svg.getAttribute('stroke-width')) / 2
+        const fits = x >= r && y >= r && x+width <= 24-r && y+height <= 24-r
+        return fits && Math.max(width,height) >= 8 ? [] : [svg.dataset.sample+' at '+svg.dataset.size+'px']
+      })`)
+      assert.deepEqual(clipped,[],uiPackNames.pith+' glyphs have visible geometry with room for the stroke')
+    }
+    if (cut === 'minimal') {
+      const samples = await evaluate(`Array.from(document.querySelectorAll('#gallery :is([data-sample="Target"],[data-sample="Rewind"])'), svg => {
+        const hit = (x,y) => [...svg.querySelectorAll('path,circle')].some(shape => {
+          const p = new DOMPoint(x,y), style = getComputedStyle(shape)
+          return shape.getClientRects().length && ((style.fill !== 'none' && shape.isPointInFill(p)) ||
+            (style.stroke !== 'none' && shape.isPointInStroke(p)))
+        })
+        if (svg.dataset.sample === 'Rewind') {
+          // The straight shaft encloses a clear channel from the head to the tail.
+          return ['Rewind', hit(3,12), hit(21,12), [8,12,16,19].some(x=>hit(x,12)),
+            [14,19].every(x=>hit(x,8.5) && hit(x,15.5))]
+        }
+        return ['Target',hit(12,12),hit(12,3),hit(6,3)]
+      })`)
+      for (const name of ['Target','Rewind']) assert.equal(samples.filter(([icon])=>icon===name).length,3)
+      for (const [name,...hits] of samples) {
+        if (name === 'Rewind') assert.deepEqual(hits,[true,true,false,true],'Minimal rewind has a straight hollow shaft')
+        else assert.deepEqual(hits,[true,false,true],'Minimal target has a solid centre and open sides')
+      }
+    }
     // Count painted shapes rather than inspecting the size prop. Test both
     // directions of a CSS-only resize on an already mounted image glyph.
     const painted = await evaluate(`(()=>{
@@ -443,6 +489,17 @@ app.on('window-all-closed',()=>app.quit());`)
     assert.ok(painted[1].length>0 && painted[1].length<painted[0].length,'compact artwork omits the small sun')
     assert.deepEqual(painted[2],painted[0],'restoring the canvas restores the standard artwork')
   }
+  if (uiFamily === 'dsh') {
+    assert.equal(await evaluate('getComputedStyle(document.querySelector("#props-icon path")).strokeWidth'), '3px',
+      'absolute width applies once to the native non-scaling stroke')
+    const weights = await evaluate(`[16,18,20].map(size => ['Search','Folder','ZoomIn','FilePlus2','Send'].map(name => {
+      const svg = document.querySelector('#gallery [data-sample="'+name+'"][data-size="'+size+'"]')
+      const node = [...svg.querySelectorAll('path')].find(path => getComputedStyle(path).stroke !== 'none')
+      const { strokeWidth, vectorEffect } = getComputedStyle(node)
+      return parseFloat(strokeWidth) * (vectorEffect === 'non-scaling-stroke' ? 1 : node.getScreenCTM().a)
+    }))`)
+    for (const row of weights) assert.deepEqual(row, [1,1,1,1,1.3], 'DSH native and extended strokes retain their optical weight across sizes')
+  }
   const remix = uiFamily === 'remix'
   assert.equal(await evaluate('document.querySelector("#props-icon").getAttribute("stroke-width")'),remix?null:'1.5','the configured family applies compatible stroke props')
   assert.equal(await evaluate('document.querySelector("#props-icon").getAttribute("fill")'),remix?'currentColor':'none','the configured family has its native fill')
@@ -452,7 +509,7 @@ app.on('window-all-closed',()=>app.quit());`)
     return [image.dataset.fileIcon, image.dataset.fileIconFamily, image.getAttribute('src')];
   }))`)
   assert.deepEqual(await evaluate(`${JSON.stringify(samplePaths)}.map(path=>window.fileIconName(path))`),expectedFileNames,'file rows resolve names, compound extensions, Windows paths and unknown files')
-  if (filePack === 'pith') {
+  if (usesPithMap) {
     const cases = [...Object.entries(pithMap.names), ...Object.entries(pithMap.extensions).map(([ext, icon]) => ['sample.' + ext, icon])]
     const resolved = await evaluate(`${JSON.stringify(cases.map(([path]) => path))}.map(path=>window.fileIconName(path))`)
     assert.deepEqual(resolved, cases.map(([, icon]) => icon), 'all Pith names and suffixes resolve through the renderer')
@@ -536,14 +593,22 @@ app.on('window-all-closed',()=>app.quit());`)
   const cardIcons = '[data-attachment-card] [data-file-icon],[data-presented-files] [data-file-icon]'
   assert.deepEqual(await linkIcons(cardIcons),expectedLinkIcons(['report.pdf','recording.mp3']),'attachment/presented cards decode the same file icons as the tree')
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(cardIcons)})).map(image=>image.getBoundingClientRect().width)`),[18,18],'real attachment/presented cards preserve the card size')
-  assert.equal(await evaluate(`(()=>{const svg=document.querySelector('#primary-actions [data-app-icon="Ban"]');const path=svg.querySelector('path');return getComputedStyle(path).fill===getComputedStyle(svg.closest('button')).color||getComputedStyle(path).stroke===getComputedStyle(svg.closest('button')).color})()`),true,'stop artwork retains the action colour')
+  assert.equal(await evaluate(`(()=>{const svg=document.querySelector('#primary-actions [data-app-icon="Stop"]');const path=svg.querySelector('path');return getComputedStyle(path).fill===getComputedStyle(svg.closest('button')).color||getComputedStyle(path).stroke===getComputedStyle(svg.closest('button')).color})()`),true,'stop artwork retains the action colour')
   const drawings = new Map(rendered.map(icon=>[icon.name,icon.drawing]))
   assert.equal(drawings.get('BookOpenText'), drawings.get('FileText'), 'documentation uses the text file drawing')
-  if (uiFamily === 'pith' && cut !== 'soft') {
+  if (uiFamily === 'dsh') {
+    assert.notEqual(drawings.get('Stop'), drawings.get('Ban'), 'stop differs from the cancelled state')
+    assert.notEqual(drawings.get('FullAccess'), drawings.get('AlertTriangle'), 'unconfined mode uses a dedicated permission glyph')
+  }
+  if (uiFamily === 'pith' || uiFamily === 'dsh') {
     assert.notEqual(drawings.get('Discuss'), drawings.get('Chats'), 'chat rooms and ordinary conversations use distinct glyphs')
   }
-  if (uiFamily === 'pith' && cut === 'contour') {
+  if (uiFamily === 'pith' && (cut === 'contour' || cut === 'contour-ink')) {
     assert.equal(drawings.get('RestoreFilesAndConversation'), drawings.get('Rewind'), 'combined restore shares the rewind arrow')
+  }
+  if (uiFamily === 'pith' && (cut === 'minimal' || cut === 'facet')) {
+    const restore = ['RestoreFiles','RestoreConversation','RestoreFilesAndConversation','Rewind']
+    assert.equal(new Set(restore.map(name=>drawings.get(name))).size,restore.length,uiPackNames.pith+' distinguishes every restore scope from rewind')
   }
   for(const names of [
     ['BookOpen','BookOpenCheck','BookOpenText'], ['Copy','CopyMarkdown','FileCode2'],
@@ -552,9 +617,9 @@ app.on('window-all-closed',()=>app.quit());`)
   ]){
     assert.equal(new Set(names.map(name=>drawings.get(name))).size,names.length,names.join('/')+': each related action has a distinct drawing')
   }
-  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#primary-actions [data-app-icon="Send"],#primary-actions [data-app-icon="Ban"]')).map(svg=>[svg.dataset.appIcon,svg.getBoundingClientRect().width])`),[['Send',20],['Ban',20]],'real primary controls use 20px canvases')
-  assert.equal(await evaluate(`document.querySelector('#primary-actions [data-app-icon="Ban"]').closest('button').classList.contains('text-destructive')`),true,'stop retains its error red')
-  await evaluate(`document.querySelector('#primary-actions [data-app-icon="Ban"]').closest('button').click()`)
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#primary-actions [data-app-icon="Send"],#primary-actions [data-app-icon="Stop"]')).map(svg=>[svg.dataset.appIcon,svg.getBoundingClientRect().width])`),[['Send',20],['Stop',20]],'real primary controls use 20px canvases')
+  assert.equal(await evaluate(`document.querySelector('#primary-actions [data-app-icon="Stop"]').closest('button').classList.contains('text-destructive')`),true,'stop retains its error red')
+  await evaluate(`document.querySelector('#primary-actions [data-app-icon="Stop"]').closest('button').click()`)
   assert.equal(await evaluate('window.stopPressed'),true,'the migrated stop control still acts')
   const legends = selector => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector + ' kbd')}), key => key.textContent.trim())`)
   for (const selector of ['#keycaps', '#compact-keycaps']) {
@@ -721,7 +786,7 @@ app.on('window-all-closed',()=>app.quit());`)
   // renderer does. Every reachable file drawing must decode via relative URLs;
   // licenses must travel with the build, not just exist in the source checkout.
   assert.equal(await readFile(join(repo,'out/renderer/licenses/remix-icons.txt'),'utf8'),await readFile(join(repo,'src/renderer/public/licenses/remix-icons.txt'),'utf8'),'production includes the Remix license')
-  for(const license of ['tabler-icons','lucide','hugeicons']){
+  for(const license of ['tabler-icons','lucide','hugeicons','deepseek-harness']){
     assert.deepEqual(await readFile(join(repo,'out/renderer/licenses',license+'.txt')),await readFile(join(repo,'src/renderer/public/licenses',license+'.txt')),license+': license ships with production')
   }
   assert.equal(await readFile(join(repo,'out/renderer/licenses/phosphor-icons.txt'),'utf8'),await readFile(join(repo,'src/renderer/public/licenses/phosphor-icons.txt'),'utf8'),'production includes the license for the vendored pin artwork')
@@ -759,8 +824,9 @@ app.on('window-all-closed',()=>app.quit());`)
   await send('Network.enable')
   await send('Network.setBlockedURLs',{urls:['http://*','https://*']})
   await navigate('Page.navigate',{url:pathToFileURL(localFixture).href})
+  const pithPacks = ['pith', 'minimal', 'minimal-contour', 'minimal-dsh']
   const allArtwork=[
-    ...fileArtwork,...pithArtwork.map(name=>'pith/'+name),...untitledArtwork.map(name=>'untitled-ui/'+name),...materialArtwork.map(name=>'material-file-icons/'+name),
+    ...fileArtwork,...pithArtwork.flatMap(name=>pithPacks.map(pack=>pack+'/'+name)),...untitledArtwork.map(name=>'untitled-ui/'+name),...materialArtwork.map(name=>'material-file-icons/'+name),
     ...tablerArtwork.map(name=>'tabler/'+name),
     ...unfancyCategories.map(name=>'unfancy-lucide/'+name),...pierreArtwork.map(name=>'pierre/'+name)
   ].map(name=>name+'.svg')
@@ -770,7 +836,99 @@ app.on('window-all-closed',()=>app.quit());`)
   }))`)
   assert.equal(decoded.length,allArtwork.length)
   assert.deepEqual(decoded.filter(Boolean),[],'every bundled file icon decodes from file://')
-  console.log('PASS: '+pithArtwork.length+' Pith, '+untitledArtwork.length+' Untitled UI, '+materialArtwork.length+' Material and all retained SVGs decode from file://; file links, associations and colors match the configured packs')
+  // Compare actual small-size paint. The lighter cut must keep visible ink,
+  // and brand marks must survive the production build without restyling.
+  const paint = await evaluate(`(async () => {
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    const names = ${JSON.stringify(pithArtwork)}
+    const images = await Promise.all(names.map(async name => {
+      const variants = await Promise.all(${JSON.stringify(pithPacks)}.map(async family => {
+        const image = new Image()
+        image.src = './file-icons/' + family + '/' + name + '.svg'
+        await image.decode()
+        return image
+      }))
+      return [name, variants]
+    }))
+    return [16,18].map(size => {
+      canvas.width = canvas.height = size
+      return images.map(([name, variants]) => {
+        const [soft, minimal, contour, dsh] = variants.map(image => {
+          ctx.clearRect(0,0,size,size)
+          ctx.drawImage(image,0,0,size,size)
+          return ctx.getImageData(0,0,size,size).data
+        })
+        const area = pixels => pixels.reduce((sum, v, i) => i % 4 === 3 ? sum + v / 255 : sum, 0)
+        // A flat band without the white monogram loses its format at small sizes.
+        let letterPixels = 0
+        for (let i = 0; i < minimal.length; i += 4) {
+          if (minimal[i + 3] > 200 && Math.min(minimal[i], minimal[i + 1], minimal[i + 2]) > 195) letterPixels++
+        }
+        // Sum alpha across the left edge so subpixel alignment doesn't change
+        // the measured weight. A break in the outline leaves a row without ink.
+        const edge = pixels => {
+          // The AGENTS.md robot's straight side starts below its rounded forehead.
+          const top = name === 'agents' ? .5 : .4
+          let ink = Infinity
+          for (let y = Math.floor(size * top); y < size * .6; y++) {
+            let width = 0
+            for (let x = 0; x < size / 4; x++) width += pixels[(y * size + x) * 4 + 3] / 255
+            ink = Math.min(ink, width)
+          }
+          return ink * 24 / size
+        }
+        // Sample isolated vertical strokes, including the scaled Y in YAML.
+        const stem = { md: [2.55, 10], mp3: [8, 8], yaml: [5.8, 11], lib: [2.34, 8] }[name]
+        let softWeight = null
+        if (stem) {
+          const [cx, cy] = stem.map(n => n * size / 16)
+          const row = Math.floor(cy) * size
+          let ink = 0
+          for (let x = Math.floor(cx - 1); x < Math.ceil(cx + 1); x++) ink += soft[4 * (row + x) + 3] / 255
+          softWeight = ink * 24 / size
+        }
+        return [name, area(soft), area(minimal), soft.every((v, i) => v === minimal[i] && v === contour[i] && v === dsh[i]),
+          letterPixels, edge(minimal), area(dsh), edge(dsh), area(contour), edge(contour), softWeight]
+      })
+    })
+  })()`)
+  if (uiFamily === 'pith' && cut === 'facet') {
+    if (!process.env.VITE_PITH_FILE_ICON_FAMILY) assert.equal(filePack, 'minimal-dsh')
+    for (const name of ['FileText', 'Folder', 'Search', 'PanelLeftOpen']) {
+      const weight = Number(rendered.find(icon => icon.name === name).weight)
+      assert.equal(weight * 16 / 24, 1, name + ': Facet outline matches light Minimal at 16px')
+    }
+  }
+  // Copy uses Contour's base stroke, without the optical adjustments of dense glyphs.
+  const contourWeight = cut === 'contour' ? Number(rendered.find(icon => icon.name === 'Copy').weight) : 1.75
+  if (cut === 'contour' && !process.env.VITE_PITH_FILE_ICON_FAMILY) assert.equal(filePack, 'pith')
+  for (const rows of paint) {
+    for (const [name, soft, minimal, identical, letterPixels, edge, dsh, dshEdge, contour, contourEdge, softWeight] of rows) {
+      assert(soft > 8, name + ': Soft Geometry paints at compact size')
+      if (softWeight !== null) {
+        assert(Math.abs(softWeight - contourWeight) < .15, name + ': Soft Geometry matches Contour, measured ' + softWeight)
+      }
+      assert(contour > 8, name + ': Contour Minimal paints at compact size')
+      assert(dsh > 8, name + ': DSH Minimal paints at compact size')
+      assert(minimal > 8, name + ': Minimal paints at compact size')
+      if (['file', 'txt', 'png', 'jpg', 'mov', 'agents', 'node', 'pkg', 'zip', 'tar'].includes(name)) {
+        assert(Math.abs(contourEdge - contourWeight) < .15, name + ': edge matches Contour UI stroke, measured ' + contourEdge)
+        assert(Math.abs(dshEdge - 1.5) < .15, name + ': light Minimal edge matches a 1px UI stroke at 16px, measured ' + dshEdge)
+        assert(Math.abs(edge - 2) < .15, name + ': continuous standard Minimal edge, measured ' + edge)
+      }
+      if (['py', 'go', 'tsx', 'docker'].includes(name)) {
+        assert(identical, name + ': retains the original logo')
+      }
+      if (['doc', 'xls', 'ppt', 'rtf'].includes(name)) {
+        assert(!identical && letterPixels >= 4, name + ': Minimal page keeps a legible white letter')
+      }
+      if (['file', 'ts', 'zip', 'png', 'ipynb'].includes(name)) {
+        assert(minimal < soft, name + ': Minimal has a lighter silhouette')
+      }
+    }
+  }
+  console.log('PASS: '+pithArtwork.length+' Pith drawings per family, '+untitledArtwork.length+' Untitled UI, '+materialArtwork.length+' Material and all retained SVGs decode from file://; file links, associations and colors match the configured packs')
 } finally {
   ws?.close()
   if(child && child.exitCode === null && child.signalCode === null) await new Promise(resolve=>{

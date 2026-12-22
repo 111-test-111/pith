@@ -3,23 +3,10 @@ import { useSyncExternalStore } from 'react'
 const ACCENT_KEY = 'pi-app:accent'
 const DEFAULT_ACCENT = 'indigo'
 
-/** Swatch colors: the light-mode `--primary` of each preset, lifted a touch so
- * the dot reads as a paint chip rather than a filled button. Keep the chroma in
- * step with `styles.css` — the swatches are the presets' visual identity. The
- * row walks the hue wheel starting from the default. */
+/** Settings follows the hue wheel from the default. Colors live in styles.css. */
 export const ACCENT_PRESETS = [
-  { id: 'indigo', color: 'oklch(0.59 0.18 275)' },
-  { id: 'violet', color: 'oklch(0.59 0.2 300)' },
-  { id: 'pink', color: 'oklch(0.62 0.17 345)' },
-  { id: 'rose', color: 'oklch(0.61 0.165 15)' },
-  { id: 'orange', color: 'oklch(0.64 0.15 50)' },
-  { id: 'amber', color: 'oklch(0.67 0.13 68)' },
-  { id: 'green', color: 'oklch(0.6 0.12 148)' },
-  { id: 'emerald', color: 'oklch(0.59 0.12 163)' },
-  { id: 'teal', color: 'oklch(0.6 0.1 190)' },
-  { id: 'cyan', color: 'oklch(0.61 0.105 215)' },
-  { id: 'sky', color: 'oklch(0.62 0.12 235)' },
-  { id: 'blue', color: 'oklch(0.59 0.16 255)' }
+  'indigo', 'violet', 'pink', 'rose', 'orange', 'amber',
+  'green', 'emerald', 'teal', 'cyan', 'sky', 'blue'
 ] as const
 
 export function applyAccent(accent: string): void {
@@ -27,7 +14,7 @@ export function applyAccent(accent: string): void {
 }
 
 function isAccentId(value: string | null): value is string {
-  return ACCENT_PRESETS.some(preset => preset.id === value)
+  return ACCENT_PRESETS.some(preset => preset === value)
 }
 
 let currentAccent: string = DEFAULT_ACCENT

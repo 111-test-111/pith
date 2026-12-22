@@ -103,7 +103,7 @@ const cases={
  edit:make('edit','edit',{path:'src/value.ts'},'Updated.',{patch:${JSON.stringify(cornerDiff)}}),
  grep:make('grep','grep',{path:'src',pattern:'value',literal:true,ignoreCase:true},
   'value.ts-9- // value in context\\nvalue.ts:10: const VALUE = "value";\\nnested/foo.py:4: value = "value"\\n\\n[2 matches limit reached]',searchRoot),
- find:make('find','find',{path:'src',pattern:'*'},'path with spaces#?.ts\\nconfig.json\\nassets/image.png\\nDocs/\\n\\n[4 results limit reached]',searchRoot),
+ find:make('find','find',{path:'src',pattern:'*'},'path with spaces#?.ts\\nnotes.txt  [modified in git]\\nassets/image.png\\nDocs/\\n\\n[4 results limit reached]',searchRoot),
  ls:make('ls','ls',{path:'/fixture/data'},'.env\\nnotes.md\\nscripts/',{piAppSearchRoot:{path:'/fixture/data',kind:'directory'}}),
  read:make('read','read',{path:'src/value.ts',offset:41,limit:2},'const value = 1;\\n// value\\n\\n[Showing lines 41-42 of 200. Use offset=43 to continue.]',
   {piAppRead:{offset:41,endLine:42,totalLines:200}}),
@@ -220,6 +220,10 @@ app.commandLine.appendSwitch('remote-debugging-port','0');app.whenReady().then((
   }
   const parkPointer = async () => { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 }); await pause(60) }
   await parkPointer()
+  const txtIcon = await evaluate(`document.querySelector('[data-case=find] [data-file-icon="notes.txt"]')?.getAttribute('src')`)
+  assert.ok(txtIcon, 'find resolves the filename separately from Git annotations')
+  const textFamily = fileIconFamily('notes.txt')
+  if (textFamily.startsWith('minimal')) assert.equal(txtIcon, `./file-icons/${textFamily}/txt.svg`)
   const findResting = await fileRowState('find')
   assert.equal(findResting.hovered, false, 'the pointer starts away from the listed file')
   assert.equal(findResting.nameOpacity, 1, 'the resting find name is fully opaque')

@@ -14,7 +14,7 @@ export interface GoalLedger {
   fingerprint: string | null
   noProgress: number
   /** Independent charges share the root pool, outside branch/run scopes. */
-  independent?: { sources: string[]; billed: string[]; unresolved: string[]; subagentTokens: number; jevTokens: number; requests?: string[] }
+  independent?: { sources: string[]; billed: string[]; unresolved: string[]; subagentTokens: number; archivedTokens?: number; requests?: string[] }
 }
 export function emptyLedger(goalId: string): GoalLedger {
   return { version: 1, goalId, autoRuns: 0, tokens: 0, billed: [], run: null, fingerprint: null, noProgress: 0 }
@@ -28,7 +28,9 @@ const validScope = (s: Scope) => !!s && validRun(s.run) && Number.isSafeInteger(
 const validIndependent = (v: GoalLedger['independent'], total: number) => v === undefined || !!v &&
   [v.sources, v.billed, v.unresolved].every(ids => Array.isArray(ids) && ids.every(id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id)) && new Set(ids).size === ids.length) &&
   (v.requests === undefined || Array.isArray(v.requests) && v.requests.every(id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id)) && new Set(v.requests).size === v.requests.length) &&
-  [v.subagentTokens, v.jevTokens].every(tokens => Number.isSafeInteger(tokens) && tokens >= 0) && v.subagentTokens + v.jevTokens <= total
+  Number.isSafeInteger(v.subagentTokens) && v.subagentTokens >= 0 &&
+  (v.archivedTokens === undefined || Number.isSafeInteger(v.archivedTokens) && v.archivedTokens >= 0) &&
+  v.subagentTokens + (v.archivedTokens ?? 0) <= total
 const key = (sessionId: string, id: string) => createHash('sha256').update(`${sessionId}\0${id}`).digest('hex')
 function atomic(path: string, value: unknown, root: string): void {
   const temporary = `${path}.${randomUUID()}.tmp`
@@ -67,6 +69,12 @@ export class GoalStorage {
   private readStored(id: string, owner: string, required: boolean): StoredLedger {
     try {
       const data: StoredLedger = JSON.parse(readFileSync(this.path(id, owner), 'utf8'))
+      // Preserve historical fees separately from primary and child usage.
+      const charges = data.independent
+      if (charges && Object.hasOwn(charges, 'jevTokens')) {
+        const { jevTokens, ...rest } = charges as typeof charges & { jevTokens: number }
+        data.independent = { ...rest, archivedTokens: jevTokens }
+      }
       if (data.version !== 1 || data.goalId !== id || !Number.isSafeInteger(data.autoRuns) || data.autoRuns < 0 ||
         !Number.isSafeInteger(data.tokens) || data.tokens < 0 || !Array.isArray(data.billed) || data.billed.some(i => typeof i !== 'string') ||
         !validScope(data) || !validIndependent(data.independent, data.tokens) || (data.scopes !== undefined && (!data.scopes || typeof data.scopes !== 'object' || Array.isArray(data.scopes) ||

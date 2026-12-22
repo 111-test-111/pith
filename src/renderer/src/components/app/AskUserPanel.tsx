@@ -271,8 +271,8 @@ export function AskUserPanel({
             data-ask-user-action="settled"
             className={
               sent
-                ? 'inline-flex items-center gap-1.5 rounded-control bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400'
-                : 'inline-flex items-center gap-1.5 rounded-control bg-muted px-2.5 py-1.5 text-xs font-semibold text-muted-foreground'
+                ? 'inline-flex items-center gap-1.5 rounded-control bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400'
+                : 'inline-flex items-center gap-1.5 rounded-control bg-muted px-2.5 py-1.5 text-xs font-medium text-muted-foreground'
             }
           >
             {sent ? <Check aria-hidden="true" className="size-3.5" /> : <X aria-hidden="true" className="size-3.5" />}
@@ -434,7 +434,7 @@ export function AskUserPanel({
           {!collapsed ? (
             <>
               <AskUserQuestionBody key={request.requestId} questionIndex={qi}>
-                <p className="wrap-anywhere text-sm font-semibold leading-ui-loose text-foreground">{question.question}</p>
+                <p className="wrap-anywhere text-sm font-medium leading-ui-loose text-foreground">{question.question}</p>
                 {multiSelect ? (
                   <div role="group" aria-label={question.question} className="flex flex-col gap-0.5">{choices}</div>
                 ) : (
@@ -675,16 +675,16 @@ export function AskUserResultCard({ details }: { details: AskUserToolDetails }) 
       data-ask-user-reason={details.reason ?? (pending ? 'pending' : 'answered')}
     >
       <div className="flex items-center gap-2">
-        <span className="text-sm font-semibold text-foreground">{t('askUser.resultTitle')}</span>
+        <span className="text-sm font-medium text-foreground">{t('askUser.resultTitle')}</span>
         {details.mode === 'async' ? (
-          <span className="rounded-control border border-border px-1.5 py-0.5 text-caption font-semibold text-muted-foreground">
+          <span className="rounded-control border border-border px-1.5 py-0.5 text-caption text-muted-foreground">
             {t('askUser.asyncBadge')}
           </span>
         ) : null}
         {statusLabel ? (
           <span
             data-ask-user-status={pending ? 'pending' : details.reason ?? 'dismissed'}
-            className="rounded-control bg-muted px-1.5 py-0.5 text-caption font-semibold text-muted-foreground"
+            className="rounded-control bg-muted px-1.5 py-0.5 text-caption text-muted-foreground"
           >
             {statusLabel}
           </span>

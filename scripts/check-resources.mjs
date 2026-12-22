@@ -29,6 +29,7 @@ try {
     [join(appData, 'library.sqlite'), Buffer.alloc(67)], [join(appData, 'library', 'objects', 'old.bin'), Buffer.alloc(19)],
     [join(sessionData, 'Partitions', 'pith-browser', 'Cookies'), Buffer.alloc(31)],
     [join(sessionData, 'Partitions', 'pith-browser', 'Cache', 'Cache_Data', 'blob'), Buffer.alloc(71)],
+    [join(agentData, 'workspaces', 'task', 'result.txt'), Buffer.alloc(12)],
     [join(appData, 'rewind', 'blobs', 'one'), Buffer.alloc(89)], [join(appData, 'workspace', 'generated.png'), Buffer.alloc(37)],
     [join(appData, 'bash-tasks', 'task.log'), Buffer.alloc(17)], [join(logs, 'main.log'), Buffer.alloc(43)],
     [join(appData, 'unknown-new-persistence', 'record'), Buffer.alloc(59)], [join(appData, 'app-settings.json'), Buffer.from('{}')]
@@ -55,6 +56,7 @@ try {
   assert.equal(scan.entries.find(entry => entry.category === 'sessions').logicalBytes, data.get(join(agentData, 'sessions', 'project', 'chat.jsonl')).length,
     'cross-category hard links have stable session attribution')
   assert.equal(scan.entries.find(entry => entry.category === 'trajectory').logicalBytes, 41 + 79 + 23, 'SQLite sidecars are included')
+  assert.equal(scan.entries.find(entry => entry.category === 'workspace').logicalBytes, 37 + 12)
   assert.equal(scan.entries.find(entry => entry.category === 'cache').logicalBytes, 71)
   assert.equal(storageCategory(join(appData, 'unknown'), { ...options, sessionData: appData }), 'other', 'shared Chromium userData does not swallow unrelated files')
   if (process.platform !== 'win32') {

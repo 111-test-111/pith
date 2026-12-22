@@ -1,3 +1,4 @@
+// local patch (pi-app): keep control labels at regular weight in every state.
 // local patch (pi-app): keep UI frames and focus rings in this component at 1px.
 "use client";
 
@@ -111,7 +112,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         transition={SPRING_PRESS}
         onPointerDown={handlePointerDown}
         className={cn(
-          "inline-flex items-center justify-center font-medium select-none",
+          "inline-flex items-center justify-center font-normal select-none",
           "transition-colors",
           // local patch (pi-app): keyboard rings follow the same native corners.
           "outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
@@ -174,7 +175,7 @@ export const ButtonLink = forwardRef<HTMLAnchorElement, ButtonLinkProps>(
         // local patch (pi-app): no press or hover scale — see `Button` above.
         transition={SPRING_PRESS}
         className={cn(
-          "inline-flex items-center justify-center font-medium select-none",
+          "inline-flex items-center justify-center font-normal select-none",
           "transition-colors",
           // local patch (pi-app): links share the button's keyboard focus geometry.
           "outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",

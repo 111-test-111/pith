@@ -68,7 +68,7 @@ export function AuthBridgeContent({
       {deviceCode ? (
         <div className="mt-3 rounded-xl bg-muted px-3 py-2.5 text-center">
           <p className="text-caption uppercase tracking-wide text-muted-foreground">{t('auth.deviceCode')}</p>
-          <p className="font-mono text-base font-semibold text-foreground">{deviceCode.userCode}</p>
+          <p className="font-mono text-base font-medium text-foreground">{deviceCode.userCode}</p>
           {deviceCode.verificationUri ? (
             <p className="mt-0.5 truncate font-mono text-caption text-muted-foreground">
               {deviceCode.verificationUri}

@@ -11,7 +11,7 @@ export function SettingsHeader({ title, description, leading, actions }: {
       <div className="flex min-w-0 flex-[1_1_16rem] items-center gap-3">
         {leading}
         <div className="min-w-0">
-          <h2 className="break-words text-lg font-semibold tracking-tight text-foreground">{title}</h2>
+          <h2 className="break-words text-lg font-medium tracking-tight text-foreground">{title}</h2>
           {description ? <div className="mt-1.5 text-sm leading-ui text-muted-foreground">{description}</div> : null}
         </div>
       </div>

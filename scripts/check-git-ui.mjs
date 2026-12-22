@@ -272,7 +272,17 @@ window.resize=width=>{const node=document.querySelector('#rail');node.style.widt
   await page.getByRole('button',{name:'Stage new file.txt',exact:true}).click();await page.waitForFunction(()=>window.git.getState().repository.files.find(file=>file.path==='new file.txt')?.index==='A'&&!window.git.getState().busy)
   assert.equal(await statusColor('A'), addedColor, 'added and untracked entries share green')
   await page.getByRole('button',{name:'Commit 1 file',exact:true}).click();await page.waitForFunction(()=>window.git.getState().repository.files.length===0&&!window.git.getState().busy)
-  assert.equal(git(project,'log','-1','--format=%s'),'UI commit draft');assert.equal(git(project,'log','-1','--format=%b'),'Detailed commit body');assert.equal(await draft.inputValue(),'')
+  assert.equal(git(project,'log','-1','--format=%s'),'UI commit draft');assert.equal(git(project,'log','-1','--format=%b'),'Detailed commit body');assert.equal(await page.evaluate(()=>window.git.getState().draft),'')
+  const clean = page.getByText('Working tree is clean.', { exact: true })
+  await clean.waitFor()
+  assert.equal(await page.locator('[data-git-composer]').count(), 0, 'a clean tree has no commit box or divider')
+  assert.equal(await draft.count(), 0)
+  for (const width of [300, 1000, 420]) {
+    await page.evaluate(width => window.resize(width), width)
+    const area = await page.locator('.git-content').boundingBox(), text = await clean.boundingBox()
+    assert(Math.abs(text.x + text.width / 2 - area.x - area.width / 2) < 1 &&
+      Math.abs(text.y + text.height / 2 - area.y - area.height / 2) < 1, `clean message centered at ${width}px`)
+  }
   await page.getByRole('tab',{name:'History',exact:true}).click();await page.waitForFunction(()=>!window.git.getState().historyLoading)
   const listSelector='[data-git-history][data-mode="list"]',historyList=await page.locator(listSelector).elementHandle(),historyHead=git(project,'rev-parse','HEAD'),historyRoot=git(project,'rev-parse','HEAD^')
   const historyRows=await page.locator(`${listSelector} [data-git-commit]`).count()
@@ -353,7 +363,7 @@ window.resize=width=>{const node=document.querySelector('#rail');node.style.widt
   assert.equal(await branchPicker.evaluate(input=>input===document.activeElement),true,'repository refresh preserves dropdown search focus')
   await capture('git-switch-branch');await branchPicker.press('Escape');await page.waitForSelector('[data-git-branches]',{state:'hidden'})
   assert.equal(git(project,'branch','--show-current'),'ui-feature')
-  await switchBranch.click();await branchPicker.fill('mai');await page.getByRole('textbox',{name:'Commit message'}).click();await page.waitForSelector('[data-git-branches]',{state:'hidden'})
+  await switchBranch.click();await branchPicker.fill('mai');await clean.click();await page.waitForSelector('[data-git-branches]',{state:'hidden'})
   assert.equal(git(project,'branch','--show-current'),'ui-feature')
   const gitPane = page.locator('[data-git-pane]')
   const toastRegion = page.locator('.app-toast-region')
@@ -415,8 +425,12 @@ window.resize=width=>{const node=document.querySelector('#rail');node.style.widt
   // A read-only child view cannot write, even if it shares the same cwd.
   await page.evaluate(cwd=>window.bind(cwd,true),project);await page.evaluate(()=>window.git.refresh());assert.equal(await switchBranch.isDisabled(),true)
   await page.evaluate(cwd=>window.bind(cwd,false),project);await page.evaluate(()=>window.git.refresh())
+  await writeFile(dirtyFile, 'Local work\n')
+  await page.evaluate(() => window.git.refresh())
   await draft.fill('Persist me');await page.evaluate(cwd=>window.bind(cwd),second);await page.waitForFunction(cwd=>window.git.getState().repository?.root===cwd,await import('node:fs/promises').then(fs=>fs.realpath(second)))
-  assert.equal(await draft.inputValue(),'');await page.evaluate(cwd=>window.bind(cwd),project);await page.waitForFunction(()=>window.git.getState().draft==='Persist me');assert.equal(await draft.inputValue(),'Persist me')
+  await clean.waitFor()
+  assert.equal(await draft.count(), 0)
+  assert.equal(await page.evaluate(()=>window.git.getState().draft),'');await page.evaluate(cwd=>window.bind(cwd),project);await page.waitForFunction(()=>window.git.getState().draft==='Persist me');assert.equal(await draft.inputValue(),'Persist me')
   // A graph replaces the checkout controls and reads every public tip, including merges.
   git(project,'checkout','-b','graph-feature');await writeFile(join(project,'graph.txt'),`graph payload ${wideLine}\n`);git(project,'add','graph.txt');git(project,'commit','-m','Graph feature','-m','Graph feature body')
   const graphFeature = git(project,'rev-parse','HEAD');git(project,'checkout','main')

@@ -42,15 +42,14 @@ export function parseGrepOutput(text: string): GrepOutputBlock[] {
       if (previous?.kind === 'file' && previous.format === 'sdk' && previous.path === row.path) previous.rows.push(row)
       else blocks.push({ kind: 'file', format: 'sdk', path: row.path, rows: [row] })
     } else if (raw.trim() && groupedGrepLine(lines[index + 1] ?? '')) {
-      const header = /^(.*?) {2}(\[(?:[^\]\r\n]+ in git|(?:VERY )?often touched file)\])$/.exec(raw)
-      const path = header ? header[1] : raw
+      const { path, annotation } = splitSearchPath(raw)
       const rows: GrepOutputLine[] = []
       let row
       while ((row = groupedGrepLine(lines[index + 1] ?? ''))) {
         rows.push({ path, ...row })
         index++
       }
-      blocks.push({ kind: 'file', format: 'fff', path, annotation: header?.[2], rows })
+      blocks.push({ kind: 'file', format: 'fff', path, annotation, rows })
     } else {
       const previous = blocks.at(-1)
       if (previous?.kind === 'text') previous.text += '\n' + raw
@@ -114,6 +113,11 @@ export function grepResultPath(file: GrepOutputFile, args: Record<string, unknow
   const constraint = resolveFromCwd(requested || '.', cwd)
   if (isHomePath(constraint) || (constraint !== base && !constraint.startsWith(base.endsWith('/') ? base : `${base}/`))) return undefined
   return resolveFromCwd(file.path, cwd)
+}
+
+export function splitSearchPath(raw: string) {
+  const header = /^(.*?) {2}(\[(?:[^\]\r\n]+ in git|(?:VERY )?often touched file)\])$/.exec(raw)
+  return { path: header?.[1] ?? raw, annotation: header?.[2] }
 }
 
 export function parseFileList(text: string): { paths: string[]; note: string } {

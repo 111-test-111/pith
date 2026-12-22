@@ -36,6 +36,11 @@ const faviconSite = createServer((request, response) => {
   faviconRequests.push(request.url)
   if (faviconOffline) {
     response.writeHead(503).end()
+  } else if (request.url === '/mono') {
+    response.writeHead(200, { 'Content-Type': 'text/html' }).end('<link rel="icon" href="/mono.svg">')
+  } else if (request.url === '/mono.svg') {
+    response.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' })
+      .end('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="5" fill="black"/></svg>')
   } else if (request.url === '/docs') {
     response.writeHead(302, { Location: '/project/docs' }).end()
   } else if (request.url === '/project/docs') {
@@ -59,12 +64,13 @@ try {
   await once(faviconSite, 'listening')
   const faviconOrigin = `http://127.0.0.1:${faviconSite.address().port}`
   const website = `${faviconOrigin}/docs`
+  const monoWebsite = `${faviconOrigin}/mono`
   const sampleRunOutput = ['## Full output', '', `A **rendered** run result. [Open run link](${website}).`, '', ...Array.from({ length: 180 }, (_, index) => `Paragraph ${index + 1}: This complete scheduled run paragraph is retained beyond the shortened history excerpt.`), '', 'FINAL_OUTPUT_SENTINEL'].join('\n\n')
   assert.ok(sampleRunOutput.length > 12_000)
   const samplePrompt = [
     '## Overview', '',
     `A **rendered** task instruction. See ${website} and [the overview](#overview).`, '',
-    'Open[local notes](notes.md)for context.', '',
+    `Open[local notes](notes.md)for context. See [a monochrome site](${monoWebsite}).`, '',
     ...Array.from({ length: 48 }, (_, index) => `- Item ${index + 1}: Review the scheduled task output.`)
   ].join('\n')
   const main = join(temporary, 'main.cjs')
@@ -210,7 +216,7 @@ app.whenReady().then(()=>{
   const emulateTheme = theme => send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] })
   await emulateTheme('light')
   const scheduledButton = `document.querySelector('.workspace-navigation button[aria-label="Scheduled tasks"], .workspace-navigation button[aria-label="定时任务"], .workspace-navigation button[aria-label="排程任務"]')`
-  const navUnreadCount = `${scheduledButton}?.textContent.trim()`
+  const navUnreadCount = `(${scheduledButton}?.querySelector('[data-unread-count]')?.textContent ?? '')`
   await waitFor(`${navUnreadCount} === '1'`)
   await click(scheduledButton)
   await waitFor(`[...document.querySelectorAll('button')].some(b=>/^(New task|新建任务)$/.test(b.textContent?.trim()??''))`)
@@ -232,9 +238,12 @@ app.whenReady().then(()=>{
   const promptFacts = await evaluate(`(()=>{const p=document.querySelector('[data-scheduled-prompt]'),r=p.getBoundingClientRect();return{client:p.clientHeight,scroll:p.scrollHeight,tabIndex:p.tabIndex,label:p.getAttribute('aria-label'),heading:p.querySelector('h2')?.textContent,strong:p.querySelector('strong')?.textContent,items:p.querySelectorAll('li').length,runHistoryVisible:!!document.querySelector('[data-scheduled-run-detail]'),x:r.x+r.width/2,y:r.y+r.height/2}})()`)
   assert.ok(promptFacts.scroll > promptFacts.client + 300 && promptFacts.client < 800, `long prompt is independently scrollable: ${JSON.stringify(promptFacts)}`)
   assert.ok(promptFacts.tabIndex === 0 && promptFacts.label && promptFacts.heading === 'Overview' && promptFacts.strong === 'rendered' && promptFacts.items === 48 && !promptFacts.runHistoryVisible, `task detail contains rendered instructions without run history: ${JSON.stringify(promptFacts)}`)
-  assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-scheduled-prompt]').parentElement).borderWidth`), '1px', 'the read-only task prompt has four borders')
+  const promptBorder = await evaluate(`getComputedStyle(document.querySelector('[data-scheduled-prompt]').parentElement).borderWidth`)
+  assert.match(promptBorder, /^(0\.5|1)px$/, 'the read-only prompt has a thin border on all four sides')
   const promptLink = href => `document.querySelector(${JSON.stringify(`[data-scheduled-prompt] a[href="${href}"]`)})`
   const siteLink = promptLink(website)
+  const monoLink = promptLink(monoWebsite)
+  const monoIcon = `${monoLink}?.querySelector('[data-markdown-link-icon]')?.firstElementChild`
   const favicon = `${siteLink}?.firstElementChild?.querySelector('img')`
   const expectFavicon = theme => waitFor(`${favicon}?.src === ${JSON.stringify(faviconData(theme))} && ${favicon}.naturalWidth > 0`)
   await expectFavicon('light')
@@ -247,19 +256,52 @@ app.whenReady().then(()=>{
   await waitFor(`${fileLink}.querySelector('img').naturalWidth > 0`)
   const iconLayout = link => evaluate(`(() => {
     const anchor = ${link};
-    const image = anchor.querySelector('img');
+    const image = anchor.querySelector('[data-markdown-link-icon]').firstElementChild;
     const box = image.getBoundingClientRect();
+    const padding = parseFloat(getComputedStyle(image).paddingRight);
     const label = document.createRange();
     label.setStart(anchor.lastChild, 0);
     label.setEnd(anchor.lastChild, 1);
     return {
-      width: box.width, height: box.height, leadingSpace: anchor.previousSibling.textContent,
-      gap: label.getBoundingClientRect().left - box.right + parseFloat(getComputedStyle(image).paddingRight)
+      width: box.width - padding, height: box.height, leadingSpace: anchor.previousSibling.textContent,
+      gap: label.getBoundingClientRect().left - box.right + padding
     };
   })()`)
   const webLayout = await iconLayout(siteLink)
   const fileLayout = await iconLayout(fileLink)
   assert.deepEqual(webLayout, fileLayout, 'web and file images share the same canvas and surrounding spacing')
+  const expectMonoFavicon = async theme => {
+    await waitFor(monoIcon)
+    assert.deepEqual(await iconLayout(monoLink), webLayout, `the ${theme} monochrome icon preserves the link canvas and spacing`)
+    // Sample the painted disc and its transparent corner, not just the declared
+    // color: a failed mask or an unmasked solid square must not pass. Allow for
+    // the first compositor frames after a theme change or offline reload.
+    let pixels
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const clip = await evaluate(`(() => {
+        const box = ${monoIcon}.getBoundingClientRect();
+        const side = Math.round(box.height);
+        return { x: Math.round(box.left), y: Math.round(box.top), width: side, height: side, scale: 1 };
+      })()`)
+      const { data } = await send('Page.captureScreenshot', { format: 'png', clip })
+      pixels = await evaluate(`(async () => {
+        const image = new Image();
+        image.src = 'data:image/png;base64,${data}';
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 5;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image, 0, 0, 5, 5);
+        const rgb = i => [...ctx.getImageData(i, i, 1, 1).data].slice(0, 3);
+        return { center: rgb(2), corner: rgb(0) };
+      })()`)
+      const light = theme === 'light'
+      if (pixels.center.every(c => light ? c < 40 : c > 215) && pixels.corner.every(c => light ? c > 175 : c < 80)) return
+      await pause(50)
+    }
+    assert.fail(`expected a visible ${theme === 'light' ? 'black' : 'white'} favicon on the ${theme} surface: ${JSON.stringify(pixels)}`)
+  }
+  await expectMonoFavicon('light')
   const clips = await evaluate(`(() => {
     const image = ${favicon};
     const box = image.getBoundingClientRect();
@@ -288,11 +330,16 @@ app.whenReady().then(()=>{
   await evaluate('getSelection().removeAllRanges()')
   await emulateTheme('dark')
   await expectFavicon('dark')
+  await expectMonoFavicon('dark')
   assert.deepEqual(await iconLayout(siteLink), webLayout, 'choosing the dark favicon preserves the native link box')
   assert.equal(faviconRequests.filter(path => path === '/docs').length, 1, 'theme changes reuse the page icon declarations')
   assert.ok(!faviconRequests.includes('/script.js') && !faviconRequests.includes('/unrelated.png'), 'reading favicon declarations leaves the rest of the page inert')
   await emulateTheme('light')
   await expectFavicon('light')
+  await expectMonoFavicon('light')
+  for (const path of ['/mono', '/mono.svg']) {
+    assert.equal(faviconRequests.filter(url => url === path).length, 1, `theme changes reuse ${path} without another request`)
+  }
   await screenshot('task-prompt-top')
   await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: promptFacts.x, y: promptFacts.y, deltaX: 0, deltaY: 420 })
   await waitFor(`document.querySelector('[data-scheduled-prompt]').scrollTop > 50`)
@@ -361,7 +408,7 @@ app.whenReady().then(()=>{
       transparent: [field, field.parentElement].every(node => getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)')
     };
   })()`)
-  assert.deepEqual(sourceStyle, { border: '1px', transparent: true }, 'the source editor shares the four-sided preview frame')
+  assert.deepEqual(sourceStyle, { border: promptBorder, transparent: true }, 'the source editor shares the four-sided preview frame')
   await screenshot('task-prompt-source')
   await replaceSource('  ')
   await click(saveContent)
@@ -417,13 +464,13 @@ app.whenReady().then(()=>{
     return [...editor.querySelectorAll('button[aria-haspopup="listbox"],button[aria-controls="scheduled-model-picker-panel"],[data-scheduled-time] button[aria-haspopup="dialog"]')]
       .map(button => {
         const style = getComputedStyle(button)
-        return { height:button.getBoundingClientRect().height, fill:style.backgroundColor, border:style.borderWidth }
+        return { height:button.getBoundingClientRect().height, fill:style.backgroundColor, border:style.borderWidth, shadow:style.boxShadow }
       })
   })()`)
   assert.ok(pickerFaces.length >= 6 && new Set(pickerFaces.map(face=>face.height)).size === 1,
     `the form's selects, model, permission and time pickers share one height: ${JSON.stringify(pickerFaces)}`)
-  assert.ok(pickerFaces.every(face => face.border === '0px' && face.fill !== 'rgba(0, 0, 0, 0)'),
-    'form pickers have a fill without a border, including the model and permission controls')
+  assert.ok(pickerFaces.every(face => face.border === promptBorder && face.fill === 'rgba(0, 0, 0, 0)' && face.shadow !== 'none'),
+    'form pickers share the thin prompt frame and shadow, including the model and permission controls')
   // The model trigger is elastic: it shows the whole label whenever the row has
   // room and only truncates inside the row's width.
   const modelFit = () => evaluate(`(()=>{const trigger=document.querySelector(${JSON.stringify(`${modal} button[aria-controls="scheduled-model-picker-panel"]`)}),field=trigger.closest('div.flex.flex-col'),box=trigger.getBoundingClientRect(),fieldBox=field.getBoundingClientRect(),labels=[...trigger.querySelectorAll('span.truncate')];return{button:+box.width.toFixed(1),field:+fieldBox.width.toFixed(1),inside:+(fieldBox.right-box.right).toFixed(1),labels:labels.map(label=>({client:label.clientWidth,scroll:label.scrollWidth}))}})()`)
@@ -751,12 +798,15 @@ app.whenReady().then(()=>{
   await pause(100)
   assert.deepEqual(await evaluate('window.__scheduledFixture.mutationCalls()'), [], 'disabled controls and Enter cannot dispatch scheduled-session mutations')
   await click(`document.querySelector('[data-titlebar-more]')`)
-  await click(`document.querySelector('button[aria-label="Context usage"],button[aria-label="上下文用量"]')`)
+  const contextRing = `document.querySelector('button[aria-label="Context usage"],button[aria-label="上下文用量"]')`
+  await click(contextRing)
   // The ring shows an estimate. System prompt inspection lives in the Context rail.
-  const estimate = `/Session context estimate|会话上下文估算|工作階段上下文估算/.test(document.body.innerText)`
-  await waitFor(estimate)
+  await waitFor(`${contextRing}.getAttribute('aria-controls')`)
+  const contextId = await evaluate(`${contextRing}.getAttribute('aria-controls')`)
+  const contextPopover = `document.getElementById(${JSON.stringify(contextId)})`
+  await waitFor(`${contextPopover}?.innerText.includes('~42 / 128.0K')`)
   for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
-  await waitFor(`!(${estimate})`)
+  await waitFor(`!${contextPopover}`)
   for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'C', code: 'KeyC', modifiers: 10, windowsVirtualKeyCode: 67 })
   await waitFor(`document.querySelector('[data-sidebar-tab="context"] [role=tab][aria-selected="true"]')`)
   const promptToggle = "document.querySelector('[data-context-system-prompt] button[aria-expanded]')"
@@ -784,6 +834,7 @@ app.whenReady().then(()=>{
       const observer = new MutationObserver(() => {
         if (!${siteLink}) return;
         window.__firstScheduledFavicon = ${favicon}?.src ?? '';
+        window.__firstScheduledMonoIcon = Boolean(${monoIcon});
         observer.disconnect();
       });
       observer.observe(document.body, { childList: true, subtree: true });
@@ -791,9 +842,11 @@ app.whenReady().then(()=>{
     await click(scheduledButton)
     await waitFor(`window.__firstScheduledFavicon !== null`)
     assert.equal(await evaluate('window.__firstScheduledFavicon'), faviconData(theme), `the cached ${theme} icon is present in the first render after reloading the app`)
+    assert.equal(await evaluate('window.__firstScheduledMonoIcon'), true, `the cached monochrome icon is present on the first ${theme} render`)
     await expectFavicon(theme)
+    await expectMonoFavicon(theme)
   }
-  assert.equal(faviconRequests.length, requestsBeforeReload, 'cached light and dark images render offline without rereading the site')
+  assert.equal(faviconRequests.length, requestsBeforeReload, 'cached themed and monochrome images render offline without rereading the site')
 
   assert.deepEqual(exceptions, [], 'no renderer exception while opening editor and dropdowns')
   console.log(`ok   scheduled editor: ${Math.round(openMs)}ms to mount, ${Math.round(layout.width)}×${Math.round(layout.height)}, 64-model menu ${Math.round(modelMs)}ms, 60-minute grid ${Math.round(minuteMs)}ms, stable first frames`)

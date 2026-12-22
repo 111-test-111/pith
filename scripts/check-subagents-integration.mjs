@@ -361,9 +361,7 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
   const forkPath = SessionManager.open(parentPath).createBranchedSession(parent.getLeafId())
   const app = Object.create(PiManager.prototype)
   app.bundledSkills = {}
-  app.jevPreferences = { mode: 'workflow', choice: true, score: true, noul: true }
   app.trajectory = { write: async () => {}, settle: async () => {}, dispose: async () => {} }
-  app.jevService = { enabledQuestionTypes: () => [], cancel() {}, dispose() {} }
   const refusals = [], rosterEvents = []
   Object.assign(app, { checkoutCoordinator: new CheckoutCoordinator(), sessions: new Map(), planSequences: new Map(), sessionBuilds: new Map(), visionRevisions: new Map(),
     emit: (name, value) => { if (name === 'pi:event' && value.type === 'subagents_update') rosterEvents.push(value) },
@@ -386,7 +384,6 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
   assert.deepEqual((await app.peekSession(childPath)).subagentRun, { runId: 'initial', status: 'completed', seq: 0 })
   const managed = await app.buildSession(child, false); await managed.lifecyclePromise; sessions.push(managed.session)
   assert(managed.subagentChild)
-  assert.equal(managed.jevWorkflow, undefined, 'mandatory Jev never wraps a subagent recursively')
   let calls = 0
   managed.session.agent.streamFunction = () => { calls++; return stream(assistant(text('should not run'))) }
   await app.checkoutCoordinator.withExclusive(temporary, 'restore', async () => {
@@ -582,7 +579,6 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
   {
     const manager = SessionManager.create(temporary, sessionsDir); await materialize(manager)
     const sender = SessionManager.create(temporary, sessionsDir, { parentSession: manager.getSessionFile() })
-    app.jevPreferences.mode = 'off'
     app.rewindClient = { call: async () => undefined }
     const parent = await app.buildSession(manager, false)
     const { session } = parent

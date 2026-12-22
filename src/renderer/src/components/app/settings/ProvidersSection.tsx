@@ -170,10 +170,10 @@ export function ProvidersSection() {
                 </>}
               />
 
-              <SettingsGroup title={t('settings.providerConnections')} description={t('settings.providerConnectionsHint')}>
+              <SettingsGroup divided={false} title={t('settings.providerConnections')} description={t('settings.providerConnectionsHint')}>
                 {configured.length > 0 ? (
-                  <div className="py-4">
-                    <Input value={query} onChange={setQuery} leftIcon={<Search />}
+                  <div className="pb-2">
+                    <Input value={query} onChange={setQuery} leftIcon={<Search />} classNames={{ input: 'text-sm' }}
                       placeholder={t('settings.searchProviders')} aria-label={t('settings.searchProviders')} />
                   </div>
                 ) : null}
@@ -183,7 +183,7 @@ export function ProvidersSection() {
                       key={provider.id}
                       data-provider-connection={provider.id}
                       variant="ghost"
-                      className="h-auto w-full min-w-0 justify-start gap-3 rounded-none px-0 py-3.5 text-left"
+                      className="h-auto w-full min-w-0 justify-start gap-3 rounded-control px-3 py-3.5 text-left"
                       aria-label={t('settings.viewProvider', { name: provider.name })}
                       onClick={() => setSelection(provider.id)}
                     >

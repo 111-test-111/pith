@@ -49,7 +49,7 @@ export function MultiSelectTrigger({
         context.setOpen(true);
       }}
       className={cn(
-        // local patch (pi-app): editable pickers share the borderless trigger.
+        // local patch (pi-app): editable pickers share the field frame.
         COMBOBOX_TRIGGER_FRAME,
         "relative z-20 flex w-full min-w-52 cursor-text items-center gap-2 py-0.5 text-foreground",
         context.disabled && "pointer-events-none opacity-50",

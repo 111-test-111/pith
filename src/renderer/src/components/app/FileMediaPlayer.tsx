@@ -167,7 +167,7 @@ export function FileMediaPlayer({ path, kind }: { path: string; kind: 'audio' | 
       </div> : <>
         <div className="flex min-w-0 items-center gap-3 px-4 pb-1 pt-4">
           <span className="flex size-9 shrink-0 items-center justify-center rounded-item bg-primary/10 text-primary"><MusicNote aria-hidden className="size-4" /></span>
-          <MiddleEllipsis name={name} className="min-w-0 text-sm font-medium" />
+          <MiddleEllipsis name={name} className="min-w-0 text-sm" />
         </div>
         <audio {...mediaProps} aria-label={t('files.media.audioAria', { name })} />
       </>}

@@ -186,7 +186,7 @@ export function Heatmap({ label, points, ...options }: PlotOptions & { label: st
       })}
     </Plot>
     {max > min ? <div data-visualization-legend className="flex flex-wrap items-center gap-2 text-caption tabular-nums text-muted-foreground">
-      <span>{options.format(min)}</span><span aria-hidden="true" className="visualization-heatmap-ramp h-2 w-24 rounded-detail" />
+      <span>{options.format(min)}</span><span aria-hidden="true" className="visualization-heatmap-ramp h-2 w-24 rounded-capsule" />
       <span>{options.format(max)}</span>
     </div> : null}
   </>

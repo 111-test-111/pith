@@ -6,7 +6,7 @@ import { FadeScroll } from '@/components/app/FadeScroll'
 import { useI18n } from '@/i18n'
 import { useOpenWebLink } from '@/lib/browser/open-link'
 import { FORM_INPUT_LABEL, FORM_PANEL_TITLE } from '@/lib/form-standard'
-import { Brain, ExternalLink, Globe, Puzzle, Terminal } from '@/lib/icons'
+import { Brain, ExternalLink, Globe2, Puzzle, Terminal } from '@/lib/icons'
 import { buildMcpPreset, MCP_PRESET_CATEGORIES, MCP_PRESETS, type CatalogPreset, type McpPresetId } from '@/lib/mcp-presets'
 import type { McpServerEntry } from '@/lib/mcp-config'
 import { cn } from '@/lib/utils'
@@ -67,7 +67,7 @@ const ARTWORK: Record<Exclude<McpPresetId, 'sequential-thinking'>, { src: string
 export function McpServerIcon({ preset, transport }: { preset?: CatalogPreset; transport?: 'stdio' | 'http' | 'registered' }) {
   const id = preset?.id
   const artwork = id && id !== 'sequential-thinking' ? ARTWORK[id] : undefined
-  const Fallback = id === 'sequential-thinking' ? Brain : transport === 'stdio' ? Terminal : transport === 'registered' ? Puzzle : Globe
+  const Fallback = id === 'sequential-thinking' ? Brain : transport === 'stdio' ? Terminal : transport === 'registered' ? Puzzle : Globe2
   return (
     <span aria-hidden="true" data-mcp-brand={id} className="grid size-9 shrink-0 place-items-center rounded-control bg-muted/65 text-muted-foreground">
       {artwork?.tint ? (
@@ -96,7 +96,7 @@ export function McpCatalog({ query, configured, disabled, onSelect }: {
   const available = MCP_PRESETS.filter((preset) => !configured.has(preset.id) && matches(preset, query))
   return (
     <section aria-labelledby="mcp-catalog-title">
-      <h3 id="mcp-catalog-title" className="mb-4 text-base font-semibold text-foreground">{t('mcp.catalog.title')}</h3>
+      <h3 id="mcp-catalog-title" className="mb-4 text-base font-medium text-foreground">{t('mcp.catalog.title')}</h3>
       {available.length === 0 ? (
         <p className="rounded-card border border-border/70 px-4 py-6 text-sm text-muted-foreground">
           {t(query ? 'mcp.catalog.noMatches' : 'mcp.catalog.allConfigured')}
@@ -115,7 +115,7 @@ export function McpCatalog({ query, configured, disabled, onSelect }: {
                       <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
                         <div className="flex min-w-0 flex-1 items-center gap-2">
                           <McpServerIcon preset={preset} />
-                          <span className="min-w-0 text-sm font-semibold leading-ui-tight text-foreground">{preset.name}</span>
+                          <span className="min-w-0 text-sm font-medium leading-ui-tight text-foreground">{preset.name}</span>
                         </div>
                         <Button
                           variant={preset.connection.kind === 'documentation' ? 'ghost' : 'outline'}

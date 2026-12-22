@@ -35,7 +35,7 @@ export function FileSearchRow({ inputRef, query, options, supportedModes = modes
   const [composingText, setComposingText] = useState<string>()
   const symbol = (mode: keyof FileSearchOptions) => <span aria-hidden className={mode === 'wholeWord' ? 'underline underline-offset-2' : undefined}>{t(`files.findSymbol.${mode}`)}</span>
   const toggle = (mode: keyof FileSearchOptions) => onOptions({ ...options, [mode]: !options[mode] })
-  const controls = supportedModes.map(mode => <Tooltip key={mode} content={t(`files.${mode}`)}><Button variant="ghost" size="icon" className={cn('size-5 rounded-detail text-caption font-medium', options[mode] && 'bg-muted text-primary')} aria-label={t(`files.${mode}`)} aria-pressed={options[mode]} onClick={() => toggle(mode)}>{symbol(mode)}</Button></Tooltip>)
+  const controls = supportedModes.map(mode => <Tooltip key={mode} content={t(`files.${mode}`)}><Button variant="ghost" size="icon" className={cn('size-5 rounded-detail text-caption', options[mode] && 'bg-muted text-primary')} aria-label={t(`files.${mode}`)} aria-pressed={options[mode]} onClick={() => toggle(mode)}>{symbol(mode)}</Button></Tooltip>)
   return <div {...rowProps} className="@container/find flex min-h-9 shrink-0 items-center gap-0.5 border-b border-border/40 px-1 py-0.5" onKeyDown={event => {
     if (composition.current || event.nativeEvent.isComposing || event.keyCode === 229) {
       if (event.key === 'Escape' || event.key === 'Enter') event.stopPropagation()

@@ -84,7 +84,7 @@ export function SkillsSection() {
         onChange={setQuery}
         placeholder={t('settings.skillSearchPlaceholder')}
         aria-label={t('settings.skillSearchPlaceholder')}
-
+        classNames={{ input: 'text-sm' }}
       />
 
       {filtered.length === 0 ? (
@@ -176,11 +176,11 @@ function SkillDetail({
     <div className="flex min-w-0 flex-1 flex-col gap-5">
       <div className="min-w-0 space-y-2">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="min-w-0 truncate text-sm font-semibold text-foreground">
+          <span className="min-w-0 truncate text-sm text-foreground">
             {skill.name}
           </span>
           {skill.packageName ? (
-            <span className="shrink-0 rounded-control bg-muted px-2 py-0.5 text-caption font-medium text-muted-foreground">
+            <span className="shrink-0 rounded-control bg-muted px-2 py-0.5 text-caption text-muted-foreground">
               {skill.packageName}
             </span>
           ) : null}
@@ -247,7 +247,7 @@ function SkillDetail({
           not stretch the page); `grow` spends the spare height when the list
           is taller, and `overflow-y-auto` still scrolls the document inside. */}
       <section className="flex grow flex-col">
-        <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        <p className="mb-2 text-xs uppercase tracking-wide text-muted-foreground">
           {t('settings.skillPreview')}
         </p>
         {readError ? (

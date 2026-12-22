@@ -405,7 +405,7 @@ export function RewindDialog({ sessionPath, messageTimestamp, messageEntryId, in
       <CenterMorphModalContent ariaLabel={t('rewind.title')} ariaDescribedBy={descriptionId} closeButtonLabel={t('rewind.close')} showCloseButton={!executing} dismissible={!executing} suspended={confirming} className="max-w-5xl">
       <div data-rewind-panel className="flex h-[min(760px,calc(100dvh-96px))] min-h-0 flex-col">
         <div className="shrink-0 border-b border-border px-5 py-4 pr-14">
-          <h2 className="flex items-center gap-2 text-base font-semibold"><Rewind className="size-4" />{t('rewind.title')}</h2>
+          <h2 className="flex items-center gap-2 text-base font-medium"><Rewind className="size-4" />{t('rewind.title')}</h2>
           <p id={descriptionId} className="mt-1.5 text-xs leading-ui text-muted-foreground">{t('rewind.description')}</p>
         </div>
         <div className="flex min-h-0 flex-1 max-sm:flex-col">
@@ -499,7 +499,7 @@ export function RewindDialog({ sessionPath, messageTimestamp, messageEntryId, in
     <CenterMorphModal open={!!sessionPath && confirming} onOpenChange={changeConfirmOpen}>
       <CenterMorphModalContent ariaLabel={t(confirmTitle)} ariaDescribedBy={confirmDescriptionId} closeButtonLabel={t('rewind.close')} initialFocusRef={cancelConfirmRef} className="max-w-lg">
       <div className="p-6">
-        <h2 className="flex items-center gap-2 text-base font-semibold"><AlertTriangle className="size-5 text-destructive" />{t(confirmTitle)}</h2>
+        <h2 className="flex items-center gap-2 text-base font-medium"><AlertTriangle className="size-5 text-destructive" />{t(confirmTitle)}</h2>
         <div id={confirmDescriptionId} className="mt-3 space-y-2 text-sm leading-ui-loose text-muted-foreground">
           {restoreConfirmation && !singleFile ? <p>{historyLabel ?? t(`rewind.explain.${restoreConfirmation.mode}`)}</p> : null}
           <p>{singleFile ? t('rewind.forceFileDescription') : t('rewind.forceDescription', { count: confirmPreview?.changes.length ?? 0 })}</p>
@@ -511,7 +511,7 @@ export function RewindDialog({ sessionPath, messageTimestamp, messageEntryId, in
         {singleFile ? <p className="mt-3 break-all rounded-control bg-muted/40 p-3 text-sm font-medium">{singleFile}</p> : null}
         <div className="mt-5 flex justify-end gap-2">
           <Button ref={cancelConfirmRef} variant="outline" size="sm" onClick={cancelConfirm}>{t('common.cancel')}</Button>
-          <Button variant="destructive" size="sm" className="hover:bg-destructive hover:text-white" onClick={() => restoreConfirmation && void commit(restoreConfirmation, !!partialPaths.length)}>{t(partialPaths.length ? 'rewind.partialConfirm' : 'rewind.forceConfirm')}</Button>
+          <Button variant="destructive" size="sm" className="bg-destructive/5 focus-visible:bg-destructive/10" onClick={() => restoreConfirmation && void commit(restoreConfirmation, !!partialPaths.length)}>{t(partialPaths.length ? 'rewind.partialConfirm' : 'rewind.forceConfirm')}</Button>
         </div>
       </div>
       </CenterMorphModalContent>

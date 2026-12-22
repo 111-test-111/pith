@@ -137,7 +137,7 @@ export function TokenActivityPanel({ stats, today }: { stats: UsageStatsDTO; tod
       </div>
 
       <div className="mt-4 border-t border-border/60 pt-4">
-        <h3 id="token-activity-title" className="text-sm font-semibold text-foreground">
+        <h3 id="token-activity-title" className="text-sm font-medium text-foreground">
           {t('settings.tokenActivity.title')}
         </h3>
         <p className="mt-0.5 text-xs leading-ui-tight text-muted-foreground">

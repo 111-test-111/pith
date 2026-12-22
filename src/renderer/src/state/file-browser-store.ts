@@ -123,7 +123,7 @@ export class FileBrowserStore {
     this.positioned.set(tab.path, tab.visit)
     return tab.line
   }
-  setView(path: string, view: FileView) { this.set({ tabs: this.state.tabs.map(tab => tab.path === path ? { ...tab, view, line: undefined } : tab) }) }
+  setView(path: string, view: FileView) { this.set({ tabs: this.state.tabs.map(tab => tab.path === path ? { ...tab, view, line: undefined, endLine: undefined } : tab) }) }
   setPreviewState(path: string, patch: NonNullable<FileTab['previewState']>) { this.set({ tabs: this.state.tabs.map(tab => tab.path === path ? { ...tab, previewState: { ...tab.previewState, ...patch } } : tab) }) }
   toggleTree(path?: string | null) {
     if (path) this.set({ tabs: this.state.tabs.map(tab => tab.path === path ? { ...tab, treeOpen: !tab.treeOpen } : tab) })

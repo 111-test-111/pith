@@ -78,9 +78,6 @@ function createWindow(): BrowserWindow {
     show: false,
     title: 'Pith',
     icon: join(iconDirectory, process.platform === 'win32' ? 'icon.ico' : '512x512.png'),
-    // A vibrancy window (macOS, window-chrome.ts) must not paint an opaque
-    // backing — the material itself is what shows behind the page.
-    backgroundColor: process.platform === 'darwin' ? '#00000000' : '#1e1e1e',
     webPreferences: {
       preload: join(__dirname, '../preload/index.mjs'),
       contextIsolation: true,
@@ -177,6 +174,8 @@ app.whenReady().then(async () => {
   // BrowserWindow.icon does not set the macOS Dock icon during development.
   if (process.platform === 'darwin') app.dock?.setIcon(join(iconDirectory, '512x512.png'))
   const pi = createPiManager()
+  // Overlap sidebar discovery with BrowserWindow and renderer startup.
+  pi.startSessionList()
   // Hydrate the last snapshot and start the worker scan without holding the window.
   pi.startUsageStats()
   const isQuitting = registerIpc(pi)

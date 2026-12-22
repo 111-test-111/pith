@@ -170,6 +170,11 @@ try {
   const pendingLoadResources = new Set()
   const fixture = createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://fixture.test')
+    if (url.pathname === '/mono.svg') {
+      response.writeHead(200, { 'Content-Type': 'image/svg+xml' })
+      response.end('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="6" fill="black"/></svg>')
+      return
+    }
     if (url.pathname === '/loading-redirect') {
       response.writeHead(302, { Location: '/loading', 'Cache-Control': 'no-store' })
       response.end()
@@ -295,7 +300,8 @@ try {
       return
     }
     response.writeHead(200, { 'Content-Type': 'text/html' })
-    response.end(`<!doctype html><html><head><title>${popup ? 'Popup fixture' : next ? 'Next fixture' : 'Browser fixture'}</title></head>
+    const icon = url.pathname === '/' || next ? '<link rel="icon" href="/mono.svg" type="image/svg+xml">' : ''
+    response.end(`<!doctype html><html><head><title>${popup ? 'Popup fixture' : next ? 'Next fixture' : 'Browser fixture'}</title>${icon}</head>
       <body><main>
         <h1 style="padding:30px;font-size:24px">${popup ? 'Popup page' : next ? 'Next page' : 'Findable browser fixture'}</h1>
         ${popup ? '' : `<input aria-label="Fixture field" value="before">
@@ -691,12 +697,40 @@ try {
   await eventually(() => evaluate(`(localStorage.getItem('pi-app:browser-history')??'').includes(${JSON.stringify(fixtureUrl)})`), 'history', 10_000)
   pass('flow', 'human URL-bar navigation drives the real guest; did-navigate records recents + history')
 
+  // Decode the actual CSS mask: the fixture disk has an opaque center and transparent corners.
+  const faviconColor = (row, label) => eventually(() => evaluate(String.raw`(async () => {
+    const mask = (${row})?.querySelector('span[data-favicon-mask]');
+    if (!mask?.offsetWidth || !mask.offsetHeight || !mask.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return;
+    const { maskImage, backgroundColor } = getComputedStyle(mask);
+    if (backgroundColor !== getComputedStyle(document.body).color) return;
+    const src = maskImage.match(/^url\("(data:image\/[^"]+)"\)$/)?.[1];
+    if (!src) return;
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.drawImage(image, 0, 0, 16, 16);
+    if (ctx.getImageData(8, 8, 1, 1).data[3] && !ctx.getImageData(0, 0, 1, 1).data[3]) return backgroundColor;
+  })()`), `${label} renders the fixture favicon as a foreground mask`, 10_000)
+  const activeTab = `document.querySelector('[data-browser-tab] [role=tab][aria-selected="true"]')`
+  await faviconColor(activeTab, 'browser tab')
+  const browserMenu = '[data-browser-toolbar] button[aria-label="More options"]'
+  await click(browserMenu)
+  await eventually(() => evaluate(`Boolean(document.querySelector('[data-browser-menu]'))`), 'browser menu opens')
+  await evaluate(`[...document.querySelectorAll('[data-browser-menu] button')].find(el => el.textContent.trim() === 'History').click()`)
+  const historyRow = `[...document.querySelectorAll('[data-browser-history] span')].find(el => el.textContent === ${JSON.stringify(fixtureUrl)})?.closest('button')`
+  await faviconColor(historyRow, 'history row')
+  await click(browserMenu)
+  await eventually(() => evaluate(`!document.querySelector('[data-browser-history]')`), 'history closes before opening the new-tab picker')
+
   const railNewTab = '[data-sidebar-tabs] button[aria-label="New tab"]'
   const recentPage = `[data-sidebar-tab-picker] [data-sidebar-recent=${JSON.stringify(fixtureUrl)}]`
   const originalPages = await rowIds()
   await click(railNewTab)
   await eventually(() => evaluate(`document.querySelector(${JSON.stringify(recentPage)})?.textContent.includes('Browser fixture')`), 'recent website has its saved title in the rail picker')
   const recentRow = `document.querySelector(${JSON.stringify(recentPage)})`
+  await faviconColor(recentRow, 'recent website')
+  pass('ui', 'browser tab, history and recent websites paint the monochrome fixture favicon in the theme foreground')
   assert.equal(await evaluate(`${recentRow}.innerText.trim().split('\\n').at(-1)`), fixtureUrl, 'the second line contains the full recent URL')
   const recentPoint = await evaluate(`(() => {
     const row = ${recentRow};
@@ -1218,24 +1252,45 @@ try {
   // ================= Theme (iron 11 live) ====================================
   // playwright's connection pins prefers-color-scheme:light on foreign targets;
   // the service must defeat it: emulateMedia(null) reset + app theme injected
-  // via Emulation.setEmulatedMedia. Drive the real ThemeButton; read the
-  // guest's matchMedia through playwright.
-  const themeLabel = () => evaluate('document.querySelector(\'button[aria-label^="Theme:"]\')?.getAttribute("aria-label") ?? "(missing)"')
-  const originalThemeLabel = await themeLabel()
-  // Each click runs a view-transition reveal; clicking faster than the reveal
-  // skips the previous transition (AbortError, unhandled) — space the clicks.
-  const themeStep = async () => { await click('button[aria-label^="Theme:"]'); await pause(900) }
-  let themeClicks = 0
-  while (!(await themeLabel()).includes('Dark') && themeClicks < 4) { await themeStep(); themeClicks += 1 }
-  assert.ok((await themeLabel()).includes('Dark'), 'theme cycled to Dark')
-  await eventually(() => guest.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), 'guest prefers dark after the app theme switch', 15_000)
-  themeClicks = 0
-  while (!(await themeLabel()).includes('Light') && themeClicks < 3) { await themeStep(); themeClicks += 1 }
-  await eventually(async () => !(await guest.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches)), 'guest prefers light after switching back', 15_000)
+  // via Emulation.setEmulatedMedia. Drive Settings → Appearance and check
+  // both the selected preference (including System) and the resolved scheme.
+  const appearanceTab = '.z-40 [role=tab][title="Appearance"]'
+  const themeLabels = `[...document.querySelectorAll('.z-40 [role=radiogroup] label')].filter(el =>
+    el.checkVisibility({ opacityProperty: true }) && ['Light', 'Dark', 'System'].includes(el.textContent.trim()))`
+  const checkedTheme = `${themeLabels}.find(el => el.querySelector('[role=radio][aria-checked=true]'))?.textContent.trim()`
+  const openAppearance = async () => {
+    await click('button[aria-label="Settings"]')
+    await eventually(() => evaluate(`Boolean(document.querySelector('${appearanceTab}'))`), 'Appearance settings tab')
+    await click(appearanceTab)
+    return eventually(() => evaluate(checkedTheme), 'selected theme in Appearance')
+  }
+  const selectTheme = async (label, scheme = label.toLowerCase()) => {
+    await evaluate(`${themeLabels}.find(el => el.textContent.trim() === ${JSON.stringify(label)}).querySelector('[role=radio]').click()`)
+    await eventually(() => evaluate(`${checkedTheme} === ${JSON.stringify(label)} && document.documentElement.classList.contains(${JSON.stringify(scheme)})`), `app selects ${label} and renders ${scheme}`)
+    await eventually(() => guest.evaluate(value => matchMedia('(prefers-color-scheme: ' + value + ')').matches, scheme), `guest prefers ${scheme} for ${label}`, 15_000)
+  }
+  const closeAppearance = async () => {
+    await click('button[aria-label="Back to chat"]')
+    await eventually(() => evaluate('!document.querySelector(\'[data-shortcut-passthrough="openSettings"]\')'), 'settings exit before inspecting the browser tab')
+  }
+  const originalTheme = await openAppearance()
+  const originalScheme = await evaluate('document.documentElement.classList.contains("dark") ? "dark" : "light"')
+  try {
+    await selectTheme('Light')
+    await selectTheme('Dark')
+    await closeAppearance()
+    const darkFavicon = await faviconColor(activeTab, 'dark browser tab')
+    await openAppearance()
+    await selectTheme('Light')
+    await closeAppearance()
+    const lightFavicon = await faviconColor(activeTab, 'light browser tab')
+    assert.notEqual(lightFavicon, darkFavicon, 'the visible tab favicon changes color with the app theme')
+  } finally {
+    if (!await evaluate(`Boolean(document.querySelector('${appearanceTab}'))`)) await openAppearance()
+    await selectTheme(originalTheme, originalScheme)
+    await closeAppearance()
+  }
   iron(11, 'live', 'playwright’s forced prefers-color-scheme is defeated: driving the app theme light→dark→light flips the guest’s matchMedia both ways (emulateMedia(null) reset + Emulation.setEmulatedMedia reapply)')
-  themeClicks = 0
-  while ((await themeLabel()) !== originalThemeLabel && themeClicks < 3) { await themeStep(); themeClicks += 1 } // restore
-  await pause(600) // let the last reveal finish before further hit-testing
 
   // ---- Screenshot of the populated pane (best effort). ----------------------
   if (process.env.PI_BROWSER_SCREENSHOT_DIR) {
@@ -1290,8 +1345,7 @@ try {
       const wv=document.querySelector('webview'); const r=wv.getBoundingClientRect();
       return {x:r.x+${target.x},y:r.y+${target.y}};
     })())`))
-    // The theme view-transition reveal hides the live DOM from hit-testing
-    // while it runs; wait until the capture layer is the top hit-test target.
+    // Wait until the capture layer is the top hit-test target.
     await eventually(() => evaluate(`document.elementFromPoint(${point.x},${point.y})?.hasAttribute('data-browser-annotate-capture')`), 'capture layer hit-testable', 15_000)
     await cdpClick(point.x, point.y)
   }
@@ -2029,53 +2083,18 @@ try {
   iron(13, 'source', ruleSourceMessage[13])
 
   // ---- Verdicts --------------------------------------------------------------
-  // Two APP-COSMETIC exception classes are filtered from the renderer
-  // exception bar; both are named by source, matched as narrowly as possible,
-  // and printed with counts when they occur. Everything else still fails the
-  // run.
-  // 1) useThemeReveal (components/motion/theme-toggle.tsx) wraps each theme
-  //    click in document.startViewTransition and only attaches `.finally` to
-  //    vt.finished — when a transition is SKIPPED (a click outrunning the
-  //    previous reveal; Chromium aborts it) `finished` rejects with no
-  //    handler. That rejection is the skipped ANIMATION, not the toggle —
-  //    the theme state is already applied (iron 11's live round trip proves
-  //    it). The 900ms click spacing reduces these but cannot eliminate them
-  //    (reveal duration varies with load).
-  // 2) Electron 44 webview teardown, one per closed page, thrown from
-  //    Electron's ISOLATED world (exceptionDetails.url
-  //    node:electron/js2c/isolated_bundle — not app code, hence uncatchable
-  //    app-side) inside the DESIGNED close path: service.ts closePage removes
-  //    the page from the registry, the renderer unmounts <webview>, and the
-  //    unmount itself destroys the guest (page.close() hangs — iron rule 2);
-  //    dissociating the already-dying guest then rejects asynchronously with
-  //    "Invalid guestInstanceId" via React's unmount microtask. Timing-
-  //    dependent (not every run produces it), but every real close can. The
-  //    close behavior itself is asserted green by the strip-close leg.
-  const cosmeticException = (detail) => {
-    const description = String(detail?.exception?.description ?? '')
-    if ((detail?.exception?.className === 'DOMException' || detail?.exception?.name === 'AbortError') && /^AbortError: Transition was skipped/.test(description)) return 'useThemeReveal view-transition skip (AbortError: Transition was skipped)'
-    if (detail?.url === 'node:electron/js2c/isolated_bundle' && detail?.exception?.className === 'Error' && /^Error: Invalid guestInstanceId: \d+/.test(description)) return 'Electron webview teardown on the designed close path (Invalid guestInstanceId)'
-    return null
-  }
-  const cosmeticKinds = new Map()
-  for (const detail of exceptions) {
-    const kind = cosmeticException(detail)
-    if (kind) cosmeticKinds.set(kind, (cosmeticKinds.get(kind) ?? 0) + 1)
-  }
-  for (const [kind, count] of cosmeticKinds) console.log(`NOTE: ${count} cosmetic renderer exception(s) filtered from the bar: ${kind}`)
-  // A capped filter: these classes are timing-dependent and harmless in ones and
-  // twos, but a regression that throws one on EVERY webview teardown must not
-  // hide behind the filter forever.
-  // Two rail-fold cycles (3 webviews each) + strip closes + agent-row closes +
-  // remount teardowns legitimately produce more per run than the original 12;
-  // the cap still catches a per-teardown blow-up (every guest dying on spawn).
-  const COSMETIC_EXCEPTION_CAP = 24
-  for (const [kind, count] of cosmeticKinds) {
-    const cap = kind === 'Electron webview teardown on the designed close path (Invalid guestInstanceId)'
-      ? COSMETIC_EXCEPTION_CAP + scopedGuestTeardowns + restoreGuestTeardowns : COSMETIC_EXCEPTION_CAP
-    assert.ok(count <= cap, `cosmetic exception class fired ${count} times (> ${cap}) — that is a regression, not teardown noise: ${kind}`)
-  }
-  const realExceptions = exceptions.filter((detail) => !cosmeticException(detail))
+  // Only Electron 44's isolated-world teardown error is exempt. On a real
+  // close, unmounting <webview> destroys the guest (iron rule 2); dissociating
+  // the already-dying guest can then reject outside the app's control.
+  const realExceptions = exceptions.filter(detail => !(
+    detail?.url === 'node:electron/js2c/isolated_bundle' && detail?.exception?.className === 'Error' &&
+    /^Error: Invalid guestInstanceId: \d+/.test(detail.exception.description ?? '')
+  ))
+  const teardownErrors = exceptions.length - realExceptions.length
+  if (teardownErrors) console.log(`NOTE: ${teardownErrors} cosmetic renderer exception(s) filtered from the bar: Electron webview teardown on the designed close path (Invalid guestInstanceId)`)
+  // Allow rail folds and real closes, but catch a guest dying on every spawn.
+  const teardownCap = 24 + scopedGuestTeardowns + restoreGuestTeardowns
+  assert.ok(teardownErrors <= teardownCap, `Invalid guestInstanceId fired ${teardownErrors} times (> ${teardownCap}) — that is a regression, not teardown noise`)
   assert.deepEqual(realExceptions, [], `renderer threw exceptions: ${JSON.stringify(realExceptions).slice(0, 2000)}`)
   assert.equal(assertedIronRules.size, 13, `expected exactly 13 iron-rule entries, got ${assertedIronRules.size}: ${[...assertedIronRules].join(',')}`)
   const liveRules = [...assertedIronRules].filter((rule) => results.iron.some((line) => line.startsWith(`${rule}.`) && !line.includes('[source-assertion]')))

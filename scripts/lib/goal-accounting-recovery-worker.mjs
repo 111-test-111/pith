@@ -82,19 +82,6 @@ for (let i = 0; i < 900 && !(f.managed.goals.snapshot?.reason === 'runs' && f.se
 assert.equal(f.managed.goals.snapshot.reason, 'runs')
 const owner = f.managed.goals.billingOwner(), book = f.app.goalAccounting
 const usage = { input: 2, output: 3, cacheRead: 1, cacheWrite: 1 }
-if (input.phase.startsWith('jev')) {
-  if (input.phase === 'jev-receipt') book.apply = () => barrier()
-  const service = new modules.JevService({ preferences: () => ({ mode: 'tools', choice: true, score: true, noul: true }), apiKey: async () => 'offline-fixture',
-    accounting: () => (id, callId) => book.jev(owner, f.session.sessionId, id, callId), fetch: async () => {
-      if (input.phase === 'jev-claim') barrier()
-      return new Response(JSON.stringify({ model: 'jev-1', answers: { checked: { type: 'noul', noul: 0.9 } }, usage: { input_tokens: 2, output_tokens: 5 } }),
-        { headers: { 'Content-Type': 'application/json', 'x-typesafe-request-id': 'known-provider-request' } })
-    } })
-  await service.evaluate({ state: 'Committed fixture evidence.', questions: { checked: { type: 'noul', instructions: 'Does this establish the requirement?' } } },
-    { owner: f.managed.path, callId: 'persisted-review-call' })
-  f.managed.goals.syncAccounting()
-  barrier()
-}
 const child = modules.SessionManager.create(f.project, join(f.temporary, 'sessions'), { parentSession: f.managed.path })
 f.app.materializeSession(child)
 const runId = randomUUID(), billing = book.child(owner, child, runId)

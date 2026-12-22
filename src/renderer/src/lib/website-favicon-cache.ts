@@ -1,6 +1,7 @@
 import { isWebsiteFaviconData } from '../../../shared/website-favicon'
 
-interface CachedIcon { src: string | null; expires: number }
+// A missing mask flag denotes an older, unprocessed inline image.
+export interface CachedIcon { src: string | null; mask?: boolean; expires: number }
 
 const STORAGE_KEY = 'pi-app:website-favicons-v1'
 const MAX_ENTRIES = 128
@@ -19,24 +20,31 @@ function readCache(): Map<string, CachedIcon> {
       if (!Array.isArray(entry)) continue
       const [key, icon] = entry
       if (typeof key === 'string' && isWebsiteFaviconData(icon?.src) && Number.isFinite(icon?.expires)) {
-        cache.set(key, { src: icon.src, expires: icon.expires })
+        const mask = icon.mask === undefined ? undefined : icon.mask === true && /^data:image\/png;base64,[\w+/]+=*$/.test(icon.src)
+        cache.set(key, { src: icon.src, mask, expires: icon.expires })
       }
     }
   } catch { /* The in-memory cache also works when storage is unavailable. */ }
   return cache
 }
 
-export function cachedWebsiteFavicon(key: string): CachedIcon | undefined {
-  return (icons ??= readCache()).get(key)
+export function cachedWebsiteFavicon(page: string, key: string): CachedIcon | undefined {
+  const cache = icons ??= readCache()
+  return cache.get(page) ?? cache.get(key)
 }
 
 function iconChars(key: string, icon: CachedIcon): number {
   return key.length + (icon.src?.length ?? 0) + 64
 }
 
-export function rememberWebsiteFavicon(key: string, icon: CachedIcon): void {
+export function rememberWebsiteFavicon(page: string, key: string, icon: CachedIcon): void {
   const cache = icons ??= readCache()
-  cache.delete(key)
+  // A site may add or remove theme-specific declarations between refreshes.
+  cache.delete(page)
+  if (key === page) {
+    cache.delete(`light:${page}`)
+    cache.delete(`dark:${page}`)
+  } else cache.delete(key)
   cache.set(key, icon)
   let chars = 0
   for (const [key, icon] of cache) chars += iconChars(key, icon)

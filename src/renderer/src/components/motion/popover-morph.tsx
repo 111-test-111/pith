@@ -320,7 +320,8 @@ export function MorphPopoverContent({
                 aria-labelledby={ctx.triggerId}
                 style={{ borderRadius: radius, width: matchTriggerWidth ? layout?.trigger.width : undefined }}
                 className={cn(
-                  "overflow-hidden border border-border bg-background shadow-overlay",
+                  // local patch (pi-app): the menu shadow includes its hairline.
+                  "overflow-hidden bg-background shadow-overlay-menu",
                   className,
                 )}
               >

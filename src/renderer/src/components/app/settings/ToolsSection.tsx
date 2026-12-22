@@ -135,7 +135,7 @@ export function ToolsSection() {
                   >
                     {entry.prefix}
                   </span>
-                  <span className="ml-auto shrink-0 rounded-item bg-muted px-1.5 text-micro font-medium tabular-nums text-muted-foreground" data-tool-group-count>
+                  <span className="ml-auto shrink-0 rounded-item bg-muted px-1.5 text-micro tabular-nums text-muted-foreground" data-tool-group-count>
                     {entry.tools.length}
                   </span>
                 </Button>
@@ -217,17 +217,17 @@ function ToolDetail({ tool }: { tool: ToolInfoDTO }) {
       <div className="flex flex-wrap items-center gap-1.5">
         <code
           data-tool-detail-name
-          className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs font-semibold text-foreground"
+          className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs font-medium text-foreground"
         >
           {tool.name}
         </code>
-        <span className="rounded-control bg-muted px-2 py-0.5 text-caption font-medium text-muted-foreground">
+        <span className="rounded-control bg-muted px-2 py-0.5 text-caption text-muted-foreground">
           {sourceLabel}
         </span>
         <span
           data-tool-access={access.state}
           className={cn(
-            'rounded-control px-2 py-0.5 text-caption font-medium',
+            'rounded-control px-2 py-0.5 text-caption',
             access.available ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'
           )}
         >
@@ -243,7 +243,7 @@ function ToolDetail({ tool }: { tool: ToolInfoDTO }) {
         <section>
           <p
             data-tool-description-label
-            className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground"
+            className="mb-2 text-xs uppercase tracking-wide text-muted-foreground"
           >
             {t('settings.toolDescription')}
           </p>
@@ -260,7 +260,7 @@ function ToolDetail({ tool }: { tool: ToolInfoDTO }) {
 
       <section>
         <div className="mb-2 flex items-center justify-between gap-2">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          <p className="text-xs uppercase tracking-wide text-muted-foreground">
             {t('settings.toolParameters')}
           </p>
           <span className="text-caption text-muted-foreground/70">
@@ -317,7 +317,7 @@ function ToolDetail({ tool }: { tool: ToolInfoDTO }) {
 
       {tool.promptGuidelines && tool.promptGuidelines.length > 0 ? (
         <section>
-          <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          <p className="mb-2 text-xs uppercase tracking-wide text-muted-foreground">
             {t('settings.toolGuidelines')}
           </p>
           <ul className="list-disc space-y-1 pl-5 text-xs leading-ui-tight text-muted-foreground">

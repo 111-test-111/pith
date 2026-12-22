@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
   <style>@media(prefers-color-scheme:dark){:root{--paint-0:#42aca5;--paint-1:#81ddd4;--paint-2:#2b5d5a}}</style>
-  <path d="M4 4L12 8L4 12Z" fill="none" stroke="var(--paint-0,#61c6bb)" stroke-width="1.54" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="3.82" cy="3.69" r="2.64" fill="var(--paint-1,#40a49e)"/>
+  <path d="M4 4L12 8L4 12Z" fill="none" stroke="var(--paint-0,#61c6bb)" stroke-width="1.167" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="3.82" cy="3.69" r="2.22" fill="var(--paint-1,#40a49e)"/>
   <circle cx="3.82" cy="3.69" r="1.05" fill="var(--paint-2,#b4e8e3)"/>
-  <circle cx="3.82" cy="12.31" r="2.64" fill="var(--paint-1,#40a49e)"/>
+  <circle cx="3.82" cy="12.31" r="2.22" fill="var(--paint-1,#40a49e)"/>
   <circle cx="3.82" cy="12.31" r="1.05" fill="var(--paint-2,#b4e8e3)"/>
-  <circle cx="12.48" cy="8" r="2.64" fill="var(--paint-1,#40a49e)"/>
+  <circle cx="12.48" cy="8" r="2.22" fill="var(--paint-1,#40a49e)"/>
   <circle cx="12.48" cy="8" r="1.05" fill="var(--paint-2,#b4e8e3)"/>
 </svg>

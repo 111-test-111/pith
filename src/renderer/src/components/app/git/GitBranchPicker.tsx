@@ -53,7 +53,7 @@ export function GitBranchPicker({ state, store, disabled }: { state: GitState; s
   }
   return <MorphPopover open={open} onOpenChange={openChange} className="min-w-10 max-w-full flex-1">
     <MorphPopoverTrigger>
-      <Button variant="ghost" size="sm" className="app-picker-trigger app-picker-hover-frame w-full min-w-0 max-w-full justify-start gap-1 px-1.5 text-xs font-medium" aria-label={t('git.switchBranch')} title={repo.branch ?? t('git.detached')} disabled={disabled || !repo.head}><GitFork aria-hidden className="size-3.5 shrink-0" /><span className="min-w-0 truncate">{repo.branch ?? t('git.detached')}</span><ChevronDown aria-hidden className="size-3 shrink-0 text-muted-foreground" /></Button>
+      <Button variant="ghost" size="sm" className="app-picker-trigger app-picker-hover-frame w-full min-w-0 max-w-full justify-start gap-1 px-1.5 text-xs" aria-label={t('git.switchBranch')} title={repo.branch ?? t('git.detached')} disabled={disabled || !repo.head}><GitFork aria-hidden className="size-3.5 shrink-0" /><span className="min-w-0 truncate">{repo.branch ?? t('git.detached')}</span><ChevronDown aria-hidden className="size-3 shrink-0 text-muted-foreground" /></Button>
     </MorphPopoverTrigger>
     <MorphPopoverContent side="bottom" align="start" matchTriggerWidth>
       <div data-git-branches className="@container/branches">

@@ -1,11 +1,10 @@
 import { createHash } from 'node:crypto'
-import { isUtf8 } from 'node:buffer'
 import { constants, type BigIntStats } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import type { AgentSession } from '@earendil-works/pi-coding-agent'
 import type { GoalCriterion, GoalCriterionDTO, GoalEvidenceDTO, GoalEvidenceRef, GoalRecord } from '../../../shared/goal'
-import { createEvidenceIndex, evidenceContext, jevExcerpt, textOf, type EvidenceItem, type WorkflowEvidence } from '../jev/evidence'
+import { createEvidenceIndex, type EvidenceItem, type GoalEvidence } from './evidence-index'
 import { GOAL_ENTRY, GOAL_EVIDENCE, GOAL_GET, GOAL_UPDATE, parseGoalReceipt, type GoalBranch } from './protocol'
 
 export const goalHash = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex')
@@ -24,7 +23,7 @@ type IndexedEntry = { entry: Entry; index: number }
 type IndexedStamp = GoalEvidenceStamp & { stampId: string; index: number }
 type SessionBranch = Pick<AgentSession['sessionManager'], 'getLeafId' | 'getEntry' | 'getBranch'>
 export interface GoalEvidenceState {
-  evidence: WorkflowEvidence
+  evidence: GoalEvidence
   stamps: Pick<ReadonlyMap<string, IndexedStamp>, 'get' | 'has'>
   goalId: string
   leafId: string | null
@@ -39,14 +38,13 @@ interface EvidenceCursor {
   entries: Map<string, IndexedEntry>
   stamps: Map<string, IndexedStamp>
   bash: Map<string, string>
-  prior: GoalBranch
   defined: boolean
   evidence?: ReturnType<typeof createEvidenceIndex>
 }
 
 const readable = (hash: string | undefined) => !!hash && /^[a-f0-9]{64}$/.test(hash)
 const FILE_LIMIT = 2 * 1024 * 1024
-type FileObservation = { fingerprint: string; hash: string; currentSource?: string | null }
+type FileObservation = { fingerprint: string; hash: string }
 const fingerprint = (info: BigIntStats) => [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs, info.mode].join(':')
 const openFlags = constants.O_RDONLY | (process.platform === 'win32' ? 0 : constants.O_NONBLOCK)
 
@@ -78,14 +76,8 @@ export class GoalEvidenceIndex {
     if (entry.type === 'custom' && entry.customType === GOAL_ENTRY &&
       (entry.data as { id?: string })?.id === cursor.goalId) cursor.defined = true
     if (cursor.defined) indexStamps(cursor, entry, index)
-    if (!cursor.evidence && entry.type === 'message') {
-      if (entry.message.role === 'user' && cursor.defined) {
-        cursor.evidence = this.createIndex([...cursor.prior, entry], cursor.prior.length)
-        cursor.prior = []
-      } else if ((entry.message.role === 'assistant' || entry.message.role === 'user') && textOf(entry.message).trim()) {
-        cursor.prior.push(entry)
-        if (cursor.prior.length > 2) cursor.prior.shift()
-      }
+    if (!cursor.evidence && cursor.defined && entry.type === 'message' && entry.message.role === 'user') {
+      cursor.evidence = this.createIndex()
     }
     cursor.evidence?.append(entry, index)
     if (entry.type === 'message' && entry.message.role === 'toolResult' && entry.message.toolName !== 'bash_task') {
@@ -94,10 +86,8 @@ export class GoalEvidenceIndex {
     }
   }
 
-  private createIndex(context: GoalBranch, start: number) {
-    return createEvidenceIndex(this.cwd, evidenceContext(context, start), {
-      canonicalPaths: true, fileHash: goalHash, excludedTools: [GOAL_GET, GOAL_UPDATE], retainReferences: true, goal: {}
-    })
+  private createIndex() {
+    return createEvidenceIndex(this.cwd, goalHash, [GOAL_GET, GOAL_UPDATE])
   }
 
   private advance(goalId: string): EvidenceCursor {
@@ -117,21 +107,21 @@ export class GoalEvidenceIndex {
         return cached
       }
     }
-    const cursor: EvidenceCursor = { goalId, leafId: null, defined: false, prior: [], entries: new Map(), stamps: new Map(), bash: new Map() }
+    const cursor: EvidenceCursor = { goalId, leafId: null, defined: false, entries: new Map(), stamps: new Map(), bash: new Map() }
     for (const entry of this.manager.getBranch()) this.append(cursor, entry)
     this.cursor = cursor
     return cursor
   }
 
-  private async observeFile(path: string, includeSource: boolean, fresh: boolean): Promise<{ hash: string; currentSource?: string }> {
+  private async observeFile(path: string, fresh: boolean): Promise<{ hash: string }> {
     try {
       const info = await stat(path, { bigint: true })
       if (!info.isFile() || info.size > BigInt(FILE_LIMIT)) return { hash: 'unavailable' }
       const identity = fingerprint(info)
       const known = this.files.get(path)
-      if (!fresh && known?.fingerprint === identity && (!includeSource || known.currentSource !== undefined)) {
+      if (!fresh && known?.fingerprint === identity) {
         this.files.delete(path); this.files.set(path, known)
-        return { hash: known.hash, currentSource: known.currentSource ?? undefined }
+        return { hash: known.hash }
       }
 
       const file = await open(path, openFlags)
@@ -149,20 +139,17 @@ export class GoalEvidenceIndex {
           fingerprint(await stat(path, { bigint: true })) !== identity) return { hash: 'unavailable' }
         const bytes = buffer.subarray(0, offset)
         const hash = goalHash(bytes)
-        const currentSource = includeSource
-          ? !bytes.includes(0) && isUtf8(bytes) ? jevExcerpt(bytes.toString('utf8'), 1600) : null
-          : undefined
         this.files.delete(path)
-        this.files.set(path, { fingerprint: identity, hash, currentSource })
+        this.files.set(path, { fingerprint: identity, hash })
         if (this.files.size > 128) this.files.delete(this.files.keys().next().value!)
-        return { hash, currentSource: currentSource ?? undefined }
+        return { hash }
       } finally { await file.close() }
     } catch { return { hash: 'unavailable' } }
   }
 
   async versions(paths: string[], freshFiles = true): Promise<Record<string, string>> {
     const versions = await Promise.all([...new Set(paths.map(path => resolve(this.cwd, path)))].slice(0, 64).map(async path =>
-      [path, (await this.observeFile(path, false, freshFiles)).hash] as const))
+      [path, (await this.observeFile(path, freshFiles)).hash] as const))
     return Object.fromEntries(versions)
   }
 
@@ -171,9 +158,9 @@ export class GoalEvidenceIndex {
   } = {}): Promise<GoalEvidenceState> {
     const cursor = this.advance(goal.id)
     const leafId = cursor.leafId
-    const index = cursor.evidence ?? this.createIndex(cursor.prior, cursor.prior.length)
+    const index = cursor.evidence ?? this.createIndex()
     const evidence = await index.observe({ preferredIds: [...preferredIds, ...goal.criteria.flatMap(c => c.proof?.sources.map(s => s.id) ?? [])],
-      captureSourceId, readFile: (path, includeSource, stampDependency) => this.observeFile(path, includeSource, freshFiles || stampDependency) })
+      captureSourceId, readFile: (path, stampDependency) => this.observeFile(path, freshFiles || stampDependency) })
     return this.state(cursor, leafId, evidence)
   }
 
@@ -182,7 +169,7 @@ export class GoalEvidenceIndex {
     return this.state(this.advance(state.goalId), stampEntryId, state.evidence)
   }
 
-  private state(cursor: EvidenceCursor, leafId: string | null, evidence: WorkflowEvidence): GoalEvidenceState {
+  private state(cursor: EvidenceCursor, leafId: string | null, evidence: GoalEvidence): GoalEvidenceState {
     const last = leafId ? cursor.entries.get(leafId)?.index ?? -1 : -1
     const entry = (id: string) => {
       const found = cursor.entries.get(id)

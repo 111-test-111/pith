@@ -1,6 +1,7 @@
+import { WebsiteFavicon } from './WebsiteFavicon'
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { JSX } from 'react'
-import { Globe, History, MoreVertical, Printer, Search, Smartphone, Trash2, type IconComponent } from '@/lib/icons'
+import { History, MoreVertical, Printer, Search, Smartphone, Trash2, type IconComponent } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
 import { Input } from '@/components/motion/input'
 import { RunningLoader } from './RunningLoader'
@@ -500,33 +501,6 @@ function BrowserDevicePanel({
   )
 }
 
-/** One row's favicon chain: recorded favicon → the site's default
- * /favicon.ico → a Globe once an <img> load fails (or nothing parsed). */
-export function HistoryFavicon({ url, favicon }: { url?: string; favicon?: string }): JSX.Element {
-  const [broken, setBroken] = useState<string>()
-  const src = favicon ?? (url ? originFavicon(url) : null)
-  if (!src || broken === src) {
-    return <Globe aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/70" />
-  }
-  return (
-    <img
-      src={src}
-      alt=""
-      aria-hidden="true"
-      className="size-4 shrink-0 rounded-detail object-contain"
-      onError={() => setBroken(src)}
-    />
-  )
-}
-
-const originFavicon = (url: string): string | null => {
-  try {
-    return `${new URL(url).origin}/favicon.ico`
-  } catch {
-    return null
-  }
-}
-
 /** Relative time for a row: Intl.RelativeTimeFormat localises en/zh-CN the
  * same way the app's dictionaries would; past a week it falls back to the
  * locale date. `now` comes from the render pass so one paint agrees. */
@@ -622,7 +596,7 @@ function BrowserHistoryPanel({
             className="h-auto w-full items-center justify-start gap-2 px-2 py-1 text-left font-normal"
             onClick={() => handleOpenEntry(entry)}
           >
-            <HistoryFavicon url={entry.url} favicon={entry.favicon} />
+            <WebsiteFavicon url={entry.url} favicon={entry.favicon} />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-xs leading-ui-tight text-foreground">
                 {entry.title || entry.url}

@@ -7,6 +7,7 @@ export type OverlayPlacement = 'top' | 'right' | 'bottom' | 'left' | 'center' | 
 
 export const OVERLAY_ENTER = { duration: 0.18, ease: EASE_OUT } as const
 export const OVERLAY_EXIT = { duration: 0.12, ease: EASE_OUT } as const
+const SIDEBAR_ENTER = { duration: 0.34, ease: 'easeOut' } as const
 const FADE_ENTER = { duration: 0.22, ease: EASE_OUT } as const
 const FADE_EXIT = { duration: 0.16, ease: 'easeOut' } as const
 
@@ -24,15 +25,16 @@ const ORIGIN: Record<OverlayPlacement, string> = {
  * the standard timing and fade in place. The fade preset gives a stationary
  * panel's entrance and exit more time while its text stays at its resting size.
  */
-export function useOverlayMotion(placement: OverlayPlacement = 'center', instant = false, effect: 'scale' | 'fade' = 'scale') {
+export function useOverlayMotion(placement: OverlayPlacement = 'center', instant = false, effect: 'scale' | 'fade' | 'sidebar' = 'scale') {
   const systemReduced = useSystemReducedMotion()
   const appReduced = useReduceMotion()
   const still = instant || systemReduced || appReduced
 
   return useMemo(() => {
-    const enter = effect === 'fade' ? FADE_ENTER : OVERLAY_ENTER
-    const exit = effect === 'fade' ? FADE_EXIT : OVERLAY_EXIT
-    const closedScale = effect === 'fade' || placement === 'backdrop' ? 1 : 0.98
+    const fade = effect !== 'scale'
+    const enter = effect === 'sidebar' ? SIDEBAR_ENTER : fade ? FADE_ENTER : OVERLAY_ENTER
+    const exit = fade ? FADE_EXIT : OVERLAY_EXIT
+    const closedScale = fade || placement === 'backdrop' ? 1 : 0.98
     const variants = {
       closed: {
         // Single-frame targets replace an active tween when reduced motion

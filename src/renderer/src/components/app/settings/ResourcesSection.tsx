@@ -29,7 +29,7 @@ function ByteValue({ bytes, compact = false }: { bytes: number | null; compact?:
   if (bytes === null) return <span className="text-xs text-muted-foreground">{t('resources.unavailable')}</span>
   const exact = t('resources.exactBytes', { count: new Intl.NumberFormat(locale).format(bytes) })
   return <span className="inline-flex flex-col items-end tabular-nums" title={exact}>
-    <span className={compact ? 'text-xs text-foreground' : 'text-sm font-medium text-foreground'}>{resourceBytes(bytes, locale)}</span>
+    <span className={compact ? 'text-xs text-foreground' : 'text-sm text-foreground'}>{resourceBytes(bytes, locale)}</span>
     <span className="mt-0.5 text-micro text-muted-foreground">{exact}</span>
   </span>
 }
@@ -52,7 +52,7 @@ export function ResourcesSection({ active }: { active: boolean }) {
       <SettingsGroup title={t('resources.runtime')} description={t('resources.refreshHint')}>
         <SettingsRow label={t('resources.cpu')} description={runtime ? t('resources.cpuHint', { cores: runtime.logicalCores }) : t('resources.loading')}>
           <div className="flex flex-col items-end tabular-nums" data-resource-cpu>
-            <span className={cn('font-medium text-foreground', cpuPending ? 'text-xs' : 'text-sm')}>{runtime?.partial ? t('resources.unavailable') : percent(runtime?.cpuPercent)}</span>
+            <span className={cn('text-foreground', cpuPending ? 'text-xs' : 'text-sm')}>{runtime?.partial ? t('resources.unavailable') : percent(runtime?.cpuPercent)}</span>
             {runtime?.cpuPercent != null ? <span className="mt-0.5 text-micro text-muted-foreground">{t('resources.systemCpu', { percent: number(runtime.cpuPercent / runtime.logicalCores) })}</span> : null}
           </div>
         </SettingsRow>
@@ -60,7 +60,6 @@ export function ResourcesSection({ active }: { active: boolean }) {
           <span data-resource-memory>{runtime ? <ByteValue bytes={runtime.residentBytes} /> : <span className="text-xs text-muted-foreground">{t('resources.loading')}</span>}</span>
         </SettingsRow>
         <SettingsRow label={t('resources.processes')} description={t('resources.processScope')}>
-          {runtime ? <span className="mr-1 text-sm tabular-nums text-foreground">{number(processes.length)}</span> : null}
           <Button variant="ghost" size="sm" aria-expanded={showProcesses} aria-controls="resource-process-details" onClick={() => setShowProcesses(value => !value)}>
             {showProcesses ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}{t('resources.details')}
           </Button>
@@ -68,15 +67,14 @@ export function ResourcesSection({ active }: { active: boolean }) {
         {showProcesses ? <div id="resource-process-details" className="overflow-x-auto p-1">
           <table className="w-full text-left text-xs" data-resource-processes>
             <caption className="sr-only">{t('resources.processes')}</caption>
-            <thead><tr className="text-muted-foreground"><th scope="col" className="px-3 py-2 font-medium">{t('resources.processName')}</th><th scope="col" className="px-3 py-2 text-right font-medium">{t('resources.pid')}</th><th scope="col" className="px-3 py-2 text-right font-medium">{t('resources.cpu')}</th><th scope="col" className="px-3 py-2 text-right font-medium">{t('resources.memory')}</th></tr></thead>
+            <thead><tr className="text-muted-foreground"><th scope="col" className="px-3 py-2 font-normal">{t('resources.processName')}</th><th scope="col" className="px-3 py-2 text-right font-normal">{t('resources.pid')}</th><th scope="col" className="px-3 py-2 text-right font-normal">{t('resources.cpu')}</th><th scope="col" className="px-3 py-2 text-right font-normal">{t('resources.memory')}</th></tr></thead>
             <tbody>{processes.map(row => <tr key={`${row.pid}:${row.creationTime}`} className="border-t border-border/60" data-resource-pid={row.pid}>
-              <th scope="row" className="px-3 py-2.5 font-medium text-foreground"><span>{t(PROCESS_KEYS[row.kind])}</span>{row.name ? <span className="mt-0.5 block max-w-64 break-words text-micro font-normal text-muted-foreground">{row.name}</span> : null}</th>
+              <th scope="row" className="px-3 py-2.5 font-normal text-foreground"><span>{t(PROCESS_KEYS[row.kind])}</span>{row.name ? <span className="mt-0.5 block max-w-64 break-words text-micro font-normal text-muted-foreground">{row.name}</span> : null}</th>
               <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{row.pid}</td><td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-foreground">{percent(row.cpuPercent)}</td><td className="whitespace-nowrap px-3 py-2.5 text-right"><ByteValue bytes={row.residentBytes} compact /></td>
             </tr>)}</tbody>
           </table>
         </div> : null}
       </SettingsGroup>
-      {runtime ? <p className="text-xs leading-ui text-muted-foreground">{t('resources.runtimeStamp', { time: stamp(runtime.sampledAt) })}{runtime.intervalMs ? ` · ${t('resources.interval', { seconds: number(runtime.intervalMs / 1000) })}` : null}</p> : null}
       {runtimeError || runtime?.partial ? <p role="alert" className="text-xs text-destructive">{t(runtime?.partial ? 'resources.runtimePartial' : 'resources.runtimeError')}</p> : null}
 
       <SettingsGroup title={t('resources.disk')} description={t('resources.diskHint')}>
@@ -97,9 +95,9 @@ export function ResourcesSection({ active }: { active: boolean }) {
           {showStorage ? <div id="resource-storage-details" className="overflow-x-auto p-1">
             <table className="w-full text-left text-xs" data-resource-storage>
               <caption className="sr-only">{t('resources.categories')}</caption>
-              <thead><tr className="text-muted-foreground"><th scope="col" className="px-3 py-2 font-medium">{t('resources.categories')}</th><th scope="col" className="px-3 py-2 text-right font-medium">{t('resources.fileSize')}</th><th scope="col" className="px-3 py-2 text-right font-medium">{t('resources.allocated')}</th></tr></thead>
+              <thead><tr className="text-muted-foreground"><th scope="col" className="px-3 py-2 font-normal">{t('resources.categories')}</th><th scope="col" className="px-3 py-2 text-right font-normal">{t('resources.fileSize')}</th><th scope="col" className="px-3 py-2 text-right font-normal">{t('resources.allocated')}</th></tr></thead>
               <tbody>{storage.entries.map(row => <tr key={row.category} className="border-t border-border/60" data-resource-category={row.category}>
-                <th scope="row" className="px-3 py-2.5 font-medium text-foreground">{t(CATEGORY_KEYS[row.category])}<span className="mt-0.5 block text-micro font-normal text-muted-foreground">{t('resources.fileCount', { count: number(row.files) })}</span></th>
+                <th scope="row" className="px-3 py-2.5 font-normal text-foreground">{t(CATEGORY_KEYS[row.category])}<span className="mt-0.5 block text-micro font-normal text-muted-foreground">{t('resources.fileCount', { count: number(row.files) })}</span></th>
                 <td className="whitespace-nowrap px-3 py-2.5 text-right"><ByteValue bytes={row.logicalBytes} compact /></td><td className="whitespace-nowrap px-3 py-2.5 text-right"><ByteValue bytes={row.allocatedBytes} compact /></td>
               </tr>)}</tbody>
             </table>

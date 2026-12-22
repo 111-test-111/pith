@@ -2,13 +2,10 @@
  * Real Chromium regression check for the app's status marks.
  * Run: node scripts/check-status-ring.mjs
  *
- * The small circle at the right of a tool row — and of every row in the task
- * strip (background tasks, Q&A records, subagents) — is one mark per outcome.
- * A settled row draws the active family's success / error / cancellation marks through
- * the icon adapter, and only the waiting row is drawn app-side in
- * `lib/status-ring.tsx`, because no glyph carries the spinning 3/4 arc. The task
- * panel's rows split the same way: awaiting uses the pack's dashed circle,
- * while moving arcs stay app geometry and draw-in marks use pack artwork.
+ * Tool and file-diff rows keep their status in screen-reader text and show
+ * a disclosure beside the title and metadata. Trajectory records still use
+ * StatusRing: settled marks come from the icon adapter and the waiting arc
+ * is drawn app-side. Todo rows also keep their own status artwork.
  *
  * This check renders the real surfaces and asserts:
  *
@@ -17,8 +14,8 @@
  *
  *   family       settled marks ARE adapter glyphs (`data-app-icon`) and waiting
  *                arcs are not — one owner per mark, no second drawing
- *   statuses     the right mark per status across the transcript, the task strip
- *                and the todo panel (waiting / done / failed / cancelled)
+ *   statuses     accessible tool outcomes in the transcript and task strip,
+ *                visible marks in trajectory records and the todo panel
  *   motion       the waiting arcs spin, and hold still under reduced motion
  *   untouched    a Settings control draws its own mark (it is not a status mark)
  *
@@ -44,12 +41,15 @@ const fixture = `<!doctype html><html><body><div id="root"></div><script type="m
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {ToolResult} from '/src/components/agents/tool-result.tsx';
+import {FileDiff} from '/src/components/agents/file-diff.tsx';
+import {TrajectoryRecordRow} from '/src/components/app/TrajectoryRecordRow.tsx';
 import {TodoList} from '/src/components/agents/todo-list.tsx';
 import {AskUserRecordList} from '/src/components/app/AskUserRecordList.tsx';
 import {BashTaskList} from '/src/components/app/BashTaskView.tsx';
 import {Checkbox} from '/src/components/motion/checkbox.tsx';
 import {I18nProvider} from '/src/i18n/index.tsx';
 import '/src/styles.css';
+localStorage.setItem('pi-app:locale','en');
 const now = Date.now();
 const STATUSES = ['running','success','error','cancelled'];
 const records = [
@@ -73,7 +73,14 @@ window.renderFixture = () => window.checkRoot.render(React.createElement(I18nPro
   React.createElement('div',{id:'fixture',style:{width:720,margin:'24px auto'}},
     React.createElement('section',{id:'main'},
       React.createElement('div',{id:'rows','data-surface':'rows'},
-        STATUSES.map(status => React.createElement(ToolResult,{key:status,status,title:'tool · '+status,animateChanges:false,collapseOnComplete:false}))),
+        STATUSES.map(status => React.createElement(ToolResult,{key:status,status,title:'tool · '+status,meta:status==='success'?'2 s':undefined,
+          animateChanges:false,defaultOpen:false,collapseOnComplete:false},'output'))),
+      React.createElement('div',{id:'diffs','data-surface':'diffs'},
+        ['streaming','complete'].map(status => React.createElement(FileDiff,{key:status,status,file:'file.ts',defaultOpen:false,highlight:false,
+          lines:[{id:'add',type:'added',newLine:1,content:'added'}]}))),
+      React.createElement('div',{id:'trajectory','data-surface':'trajectory'},
+        ['running','completed','failed','cancelled'].map(status => React.createElement(TrajectoryRecordRow,{key:status,
+          record:{id:status,kind:'tool',name:'bash',status,startedAt:now},reduce:matchMedia('(prefers-reduced-motion: reduce)').matches}))),
       React.createElement('div',{id:'qa','data-surface':'qa'},
         React.createElement(AskUserRecordList,{records})),
       React.createElement('div',{id:'bash','data-surface':'bash'},
@@ -164,7 +171,7 @@ app.on('window-all-closed',()=>app.quit());`)
 
   const ready = async () => {
     for (let attempt = 0; attempt < 200; attempt++) {
-      if (await evaluate(`!!window.fixtureReady && document.querySelectorAll('[data-surface]').length === 5`)) return
+      if (await evaluate(`!!window.fixtureReady && document.querySelectorAll('[data-surface]').length === 7`)) return
       await pause(50)
     }
     throw new Error('fixture never rendered')
@@ -206,7 +213,7 @@ app.on('window-all-closed',()=>app.quit());`)
   const ARC_BOX = '3 3 18 18'
   const ARC_STROKE = 1.5
   const family = interfaceIconFamily()
-  const SETTLED_DIAMETER = { pith: 18, tabler: 18, lucide: 20, hugeicons: 20 }
+  const SETTLED_DIAMETER = { pith: 18, dsh: 19.5, tabler: 18, lucide: 20, hugeicons: 20 }
   const SETTLED = { success: 'CircleCheck', error: 'CircleX', cancelled: 'Ban' }
   const isArc = mark => mark.status === 'running'
   const assertArc = (mark, where) => {
@@ -233,36 +240,64 @@ app.on('window-all-closed',()=>app.quit());`)
     assert.equal(mark.reads, true, where + ': the mark follows the row colour')
   }
 
-  // 1. The transcript's tool rows: four states, one mark each.
-  const rows = await marks('rows')
-  assert.deepEqual(rows.map(mark => mark.status), ['running', 'success', 'error', 'cancelled'], 'a row per state')
-  const [running, success, error, cancelled] = rows
-  assertArc(running, 'a running tool row')
-  for (const mark of [success, error, cancelled]) assertGlyph(mark, 'a ' + mark.status + ' tool row')
-  assert.equal(running.spin, true, 'waiting spins')
-  assert.deepEqual([success.spin, error.spin, cancelled.spin], [false, false, false], 'settled marks never spin')
+  // 1. Tool rows, including task-strip hosts, expose status without a ring.
+  const checkToolRows = async () => {
+    const labels = { running: 'Running', success: 'Completed', error: 'Failed', cancelled: 'Cancelled', streaming: 'Running', complete: 'Completed' }
+    for (const [surface, states] of Object.entries({
+      rows: ['running', 'success', 'error', 'cancelled'], diffs: ['streaming', 'complete'],
+      bash: ['running', 'success', 'error', 'cancelled'], qa: ['running', 'success', 'cancelled']
+    })) {
+      assert.deepEqual(await marks(surface), [], surface + ': no status rings')
+      const rows = await evaluate(`Array.from(document.querySelectorAll('#${surface} [data-agent-trigger]'), trigger => {
+        const label=trigger.querySelector('.sr-only');
+        const text=trigger.querySelector('[data-tool-result-meta], [data-diff-counts]') ?? trigger.querySelector('[data-tool-result-title]');
+        const arrows=trigger.querySelectorAll('[data-app-icon="ChevronRight"]');
+        const rect=arrows[0]?.getBoundingClientRect();
+        return {state:trigger.closest('[data-state]').dataset.state, label:label?.textContent,
+          hidden:label && getComputedStyle(label).position==='absolute' && !label.closest('[aria-hidden="true"]'),
+          arrows:arrows.length, gap:rect?.left-text.getBoundingClientRect().right, width:rect?.width};
+      })`)
+      assert.deepEqual(rows.map(row => row.state).sort(), states.sort(), surface + ': one row per state')
+      for (const row of rows) {
+        const where = surface + ': ' + row.state
+        assert.equal(row.label, labels[row.state], where + ' status label')
+        assert.ok(row.hidden, where + ' status is only for screen readers')
+        assert.equal(row.arrows, 1, where + ' has one right chevron')
+        assert.ok(row.width > 0 && row.gap >= 0 && row.gap <= 12, where + ' chevron follows the title and metadata: ' + JSON.stringify(row))
+      }
+    }
+  }
+  await checkToolRows()
 
-  // 2. The task strip's own rows: background tasks and Q&A records.
-  // Both panels render newest first, so the row order is theirs — this check
-  // owns the marks, not the ordering.
-  const bash = await marks('bash')
-  assert.deepEqual(bash.map(mark => mark.status).sort(), ['cancelled', 'error', 'running', 'success'],
-    'a background task row per state')
-  const qa = await marks('qa')
-  assert.deepEqual(qa.map(mark => mark.status).sort(), ['cancelled', 'running', 'success'],
-    'Q&A records: awaiting, answered, cancelled')
-  for (const mark of [...bash, ...qa]) {
-    const where = 'a task-strip ' + mark.status + ' row'
+  // 2. Measure the rendered SVG orientation, including the motion wrapper.
+  const disclosures = '#rows [data-agent-trigger], #diffs [data-agent-trigger]'
+  const checkRotation = async open => {
+    const expected = open ? 90 : 0
+    let angles
+    for (let attempt = 0; attempt < 60; attempt++) {
+      angles = await evaluate(`Array.from(document.querySelectorAll('${disclosures}'), trigger => {
+        const {a,b}=trigger.querySelector('[data-app-icon="ChevronRight"]').getScreenCTM();
+        return trigger.getAttribute('aria-expanded')==='${open}' ? Math.atan2(b,a)*180/Math.PI : null;
+      })`)
+      if (angles.every(angle => angle !== null && Math.abs(angle - expected) < 0.1)) return
+      await pause(25)
+    }
+    assert.fail('expected disclosure angles of ' + expected + '°, got ' + JSON.stringify(angles))
+  }
+  await checkRotation(false)
+  await evaluate(`document.querySelectorAll('${disclosures}').forEach(trigger => trigger.click())`)
+  await checkRotation(true)
+  log('tool and diff rows keep accessible status text and rotate their inline disclosures')
+
+  // 3. Trajectory rows still display one shared mark per outcome.
+  const rows = await marks('trajectory')
+  assert.deepEqual(rows.map(mark => mark.status), ['running', 'success', 'error', 'cancelled'], 'a trajectory row per state')
+  for (const mark of rows) {
+    const where = 'a ' + mark.status + ' trajectory row'
     if (isArc(mark)) assertArc(mark, where)
     else assertGlyph(mark, where)
+    assert.equal(mark.spin, isArc(mark), where + ': only the waiting arc spins')
   }
-
-  // 3. One owner per mark: a settled row is the adapter's glyph, and
-  //    only the waiting arc is drawn app-side.
-  for (const mark of [...rows, ...bash, ...qa]) {
-    assert.equal(mark.glyph, isArc(mark) ? null : SETTLED[mark.status], mark.status + ': one owner per mark')
-  }
-  log('four statuses, one mark each, across the three transcript surfaces')
 
   // 4. The task panel's own rows split the same way and draw the same circle.
   const todoRows = await evaluate(`(()=>[...document.querySelectorAll('#todo ol > li')].map(li=>{
@@ -291,7 +326,7 @@ app.on('window-all-closed',()=>app.quit());`)
     assert.equal(mark.spin, false, where + ' never spins')
   }
 
-  // 6. Settings controls draw their own mark — a status mark is an exception,
+  // 5. Settings controls draw their own mark — a status mark is an exception,
   //    not a property of every mark in the app.
   const control = await evaluate(`(()=>{
     const mark=document.querySelector('#control [data-checkbox-mark]');
@@ -305,22 +340,19 @@ app.on('window-all-closed',()=>app.quit());`)
   await evaluate('location.reload()')
   await pause(200)
   await ready()
-  const still = await marks('rows')
-  assert.deepEqual(still.map(mark => mark.spin), [false, false, false, false], 'no mark spins under reduced motion')
-  assertArc(still[0], 'a reduced-motion waiting arc')
+  await checkToolRows()
+  const still = await marks('trajectory')
+  assert.deepEqual(still.map(mark => mark.status), rows.map(mark => mark.status), 'reduced motion preserves trajectory marks')
   for (const mark of still) {
-    if (!isArc(mark)) assertGlyph(mark, 'a reduced-motion ' + mark.status + ' row')
+    assert.equal(mark.spin, false, 'no mark spins under reduced motion')
+    if (isArc(mark)) assertArc(mark, 'a reduced-motion waiting arc')
+    else {
+      assertGlyph(mark, 'a reduced-motion ' + mark.status + ' row')
+      assert.ok(mark.paths > 0, 'real settled geometry')
+    }
   }
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('#todo [data-todo-progress]')).transform`), 'none',
     'a running todo row stops spinning under reduced motion')
-  for (const surface of ['rows','bash','qa']) {
-    for (const mark of await marks(surface)) {
-      if (isArc(mark)) { assertArc(mark, surface + ': waiting arc'); continue }
-      assertGlyph(mark, surface + ': settled status')
-      assert.ok(mark.paths > 0, surface + ': real settled geometry')
-      assert.equal(mark.spin, false, surface + ': reduced motion keeps the mark still')
-    }
-  }
   assert.equal(await evaluate(`Array.from(document.querySelectorAll('#todo [data-app-icon="CircleCheck"],#todo [data-app-icon="Ban"]')).every(svg=>svg.dataset.iconFamily===${JSON.stringify(family)})`),true,'todo outcomes follow the active family')
   if (process.env.PI_STATUS_RING_SCREENSHOT_DIR) {
     const capture = await send('Page.captureScreenshot')

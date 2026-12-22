@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { getAllIcons } from 'material-file-icons'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { minimalFileIcons, sharedMarks } from '../resources/pith-minimal-file-icons/artwork.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PITH_DIR = join(root, 'resources/pith-file-icons')
@@ -40,6 +41,10 @@ const reachable = icons => [...new Set([
 ].filter(Boolean))].sort()
 const wanted = reachable(map)
 const pithWanted = reachable(pithMap)
+const minimalNames = [...sharedMarks, ...Object.keys(minimalFileIcons)].sort()
+if (minimalNames.join('/') !== pithWanted.join('/')) {
+  throw new Error('Each Pith file type needs exactly one Minimal drawing or shared mark')
+}
 const untitledWanted = reachable(untitledMap)
 const materialWanted = reachable(materialCodeMap)
 const unfancyWanted = reachable(unfancyMap)
@@ -101,10 +106,17 @@ const files = await Promise.all(wanted.map(async name => {
 for (const name of ['LICENSE.txt', 'NOTICE.txt']) files.push([name, await readFile(join(SOURCE_DIR, name), 'utf8')])
 const pithFiles = await Promise.all(pithWanted.map(async name => {
   if (!/^[\w-]+$/.test(name)) throw new Error('Invalid Pith file icon: ' + name)
-  const svg = await readFile(join(PITH_DIR, name + '.svg'), 'utf8')
-  return ['pith/' + name + '.svg', markupFor(svg, name)]
+  const svg = markupFor(await readFile(join(PITH_DIR, name + '.svg'), 'utf8'), name)
+  const drawing = minimalFileIcons[name]
+  const minimal = width => sharedMarks.has(name) ? svg : withPalette(drawing.svg(width), drawing.color, name)
+  return [
+    ['pith/' + name + '.svg', svg],
+    ['minimal/' + name + '.svg', minimal(2)],
+    ['minimal-contour/' + name + '.svg', minimal(1.75)],
+    ['minimal-dsh/' + name + '.svg', minimal(1.5)]
+  ]
 }))
-files.push(...pithFiles)
+files.push(...pithFiles.flat())
 const untitledFiles = await Promise.all(untitledWanted.map(async name => {
   if (!/^[\w-]+$/.test(name)) throw new Error(`Invalid Untitled UI name: ${name}`)
   const [Icon] = Object.values(await import(`@untitledui/file-icons/dist/${name}.mjs`))
@@ -166,12 +178,12 @@ const pierreFiles = await Promise.all(pierreWanted.map(async name => {
 files.push(...pierreFiles)
 for (const name of ['LICENSE.txt', 'NOTICE.txt']) files.push([`pierre/${name}`, await readFile(join(root, 'resources/pierre-icons', name), 'utf8')])
 files.push(['pierre/EXTENSIONS-NOTICE.txt', await readFile(join(root, 'resources/pierre-icons-extensions/NOTICE.txt'), 'utf8')])
-const sources = [pithMap.source, map.source, pierreMap.source, pierreExtensions.source, unfancyMap.source, tablerTheme.source, untitledMap.source, materialCodeMap.source]
+const sources = [pithMap.source, 'Pith Minimal', 'Pith Minimal for Contour', 'Pith Minimal for DSH', map.source, pierreMap.source, pierreExtensions.source, unfancyMap.source, tablerTheme.source, untitledMap.source, materialCodeMap.source]
 const hash = createHash('sha256').update(JSON.stringify(sources))
 for (const [name, contents] of files) hash.update(`\0${name}\0`).update(contents)
 const fingerprint = hash.digest('hex')
 const current = await readFile(MARKER, 'utf8').then(JSON.parse).catch(() => null)
-const counts = `${pithWanted.length} Pith, ${untitledWanted.length} Untitled UI, ${materialWanted.length} Material, ${tablerWanted.length} Tabler Outline, ${unfancyWanted.length} Unfancy Lucide, ${pierreWanted.length} Pierre, ${wanted.length} Bearded`
+const counts = `${pithWanted.length} Pith Soft Geometry, ${minimalNames.length} Pith Minimal per weight, ${untitledWanted.length} Untitled UI, ${materialWanted.length} Material, ${tablerWanted.length} Tabler Outline, ${unfancyWanted.length} Unfancy Lucide, ${pierreWanted.length} Pierre, ${wanted.length} Bearded`
 if (current?.fingerprint === fingerprint) {
   console.log(`file icons: up to date (${counts})`)
   process.exit(0)
@@ -180,6 +192,9 @@ if (current?.fingerprint === fingerprint) {
 await rm(OUT_DIR, { recursive: true, force: true })
 await mkdir(OUT_DIR, { recursive: true })
 await mkdir(join(OUT_DIR, 'pith'), { recursive: true })
+await mkdir(join(OUT_DIR, 'minimal'), { recursive: true })
+await mkdir(join(OUT_DIR, 'minimal-contour'), { recursive: true })
+await mkdir(join(OUT_DIR, 'minimal-dsh'), { recursive: true })
 await mkdir(join(OUT_DIR, 'untitled-ui'), { recursive: true })
 await mkdir(join(OUT_DIR, 'material-file-icons'), { recursive: true })
 await mkdir(join(OUT_DIR, 'tabler'), { recursive: true })

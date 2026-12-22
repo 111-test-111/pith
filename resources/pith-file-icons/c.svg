@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
   <style>@media(prefers-color-scheme:dark){:root{--paint-0:#89bdff}}</style>
   <g transform="translate(8 8) scale(1.28 1.28) translate(-3 -4)">
-    <path d="M5.7 1C3.55 -1.25 0 .35 0 4S3.55 9.25 5.7 7" fill="none" stroke="var(--paint-0,#3978c9)" stroke-width="1.67" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M5.7 1C3.55 -1.25 0 .35 0 4S3.55 9.25 5.7 7" fill="none" stroke="var(--paint-0,#3978c9)" stroke-width="0.911" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
 </svg>

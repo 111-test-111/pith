@@ -1,31 +1,10 @@
-import { useEffect, useState, type ReactNode } from 'react'
-
-import { AnimatedNumber } from '@/components/motion/animated-number'
+import { useState } from 'react'
+import { ArrowUpRight } from '@/lib/icons'
+import { cn } from '@/lib/utils'
 import { Button } from '@/components/motion/button'
-import { NumberTicker } from '@/components/motion/number-ticker'
-import { ContextMeter } from '@/components/agents/context-meter'
 import { MorphPopover, MorphPopoverContent, MorphPopoverTrigger } from '@/components/motion/popover-morph'
 import { useI18n } from '@/i18n'
-import type { ContextDetailDTO, ContextUsageDTO } from '../../../../shared/types'
-
-/**
- * Placeholder a translated sentence marks, then has swapped for a live number
- * node. `t()` interpolates strings only, so the slot is written as a sentinel
- * and split back out — the sentence stays one i18n key, which keeps word order
- * (and `%` / `~` placement) the translator's call.
- */
-const NUMBER_SLOT = '\u0000'
-
-function fillSlot(template: string, node: ReactNode): ReactNode {
-  const [before, after] = template.split(NUMBER_SLOT)
-  return (
-    <>
-      {before}
-      {node}
-      {after ?? ''}
-    </>
-  )
-}
+import type { ContextUsageDTO } from '../../../../shared/types'
 
 function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
@@ -38,53 +17,14 @@ function formatCost(cost: number, reported = false): string | null {
   return `$${cost.toFixed(4)}`
 }
 
-// Only mounted while the popover is open. Pi's captured request (or branch
-// projection) is an independent estimate, never scaled to match live usage.
-function Composition({ usage, sessionPath }: { usage: ContextUsageDTO; sessionPath: string | null }) {
-  const { t, locale } = useI18n()
-  const [detail, setDetail] = useState<Pick<ContextDetailDTO, 'breakdown' | 'request'> | null>(null)
-  const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    let current = true
-    void window.pi.contextDetail(sessionPath ?? undefined).then(({ breakdown, request }) => {
-      if (current) {
-        setDetail({ breakdown, request })
-        setFailed(false)
-      }
-    }, () => { if (current) setFailed(true) })
-    return () => { current = false }
-  }, [sessionPath, usage])
-
-  // Keep the same rows from the first measurement. The top popover is
-  // positioned by its height, so adding the list after IPC would shift it.
-  const breakdown = failed ? null : detail?.breakdown
-  const caption = failed ? 'contextDetail.error' : !detail ? 'contextDetail.breakdown'
-    : detail.request ? 'context.requestEstimate' : 'context.sessionEstimate'
-  return (
-    <div className="mt-3" aria-busy={!failed && !detail}>
-      <div className="mb-1.5 text-muted-foreground">{t(caption)}</div>
-      <ContextMeter
-        limit={usage.contextWindow}
-        freeLabel={t('context.free')}
-        formatTokens={n => n.toLocaleString(locale)}
-        segments={[
-          { key: 'other', label: t('contextDetail.breakdownOther'), tokens: breakdown?.other ?? null },
-          { key: 'user', label: t('contextDetail.breakdownUser'), tokens: breakdown?.user ?? null },
-          { key: 'assistant', label: t('contextDetail.breakdownAssistant'), tokens: breakdown?.assistant ?? null },
-          { key: 'toolResults', label: t('contextDetail.breakdownTools'), tokens: breakdown?.toolResults ?? null }
-        ]}
-      />
-    </div>
-  )
-}
-
-export function ContextRing({ usage, sessionPath, compact = false }: {
+export function ContextRing({ usage, onOpenContext, compact = false }: {
   usage: ContextUsageDTO | null
-  sessionPath: string | null
+  onOpenContext?: () => void
   compact?: boolean
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
 
+  const [open, setOpen] = useState(false)
   if (!usage || !usage.contextWindow) return null
 
   const percent = usage.percent
@@ -104,7 +44,7 @@ export function ContextRing({ usage, sessionPath, compact = false }: {
     usage.cacheHitRate !== null ? `${(usage.cacheHitRate * 100).toFixed(1)}%` : null
 
   return (
-    <MorphPopover>
+    <MorphPopover open={open} onOpenChange={setOpen}>
       <MorphPopoverTrigger>
         <Button
           type="button"
@@ -130,30 +70,32 @@ export function ContextRing({ usage, sessionPath, compact = false }: {
         </Button>
       </MorphPopoverTrigger>
       <MorphPopoverContent side="top" align="end" radius="var(--app-radius-card)"
-        className="w-[27.5em] max-w-[calc(100vw-2rem)] text-xs">
-        <div className="px-3.5 py-3 text-left font-normal">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-2 whitespace-nowrap">
-            <p className="text-sm font-medium tabular-nums text-foreground">
+        className={cn('max-w-[calc(100vw-2rem)] text-xs', compact ? 'w-max' : 'w-[20.5em]')}>
+        <div className="px-3 py-3 text-left font-normal">
+          <div className={cn('items-center gap-y-0.5', compact
+            ? 'flex flex-wrap gap-x-3'
+            : 'grid grid-cols-[1fr_auto] gap-x-1')}>
+            {onOpenContext && (
+              <Button type="button" variant="ghost" size="icon" className="order-last col-start-2 row-start-1 -my-1 -mr-1 size-7"
+                aria-label={t('shortcuts.openContext')} title={t('shortcuts.openContext')}
+                onClick={() => { setOpen(false); onOpenContext() }}>
+                <ArrowUpRight className="size-4" />
+              </Button>
+            )}
+            <p className={cn('col-start-1 row-start-1 tabular-nums text-foreground', !compact && 'text-sm font-medium')}>
               {percent !== null
-                ? fillSlot(
-                    t('context.used', { percent: NUMBER_SLOT }),
-                    <AnimatedNumber value={percent} format={(n) => n.toFixed(1)} duration={0.7} />
-                  )
+                ? t('context.used', { percent: percent.toFixed(1) })
                 : '—'}
             </p>
-            <p className="tabular-nums text-muted-foreground">
+            <p className="col-span-2 tabular-nums text-muted-foreground">
               {usedTokens !== null
-                ? fillSlot(
-                    t('context.tokens', {
-                      used: NUMBER_SLOT,
-                      total: formatTokens(usage.contextWindow)
-                    }),
-                    <NumberTicker value={usedTokens} prefix="~" locale duration={0.7} />
-                  )
+                ? t('context.tokens', {
+                    used: '~' + usedTokens.toLocaleString(locale),
+                    total: formatTokens(usage.contextWindow)
+                  })
                 : '—'}
             </p>
           </div>
-          <Composition usage={usage} sessionPath={sessionPath} />
           {compact ? null : <div className="mt-2.5 flex justify-between gap-3 border-t border-border pt-2.5">
             <div className="min-w-0">
               <p className="truncate text-muted-foreground">

@@ -278,7 +278,7 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
             <Button variant="ghost" size="icon" aria-label={t('scheduledTasks.back')} onClick={onBack}>
               <ArrowLeft className="size-4" />
             </Button>
-            <h1 className="flex items-center gap-2 px-1 text-sm font-semibold text-foreground">
+            <h1 className="flex items-center gap-2 px-1 text-sm font-medium text-foreground">
               <CalendarCheck aria-hidden="true" className="size-4 text-muted-foreground" />
               {t('scheduledTasks.title')}
             </h1>
@@ -352,7 +352,7 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
                   <div className="flex flex-col gap-0.5 px-2 pb-2">
                     {runGroups.length ? runGroups.map((group) => (
                       <section key={group.key} data-scheduled-run-group={group.key} aria-label={group.label}>
-                        <h3 className="px-2.5 pb-1 pt-3 text-caption font-medium text-muted-foreground">{group.label}</h3>
+                        <h3 className="px-2.5 pb-1 pt-3 text-caption text-muted-foreground">{group.label}</h3>
                         {group.runs.map((run) => (
                           <button
                             key={run.id}
@@ -362,7 +362,7 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
                             className={cn('block w-full rounded-control px-2.5 py-2 text-left transition-colors hover:bg-accent/60', selectedRun?.id === run.id && 'bg-accent')}
                           >
                             <span className="flex items-center gap-1.5">
-                              <span className="truncate text-xs font-medium text-foreground">{run.taskName}</span>
+                              <span className="truncate text-xs text-foreground">{run.taskName}</span>
                               {!isScheduledTaskRunActive(run) && !run.readAt ? <span aria-label={t('scheduledTasks.unread', { count: 1 })} className="size-1.5 shrink-0 rounded-full bg-primary" /> : null}
                             </span>
                             <span className="mt-0.5 block truncate text-caption text-muted-foreground">
@@ -383,7 +383,7 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
               <div className="flex w-full max-w-2xl flex-col items-center gap-4 text-center">
                 <CalendarCheck aria-hidden="true" className="size-8 text-muted-foreground/50" />
                 <div>
-                  <h2 className="text-sm font-semibold text-foreground">{t('scheduledTasks.emptyTitle')}</h2>
+                  <h2 className="text-sm font-medium text-foreground">{t('scheduledTasks.emptyTitle')}</h2>
                   <p className="mt-1.5 text-sm leading-ui text-muted-foreground">{t('scheduledTasks.emptyBody')}</p>
                 </div>
                 <div className="flex items-center justify-center gap-2">
@@ -446,7 +446,7 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
                           >
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1.5">
-                                <span className="truncate text-xs font-medium text-foreground">{task.name}</span>
+                                <span className="truncate text-xs text-foreground">{task.name}</span>
                                 {unread ? <span aria-label={t('scheduledTasks.unread', { count: unread })} className="size-1.5 shrink-0 rounded-full bg-primary" /> : null}
                               </div>
                               <p className="mt-0.5 truncate text-caption text-muted-foreground">

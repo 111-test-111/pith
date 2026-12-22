@@ -5,7 +5,7 @@
 // beui.dev/components/agents/chat-app
 
 // local patch (pi-app): use the shared icon adapter and size scale.
-import { Ban, Plus, Send } from "@/lib/icons";
+import { Plus, Send, Stop } from "@/lib/icons";
 import { UI_ICON_SIZE } from "@/lib/icon-metrics";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
@@ -388,7 +388,8 @@ export function PromptInput({
                 </span>
               </span>
             </SelectTrigger>
-            <SelectContent className="right-auto w-52 shadow-none">
+            {/* local patch (pi-app): retain the shared menu outline and shadow. */}
+            <SelectContent className="right-auto w-52">
               {models.map((option) => (
                 <SelectItem
                   key={option.value}
@@ -456,7 +457,7 @@ export function PromptInput({
                   // local patch (pi-app): send/stop share the 20px primary-action
                   // canvas. The stop wears the ban mark, stroked so it stays
                   // legible in the error red.
-                  <Ban size={UI_ICON_SIZE.primary} />
+                  <Stop size={UI_ICON_SIZE.primary} />
                 ) : (
                   <Send size={UI_ICON_SIZE.primary} />
                 )}

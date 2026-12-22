@@ -49,11 +49,11 @@ try {
     assert.equal(first.before.goal.accountingAvailable, !unknown, phase)
     assert.equal(first.result.code, unknown ? 'accounting' : 'quota', phase)
     assert.equal(first.before.goal.tokens, unknown ? 0 : 2, phase)
-    assert.deepEqual(first.before.goal.billing, { parentTokens: unknown ? 0 : 2, subagentTokens: 0, jevTokens: 0, unresolved: unknown ? 1 : 0 }, phase)
+    assert.deepEqual(first.before.goal.billing, { parentTokens: unknown ? 0 : 2, subagentTokens: 0, unresolved: unknown ? 1 : 0 }, phase)
     assert.deepEqual(second.before.goal.billing, first.before.goal.billing, 'matching SDK entries never rebill a paid request')
     console.log(`PASS goal-accounting-recovery: SIGKILL after ${phase}, recovered twice without replay/double charge`)
   }
-  for (const phase of ['jev-claim', 'jev-receipt', 'jev-applied', 'child-claim', 'child-receipt', 'child-response', 'child-entry', 'child-applied', 'child-deleted', 'fork']) {
+  for (const phase of ['child-claim', 'child-receipt', 'child-response', 'child-entry', 'child-applied', 'child-deleted', 'fork']) {
     const checkpoint = await kill(phase)
     const first = await recover(checkpoint), second = await recover(checkpoint)
     const unknown = phase.endsWith('-claim')
@@ -64,7 +64,7 @@ try {
     assert.equal(second.before.goal.tokens, first.before.goal.tokens)
     assert.equal(first.before.goal.billing.parentTokens, 4)
     assert.equal(first.before.goal.billing.unresolved, unknown ? 1 : 0)
-    assert.equal(first.before.goal.billing[phase.startsWith('jev') ? 'jevTokens' : 'subagentTokens'], unknown ? 0 : 7)
+    assert.equal(first.before.goal.billing.subagentTokens, unknown ? 0 : 7)
     console.log(`PASS goal-accounting-recovery: SIGKILL after ${phase}, recovered twice without replay/double charge`)
   }
 } finally { for (const child of children) child.kill('SIGKILL'); await rm(root, { recursive: true, force: true }) }

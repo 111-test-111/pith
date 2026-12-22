@@ -177,7 +177,7 @@ function Ranking({ node, rows, format, labels }: ChartProps<'ranking'>) {
           <span className="min-w-0 break-words">{label}</span>
           <span className="tabular-nums text-foreground">{reading(value, { unit: node.unit, format })}</span>
         </div>
-        <span aria-hidden="true" className="flex h-1.5 overflow-hidden rounded-detail bg-muted">
+        <span aria-hidden="true" className="flex h-1.5 rounded-capsule bg-muted">
           <span className="rounded-inherit bg-primary" data-visualization-mark={index} style={{ width: `${maximum ? value / maximum * 100 : 0}%` }} />
         </span>
       </li>)}

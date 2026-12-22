@@ -190,16 +190,16 @@ function ExtensionDetail({
             and keeping them separate means the name truncates instead of
             pushing the switch out of the panel. */}
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="min-w-0 truncate text-sm font-semibold text-foreground">
+          <span className="min-w-0 truncate text-sm text-foreground">
             {extension.name}
           </span>
           {extension.version ? (
-            <span className="shrink-0 rounded-control bg-muted px-2 py-0.5 text-caption font-medium text-muted-foreground">
+            <span className="shrink-0 rounded-control bg-muted px-2 py-0.5 text-caption text-muted-foreground">
               v{extension.version}
             </span>
           ) : null}
           {extension.configuredVersion && extension.configuredVersion !== extension.version ? (
-            <span className="shrink-0 rounded-control bg-muted px-2 py-0.5 text-caption font-medium text-muted-foreground">
+            <span className="shrink-0 rounded-control bg-muted px-2 py-0.5 text-caption text-muted-foreground">
               {t('settings.extensionConfiguredVersion', { version: extension.configuredVersion })}
             </span>
           ) : null}
@@ -259,7 +259,7 @@ function ExtensionDetail({
       </dl>
 
       <section>
-        <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        <p className="mb-2 text-xs uppercase tracking-wide text-muted-foreground">
           {t('settings.extensionToolsLabel')}
         </p>
         {extension.toolNames.length > 0 ? (
@@ -279,7 +279,7 @@ function ExtensionDetail({
       </section>
 
       <section>
-        <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        <p className="mb-2 text-xs uppercase tracking-wide text-muted-foreground">
           {t('settings.extensionResources')}
         </p>
         {extension.resources.length > 0 ? (
@@ -289,7 +289,7 @@ function ExtensionDetail({
               if (items.length === 0) return null
               return (
                 <div key={kind}>
-                  <p className="mb-1 text-caption font-medium text-muted-foreground/70">
+                  <p className="mb-1 text-caption text-muted-foreground/70">
                     {t(RESOURCE_LABEL[kind])}
                   </p>
                   <ul className="space-y-0.5">
@@ -374,7 +374,7 @@ function InstallDialog({ open, onClose }: { open: boolean; onClose: () => void }
       className="max-w-md"
     >
       <div role="dialog" aria-modal="true" aria-label={t('settings.extensionInstallTitle')}>
-        <h2 className="text-base font-semibold text-foreground">
+        <h2 className="text-base font-medium text-foreground">
           {t('settings.extensionInstallTitle')}
         </h2>
         <p className="mt-1 text-sm leading-ui text-muted-foreground">

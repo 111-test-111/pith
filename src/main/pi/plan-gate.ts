@@ -31,7 +31,6 @@ import { createAppReadTool } from './read-tool'
 import { WAIT_TOOL } from '../../shared/wait.ts'
 import { APP_BASH_TOOL_NAMES } from './bash-tools'
 import { TODO_TOOL_NAME } from './todo-protocol'
-import { JEV_TOOL_NAME } from './jev/protocol'
 import { AGENT_STEER_TOOL_NAME, MESSAGE_PARENT_TOOL_NAME, SUBAGENT_TOOL_NAME } from './subagents/protocol'
 import { ASK_USER_TOOL_NAME } from '../../shared/ask-user'
 import { PRESENT_TOOL_NAME } from '../../shared/present'
@@ -126,7 +125,6 @@ const PLAN_APP_TOOLS: ReadonlySet<string> = new Set([
   ...APP_BASH_TOOL_NAMES, WAIT_TOOL,
   ASK_USER_TOOL_NAME,
   TODO_TOOL_NAME,
-  JEV_TOOL_NAME,
   SUBAGENT_TOOL_NAME,
   AGENT_STEER_TOOL_NAME,
   MESSAGE_PARENT_TOOL_NAME,
@@ -163,7 +161,6 @@ const MODEL_ONLY_APP_TOOLS: ReadonlySet<string> = new Set([
   ASK_USER_TOOL_NAME,
   'submit_plan',
   SCHEDULED_TASK_TOOL_NAME,
-  JEV_TOOL_NAME,
   SUBAGENT_TOOL_NAME,
   AGENT_STEER_TOOL_NAME,
   MESSAGE_PARENT_TOOL_NAME
@@ -394,12 +391,7 @@ function createGate(options: PlanGateOptions): PlanGate {
         }
       }
       seen.add(name)
-      // SDK registration snapshots descriptions. Jev capability
-      // switches also affect live turns; refresh only this owned definition's
-      // metadata, preserving the captured implementation and provenance gate.
-      const current = name === JEV_TOOL_NAME && provenance === 'app' && definition
-        ? { ...tool, description: definition.description } : tool
-      next.push({ name, tool: wrapped(current, provenance), ...(definition ? { definition } : {}), provenance })
+      next.push({ name, tool: wrapped(tool, provenance), ...(definition ? { definition } : {}), provenance })
     }
     effective = next
     writeTools(next.map((entry) => entry.tool))

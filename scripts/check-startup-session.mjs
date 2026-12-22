@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { appendFile, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -108,6 +108,27 @@ export const shell = {};`
   // preference must still open the session the user was in.
   assert.equal(newest, second, 'the other session is the newest file')
   assert.equal((await launch().init(project)).active, first, 'resume opens the saved session')
+
+  // Loading the selected transcript must not await the sidebar's directory
+  // walk. Even on a cache miss, its own first message can seed the active row.
+  await appendFile(first, JSON.stringify({ type: 'message', id: 'startup-user', parentId: null,
+    timestamp: new Date().toISOString(), message: { role: 'user', content: 'Restored conversation', timestamp: Date.now() }
+  }) + '\n')
+  const boot = launch()
+  boot.sessions = new Map()
+  let finishScan
+  const scan = new Promise(resolve => { finishScan = resolve })
+  boot.sessionIndex = { list: () => [], refresh: () => scan }
+  boot.startSessionList()
+  const restored = await boot.init(project, true)
+  assert.equal(restored.active, first)
+  assert.deepEqual(restored.sidebar.folders, [project])
+  assert.equal(restored.sidebar.sessions[0]?.path, first)
+  assert.equal(restored.sidebar.sessions[0]?.label, 'Restored conversation')
+  finishScan()
+  await boot.sessionListInFlight
+  boot.sessionIndex.list = () => { throw new Error('unavailable preview') }
+  assert.equal((await boot.init(project, true)).active, first, 'a failed preview cannot block session restore')
 
   // --- new: always a fresh session -----------------------------------------
   assert.equal(launch().setStartupMode('new'), 'new')

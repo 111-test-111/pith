@@ -298,6 +298,27 @@ try {
   assert.equal(persistedRows.get(added).firstMessage, 'new file')
   await writeFile(added, addedBytes, 'utf8')
 
+  // A session that was open at quit must not vanish from first paint. Its
+  // in-memory branch is only a preview, even with an unchanged fingerprint.
+  const previewFile = join(temporary, 'preview.json')
+  const prior = new SessionListIndex(previewFile)
+  await prior.refresh(path => path === named ? { ...rows.get(named), name: 'In-memory title' } : undefined)
+  await waitFor(async () => {
+    try { return JSON.parse(await readFile(previewFile, 'utf8')).rows.some(row => row.path === named) }
+    catch { return false }
+  })
+  const startup = new SessionListIndex(previewFile)
+  await startup.loaded
+  assert.equal(startup.list().find(row => row.path === named)?.name, 'In-memory title')
+  await startup.refresh()
+  assert.equal(startup.list().find(row => row.path === named)?.name, 'A kept name')
+  process.env.PI_CODING_AGENT_DIR = join(temporary, 'different-profile')
+  try {
+    const different = new SessionListIndex(previewFile)
+    await different.loaded
+    assert.deepEqual(different.list(), [], 'a different profile sees no stale titles on boot')
+  } finally { process.env.PI_CODING_AGENT_DIR = agentDir }
+
   // A corrupt cache is non-fatal: the refresh re-reads and answers correctly.
   await writeFile(join(temporary, 'corrupt.json'), '{not json', 'utf8')
   const corruptIndex = new SessionListIndex(join(temporary, 'corrupt.json'))

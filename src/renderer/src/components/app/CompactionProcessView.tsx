@@ -5,7 +5,7 @@ import { Circle, ArrowRight } from '@/lib/icons'
 import { StatusRing } from '@/lib/status-ring'
 import { formatTokenCount } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { useReduceMotion, useSystemReducedMotion } from '@/lib/reduce-motion'
+import { useSystemReducedMotion } from '@/lib/reduce-motion'
 
 type StepStatus = CompactionStatus | 'pending'
 
@@ -13,9 +13,7 @@ type StepStatus = CompactionStatus | 'pending'
  * state; the existing result viewport remains dedicated to the final summary. */
 export function CompactionProcessView({ process, detail }: { process?: CompactionProcessDTO; detail?: string }) {
   const { t } = useI18n()
-  const appReduce = useReduceMotion()
-  const systemReduce = useSystemReducedMotion()
-  const reduce = appReduce || systemReduce
+  const reduce = useSystemReducedMotion()
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     if (!process || process.status !== 'running') return

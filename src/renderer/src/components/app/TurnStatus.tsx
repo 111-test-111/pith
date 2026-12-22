@@ -95,10 +95,9 @@ export function TurnStatus({ className, waitingUser = false, step = THINKING_STE
         // geometry (one line, ellipsised in a narrow pane, body size) and
         // re-tints the one thing that is not the theme's: the vendored default
         // runs `muted-foreground` → `foreground`, and this row wears the accent.
-        // tailwind-merge drops the vendored gradient for this arbitrary value.
         <TextShimmer
           duration={2}
-          className="transcript-label min-w-0 truncate whitespace-pre text-sm leading-ui-loose bg-[linear-gradient(110deg,color-mix(in_oklch,var(--primary)_40%,transparent)_25%,var(--primary)_50%,color-mix(in_oklch,var(--primary)_40%,transparent)_75%)]"
+          className="turn-status-label transcript-label min-w-0 truncate whitespace-pre text-sm leading-ui-loose"
         >
           {label}
         </TextShimmer>

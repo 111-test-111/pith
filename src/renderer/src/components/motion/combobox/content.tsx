@@ -120,7 +120,7 @@ export function ComboboxContent({
       }
       className={cn(
         // local patch (pi-app): floating lists use the shared surface geometry.
-        "fixed z-[9999] w-(--combobox-trigger-width) overflow-hidden rounded-card border border-border bg-background text-popover-foreground shadow-overlay outline-none",
+        "fixed z-[9999] w-(--combobox-trigger-width) overflow-hidden rounded-card bg-background text-popover-foreground shadow-overlay-menu outline-none",
         className,
       )}
     >

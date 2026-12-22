@@ -54,7 +54,7 @@ After sign-in, the MCP server discovers tools in the context of the signed-in us
 
 SDK `ctx.executeTool()` passes app Plan admission, child ceilings and Rewind leases via `tool-call-boundary.ts`. Successful nested writes retain exact coverage paths even if the outer script fails. Nested bash receipt waits for the outer committed result. The model can then collect its task ID using a top-level [wait](background-wait.md).
 
-Receipt-dependent app tools (`present`, Todo, ask-user, plan submission, scheduling, Jev and subagent orchestration) are `model-only`. Scripts execute in a fresh sandbox without Node/filesystem/network/timers. Failed scripts do not commit store writes; completed tool effects are not rolled back. Image validation repairs invalid blocks before persistence and historical request copies separately.
+Receipt-dependent app tools (`present`, Todo, ask-user, plan submission, scheduling and subagent orchestration) are `model-only`. Scripts execute in a fresh sandbox without Node/filesystem/network/timers. Failed scripts do not commit store writes; completed tool effects are not rolled back. Image validation repairs invalid blocks before persistence and historical request copies separately.
 
 ## Script results and completeness
 

@@ -117,7 +117,7 @@ export function RoomMembers({ snapshot, activity, models, editedMemberId, disabl
   return (
     <section className={cn('flex min-h-0 flex-col gap-3.5', className)} aria-label={t('rooms.members')} data-room-members>
       <div className="flex flex-wrap items-center justify-between gap-1.5 px-0.5">
-        <h3 className="flex-1 text-sm font-semibold">{t('rooms.members')}</h3>
+        <h3 className="flex-1 text-sm font-medium">{t('rooms.members')}</h3>
         <div className="flex shrink-0 items-center gap-1">
           <Tooltip content={t('rooms.edit')}>
             <Button size="icon" variant="ghost" className="size-7" aria-label={t('rooms.edit')} onClick={onEditRoom}>
@@ -155,10 +155,10 @@ export function RoomMembers({ snapshot, activity, models, editedMemberId, disabl
                 <span aria-hidden="true" className="mt-1.5 size-2 shrink-0 rounded-full bg-(--room-member-color)" />
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 items-center gap-1.5 leading-ui-tight" data-room-status-line>
-                    <span className="min-w-0 truncate text-sm font-semibold leading-ui-tight" data-room-member-name
+                    <span className="min-w-0 truncate text-sm leading-ui-tight" data-room-member-name
                       title={description ? `${name} · ${description}` : name}>{name}</span>
                     <span aria-live="polite" data-room-status-badge
-                      className={cn('shrink-0 whitespace-nowrap rounded-capsule px-1.5 py-0.5 text-caption font-medium',
+                      className={cn('shrink-0 whitespace-nowrap rounded-capsule px-1.5 py-0.5 text-caption',
                         status === 'running' ? 'bg-primary/10 text-primary'
                           : status === 'failed' || status === 'stopping' ? 'bg-destructive/10 text-destructive' : 'bg-muted text-muted-foreground')}>
                       {t(`rooms.run.${status}`)}

@@ -248,7 +248,7 @@ export async function createSuiteEnvironment(suite, inherited = process.env) {
   if (suite.layer !== 'live') {
     for (const key of Object.keys(env)) {
       const normalized = key.toUpperCase()
-      if (/(?:API_KEY|TOKEN)$/.test(normalized) || /^PI_JEV_LIVE_/.test(normalized) || OPTIONAL_LIVE_ENV.has(normalized) || ISOLATED_ENV.has(normalized)) delete env[key]
+      if (/(?:API_KEY|TOKEN)$/.test(normalized) || OPTIONAL_LIVE_ENV.has(normalized) || ISOLATED_ENV.has(normalized)) delete env[key]
     }
     const home = join(temporaryRoot, 'home'), config = join(temporaryRoot, 'config'), cache = join(temporaryRoot, 'cache'), data = join(temporaryRoot, 'data'), temporary = join(temporaryRoot, 'tmp'), agent = join(temporaryRoot, 'agent'), roaming = join(data, 'roaming'), local = join(data, 'local')
     await Promise.all([home, config, cache, data, temporary, agent, roaming, local].map(path => mkdir(path, { recursive: true })))

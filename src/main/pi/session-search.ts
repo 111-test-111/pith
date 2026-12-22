@@ -1,3 +1,4 @@
+import { workspacePaths } from './default-workspace'
 import { Worker } from 'node:worker_threads'
 import { join } from 'node:path'
 import { app } from 'electron'
@@ -24,6 +25,7 @@ export class SessionSearch {
     if (!this.worker) {
       const worker = new Worker(new URL('./session-search-worker.mjs', import.meta.url), {
         workerData: {
+          workspaces: workspacePaths(),
           sessionsDir: join(getAgentDir(), 'sessions'),
           databasePath: join(app.getPath('userData'), 'session-search.sqlite')
         }

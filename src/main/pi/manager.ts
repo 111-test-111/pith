@@ -129,12 +129,6 @@ import { createGoalTools, createGoalContextExtension } from './goals/tools'
 import { GOAL_ENTRY, GOAL_GET, GOAL_UPDATE, GOAL_STEP, goalFromBranch, goalLive } from './goals/protocol'
 import { preserveInitialSelections } from './session-selections'
 import { goalCanBeReplaced, validGoalCriteria, validGoalLimits, type GoalActionRequest, type GoalActionResult, type GoalInput, type GoalReason } from '../../shared/goal'
-import { JevCredentials } from './jev/credentials'
-import { JevService, type JevServiceOptions } from './jev/service'
-import { JevWorkflow } from './jev/workflow'
-import { createJevTool } from './jev/tool'
-import { JevError, JEV_TOOL_NAME } from './jev/protocol'
-import type { JevSettingsDTO, JevSettingsUpdate, JevActionResult, JevEvaluationDTO, JevTraceDTO, JevTracePageDTO } from '../../shared/types'
 import { PlanController, PlanAdmissionError, planErrorCode, type PlanLiveFacts } from './plan-mode'
 import { installPlanGate, type PlanGate } from './plan-gate'
 import { PlanApprovalController } from './plan-approval'
@@ -170,7 +164,7 @@ import { createSubagentTool, createAgentSteerTool, createMessageParentTool, inst
 import { subagentModelSpecError } from './subagents/model-spec'
 import { ensureDefaultProfiles, createSubagentProfileFile, listSubagentProfiles, toSubagentProfileDTO, writeSubagentProfileDefaults, writeSubagentProfileTools } from './subagents/profiles'
 import { isSubagentSessionFile } from './subagents/session-filter'
-import { SessionListIndex, rowFromSessionManager, sidebarSubagents } from './session-list'
+import { SessionListIndex, rowFromSessionManager, sidebarSubagents, type SessionRow } from './session-list'
 import { SessionNaming } from './session-naming'
 import { changesPredictionContext, ComposerPredictions, hasComposerPredictionProse, isPredictionTurn, predictionTurn, type ComposerPredictionTurn } from './composer-prediction'
 import { ComposerDrafts } from './composer-drafts'
@@ -184,7 +178,7 @@ import { diskSessionSnapshot, liveSessionSnapshot, modelRef, readDiskSnapshotSou
 import { serialize } from './ipc-serialization'
 import { SessionSearch } from './session-search'
 import { UsageAggregator } from './usage'
-import { ensureDefaultWorkspace, isDefaultWorkspace } from './default-workspace'
+import { createTaskWorkspace, isDefaultWorkspace, prepareSessionWorkspace, roomWorkspace, sessionWorkspace, workspacePaths } from './default-workspace'
 import { appendPromptPath, readAppendPrompt, writeAppendPrompt } from './append-prompt'
 import {
   builtinProviderBaseUrls,
@@ -201,6 +195,9 @@ import {
   testModel,
   writeModelsConfig
 } from './models-config'
+import { applyModelAvailability } from './model-availability'
+import { retiredModel } from '../../shared/model-availability'
+import { filterRetiredSkills, retiredMessageFilter } from './retired-resources'
 import { loadSettings, saveSettings } from '../settings'
 import { RoomService } from './rooms/service'
 import { createRoomRunner } from './rooms/runner'
@@ -263,6 +260,7 @@ import type {
   SessionSnapshotDTO,
   SessionSearchRequest,
   SessionSearchResultDTO,
+  InitSnapshotDTO,
   SessionSummaryDTO,
   SideChatAskPayload,
   SideChatAskResult,
@@ -440,8 +438,8 @@ function rewindPreviewLeaf(manager: SessionManager, leaf = manager.getLeafId()):
   return leaf
 }
 
-function newChatWorkspaceKey(cwd: string): string {
-  if (isDefaultWorkspace(cwd)) return 'independent'
+function newChatWorkspaceKey(cwd?: string): string {
+  if (!cwd || isDefaultWorkspace(cwd)) return 'independent'
   const path = resolve(cwd)
   return `project:${process.platform === 'win32' ? path.toLowerCase() : path}`
 }
@@ -490,7 +488,6 @@ interface ManagedSession {
   goalEdit?: AbortController
   manualCompaction?: ManualCompaction
   trajectory?: TrajectoryRecorder
-  jevWorkflow?: JevWorkflow
   recoveryOnly?: boolean
   /** This session's DSH mode, folded from its branch; read live by the tools. */
   sandboxMode: SandboxMode
@@ -519,7 +516,7 @@ interface ManagedSession {
   subagentChild?: { parentPath: string; toolCeiling: readonly string[]; planRestricted?: true }
   /** Present on sessions a scheduled run created (or restored from the
    * persisted marker): hidden from the sidebar/search, read-only for
-   * interactive paths, no ask_user, no sandbox escalation, no Jev workflow. */
+   * interactive paths, no ask_user, no sandbox escalation. */
   scheduledTask?: { taskId: string; runId: string }
   /** Prevent new user turns from reopening wake owners during scheduled cleanup. */
   scheduledStopping?: boolean
@@ -613,68 +610,11 @@ export class PiManager {
   private browserToolsFlag = loadSettings().browserAgentToolsEnabled === true
   /** Settings → General: the DAP `debug` tool is in the active set. */
   private debugEnabledFlag = loadSettings().debugEnabled === true
-  private jevPreferences = loadSettings().jev
-  private jevUpdating = false
-  private jevCredentials = new JevCredentials(join(getAgentDir(), 'jev-auth.json'))
-  private jevService = new JevService({ preferences: () => this.jevPreferences, apiKey: () => this.jevCredentials.key(),
-    accounting: owner => this.captureJevAccounting(owner) })
   private goalAccountingInstance: GoalAccounting | null = null
   private get goalAccounting(): GoalAccounting {
     return this.goalAccountingInstance ??= new GoalAccounting(app.getPath('userData'), owner => queueMicrotask(() => {
       for (const managed of this.sessions.values()) if (managed.goals?.snapshot?.id === owner.goalId) managed.goals.syncAccounting()
     }))
-  }
-  private captureJevAccounting(path: string): ReturnType<NonNullable<JevServiceOptions['accounting']>> {
-    const managed = this.sessions.get(path)
-    const childBilling = managed?.goalBilling
-    const owner = childBilling?.owner ?? managed?.goals?.billingOwner(true)
-    if (!owner || !managed) return undefined
-    return (requestId: string, callId?: string) => {
-      if (managed.disposing || this.closing || (childBilling ? managed.goalBilling !== childBilling :
-        managed.goals?.billingOwner(true)?.parentRunId !== owner.parentRunId || managed.goals?.snapshot?.id !== owner.goalId)) throw new GoalAccountingError('unavailable')
-      const parent = managed.subagentChild ? this.sessions.get(managed.subagentChild.parentPath) : managed
-      const budget = parent?.goals?.snapshot?.id === owner.goalId ? parent.goals.snapshot.limits.tokenBudget : owner.tokenBudget
-      try { this.goalAccounting.check(owner, budget) }
-      catch (error) { parent?.goals?.pause(error instanceof GoalAccountingError && error.code === 'quota' ? 'tokens' : 'accounting'); throw error }
-      return this.goalAccounting.jev({ ...owner, tokenBudget: budget }, managed.session.sessionId, requestId, callId, childBilling?.runId)
-    }
-  }
-
-  async jevSettings(): Promise<JevSettingsDTO> {
-    return { ...this.jevPreferences, keySource: await this.jevCredentials.source() }
-  }
-
-  async updateJevSettings(update: JevSettingsUpdate): Promise<JevActionResult<JevSettingsDTO>> {
-    if (this.closing) return { ok: false, code: 'cancelled' }
-    if (this.jevUpdating) return { ok: false, code: 'busy' }
-    this.jevUpdating = true
-    this.jevService.cancel()
-    try {
-      if (!update || typeof update !== 'object' || Object.keys(update).length !== 1) throw new JevError('invalid_input')
-      if (Object.hasOwn(update, 'preferences')) {
-        const p = update.preferences
-        if (!p || Object.keys(p).length !== 4 || !['off', 'tools', 'workflow'].includes(p.mode) || !['choice', 'score', 'noul'].every(k => typeof p[k as keyof typeof p] === 'boolean')) throw new JevError('invalid_input')
-        saveSettings({ ...loadSettings(), jev: p })
-        this.jevPreferences = { ...p }
-        // The SDK setter rebuilds the prompt. Initialization also reads the live
-        // preference; a child still intersects its immutable dispatch ceiling.
-        for (const managed of this.sessions.values()) if (!managed.disposing && managed.gate) {
-          managed.jevWorkflow?.settingsChanged()
-          this.applyActiveTools(managed, this.filterExtensions(managed.resourceLoader))
-        }
-        this.catalogCache = null
-      } else if (Object.hasOwn(update, 'apiKey')) await this.jevCredentials.save(update.apiKey)
-      else throw new JevError('invalid_input')
-      return { ok: true, data: await this.jevSettings() }
-    } catch (error) { return { ok: false, code: error instanceof JevError ? error.code : 'storage' } }
-    finally { this.jevUpdating = false }
-  }
-
-  async testJev(): Promise<JevActionResult<JevEvaluationDTO>> {
-    if (this.closing) return { ok: false, code: 'cancelled' }
-    if (this.jevUpdating) return { ok: false, code: 'busy' }
-    try { return { ok: true, data: await this.jevService.probe() } }
-    catch (error) { return { ok: false, code: error instanceof JevError ? error.code : 'network' } }
   }
   private trajectoryAccess(sessionPath: string): TraceAccess {
     if (typeof sessionPath !== 'string' || sessionPath.length > 8192 || !sessionPath) throw new Error('trajectory-invalid-session')
@@ -702,14 +642,6 @@ export class PiManager {
   async exportTrajectory(sessionPath: string, recordId: string, destination: string): Promise<void> {
     await this.trajectoryDetail(sessionPath, recordId)
     await this.trajectory.export(this.trajectoryAccess(sessionPath), recordId, destination)
-  }
-  jevTraces(sessionPath: string, cursor?: string): JevTracePageDTO {
-    if (typeof sessionPath !== 'string' || (cursor !== undefined && typeof cursor !== 'string')) throw new JevError('invalid_input')
-    return this.sessions.get(sessionPath)?.jevWorkflow?.traces.page(cursor) ?? { items: [], nextCursor: null }
-  }
-  jevTrace(sessionPath: string, id: string): JevTraceDTO | null {
-    if (typeof sessionPath !== 'string' || typeof id !== 'string') throw new JevError('invalid_input')
-    return this.sessions.get(sessionPath)?.jevWorkflow?.traces.detail(id) ?? null
   }
   private subagentMaxConcurrentSetting = loadSettings().subagentMaxConcurrent ?? MAX_CONCURRENT_SUBAGENTS_DEFAULT
   /** Ask-panel auto-settle deadline; read live by every ask_user_question call. */
@@ -1124,7 +1056,8 @@ export class PiManager {
   }
 
   private async createMemoryOrganizationSession(systemPrompt: string, tools: ToolDefinition[]): Promise<AgentSession> {
-    const cwd = await ensureDefaultWorkspace()
+    const cwd = join(dirname(this.memoryFilePath), 'organizer')
+    await mkdir(cwd, { recursive: true })
     const global = SettingsManager.create(cwd, getAgentDir(), { projectTrusted: false }).getGlobalSettings()
     const settingsManager = SettingsManager.inMemory({ ...global, packages: [], cacheWarming: 'off' }, { projectTrusted: false })
     this.applyResponseTimeout(settingsManager)
@@ -1312,7 +1245,7 @@ export class PiManager {
     }
     await parent.lifecyclePromise
     const state = parent.subagents
-    if (this.closing || parent.disposing || !state || state.sessionId !== parentSessionId || parent.cwd !== child.getCwd()) {
+    if (this.closing || parent.disposing || !state || state.sessionId !== parentSessionId || parent.cwd !== sessionWorkspace(child)) {
       throw new Error('Subagent owner is unavailable')
     }
     const run = state.roster.get(childId)
@@ -1486,6 +1419,8 @@ export class PiManager {
   private compactionProcessRevision = 0
   /** Every currently active or background-running SDK session, keyed by file. */
   private sessions = new Map<string, ManagedSession>()
+  private deletingSessions = new Set<string>()
+  private deletingFolders = new Set<string>()
   // Rail views can outlive the managed child. Keep their transcript clock
   // monotonic when the next send reopens the same file.
   private childTranscriptSequences?: Map<string, number>
@@ -1587,7 +1522,7 @@ export class PiManager {
             providers: runtime.getProviders().map((provider) => provider.id),
             modelsOf: (id) => {
               const provider = runtime.getProvider(id)
-              return provider ? provider.getModels().map((model) => model.id) : null
+              return provider ? runtime.getModels(id).map((model) => model.id) : null
             }
           }))
         }
@@ -1699,7 +1634,7 @@ export class PiManager {
         directory,
         locale: app.getLocale(),
         runner: createRoomRunner({
-          directory: join(directory, 'sessions'), workspace: ensureDefaultWorkspace, runtime: () => this.runtime(),
+          directory: join(directory, 'sessions'), workspace: roomWorkspace, runtime: () => this.runtime(),
           checkoutCoordinator: this.checkoutCoordinator, responseTimeoutMs: () => this.responseTimeoutMs, bashMaxWaitMs: () => this.bashMaxWaitMs,
           profile: cwd => ({
             agentDir: getAgentDir(), settings: this.piSettings(cwd), revision: this.roomResourceRevision,
@@ -1741,6 +1676,7 @@ export class PiManager {
     this.ensurePiProfile()
     this.runtimeLoading ??= ModelRuntime.create({ allowModelNetwork: true, modelRefreshTimeoutMs: 10_000 })
       .then(runtime => {
+        applyModelAvailability(runtime)
         this.modelRuntime = runtime
         return runtime
       }).finally(() => { this.runtimeLoading = undefined })
@@ -1783,6 +1719,7 @@ export class PiManager {
       settingsManager,
       modelRuntime: await this.runtime(),
       resourceLoaderOptions: {
+        skillsOverride: filterRetiredSkills,
         additionalSkillPaths: Object.values(this.bundledSkills).filter(path => path !== undefined),
         // A child loads extensions only when its frozen ceiling names one.
         // The SDK's `tools` allowlist then restricts even late registrations.
@@ -1791,7 +1728,7 @@ export class PiManager {
         // recovery-only session never loads extensions at all.
         noExtensions: recoveryOnly || (subagent !== undefined && subagent.extensions !== true),
         extensionFactories: [
-          createToolCallBoundaryExtension(), todos.extension(), createPromptFormatExtension(), createSearchResultExtension(), ...(planContext ? [planContext] : []),
+          retiredMessageFilter(), createToolCallBoundaryExtension(), todos.extension(), createPromptFormatExtension(), createSearchResultExtension(), ...(planContext ? [planContext] : []),
           ...(compactionProcess ? [compactionProcess] : []),
           ...(goalContext ? [goalContext] : []),
           ...(visionContext ? [visionContext] : []),
@@ -1890,10 +1827,8 @@ export class PiManager {
       sequences.set(managed.path, managed.eventSequence)
     }
     managed.naming?.dispose()
-    managed.goals?.dispose()
     managed.manualCompaction?.dispose()
     managed.imageReplay?.controller.abort()
-    this.jevService.cancel(managed.path)
     managed.planApproval?.dispose()
     managed.rewind?.dispose()
     // Put the session's own tool setter and hook chain back before disposal,
@@ -1901,7 +1836,7 @@ export class PiManager {
     // methods rather than a gate whose effective view is being discarded.
     managed.disposeToolCallBoundary?.()
     managed.gate?.dispose()
-    managed.jevWorkflow?.dispose()
+    managed.goals?.dispose()
     managed.disposePlanStream?.()
     managed.disposeVision?.()
     managed.disposeTextOnlyImages?.()
@@ -2356,6 +2291,7 @@ export class PiManager {
     model?: { provider: string; modelId: string }
     thinkingLevel?: ScheduledTaskThinkingLevel
   }): Promise<ManagedSession> {
+    sessionManager = await prepareSessionWorkspace(sessionManager)
     await this.checkoutCoordinator.ready()
     if (this.checkoutCoordinator.needsRecovery(sessionManager.getCwd())) {
       const status = await this.rewindClient.call('list', sessionManager.getCwd(), sessionManager.getSessionId())
@@ -2510,8 +2446,6 @@ export class PiManager {
         getService: () => this.scheduledTasks,
         canStart: () => (notifications?.canStart ?? false) && this.planToolAdmitted(managed)
       }),
-      createJevTool(this.jevService, sessionManager.getSessionFile() ?? `memory:${sessionManager.getSessionId()}`,
-        () => !this.closing && !this.jevUpdating && (notifications?.canStart ?? false) && this.planToolAdmitted(managed)),
       // ask_user_question suspends on the pending registry until the user
       // answers. A child's questions register under the parent's path with
       // a source badge. The parent's panel answers them and the child's call resolves.
@@ -2624,12 +2558,11 @@ export class PiManager {
     // These tools rely on a persisted top-level toolResult or its completion
     // receipt. A codemode `ctx.executeTool()` call has no separate toolResult,
     // so keep them model-facing while excluding them from script callables.
-    // Mutate the captured definitions in place: Plan proves exact identity,
-    // and Jev's description is a live getter that object spreading would lose.
+    // Mutate the captured definitions in place: Plan proves exact identity.
     const modelOnlyAppTools = new Set<string>([
       PRESENT_TOOL_NAME, VISUALIZE_TOOL, IMAGE_TOOL_NAME, VISION_TOOL_NAME, 'submit_plan', TODO_TOOL_NAME, SCHEDULED_TASK_TOOL_NAME,
       GOAL_UPDATE,
-      JEV_TOOL_NAME, ASK_USER_TOOL_NAME, SUBAGENT_TOOL_NAME,
+      ASK_USER_TOOL_NAME, SUBAGENT_TOOL_NAME,
       AGENT_STEER_TOOL_NAME, MESSAGE_PARENT_TOOL_NAME
     ])
     for (const definition of customTools) {
@@ -2749,8 +2682,6 @@ export class PiManager {
         const todos = managed.todos.snapshot
         return (todos?.items.length ? todos.items : todos?.retainedItems ?? []).filter(t => t.status === 'completed').map(t => t.id)
       },
-      review: () => managed.jevWorkflow?.paused ? 'paused' : this.jevPreferences.mode !== 'workflow' ||
-        managed.jevWorkflow?.snapshot?.phase === 'completed' && managed.jevWorkflow.snapshot.goalReviewKey === managed.goals?.reviewKey() ? 'ready' : 'waiting',
       reserve: () => plan.beginWork('background'),
       stop: reason => this.stopManaged(managed, reason),
       run: (content, initial, dispatchId, signal, accepted, input) => this.runGoal(managed, content, initial, dispatchId, signal, accepted, input)
@@ -2771,7 +2702,7 @@ export class PiManager {
     // touch the session: a sealed planning turn or an in-flight mode transition
     // defers them (pending stays owned, no attempt spent, no retry armed).
     const admitWake = (): (() => void) | null => {
-      if (managed.jevWorkflow?.paused || managed.goals?.stopsWakes) return null
+      if (managed.goals?.stopsWakes) return null
       try {
         return managed.plan.beginWork('background')
       } catch {
@@ -2974,18 +2905,6 @@ export class PiManager {
     managed.disposeVision = managed.vision.install()
     managed.disposePlanStream = installPlanStreamOverlay(session, () => plan.restricted,
       () => !isChild && plan.branch.mode === 'plan' ? plan.branch.latest : null)
-    if (!isChild && !isScheduled) managed.jevWorkflow = new JevWorkflow({ session, service: this.jevService, owner: path,
-      // Jev's action route asks the model to implement changes. Planning owns
-      // its own submission/approval discipline, so Jev must not route or verify
-      // a planning turn as implementation work.
-      enabled: () => this.jevPreferences.mode === 'workflow' && !plan.restricted,
-      canStart: () => !this.closing && !managed.disposing && !this.jevUpdating && notifications!.canStart,
-      pending: () => { const facts = this.planFacts(managed); return !!(facts.tasks || facts.subagents || facts.deliveries || facts.questions || facts.escalations) },
-      sealed: () => plan.submissionLocked,
-      goalContext: () => managed.goals?.workflowReviewContext() ?? null,
-      goalEvidence: () => managed.goals?.workflowEvidence(),
-      changed: jevWorkflow => this.emit('pi:event', serialize({ type: 'jev_workflow_update', sessionPath: path, jevWorkflow, jevWorkflowSeq: managed.jevWorkflow?.revision ?? 0 }))
-    })
     managed.goals?.installStreamGuard()
     // The mode is a fact about the selected branch: fold it (and publish) as
     // soon as the session owns a listener, before extension startup finishes.
@@ -3046,7 +2965,8 @@ export class PiManager {
     // Restore this session's subagent roster from disk (interrupted runs show
     // as cards; v1 never wakes them automatically).
     if (subagentState && existsSync(managed.path)) {
-      this.subagentRuntime.recover(subagentState, managed.cwd, managed.path)
+      // The SDK locates legacy child JSONL files by the original header cwd.
+      this.subagentRuntime.recover(subagentState, sessionManager.getHeader()?.cwd ?? managed.cwd, managed.path)
     }
     return managed
   }
@@ -3069,8 +2989,9 @@ export class PiManager {
     changeModel?: boolean
     sessionPath?: string
   }): Promise<ChildSessionHandle> {
+    const sessionDir = isDefaultWorkspace(options.cwd) ? dirname(options.parentSessionPath) : undefined
     const sessionManager = options.mode === 'new'
-      ? SessionManager.create(options.cwd, undefined, { parentSession: options.parentSessionPath })
+      ? SessionManager.create(options.cwd, sessionDir, { parentSession: options.parentSessionPath })
       : SessionManager.open(options.sessionPath!)
     const parent = this.sessions.get(options.parentSessionPath)
     const owner = parent?.goals?.billingOwner(true) ?? (options.mode === 'reopen' ? readDiskSubagentRuns(sessionManager.getEntries()).at(-1)?.start.goalOwner : undefined)
@@ -3294,11 +3215,33 @@ export class PiManager {
     }
   }
 
-  /** Session files whose header names `parentPath` as their parent. */
+  /** Read only the header, not a synchronous SDK parse of a potentially huge
+   * transcript. Legacy shared workspaces still need SDK ownership resolution. */
+  private async deletionOwner(path: string): Promise<{ cwd: string; id: string }> {
+    const file = await openFile(path, 'r')
+    try {
+      for await (const line of file.readLines()) {
+        if (!line.trim()) continue
+        const header = JSON.parse(line)
+        if (header?.type !== 'session' || typeof header.cwd !== 'string' || !header.cwd || typeof header.id !== 'string' || !header.id) break
+        const { legacy, root } = workspacePaths()
+        const cwd = relative(legacy, header.cwd) && relative(root, header.cwd)
+          ? header.cwd : sessionWorkspace(SessionManager.open(path))
+        return { cwd, id: header.id }
+      }
+      throw new Error('Invalid session header')
+    } finally {
+      await file.close()
+    }
+  }
+
+  /** Only persisted child runs, never ordinary forks. */
   private async subagentChildFiles(cwd: string, parentPath: string): Promise<string[]> {
-    let infos
-    try { infos = await SessionManager.list(cwd) } catch { return [] }
-    return infos.filter((info) => info.parentSessionPath === parentPath && isSubagentSessionFile(info.path)).map((info) => info.path)
+    // The index includes hidden child rows and their persisted run marker.
+    // Reuse its fingerprinted scan instead of parsing every project transcript.
+    await this.listSessions()
+    return this.sessionIndex.list().filter(row => row.parentSessionPath === parentPath && row.subagentChild &&
+      (row.cwd === cwd || isDefaultWorkspace(cwd) && dirname(row.path) === dirname(parentPath))).map(row => row.path)
   }
 
   /** Resolve the frozen role (tools, append prompt, model) for a child
@@ -3341,7 +3284,7 @@ export class PiManager {
       // widen a profile's tool restriction. MCP codemode/deferred names remain
       // callable under the frozen SDK allowlist but are never declared here.
       this.setActiveTools(managed, managed.subagentChild.toolCeiling.filter(name =>
-        declarable(name) && (name !== JEV_TOOL_NAME || this.jevActive()) && (name !== 'debug' || this.debugEnabledFlag) &&
+        declarable(name) && (name !== 'debug' || this.debugEnabledFlag) &&
         (name !== VISION_TOOL_NAME || this.visionToolAvailable(managed))))
       return
     }
@@ -3372,7 +3315,6 @@ export class PiManager {
       ...(managed.subagents ? [SUBAGENT_TOOL_NAME, ...(this.subagentCommsFlag ? [AGENT_STEER_TOOL_NAME] : [])] : []),
       ...(this.browserToolsFlag ? APP_BROWSER_TOOL_NAMES : []),
       ...(this.debugEnabledFlag ? APP_DEBUG_TOOL_NAMES : []),
-      ...(this.jevActive() ? [JEV_TOOL_NAME] : []),
       // Preserve Pi's own discovery activation. MCP turns codemode on for
       // codemode exposure (unless autoEnableCodemode is false) and tool_search
       // on for deferred exposure; users may also opt in through defaultTools.
@@ -3398,11 +3340,6 @@ export class PiManager {
     return !!managed.session.model && !supportsImageInput(managed.session.model) && !!loadSettings().visionModel &&
       !managed.session.settingsManager.getBlockImages() && !managed.recoveryOnly &&
       (!managed.subagentChild || managed.subagentChild.toolCeiling.includes(VISION_TOOL_NAME))
-  }
-
-  private jevActive(): boolean {
-    const p = this.jevPreferences
-    return p.mode === 'tools' && (p.choice || p.score || p.noul)
   }
 
   // ---- Scheduled tasks ---------------------------------------------------
@@ -3544,11 +3481,13 @@ export class PiManager {
   private async createScheduledTaskSession(task: ScheduledTask, run: ScheduledTaskRun): Promise<ManagedSession> {
     const target = task.target
     if (target.type !== 'new_session') throw new Error('Scheduled task target is not a new session')
-    const cwd = await isScheduledTasksRoot(target.cwd)
-      ? await scheduledTasksRunCwd()
-      : target.environment === 'worktree'
-        ? await createScheduledWorktree(target.cwd, task.id, run.id)
-        : target.cwd
+    const cwd = target.environment === 'local' && isDefaultWorkspace(target.cwd)
+      ? await createTaskWorkspace()
+      : await isScheduledTasksRoot(target.cwd)
+        ? await scheduledTasksRunCwd()
+        : target.environment === 'worktree'
+          ? await createScheduledWorktree(target.cwd, task.id, run.id)
+          : target.cwd
     const sessionManager = SessionManager.create(cwd)
     this.materializeSession(sessionManager)
     const path = sessionManager.getSessionFile()!
@@ -4098,10 +4037,9 @@ export class PiManager {
   }
 
   private clearComposerPrediction(managed: ManagedSession): void {
-    this.composerPredictions?.forget(managed.path)
+    this.composerPredictions?.invalidate(managed.path)
     const turn = managed.composerPredictionTurn
     if (!turn) return
-    this.composerPredictions.cancel(managed.path)
     managed.composerPredictionTurn = undefined
     this.emit('pi:event', { type: 'composer_prediction_cleared', sessionPath: managed.path, composerPredictionTurn: turn.replyId })
   }
@@ -4198,7 +4136,7 @@ export class PiManager {
     this.persistNewChatPaths()
   }
 
-  private pendingNewChat(cwd: string): SessionManager | undefined {
+  private pendingNewChat(cwd?: string): SessionManager | undefined {
     if (!this.composerDrafts) return
     const key = newChatWorkspaceKey(cwd)
     const path = this.newChatPaths().get(key)
@@ -4244,12 +4182,32 @@ export class PiManager {
   }
 
   /** Initialize (or re-initialize for a new cwd) with the startup session. */
-  init(cwd?: string): Promise<SessionSnapshotDTO> {
+  init(cwd?: string, includeSidebar = false): Promise<InitSnapshotDTO> {
     return this.navigateSession(async epoch => {
-      const target = cwd && !isDefaultWorkspace(cwd) ? cwd : await ensureDefaultWorkspace()
+      const target = cwd && !isDefaultWorkspace(cwd) ? cwd : undefined
       await this.buildSession(await this.startupSession(target), true, epoch)
-      return this.snapshot()
+      const snapshot = this.snapshot()
+      if (!includeSidebar) return snapshot
+      // Never gate the transcript on a filesystem walk. The active session is
+      // already in memory even on a first launch with no previous index.
+      try {
+        const rows = this.sessionIndex.list()
+        const active = this.activeSession
+        if (active && !rows.some(row => row.path === active.path)) {
+          const row = rowFromSessionManager(active.session.sessionManager)
+          if (row) rows.push(row)
+        }
+        return { ...snapshot, sidebar: { sessions: this.sessionSummaries(rows), folders: this.folders } }
+      } catch {
+        // A malformed preview must not turn a successful session restore into
+        // a startup error. Workspace still requests the verified index.
+        return snapshot
+      }
     })
+  }
+
+  private async freshChat(cwd?: string): Promise<SessionManager> {
+    return this.pendingNewChat(cwd) ?? SessionManager.create(cwd && !isDefaultWorkspace(cwd) ? cwd : await createTaskWorkspace())
   }
 
   /**
@@ -4262,19 +4220,25 @@ export class PiManager {
    * session. Only a first launch (or a fallback) picks the newest session of
    * the folder, which is what used to make a launch unpredictable.
    */
-  private async startupSession(cwd: string): Promise<SessionManager> {
-    if (this.startup === 'new') return this.pendingNewChat(cwd) ?? SessionManager.create(cwd)
+  private async startupSession(cwd?: string): Promise<SessionManager> {
+    if (this.startup === 'new') return this.freshChat(cwd)
     const saved = this.startupSessionPath()
     if (saved && existsSync(saved)) {
       try {
         const reopened = SessionManager.open(saved)
-        if (reopened.getHeader()?.cwd === cwd) return reopened
+        const folder = reopened.getHeader()?.cwd
+        if (folder && (cwd ? folder === cwd : isDefaultWorkspace(folder))) return reopened
       } catch {
         /* unreadable file — fall through to the folder's newest session */
       }
     }
     const pending = this.pendingNewChat(cwd)
     if (pending) return pending
+    if (!cwd) {
+      const latest = !saved && (await this.listSessions()).filter(row => row.projectless)
+        .sort((a, b) => b.modified.localeCompare(a.modified) || a.path.localeCompare(b.path))[0]
+      return latest ? SessionManager.open(latest.path) : this.freshChat()
+    }
     const sessions = await SessionManager.list(cwd).catch(() => [])
     return sessions[0] ? SessionManager.open(sessions[0].path) : SessionManager.create(cwd)
   }
@@ -4286,10 +4250,15 @@ export class PiManager {
   }
 
   /** New chat without a project, or inside an explicitly selected project. */
-  newSession(cwd?: string): Promise<SessionSnapshotDTO> {
+  newSession(cwd?: string, afterProjectRemoval = false): Promise<SessionSnapshotDTO> {
     return this.navigateSession(async epoch => {
-      const target = cwd ?? await ensureDefaultWorkspace()
-      await this.buildSession(this.pendingNewChat(target) ?? SessionManager.create(target), true, epoch)
+      // A removed project's landing chat must neither adopt its old draft nor
+      // recreate the folder until the user actually starts another conversation.
+      if (afterProjectRemoval && cwd && !isDefaultWorkspace(cwd)) {
+        await this.buildSession(SessionManager.create(cwd), false, epoch)
+      } else {
+        await this.buildSession(await this.freshChat(cwd), true, epoch)
+      }
       return this.snapshot()
     })
   }
@@ -4301,6 +4270,9 @@ export class PiManager {
    */
   async openSession(path: string, cwd?: string): Promise<SessionSnapshotDTO> {
     if (this.closing) throw new Error('Application is shutting down')
+    if (this.deletingSessions?.has(path) || this.deletingFolders?.has(cwd ?? this.sessions.get(path)?.cwd ?? '')) {
+      throw new Error('Session is being deleted')
+    }
     return this.navigateSession(async epoch => {
       const existing = this.sessions.get(path)
       if (existing && !existing.disposing) {
@@ -4310,6 +4282,7 @@ export class PiManager {
       const sessionManager = SessionManager.open(path)
       const folder = cwd ?? sessionManager.getHeader()?.cwd ?? this.cwd
       if (!folder) throw new Error('No working directory selected')
+      if (this.deletingFolders?.has(sessionManager.getCwd())) throw new Error('Project is being deleted')
       await this.buildSession(sessionManager, true, epoch)
       return this.snapshot()
     })
@@ -4381,6 +4354,11 @@ export class PiManager {
     this.sideChats.delete(exchangeId)
   }
 
+  /** Start the shared scan without also launching the search worker on boot. */
+  startSessionList(): void {
+    void this.refreshSessionList().catch(() => { /* Workspace retries on mount. */ })
+  }
+
   /**
    * Sessions of every known folder (opened in the app, or seen in the session
    * store), newest first within each folder. Each entry carries its folder so
@@ -4388,6 +4366,10 @@ export class PiManager {
    */
   async listSessions(): Promise<SessionSummaryDTO[]> {
     this.sessionSearch.warm()
+    return this.refreshSessionList()
+  }
+
+  private refreshSessionList(): Promise<SessionSummaryDTO[]> {
     this.sessionListInFlight ??= (async () => {
       // A title, branch selection or child run may change after this refresh
       // read a row or enumerated the files. All callers share the re-read.
@@ -4409,7 +4391,10 @@ export class PiManager {
       const managed = this.sessions.get(path)
       return (managed ? rowFromSessionManager(managed.session.sessionManager) : null) ?? undefined
     })
-    const infos = this.sessionIndex.list()
+    return this.sessionSummaries(this.sessionIndex.list())
+  }
+
+  private sessionSummaries(infos: SessionRow[]): SessionSummaryDTO[] {
     const childrenByParent = sidebarSubagents(infos, (parentPath, childPath, childId, runId) => {
       const run = this.sessions.get(parentPath)?.subagents?.roster.get(childId)
       return run?.sessionPath === childPath && run.runId === runId ? run.status : undefined
@@ -4438,7 +4423,8 @@ export class PiManager {
     for (const folder of orderedFolders) {
       if (seen.has(folder)) continue
       seen.add(folder)
-      const sessions = (byFolder.get(folder) ?? []).slice().sort((a, b) => b.modified - a.modified)
+      const projectless = isDefaultWorkspace(folder)
+      const sessions = (byFolder.get(folder) ?? []).sort((a, b) => b.modified - a.modified)
       for (const s of sessions) {
         // A freshly materialized session has a header but no messages yet; keep
         // it off the sidebar until its first user message exists to name it.
@@ -4463,7 +4449,7 @@ export class PiManager {
           modified: new Date(s.modified).toISOString(),
           messageCount: s.messageCount,
           cwd: folder,
-          projectless: isDefaultWorkspace(folder),
+          projectless,
           running: this.sessions.get(s.path)?.session.isStreaming ?? false,
           ...(subagents ? { subagents } : {})
         })
@@ -4517,36 +4503,27 @@ export class PiManager {
     this.sessionListRevision += 1
   }
 
-  /**
-   * Move a session file to the OS trash. If it was the open session, fall
-   * back to the folder's most recent remaining session (or a fresh one).
-   * Returns the snapshot to re-apply, or null when nothing is open anymore.
-   */
-  async deleteSession(path: string): Promise<SessionSnapshotDTO | null> {
-    ++this.navigationEpoch
-    const managed = this.sessions.get(path)
-    await this.checkoutCoordinator.ready()
-    const targetCwd = managed?.cwd ?? SessionManager.open(path).getCwd()
-    if (this.checkoutCoordinator.needsRecovery(targetCwd) || !this.checkoutCoordinator.canStart(targetCwd)) throw new RewindFailure('busy')
-    if (managed) {
-      await this.subagentRuntime.stopAll(managed.subagents)
-      await this.disposeManaged(managed)
-    }
-    // The file is about to leave the disk: drop its browser pages (fire-and-
-    // forget — the trash must not wait on guest teardown). Managed sessions
-    // already recycled theirs inside disposeManaged above; only an unmanaged
-    // session (pages registered before it was last closed) needs the sweep.
-    if (!managed) {
-      void getBrowserService()?.closePagesForOwner(agentOwner(SessionManager.open(path).getSessionId()))
-    }
-    // Children are conversation sub-records of the deleted parent: stop them
-    // (already done above) and trash their files with it, or they would be
-    // orphaned — hidden from the sidebar but unreachable from any roster.
-    const childFiles = await this.subagentChildFiles(targetCwd, path)
-    let trashFailure: unknown
+  /** Cleanup never changes navigation. The renderer requests a replacement
+   * independently, so even a slow extension shutdown or Trash cannot steal it. */
+  async deleteSession(path: string): Promise<void> {
+    if (this.deletingSessions.has(path)) return
+    this.deletingSessions.add(path)
     try {
-      for (const child of childFiles) {
-        const childManaged = this.sessions.get(child)
+      await this.checkoutCoordinator.ready()
+      const managed = this.sessions.get(path) ?? await this.sessionBuilds.get(path)
+      const { cwd: targetCwd, id } = managed
+        ? { cwd: managed.cwd, id: managed.session.sessionId }
+        : await this.deletionOwner(path)
+      if (this.checkoutCoordinator.needsRecovery(targetCwd) || !this.checkoutCoordinator.canStart(targetCwd)) throw new RewindFailure('busy')
+      if (managed) {
+        await this.subagentRuntime.stopAll(managed.subagents)
+        await this.disposeManaged(managed)
+      } else {
+        void getBrowserService()?.closePagesForOwner(agentOwner(id))
+      }
+      // Keep the parent reachable if recycling a child fails.
+      for (const child of await this.subagentChildFiles(targetCwd, path)) {
+        const childManaged = this.sessions.get(child) ?? await this.sessionBuilds.get(child)
         if (childManaged) await this.disposeManaged(childManaged)
         await shell.trashItem(child)
         this.forgetComposerDraft(child)
@@ -4554,52 +4531,53 @@ export class PiManager {
       await shell.trashItem(path)
       this.composerPredictions.forget(path)
       this.forgetComposerDraft(path)
-    } catch (error) {
-      // Do not report deletion when the OS refused it. Restore a usable
-      // selection even though this session's live owners were already closed.
-      // A failed child recycle also leaves the parent reachable on disk.
-      trashFailure = error
+    } finally {
+      this.deletingSessions.delete(path)
+      this.sessionListRevision += 1
     }
-    if (!this.activeSession && this.cwd) {
-      const sessions = await SessionManager.list(this.cwd).catch(() => [])
-      const latest = sessions[0]
-      await this.buildSession(latest ? SessionManager.open(latest.path) : SessionManager.create(this.cwd))
-    }
-    if (trashFailure !== undefined) throw trashFailure
-    return this.activeSession ? this.snapshot() : null
   }
 
-  /**
-   * Trash every session belonging to a folder and forget the folder. If it is
-   * the active workspace, a fresh empty session is opened there so the
-   * workspace keeps running — but the folder still leaves the known list, so
-   * the sidebar only shows it again once a session in it exists.
-   */
-  async deleteFolderSessions(cwd: string): Promise<SessionSnapshotDTO | null> {
-    await this.checkoutCoordinator.ready()
-    if (!this.checkoutCoordinator.canStart(cwd)) throw new RewindFailure('busy')
-    ++this.navigationEpoch
-    const infos = await SessionManager.listAll().catch(() => [])
-    const targets = infos.filter((info) => info.cwd === cwd)
-    // SDK listings omit drafts with no committed messages, even on disk.
-    const pendingPath = this.pendingNewChat(cwd)?.getSessionFile()
-    const managedTargets = [...this.sessions.values()].filter((managed) => managed.cwd === cwd)
-    const wasActive = this.activeSession?.cwd === cwd
-    await Promise.all(managedTargets.map((managed) => this.disposeManaged(managed)))
-    const paths = new Set([...targets.map((info) => info.path), ...managedTargets.map((managed) => managed.path)])
-    if (pendingPath) paths.add(pendingPath)
-    await Promise.all([...paths].map(async path => {
-      try {
-        await shell.trashItem(path)
+  async deleteFolderSessions(cwd: string): Promise<void> {
+    if (this.deletingFolders.has(cwd)) return
+    this.deletingFolders.add(cwd)
+    try {
+      // Freeze owners before yielding: the replacement can already be accepting
+      // input in this same cwd by the time the index finishes refreshing.
+      const owners = new Set([...this.sessions.values()].filter(managed => managed.cwd === cwd))
+      const building = new Map(this.sessionBuilds)
+      const draftPath = this.newChatPaths().get(newChatWorkspaceKey(cwd))
+      await this.checkoutCoordinator.ready()
+      if (!this.checkoutCoordinator.canStart(cwd)) throw new RewindFailure('busy')
+      await this.listSessions()
+      const paths = new Set<string>()
+      for (const row of this.sessionIndex.list()) {
+        if (row.cwd !== cwd) continue
+        const owner = this.sessions.get(row.path)
+        if (owner && !owners.has(owner) && !building.has(row.path)) continue
+        if (this.sessionBuilds.has(row.path) && !building.has(row.path)) continue
+        paths.add(row.path)
+        const pending = building.get(row.path)
+        if (pending) owners.add(await pending)
+      }
+      const pending = this.pendingNewChat(cwd)
+      if (draftPath && pending?.getSessionFile() === draftPath && sessionWorkspace(pending) === cwd) paths.add(draftPath)
+      for (const owner of owners) paths.add(owner.path)
+      await Promise.all([...owners].map(owner => this.disposeManaged(owner)))
+      const results = await Promise.allSettled([...paths].map(async path => {
+        if (existsSync(path)) await shell.trashItem(path)
         this.composerPredictions.forget(path)
         this.forgetComposerDraft(path)
-      } catch { /* Keep drafts associated with any sessions that weren't trashed. */ }
-    }))
-    this.forgetFolder(cwd)
-    if (wasActive) {
-      await this.buildSession(SessionManager.create(cwd), false)
+      }))
+      const failure = results.find(result => result.status === 'rejected')
+      if (failure) throw failure.reason
+      // A prompt in the new landing chat may already have restored the folder.
+      const restarted = [...this.sessions.values()].some(owner =>
+        owner.cwd === cwd && !owners.has(owner) && !owner.newChatDraftCandidate && !owner.disposing)
+      if (!restarted) this.forgetFolder(cwd)
+    } finally {
+      this.deletingFolders.delete(cwd)
+      this.sessionListRevision += 1
     }
-    return this.activeSession ? this.snapshot() : null
   }
 
   /**
@@ -5033,7 +5011,6 @@ export class PiManager {
           if (goals.snapshot?.id !== current.id || goals.snapshot.criteriaRevision !== request.criteriaRevision) throw new Error('goal-edit-stale')
           goals.criteria(request.criteria, request.action === 'definition' ? request.objective.trim() : current.objective)
           if (goals.snapshot?.reason === 'storage') throw new Error('goal-edit-storage')
-          managed.jevWorkflow?.resume()
         }, async () => {
           this.stopManaged(managed, 'criteria')
           await managed.session.abort()
@@ -5062,6 +5039,7 @@ export class PiManager {
     if (request.action !== 'limits' && (managed.plan.restricted || managed.plan.submissionLocked)) return { ok: false, code: 'plan' }
     if ((request.action === 'create' || request.action === 'limits') && !validGoalLimits(request.limits)) return { ok: false, code: 'invalid' }
     if (request.action === 'create') {
+      if (request.criteria !== undefined && (!validGoalCriteria(request.criteria) || request.criteria.some(c => c.id !== undefined))) return { ok: false, code: 'invalid' }
       if ((request.images !== undefined && (!Array.isArray(request.images) || request.images.some(image => !image || image.type !== 'image' || typeof image.data !== 'string' || typeof image.mimeType !== 'string'))) ||
         (request.files !== undefined && (!Array.isArray(request.files) || request.files.some(path => typeof path !== 'string')))) return { ok: false, code: 'invalid' }
       try { managed.vision?.preflight(request.images ?? []) }
@@ -5087,8 +5065,7 @@ export class PiManager {
       if (!existsSync(managed.path)) this.materializeSession(managed.session.sessionManager)
       if (request.action === 'create') this.rememberFolder(managed.cwd)
       if (request.action === 'create') {
-        managed.jevWorkflow?.resume()
-        if (!await goals.create(request.objective.trim(), request.acceptance.trim(), request.limits, { images: request.images, files: request.files })) return { ok: false, code: goals.snapshot?.reason === 'storage' ? 'storage' : 'busy' }
+        if (!await goals.create(request.objective.trim(), request.acceptance.trim(), request.limits, { images: request.images, files: request.files }, request.criteria)) return { ok: false, code: goals.snapshot?.reason === 'storage' ? 'storage' : 'busy' }
       }
       else if (request.action === 'limits') goals.limits(request.limits)
       else {
@@ -5096,7 +5073,7 @@ export class PiManager {
         // Re-arm preserved answers before checking pending work, while holding
         // their idle wakes until explicit Resume grants goal execution.
         for (const owner of owners) { owner.holdWake(); owner.resume() }
-        try { managed.jevWorkflow?.resume(); goals.resume() }
+        try { goals.resume() }
         finally { for (const owner of owners) owner.releaseWake() }
       }
       if (goals.snapshot?.reason === 'storage') return { ok: false, code: 'storage' }
@@ -5197,7 +5174,6 @@ export class PiManager {
       if (!session.isIdle || continuationTarget(this.transcriptOf(managed))?.timestamp !== payload.timestamp) throw new Error('continue-stale-turn')
       // A hidden custom message uses the normal SDK run/auto-retry/compaction
       // lifecycle without a user bubble, new checkpoint, or branch rewrite.
-      managed.jevWorkflow?.resume()
       managed.predictionUserRun = true
       await session.sendCustomMessage({
         customType: CONTINUATION_MESSAGE_TYPE,
@@ -5362,7 +5338,9 @@ export class PiManager {
       // that fork is deleted (recreating a message-only file without a header).
       // Pi otherwise places forks in the cwd's default directory, even for a
       // session reopened from a custom store.
-      const forkManager = SessionManager.open(file, dirname(file))
+      const forkManager = isDefaultWorkspace(sessionManager.getCwd())
+        ? SessionManager.open(file, undefined, await createTaskWorkspace())
+        : SessionManager.open(file, dirname(file))
       const forkedPath = forkManager.createBranchedSession(entry.id)
       if (!forkedPath) throw new Error('Failed to create the forked session')
       for (const path of [forkedPath, dirname(forkedPath)]) {
@@ -5421,7 +5399,6 @@ export class PiManager {
     managed.manualCompaction?.cancel()
     managed.continuationRequest?.abort()
     managed.imageReplay?.controller.abort()
-    managed.jevWorkflow?.cancel()
     managed.planApproval?.cancelOpening()
     managed.userAborted = true
     managed.turnStopReason = TURN_STOP_REASONS.find(stopReason => stopReason === reason)
@@ -5480,7 +5457,7 @@ export class PiManager {
       if (auth?.apiKey) authTypes.push('api_key')
       if (auth?.oauth) authTypes.push('oauth')
       const check = await runtime.checkAuth(provider.id).catch(() => undefined)
-      const providerModels = provider.getModels()
+      const providerModels = runtime.getModels(provider.id)
       const api = (providerModels[0] as any)?.api as string | undefined
       const custom = Object.prototype.hasOwnProperty.call(config.providers, provider.id)
       providers.push({
@@ -5506,6 +5483,10 @@ export class PiManager {
     // them in the editor.
     for (const [providerId, entry] of Object.entries(config.providers)) {
       if (seen.has(providerId)) continue
+      const modelCount = (entry.models ?? []).filter(model =>
+        typeof model?.id === 'string' && model.id.trim() && !retiredModel(providerId, model.id.trim())
+      ).length
+      if (providerId === 'typesafe' && !modelCount) continue
       providers.push({
         id: providerId,
         name: entry.name || providerId,
@@ -5517,11 +5498,7 @@ export class PiManager {
         api: entry.api,
         baseUrl: entry.baseUrl ?? builtinBaseUrls.get(providerId),
         discoverable: Boolean(entry.baseUrl) && supportsModelDiscovery(entry.api),
-        // Not composed yet: count the carriers the user added (blank-id
-        // drafts are not real models).
-        modelCount: (entry.models ?? []).filter(
-          (model) => typeof model?.id === 'string' && model.id.trim().length > 0
-        ).length
+        modelCount
       })
     }
     return providers
@@ -5579,11 +5556,12 @@ export class PiManager {
     const manager = this.settingsManager()
     const providerId = manager.getDefaultProvider()
     const modelId = manager.getDefaultModel()
-    return providerId && modelId ? { providerId, modelId } : null
+    return providerId && modelId && !retiredModel(providerId, modelId) ? { providerId, modelId } : null
   }
 
   async setDefaultModel(providerId: string, modelId: string): Promise<void> {
     const manager = this.settingsManager()
+    if (retiredModel(providerId, modelId)) throw new Error('Model is unavailable')
     manager.setDefaultModelAndProvider(providerId, modelId)
     await manager.flush()
   }
@@ -5742,7 +5720,7 @@ export class PiManager {
     // the Settings catalog even when its tool names stay the same.
     const sessionTools = session?.getAllTools() ?? []
     const registeredTools = sessionTools.map((tool) => `${tool.name}:${tool.exposure ?? 'direct'}`).sort().join('\u0001')
-    const activeToolNames = session?.getActiveToolNames() ?? []
+    const activeToolNames = session.getActiveToolNames()
     // The effective view is part of the cache key: leaving/entering Plan must
     // invalidate a catalog that still describes the other mode's active rows.
     const effectiveTools = (managed.gate?.tools() ?? []).map((entry) => ({
@@ -6460,7 +6438,7 @@ export class PiManager {
         // only sees the `agent` tool call): collect their successful written
         // records and classify them under the same scope/excluded rules.
         const subagentPaths = await this.subagentRuntime.collectSubagentWritePaths(
-          managed.session.sessionManager, managed.cwd, navigation.after)
+          managed.session.sessionManager, managed.session.sessionManager.getHeader()?.cwd ?? managed.cwd, navigation.after)
         const subagentUncovered = await classifyUncoveredWrites(subagentPaths, value.scopeRoot, value.excluded)
         const seen = new Set(direct.map((item) => item.path))
         value.uncovered = [...direct, ...subagentUncovered.filter((item) => !seen.has(item.path))]
@@ -6636,7 +6614,7 @@ export class PiManager {
       let managed = [...this.sessions.values()].find(m => m.session.sessionId === operation.sessionId)
       if (!managed && operation.sessionPath) {
         const saved = SessionManager.open(operation.sessionPath)
-        if (saved.getSessionId() !== operation.sessionId || checkoutRoot(saved.getCwd()) !== checkoutRoot(selected.cwd)) throw new RewindFailure('changed')
+        if (saved.getSessionId() !== operation.sessionId || checkoutRoot(sessionWorkspace(saved)) !== checkoutRoot(selected.cwd)) throw new RewindFailure('changed')
         managed = await this.createManagedSession(saved)
       }
       if (!managed) throw new RewindFailure('missing')
@@ -6698,7 +6676,6 @@ export class PiManager {
     this.composerDrafts?.flush()
     for (const managed of this.sessions.values()) this.flushComposerPredictionUsage(managed)
     this.closing = true
-    this.jevService.dispose()
     this.checkoutCoordinator.close()
     this.navigationEpoch += 1
     this.sessionSearch.dispose()

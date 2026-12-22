@@ -4,7 +4,6 @@ import { isAbsolute, join } from 'node:path'
 import { app, ipcMain } from 'electron'
 import type { FileBrowserRequest } from '../shared/types'
 import { resolveFilePath } from './file-path'
-import { isDefaultWorkspace } from './pi/default-workspace'
 
 const RECENT_FILES_LIMIT = 5
 
@@ -26,7 +25,7 @@ async function readRecentFiles(journal: string): Promise<string[]> {
   } finally { await file.close() }
 }
 
-export function registerRecentFilesIpc(onChanged: () => void): () => Promise<void> {
+export function registerRecentFilesIpc(onChanged: () => void, isDefaultWorkspace: (cwd: string) => boolean = () => false): () => Promise<void> {
   const directory = join(app.getPath('userData'), 'recent-files')
   const pending = new Map<string, Promise<void>>()
   let accepting = true

@@ -24,7 +24,7 @@ export const AskUserRecordsContext = createContext<ReadonlyMap<string, AskUserRe
  * inset 6px on top of the list's own 4px, which is the todo rows' 10px icon
  * line — and carry no frame of their own: the hover surface is the row.
  */
-const KIND_LABEL: Record<AskUserRecordKind, MessageKey> = {
+export const ASK_USER_KIND_LABEL: Record<AskUserRecordKind, MessageKey> = {
   answered: 'askUser.answered',
   dismissed: 'askUser.cancelled',
   timeout: 'askUser.timedOut',
@@ -58,9 +58,9 @@ export function AskUserKindChip({ kind }: { kind: AskUserRecordKind }) {
   return (
     <span
       data-ask-user-kind={kind}
-      className={cn('shrink-0 rounded-control px-1.5 py-0.5 text-caption font-semibold', KIND_TONE[kind])}
+      className={cn('shrink-0 rounded-control px-1.5 py-0.5 text-caption', KIND_TONE[kind])}
     >
-      {t(KIND_LABEL[kind])}
+      {t(ASK_USER_KIND_LABEL[kind])}
     </span>
   )
 }
@@ -118,7 +118,7 @@ export function AskUserRecordList({ records }: { records: readonly AskUserRecord
               meta={
                 <span className="inline-flex shrink-0 items-center gap-1.5">
                   {record.mode === 'async' ? (
-                    <span className="rounded-control border border-border px-1.5 py-0.5 text-caption font-semibold text-muted-foreground">
+                    <span className="rounded-control border border-border px-1.5 py-0.5 text-caption text-muted-foreground">
                       {t('askUser.asyncBadge')}
                     </span>
                   ) : null}

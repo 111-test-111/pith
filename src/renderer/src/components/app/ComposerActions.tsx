@@ -46,7 +46,9 @@ export function ComposerActions({ actions, onAction, onSkillSelect, sessionPath,
   const skillsRef = useRef<HTMLDivElement>(null)
   const [open, setInternalOpen] = useState(false)
   const [skillsOpen, setSkillsOpen] = useState(false)
-  const [skillMenu, setSkillMenu] = useState<SkillMenu>({ status: 'loading', skills: [] })
+  const [skillMenu, setSkillMenu] = useState<SkillMenu | null>(null)
+  const canLoadSkills = !!onSkillSelect && !!sessionPath && !initializing && !disabled
+  const skillsVisible = skillsOpen && skillMenu !== null
   const [placement, setPlacement] = useState<{ side: 'left' | 'right'; top: number }>({ side: 'right', top: 0 })
   const overlay = useOverlayMotion(placement.side)
 
@@ -71,28 +73,30 @@ export function ComposerActions({ actions, onAction, onSkillSelect, sessionPath,
   }, [open])
 
   useEffect(() => {
-    if (!skillsOpen) return
+    if (!open || !canLoadSkills) return
+    // Warm the submenu while the parent opens. Only show a spinner for slow reads.
     let cancelled = false
-    setSkillMenu({ status: 'loading', skills: [] })
-    // Read the active session's live loader on each opening, including skills
-    // excluded from automatic model invocation. Discard a superseded response.
-    void window.pi.toolsCatalog().then(catalog => {
+    setSkillMenu(null)
+    const timer = window.setTimeout(() => {
+      setSkillMenu(current => current ?? { status: 'loading', skills: [] })
+    }, 150)
+    void Promise.resolve().then(() => window.pi.toolsCatalog()).then(catalog => {
       if (!cancelled) setSkillMenu({ status: 'ready', skills: [...catalog.skills].sort((a, b) => a.name.localeCompare(b.name)) })
     }).catch(() => {
       if (!cancelled) setSkillMenu({ status: 'error', skills: [] })
     })
-    return () => { cancelled = true }
-  }, [skillsOpen, sessionPath])
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [open, canLoadSkills, sessionPath])
 
   useEffect(() => {
-    if (!skillsOpen) return
+    if (!skillsVisible) return
     const panel = skillsRef.current
     const first = panel?.querySelector<HTMLButtonElement>('button')
     ;(first ?? panel)?.focus({ preventScroll: true })
-  }, [skillsOpen, skillMenu.status])
+  }, [skillsVisible, skillMenu?.status])
 
   useLayoutEffect(() => {
-    if (!skillsOpen) return
+    if (!skillsVisible) return
     const menu = menuRef.current, row = skillTriggerRef.current, panel = skillsRef.current
     if (!menu || !row || !panel) return
     const update = () => {
@@ -113,7 +117,7 @@ export function ComposerActions({ actions, onAction, onSkillSelect, sessionPath,
       window.removeEventListener('resize', update)
       window.removeEventListener('scroll', update, true)
     }
-  }, [skillsOpen])
+  }, [skillsVisible, skillMenu?.status])
 
   const closeSkills = () => {
     skillTriggerRef.current?.focus({ preventScroll: true })
@@ -134,7 +138,9 @@ export function ComposerActions({ actions, onAction, onSkillSelect, sessionPath,
         <div ref={menuRef} data-composer-actions-menu="" className="relative p-1.5">
           <div onKeyDown={event => {
             if (event.key === 'Escape') {
-              event.preventDefault(); event.stopPropagation(); setOpen(false)
+              event.preventDefault(); event.stopPropagation()
+              if (skillsOpen) closeSkills()
+              else setOpen(false)
             } else if (event.key === 'Tab') setOpen(false)
             else navigateMenu(event)
           }}>
@@ -154,16 +160,16 @@ export function ComposerActions({ actions, onAction, onSkillSelect, sessionPath,
               }}
               onClick={() => skillsOpen ? closeSkills() : setSkillsOpen(true)}>
               <span aria-hidden="true" className="grid size-5 shrink-0 place-items-center text-muted-foreground [&_svg]:size-4"><Skills /></span>
-              <span className="min-w-0 flex-1">{t('composer.addSkill')}</span>
+              <span className="min-w-0 flex-1 text-foreground">{t('composer.addSkill')}</span>
               <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
             </Button> : null}
           </div>
           <AnimatePresence>
-            {skillsOpen ? <PresenceGate>
+            {skillsVisible ? <PresenceGate>
               {({ gate }) => <motion.div ref={skillsRef} id={skillsId} role="menu" tabIndex={-1}
                 aria-label={t('composer.addSkill')} data-composer-skills-menu="" {...overlay} {...gate}
                 style={{ ...overlay.style, ...gate.style, top: placement.top }}
-                className={cn('absolute w-64 max-w-[calc(100vw-1rem)] rounded-card border border-border bg-background shadow-overlay outline-none',
+                className={cn('absolute w-64 max-w-[calc(100vw-1rem)] rounded-card bg-background shadow-overlay-menu outline-none',
                   placement.side === 'left' ? 'right-full mr-2' : 'left-full ml-2')}
                 onKeyDown={event => {
                   if (event.key === 'Escape' || event.key === 'ArrowLeft') {

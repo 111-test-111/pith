@@ -2,9 +2,9 @@
   <style>@media(prefers-color-scheme:dark){:root{--paint-0:#4a535f;--paint-1:#afc0d1;--paint-2:#8293a6}}</style>
   <rect x="0.89" y="1.53" width="14.22" height="12.94" rx="2.62" fill="var(--paint-0,#dce4ed)"/>
   <g transform="translate(8 8) scale(0.81) translate(-8 -8)">
-    <path d="M5.7 4H14M5.7 8H11M5.7 12H13" fill="none" stroke="var(--paint-1,#667889)" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="2.19" cy="4" r="1.06" fill="var(--paint-2,#a3b3c3)"/>
-    <circle cx="2.19" cy="8" r="1.06" fill="var(--paint-2,#a3b3c3)"/>
-    <circle cx="2.19" cy="12" r="1.06" fill="var(--paint-2,#a3b3c3)"/>
+    <path d="M5.7 4H14M5.7 8H11M5.7 12H13" fill="none" stroke="var(--paint-1,#667889)" stroke-width="1.44" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="2.19" cy="4" r="0.98" fill="var(--paint-2,#a3b3c3)"/>
+    <circle cx="2.19" cy="8" r="0.98" fill="var(--paint-2,#a3b3c3)"/>
+    <circle cx="2.19" cy="12" r="0.98" fill="var(--paint-2,#a3b3c3)"/>
   </g>
 </svg>

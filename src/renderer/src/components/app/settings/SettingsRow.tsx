@@ -22,7 +22,7 @@ export function SettingsRow({
   return (
     <div {...props} data-settings-row className={cn('flex flex-wrap items-center justify-between gap-x-6 gap-y-3 py-3.5', className)}>
       <div className="min-w-0 flex-[1_1_12rem]">
-        <p className="text-sm font-medium text-foreground">{label}</p>
+        <p className="text-sm text-foreground">{label}</p>
         {description ? (
           <p className="mt-1 max-w-[44em] text-pretty text-sm leading-ui text-muted-foreground">{description}</p>
         ) : null}
@@ -51,23 +51,25 @@ export function SettingsGroup({
   title,
   children,
   description,
+  divided = true,
   actions
 }: {
   title: ReactNode
   children: ReactNode
   description?: ReactNode
+  divided?: boolean
   actions?: ReactNode
 }) {
   return (
     <section className="min-w-0">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="min-w-0 flex-[1_1_16rem]">
-          <h3 className="text-base font-semibold text-foreground">{title}</h3>
+          <h3 className="text-base font-medium text-foreground">{title}</h3>
           {description ? <p className="mt-1 text-sm leading-ui text-muted-foreground [overflow-wrap:anywhere]">{description}</p> : null}
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-1.5">{actions}</div> : null}
       </div>
-      <SettingsList leadingDivider>{children}</SettingsList>
+      {divided ? <SettingsList leadingDivider>{children}</SettingsList> : children}
     </section>
   )
 }

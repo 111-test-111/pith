@@ -186,7 +186,7 @@ window.resolveFile=localFileTarget;window.setFixtureReduceMotion=setReduceMotion
 window.shownAll=selector=>Array.from(document.querySelectorAll(selector)).filter(node=>!node.closest('[data-sidebar-file-preview=retained], [data-panel=right][aria-hidden=true]'));
 window.shown=selector=>window.shownAll(selector)[0]??null;
 const open=FileBrowserStore.prototype.open;FileBrowserStore.prototype.open=function(...args){window.files=this;return open.apply(this,args)};
-window.setSession=async (cwd,id=cwd,projectless=false)=>{await window.pi.init(cwd);store.applySnapshot({cwd,projectless,sessionId:id,sessionPath:'/fixture/'+encodeURIComponent(id),messages:[{role:'user',timestamp:0,content:'<file path="'+cwd+'/file#25%.txt">literal attachment path</file>'+${JSON.stringify(outsideBlock)}},{role:'assistant',timestamp:1,content:[{type:'text',text:'[Deep source](${deepRelative}) · [Open README](README.md) · [Open source](src/App.tsx:2) · [Far source line](large.ts:13000) · [URL file](file://'+cwd+'/README.md) · [Spaced note](My Notes.md) · '+${JSON.stringify('[Home file]('+encodeURI(homePath(outsideDocument))+')\n\n'+nonFileLinks)}}]}],model:null,thinkingLevel:'off',availableThinkingLevels:['off'],isStreaming:false})};
+window.setSession=async (cwd,id=cwd,projectless=false)=>{await window.pi.init(cwd);store.applySnapshot({cwd,projectless,sessionId:id,sessionPath:'/fixture/'+encodeURIComponent(id),messages:[{role:'user',timestamp:0,content:'<file path="'+cwd+'/file#25%.txt">literal attachment path</file>'+${JSON.stringify(outsideBlock)}},{role:'assistant',timestamp:1,content:[{type:'text',text:'[Deep source](${deepRelative}) · [Open README](README.md) · [Open source](src/App.tsx:2) · [Source directory](src) · [Far source line](large.ts:13000) · [URL file](file://'+cwd+'/README.md) · [Spaced note](My Notes.md) · '+${JSON.stringify('[Home file]('+encodeURI(homePath(outsideDocument))+')\n\n'+nonFileLinks)}}]}],model:null,thinkingLevel:'off',availableThinkingLevels:['off'],isStreaming:false})};
 window.escalate=(requests)=>store.dispatch({type:'sandbox_escalation',requests});
 await setSession(${JSON.stringify(project)});window.root=createRoot(document.getElementById('root'));
 root.render(React.createElement(React.StrictMode,null,React.createElement(ThemeProvider,{attribute:'class',defaultTheme:'light'},React.createElement(I18nProvider,null,React.createElement(LocaleBridge),React.createElement(ImagePreviewProvider,null,React.createElement(ToastProvider,null,React.createElement(Workspace,{store,accent:'indigo',onAccentChange:()=>{}})))))));
@@ -195,7 +195,7 @@ window.fixtureReady=true;</script></body></html>`
   await server.listen()
   await symlink(join(repo,'node_modules'),join(temporary,'node_modules'))
   const main=join(temporary,'main.cjs')
-  await build({stdin:{contents:`import {app,BrowserWindow,ipcMain} from 'electron';import {listFileDirectory,readFileDocument,readFileGitDiff} from ${JSON.stringify(join(repo,'src/main/file-browser.ts'))};
+  await build({stdin:{contents:`import {app,BrowserWindow,ipcMain} from 'electron';import {filePathKind,listFileDirectory,readFileDocument,readFileGitDiff} from ${JSON.stringify(join(repo,'src/main/file-browser.ts'))};
 import {registerFileTreeSearchIpc} from ${JSON.stringify(join(repo,'src/main/file-tree-search.ts'))};
 import {resolveFilePath} from ${JSON.stringify(join(repo,'src/main/file-path.ts'))};
 import {registerRecentFilesIpc} from ${JSON.stringify(join(repo,'src/main/recent-files.ts'))};
@@ -207,7 +207,7 @@ ipcMain.handle('pi:init',(_,cwd)=>{active=cwd});git=registerGitIpc({checkoutCoor
 ipcMain.handle('files:directory',async(_,r,offset)=>{io.directories.push({path:r.path,offset,time:Date.now()});if(${perfOnly})await new Promise(r=>setTimeout(r,30));return listFileDirectory(r,offset)});ipcMain.handle('files:document',(_,r)=>{io.documents.push({path:r.path,time:Date.now()});return readFileDocument(r)});
 registerFileTreeSearchIpc(${JSON.stringify(join(repo,'out/main/file-tree-search-worker.mjs'))});
 ipcMain.handle('files:gitDiff',async(_,r)=>{if(r.path==='__hold_diff__'){diffGate=new Promise(resolve=>releaseDiff=resolve);return {gitRoot:null,patch:'',binary:false}}if(r.path==='__release_diff__'){releaseDiff?.();diffGate=null;return {gitRoot:null,patch:'',binary:false}}io.diffs.push(r);if(diffGate)await diffGate;return readFileGitDiff(r)});
-ipcMain.handle('files:resolvePath',(_,request)=>resolveFilePath(request));
+ipcMain.handle('files:resolvePath',(_,request)=>resolveFilePath(request));ipcMain.handle('files:pathKind',(_,request)=>filePathKind(request));
 ipcMain.handle('files:read',(_,path,mode)=>readAttachment(new FileIndex(active),path,mode));
 ipcMain.on('pi:updateComposerDraft',()=>{});
 ipcMain.handle('files:defaultApp',()=>null);
@@ -312,7 +312,7 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
     tabler: ['info-circle.svg','brand-npm.svg','json.svg','file-description.svg'],
     'unfancy-lucide': ['info.svg','package.svg','data.svg','doc.svg'],
     pierre: ['markdown.svg','json.svg','json.svg','text.svg']
-  }[fileFamily].map(name=>`./file-icons/${fileFamily}/${name}`)
+  }[fileFamily.startsWith('minimal') ? 'pith' : fileFamily].map(name=>`./file-icons/${fileFamily}/${name}`)
   // The sent file chip wears the file's own artwork rather than a generic glyph,
   // at the compact tree size, and its public URL decodes inside the transcript.
   assert.deepEqual(await evaluate(`(()=>{const image=shown('[data-from="user"] [data-file-icon]');return image?{path:image.dataset.fileIcon,kind:image.dataset.fileIconKind,side:image.getBoundingClientRect().width,decoded:image.complete&&image.naturalWidth>0}:null})()`),{path:join(project,'file#25%.txt'),kind:'tree',side:16,decoded:true},'the sent attachment chip shows the file-type artwork')
@@ -333,7 +333,7 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   const decorationLine = link => evaluate(`getComputedStyle(${link}).textDecorationLine`)
   const tsxIcon = () => {
     const family = fileIconFamily('App.tsx')
-    const icon = { pith: 'tsx', 'material-file-icons': 'react_ts', tabler: 'brand-react', 'unfancy-lucide': 'template' }[family] ?? 'react'
+    const icon = { pith: 'tsx', 'material-file-icons': 'react_ts', tabler: 'brand-react', 'unfancy-lucide': 'template' }[family.startsWith('minimal') ? 'pith' : family] ?? 'react'
     return `./file-icons/${family}/${icon}.svg`
   }
   for (const region of ['[data-from="assistant"]', '[data-file-markdown]']) {
@@ -347,7 +347,7 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
       const box = image.getBoundingClientRect()
       const beforeLink = anchor.previousSibling
       const preceding = beforeLink.textContent.trimEnd() ? beforeLink : beforeLink.previousSibling
-      const text = anchor.lastChild
+      const text = document.createTreeWalker(anchor, NodeFilter.SHOW_TEXT).nextNode()
       const measure = document.createRange()
       const character = (node, index) => {
         measure.setStart(node, index)
@@ -377,7 +377,7 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
       selection.selectAllChildren(${link})
       return selection.toString()
     })()`)
-    assert.equal(selectedText, 'Open source', `${region} selection retains the original link text`)
+    assert.equal(selectedText, 'Open source (line 2)', `${region} selection includes the visible source line`)
     await evaluate(`getSelection().selectAllChildren(${link}.parentElement)`)
     const selected = await captureSelection()
     for (const [index, part] of ['leading space', 'icon', 'trailing space'].entries()) {
@@ -388,7 +388,7 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
     assert.equal(await decorationLine(link), 'none', `${region} link has no underline at rest`)
     const labelRange = `(() => {
       const range = document.createRange()
-      range.selectNode(${link}.lastChild)
+      range.selectNodeContents(document.createTreeWalker(${link}, NodeFilter.SHOW_TEXT).nextNode())
       return range
     })()`
     for (const [part, target] of [['icon', icon], ['label', labelRange]]) {
@@ -407,6 +407,10 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
     const icons = [...shownAll('[data-markdown] a[href="src/App.tsx:2"] [data-file-icon]')]
     return icons.length === 2 && icons.every(icon => icon.getAttribute('src') === ${JSON.stringify(tsxIcon())} && icon.naturalWidth > 0)
   })()`, `both file links show the configured artwork`)
+  const directoryLink = `shown('[data-from="assistant"] a[href="src"]')`
+  await waitFor(`${directoryLink}?.querySelector('[data-markdown-link-directory]')`, 'directory links use a folder icon')
+  assert.equal(await evaluate(`${directoryLink}.querySelector('img[data-file-icon]') === null`), true, 'directory links do not show a file icon')
+  assert.equal(await evaluate(`${directoryLink}.querySelector('[data-markdown-link-directory]').dataset.appIcon`), 'Folder', 'directory links use the shared folder glyph')
   console.log('PASS: Markdown file icons preserve spacing and selection, and file, web and fragment links share hover styling')
   // A conversation link opens the preview on its own: the tab's tree column
   // stays folded, and showing it is the toolbar's own action for that tab.
@@ -932,7 +936,7 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   await evaluate(`files.open(${JSON.stringify(project)},{path:${JSON.stringify(join(project,'README.md'))}})`)
   await waitFor('shown("[data-file-markdown]")','return markdown')
   await click('[data-file-markdown] a[href="docs/guide.md"]')
-  await waitFor('shown("[data-file-markdown] a")?.textContent==="Relative source"','relative guide')
+  await waitFor('shown("[data-file-markdown] a")?.textContent==="Relative source (line 2)"','relative guide with the target line')
   await click('[data-file-markdown] a')
   await waitFor('files.getSnapshot().active.endsWith("/src/App.tsx") && shown("[data-file-source]")','relative source')
   await click('[aria-label="Find in file"]')
@@ -1350,10 +1354,15 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   await waitFor(expectedRows(beforeReload), 'project file history survives a fresh renderer')
   await click(clearRecent)
   await waitFor('shown("[data-sidebar-tab-picker]")?.textContent.includes("No recent files in this project")', 'clear recent file list')
-  assert.equal(await railTabCount(), 1, 'clearing history keeps the restored file tab')
+  assert.deepEqual(await evaluate(`shownAll('[data-sidebar-tab^="file:"] [role=tab]').map(tab => tab.textContent)`),
+    [savedTab], 'clearing history keeps the restored file tab')
 
+  const sessionTab = '[data-sidebar-tab="session"] [role=tab]'
+  await click(sessionTab)
+  await waitFor('!shown("[data-main-chat]").inert', 'the session tab reveals conversation links')
   await click('a[href="My%20Notes.md"]')
   await waitFor('shown("[data-file-markdown] strong")?.textContent === "带空格的文件"', 'record Markdown link')
+  await click(sessionTab)
   await click('[data-from="assistant"] a[href="src/App.tsx:2"]')
   await waitFor('shown("[data-file-source]")', 'record source link')
   const note = pathIn(project, 'My Notes.md')
@@ -1376,7 +1385,7 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   const cardIcons = await evaluate(`shownAll(${JSON.stringify(paneCards)}).map(card => [card.getAttribute('aria-label'), card.firstElementChild?.dataset.appIcon])`)
   assert.deepEqual(Object.fromEntries(cardIcons), {
     Git: 'GitFork', Review: 'CheckSquareOffset', Context: 'Chart',
-    Terminal: 'SquareTerminal', Debug: 'Bug', Browser: 'Globe', Files: 'Folder', 'Side chat': 'SideChat'
+    Terminal: 'SquareTerminal', Debug: 'Bug', Browser: 'Globe2', Files: 'Folder', 'Side chat': 'SideChat'
   }, 'each visible pane choice has its own tab icon and the trajectory card is hidden')
   for (const [selector, label] of [[paneCards + '[aria-label="Git"]', 'Git'], [recentFile(source), source]]) {
     const row = `shown(${JSON.stringify(selector)})`
@@ -1470,7 +1479,8 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
     const edges=row.getBoundingClientRect(), bounds=list.getBoundingClientRect()
     return {search:!!list.querySelector('input'),height:row.offsetHeight,insets:[edges.left-bounds.left,bounds.right-edges.right]}
   })()`)
-  assert(!turnBox.search && turnBox.height===36 && turnBox.insets.every(inset=>Math.abs(inset-7)<1), 'turn list matches branch row geometry without a search field: '+JSON.stringify(turnBox))
+  // The menu outline is a shadow. Only the 6px padding contributes to each inset.
+  assert(!turnBox.search && turnBox.height===36 && turnBox.insets.every(inset=>Math.abs(inset-6)<0.5), 'turn list matches branch row geometry without a search field: '+JSON.stringify(turnBox))
   await press('ArrowUp', 38)
   await press('Enter', 13)
   await waitFor(`shown('[data-review-file-header]')?.textContent.includes('review-0.txt')`, 'selecting a turn displays only its diff')

@@ -46,7 +46,7 @@ session-data directory, and app log/crash-report directories. All roots come
 from main-owned settings/runtime paths. Pi's data
 is shared with its CLI and is labelled accordingly. Installation files, project
 source files and exports/downloads outside these roots are outside the view.
-The default internal workspace remains part of app data, never a project path.
+Projectless chat files include the active Pi profile's `workspaces/` and the legacy `<userData>/workspace`. Both are measured within the existing roots.
 
 The scan runs in a disposable ESM worker with bounded concurrent metadata reads.
 Root realpaths avoid duplicate/overlapping traversals. `lstat` measures internal

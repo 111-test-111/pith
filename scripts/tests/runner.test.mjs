@@ -115,7 +115,7 @@ test('unsupported platforms and missing prerequisites record skips without runni
 })
 
 test('ordinary suites isolate user configuration and disable inherited live credentials', async t => {
-  const inherited = { PATH: process.env.PATH, HOME: '/real/home', USERPROFILE: '/real/user', PI_CODING_AGENT_DIR: '/real/pi', APPDATA: '/real/roaming', LOCALAPPDATA: '/real/local', AppData: '/real/mixed-roaming', home: '/real/mixed-home', OPENAI_API_KEY: 'secret', OpenAI_Api_Key: 'mixed-secret', COPILOT_GITHUB_TOKEN: 'secret', HF_TOKEN: 'secret', AWS_ACCESS_KEY_ID: 'secret', Aws_Access_Key_Id: 'mixed-secret', PI_JEV_LIVE_KEY_FILE: '/real/key', Pi_Jev_Live_Key_File: '/real/mixed-key', PI_FFF_EXTENSION_PATH: '/real/extension', Pi_Fff_Extension_Path: '/real/mixed-extension', TERMINAL_CLAUDE_BIN: '/real/bin', PI_UI_SCREENSHOT_DIR: '/retained/screenshots' }
+  const inherited = { PATH: process.env.PATH, HOME: '/real/home', USERPROFILE: '/real/user', PI_CODING_AGENT_DIR: '/real/pi', APPDATA: '/real/roaming', LOCALAPPDATA: '/real/local', AppData: '/real/mixed-roaming', home: '/real/mixed-home', OPENAI_API_KEY: 'secret', OpenAI_Api_Key: 'mixed-secret', COPILOT_GITHUB_TOKEN: 'secret', HF_TOKEN: 'secret', AWS_ACCESS_KEY_ID: 'secret', Aws_Access_Key_Id: 'mixed-secret', PI_FFF_EXTENSION_PATH: '/real/extension', Pi_Fff_Extension_Path: '/real/mixed-extension', TERMINAL_CLAUDE_BIN: '/real/bin', PI_UI_SCREENSHOT_DIR: '/retained/screenshots' }
   const ordinary = await createSuiteEnvironment(descriptor('ordinary'), inherited)
   const live = await createSuiteEnvironment(descriptor('live', { layer: 'live' }), inherited)
   t.after(() => Promise.all([ordinary.temporaryRoot, live.temporaryRoot].map(path => rm(path, { recursive: true, force: true }))))
@@ -129,7 +129,7 @@ test('ordinary suites isolate user configuration and disable inherited live cred
   assert.equal(ordinary.env.home, undefined)
   assert.equal(ordinary.env.PATH, inherited.PATH)
   assert.equal(ordinary.env.PI_UI_SCREENSHOT_DIR, inherited.PI_UI_SCREENSHOT_DIR)
-  for (const key of ['OPENAI_API_KEY', 'OpenAI_Api_Key', 'COPILOT_GITHUB_TOKEN', 'HF_TOKEN', 'AWS_ACCESS_KEY_ID', 'Aws_Access_Key_Id', 'PI_JEV_LIVE_KEY_FILE', 'Pi_Jev_Live_Key_File', 'PI_FFF_EXTENSION_PATH', 'Pi_Fff_Extension_Path', 'TERMINAL_CLAUDE_BIN']) assert.equal(ordinary.env[key], undefined, key)
+  for (const key of ['OPENAI_API_KEY', 'OpenAI_Api_Key', 'COPILOT_GITHUB_TOKEN', 'HF_TOKEN', 'AWS_ACCESS_KEY_ID', 'Aws_Access_Key_Id', 'PI_FFF_EXTENSION_PATH', 'Pi_Fff_Extension_Path', 'TERMINAL_CLAUDE_BIN']) assert.equal(ordinary.env[key], undefined, key)
   assert.equal(live.env.HOME, inherited.HOME)
   assert.equal(live.env.OPENAI_API_KEY, inherited.OPENAI_API_KEY)
   assert.equal(live.env.OpenAI_Api_Key, inherited.OpenAI_Api_Key)

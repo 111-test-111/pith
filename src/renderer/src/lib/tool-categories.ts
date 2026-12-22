@@ -1,4 +1,4 @@
-import { Columns3Cog, CommandLine, DiffPlusMinus, Globe, Plug, Safari, type IconComponent } from '@/lib/icons'
+import { Columns3Cog, CommandLine, DiffPlusMinus, Globe2, Plug, Safari, type IconComponent } from '@/lib/icons'
 import type { MessageKey } from '@/i18n/locales/en'
 
 /**
@@ -68,7 +68,7 @@ export const TOOL_CATEGORIES: readonly ToolCategory[] = [
   {
     id: 'browser',
     labelKey: 'tool.categoryBrowser',
-    icon: Globe,
+    icon: Globe2,
     prefix: 'browser_',
     // The embedded-browser agent tools (src/main/browser/tools.ts's
     // APP_BROWSER_TOOL_NAMES, copied as literals — renderer code does not

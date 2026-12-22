@@ -1,5 +1,5 @@
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/motion/select'
-import { AlertTriangle, Hand, UserEdit, type IconComponent } from '@/lib/icons'
+import { FullAccess, Hand, UserEdit, type IconComponent } from '@/lib/icons'
 import { useI18n } from '@/i18n'
 import { useToast } from './ToastProvider'
 import { cn } from '@/lib/utils'
@@ -23,7 +23,7 @@ const MODE_DESCRIPTION: Record<SandboxMode, MessageKey> = {
 const MODE_ICON: Record<SandboxMode, IconComponent> = {
   'read-only': Hand,
   'workspace-write': UserEdit,
-  'danger-full-access': AlertTriangle
+  'danger-full-access': FullAccess
 }
 
 /** The one mode that runs unconfined, and so wears the warning colour. */
