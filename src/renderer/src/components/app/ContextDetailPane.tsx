@@ -11,13 +11,11 @@ import { FadeScroll } from './FadeScroll'
 import { ContextMemorySection } from './ContextMemorySection'
 import { SystemPromptSection } from './SystemPromptSection'
 
-/** The breakdown's four buckets, in bar order. Fixed tones (not theme tokens)
- * for the three sizes: an all-primary bar reads as one category, and the accent
- * is the user's choice of hue in Settings → Appearance. */
+/** The chart palette is independent of the user's action colour. */
 const BUCKETS: Array<{ key: keyof Omit<ContextBreakdownDTO, 'total'>; labelKey: MessageKey; dot: string; bar: string }> = [
-  { key: 'user', labelKey: 'contextDetail.breakdownUser', dot: 'bg-primary', bar: 'bg-primary' },
-  { key: 'assistant', labelKey: 'contextDetail.breakdownAssistant', dot: 'bg-sky-500', bar: 'bg-sky-500' },
-  { key: 'toolResults', labelKey: 'contextDetail.breakdownTools', dot: 'bg-amber-500', bar: 'bg-amber-500' }
+  { key: 'user', labelKey: 'contextDetail.breakdownUser', dot: 'bg-chart-messages', bar: 'bg-chart-messages' },
+  { key: 'assistant', labelKey: 'contextDetail.breakdownAssistant', dot: 'bg-chart-assistant', bar: 'bg-chart-assistant' },
+  { key: 'toolResults', labelKey: 'contextDetail.breakdownTools', dot: 'bg-chart-tools', bar: 'bg-chart-tools' }
 ]
 
 /** One label-over-value cell of the responsive statistics grid. */
@@ -57,7 +55,7 @@ function CategoryRow({ category, total }: { category: ContextCategoryDTO; total:
   </>
   const rowClass = 'context-category-row grid h-auto min-h-9 w-full gap-2 px-1 py-2 text-left text-xs font-normal'
   return (
-    <div data-context-category={category.kind} role="listitem" className="min-w-0 border-b border-border/50">
+    <div data-context-category={category.kind} role="listitem" className="min-w-0 border-b app-divider">
       {expandable ? (
         // Square hover fill by design: a category row is a table line, not a
         // control, so its hover fill spans the full row.
@@ -220,8 +218,8 @@ function SessionContext({ store, sessionPath }: { store: PiStore; sessionPath: s
           revision={ringUsage?.revision} branchRevision={ringUsage?.branchRevision} />
 
         {failed && (
-          <div role="alert" data-context-error className="mt-2 flex items-center justify-between gap-2 rounded-item border border-destructive/40 bg-destructive/5 px-2.5 py-1.5">
-            <span className="flex items-center gap-1.5 text-xs text-destructive">
+          <div role="alert" data-context-error className="mt-2 flex items-center justify-between gap-2 rounded-item border border-status-error/40 bg-status-error/5 px-2.5 py-1.5">
+            <span className="flex items-center gap-1.5 text-xs text-error-text">
               <AlertCircle aria-hidden="true" className="size-3.5 shrink-0" />
               {t('contextDetail.error')}
             </span>
@@ -335,12 +333,12 @@ function ContextStatistics({ detail }: { detail: ContextDetailDTO }) {
           ))}
           <span
             data-context-segment="other"
-            className="bg-muted-foreground/40"
+            className="bg-chart-other"
             style={{ width: `${percentOf(breakdown.other, breakdown.total)}%` }}
           />
         </div>
         <ul data-context-legend className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1.5">
-          {[...BUCKETS, { key: 'other' as const, labelKey: 'contextDetail.breakdownOther' as MessageKey, dot: 'bg-muted-foreground/40', bar: '' }].map((bucket) => (
+          {[...BUCKETS, { key: 'other' as const, labelKey: 'contextDetail.breakdownOther' as MessageKey, dot: 'bg-chart-other', bar: '' }].map((bucket) => (
             <li key={bucket.key} className="flex flex-auto items-center gap-1.5 whitespace-nowrap">
               <span aria-hidden="true" className={cn('size-2 rounded-full', bucket.dot)} />
               <span className="text-xs text-muted-foreground">{t(bucket.labelKey)}</span>

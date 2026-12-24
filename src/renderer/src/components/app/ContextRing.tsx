@@ -63,13 +63,13 @@ export function ContextRing({ usage, onOpenContext, compact = false }: {
                 strokeWidth={2}
                 strokeLinecap="round"
                 strokeDasharray={`${used * circumference} ${circumference}`}
-                className="stroke-primary transition-[stroke-dasharray] duration-500"
+                className="stroke-chart-messages transition-[stroke-dasharray] duration-500"
               />
             ) : null}
           </svg>
         </Button>
       </MorphPopoverTrigger>
-      <MorphPopoverContent side="top" align="end" radius="var(--app-radius-card)"
+      <MorphPopoverContent surface="panel" side="top" align="end" radius="var(--app-radius-card)"
         className={cn('max-w-[calc(100vw-2rem)] text-xs', compact ? 'w-max' : 'w-[20.5em]')}>
         <div className="px-3 py-3 text-left font-normal">
           <div className={cn('items-center gap-y-0.5', compact
@@ -104,7 +104,7 @@ export function ContextRing({ usage, onOpenContext, compact = false }: {
               <p
                 className={`mt-0.5 font-medium tabular-nums ${
                   cacheHit !== null && usage.cacheHitRate! >= 0.8
-                    ? 'text-emerald-600 dark:text-emerald-400'
+                    ? 'text-success-text'
                     : 'text-foreground'
                 }`}
               >

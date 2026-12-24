@@ -92,7 +92,7 @@ export function FileFont({ tab }: { tab: FileTab }) {
   if (status === 'loading') return <FontNotice loading>{t('files.loading')}</FontNotice>
   const format = fileExtension(tab.path).replace('.', '').toUpperCase()
   return <div data-file-font className="flex min-h-0 flex-1 flex-col">
-    <div data-file-font-toolbar className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border/40 px-2 py-1">
+    <div data-file-font-toolbar className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b app-divider px-2 py-1">
       <Input value={sample} onChange={setSample} aria-label={t('files.font.sampleLabel')} placeholder={t('files.font.samplePlaceholder')} maxLength={400}  className="min-w-0 max-w-md flex-1" />
       <div data-file-font-zoom className="ml-auto flex shrink-0 items-center gap-0.5">
         <ToolButton label={t('imagePreview.zoomOut')} icon={ZoomOut} disabled={zoom <= STEPS[0]} onClick={() => step(-1)} />
@@ -101,14 +101,14 @@ export function FileFont({ tab }: { tab: FileTab }) {
       </div>
     </div>
     <div className="min-h-0 flex-1 overflow-auto bg-muted/30 p-4">
-      <div className="mx-auto flex max-w-3xl flex-col gap-4 rounded-card border border-border bg-background p-5 shadow-overlay">
+      <div className="mx-auto flex max-w-3xl flex-col gap-4 rounded-card border border-transparent bg-background p-5 shadow-floating">
         {SIZES.map((size, index) => <p
           key={size}
           data-font-sample={size}
           style={{ ...style, fontSize: `${Math.round(size * zoom)}px`, lineHeight: 1.3 }}
           className={cn('m-0 whitespace-pre-wrap break-words', index === 0 ? 'text-foreground' : 'text-foreground/85')}
         >{sample || t('files.font.sample')}</p>)}
-        <p aria-hidden data-font-glyphs style={{ ...style, fontSize: `${Math.round(14 * zoom)}px`, lineHeight: 1.6 }} className="m-0 break-all border-t border-border/60 pt-3 text-muted-foreground">{GLYPHS}</p>
+        <p aria-hidden data-font-glyphs style={{ ...style, fontSize: `${Math.round(14 * zoom)}px`, lineHeight: 1.6 }} className="m-0 break-all border-t app-divider pt-3 text-muted-foreground">{GLYPHS}</p>
       </div>
       <p role="status" className="mx-auto mt-3 max-w-3xl px-1 text-micro tabular-nums text-muted-foreground">{t('files.font.meta', { format, size: formatBytes(size) })}</p>
     </div>

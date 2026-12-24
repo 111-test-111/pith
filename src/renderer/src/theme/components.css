@@ -1,0 +1,92 @@
+/* Map the app-owned surfaces onto the existing beUI vocabulary. Selected
+ * rows are neutral. Floating menus have a separate material from opaque panels. */
+:root, .dark, [data-code-theme-preview] {
+  --background: var(--surface-base);
+  --foreground: var(--text-primary);
+  --card: var(--surface-card);
+  --card-foreground: var(--text-primary);
+  --popover: var(--surface-layer-2);
+  --popover-foreground: var(--text-primary);
+  --muted: var(--surface-subtle);
+  --muted-foreground: var(--text-secondary);
+  --secondary: var(--surface-control);
+  --secondary-foreground: var(--text-primary);
+  --accent: var(--surface-selected);
+  --accent-foreground: var(--text-primary);
+  --destructive: var(--error-text);
+  --border: var(--border-l2);
+  --input: var(--border-l2);
+  --button-primary: var(--text-primary);
+  --on-button: var(--text-inverted);
+  --composer-background: var(--surface-layer-2);
+  --composer-tile: var(--surface-control);
+  /* A surface draws one hairline: either a real border (fields and composer)
+   * or the first layer of its elevation. Native window shadows stay with the OS. */
+  --app-shadow-panel: 0 0 0 0.5px var(--border-l4), 0 3px 8px rgb(0 0 0 / 3%), 0 0 16px rgb(0 0 0 / 2%);
+  --app-shadow-prominent: 0 3px 8px rgb(0 0 0 / 4%), 0 0 20px rgb(0 0 0 / 5%);
+  --app-shadow-overlay: 0 0 0 0.5px var(--border-l4), var(--app-shadow-prominent);
+  --app-shadow-floating: 0 0 0 0.5px var(--border-l2), var(--app-shadow-prominent);
+  --app-shadow-toast: 0 0 1px rgb(0 0 0 / 20%), 0 0 4px rgb(0 0 0 / 2%), 0 12px 32px rgb(0 0 0 / 8%);
+  --app-shadow-composer: 0 4px 16px rgb(0 0 0 / 3%), 0 0 24px rgb(0 0 0 / 3%);
+}
+
+@theme inline {
+  --color-surface-base: var(--surface-base);
+  --color-surface-sidebar: var(--surface-sidebar);
+  --color-surface-layer-1: var(--surface-layer-1);
+  --color-surface-layer-2: var(--surface-layer-2);
+  --color-surface-layer-3: var(--surface-layer-3);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-surface-control: var(--surface-control);
+  --color-surface-selected: var(--surface-selected);
+  --color-surface-selected-hover: var(--surface-selected-hover);
+  --color-surface-card: var(--surface-card);
+  --color-surface-card-hover: var(--surface-card-hover);
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-tertiary: var(--text-tertiary);
+  --color-text-caption: var(--text-caption);
+  --color-text-placeholder: var(--text-placeholder);
+  --color-border-l1: var(--border-l1);
+  --color-border-l2: var(--border-l2);
+  --color-border-thin: var(--border-thin);
+  --color-border-l3: var(--border-l3);
+  --color-border-l4: var(--border-l4);
+  --color-interactive-hover: var(--interactive-hover);
+  --color-interactive-active: var(--interactive-active);
+  --color-interactive-strong: var(--interactive-strong);
+  --color-interactive-danger: var(--interactive-danger);
+  --color-mask-modal: var(--mask-modal);
+  --color-mask-photo: var(--mask-photo);
+  --color-mask-drop: var(--mask-drop);
+  --color-button-primary: var(--button-primary);
+  --color-button-hover: var(--button-hover);
+  --color-button-elevated: var(--button-elevated);
+  --color-on-button: var(--on-button);
+  --color-switch-thumb: var(--switch-thumb);
+  --color-action-fill: var(--action-fill);
+  --color-action-hover: var(--action-hover);
+  --color-action-text: var(--action-text);
+  --color-action-selected: var(--action-selected);
+  --color-action-soft: var(--action-soft);
+  --color-on-action: var(--on-action);
+  --color-message-user-bg: var(--message-user-bg);
+  --color-status-success: var(--status-success);
+  --color-status-error: var(--status-error);
+  --color-status-warn: var(--status-warn);
+  --color-status-done: var(--status-done);
+  --color-status-info: var(--status-info);
+  --color-status-idle: var(--status-idle);
+  --color-success-text: var(--success-text);
+  --color-error-text: var(--error-text);
+  --color-warn-text: var(--warn-text);
+  --color-done-text: var(--done-text);
+  --color-info-text: var(--info-text);
+  --color-chart-messages: var(--chart-messages);
+  --color-chart-assistant: var(--chart-assistant);
+  --color-chart-system: var(--chart-system);
+  --color-chart-tools: var(--chart-tools);
+  --color-chart-other: var(--chart-other);
+  --color-git-tree-type: var(--git-tree-type);
+  --color-git-tree-conflict: var(--git-tree-conflict);
+}

@@ -35,7 +35,7 @@ export function RoomBotFilter({ bots, selected, onChange }: {
     <MorphPopover open={open} onOpenChange={setOpen} className="shrink-0">
       <Tooltip content={label}>
         <MorphPopoverTrigger>
-          <Button variant="ghost" size="icon" className={cn('size-8', selected && 'bg-primary/10 text-primary')}
+          <Button variant="ghost" size="icon" className={cn('size-8', selected && 'bg-surface-selected text-foreground')}
             aria-label={label} disabled={bots.size === 0}>
             <ListFilter className="size-4" aria-hidden="true" />
           </Button>

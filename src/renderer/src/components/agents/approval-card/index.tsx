@@ -1,3 +1,4 @@
+// local patch (pi-app): use semantic status colours for badges and their labels.
 // local patch (pi-app): shared scalable typography for UI annotations.
 // local patch (pi-app): keep UI frames and focus rings in this component at 1px.
 "use client";
@@ -54,26 +55,26 @@ function getStatusLabel(status: ApprovalCardStatus) {
 
 function getStatusClass(status: ApprovalCardStatus) {
   if (status === "approved" || status === "answered") {
-    return "text-emerald-600 dark:text-emerald-400";
+    return "text-status-success";
   }
-  if (status === "rejected") return "text-rose-600 dark:text-rose-400";
+  if (status === "rejected") return "text-status-error";
   if (status === "changes-requested") {
-    return "text-amber-600 dark:text-amber-400";
+    return "text-status-warn";
   }
   return "text-muted-foreground";
 }
 
 function getStatusBadgeClass(status: ApprovalCardStatus) {
   if (status === "pending" || status === "changes-requested") {
-    return "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400";
+    return "border-status-warn/30 bg-status-warn/10 text-warn-text";
   }
   if (status === "submitting") {
-    return "border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400";
+    return "border-status-info/30 bg-status-info/10 text-info-text";
   }
   if (status === "approved" || status === "answered") {
-    return "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400";
+    return "border-status-success/30 bg-status-success/10 text-success-text";
   }
-  return "border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400";
+  return "border-status-error/30 bg-status-error/10 text-error-text";
 }
 
 function isAnswered(answer: ApprovalCardAnswer) {
@@ -341,7 +342,7 @@ export function ApprovalCard({
                 // local patch (pi-app): the dismiss icon control shares the
                 // regular control radius rather than a capsule.
                 // local patch (pi-app): dismiss uses the shared filled hover cue.
-                className="grid size-5 shrink-0 place-items-center rounded-icon text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+                className="grid size-5 shrink-0 place-items-center rounded-icon text-muted-foreground outline-none transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
               >
                 <X className="size-4" />
               </button>
@@ -449,7 +450,7 @@ export function ApprovalCard({
                     size="sm"
                     disabled={busy}
                     onClick={onReject}
-                    className="rounded-control text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400"
+                    className="rounded-control text-muted-foreground hover:text-error-text"
                   >
                     Reject
                   </Button>

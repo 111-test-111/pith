@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from '
 
 /** Window fixed-height display rows, including pre-segmented wrapped lines. */
 export const DIFF_ROW_HEIGHT = 20
-const OVERSCAN = 8
+const DEFAULT_BUFFER = { overscan: 8, step: 1 }
 
 export function useDiffWindow(
   viewportRef: RefObject<HTMLDivElement | null>,
@@ -11,7 +11,8 @@ export function useDiffWindow(
   maxHeight: number,
   // The table grid shares this window with its own (zoom-dependent) row height.
   rowHeight: number = DIFF_ROW_HEIGHT,
-  preservePosition = true
+  preservePosition = true,
+  { overscan, step } = DEFAULT_BUFFER
 ) {
   const [range, setRange] = useState({ first: 0, size: Math.ceil(maxHeight / rowHeight) })
   const previousRowHeight = useRef(rowHeight)
@@ -23,8 +24,10 @@ export function useDiffWindow(
     if (!enabled) return
     const first = Math.floor(viewport.scrollTop / rowHeight)
     const size = Math.ceil(viewport.clientHeight / rowHeight)
-    setRange((previous) => previous.first === first && previous.size === size ? previous : { first, size })
-  }, [enabled, viewportRef, rowHeight])
+    // The browser scrolls every pixel. With a larger buffer, let several
+    // rows pass before moving the mounted window and rebuilding find ranges.
+    setRange(previous => previous.size === size && Math.abs(first - previous.first) < step ? previous : { first, size })
+  }, [enabled, viewportRef, rowHeight, step])
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current
@@ -44,7 +47,7 @@ export function useDiffWindow(
     return () => observer.disconnect()
   }, [enabled, onScroll])
 
-  const start = enabled ? Math.max(0, Math.min(range.first, count) - OVERSCAN) : 0
-  const end = enabled ? Math.min(count, range.first + range.size + OVERSCAN) : count
+  const start = enabled ? Math.max(0, Math.min(range.first, count) - overscan) : 0
+  const end = enabled ? Math.min(count, range.first + range.size + overscan) : count
   return { start, end, onScroll }
 }

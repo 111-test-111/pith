@@ -11,8 +11,19 @@ export function useWheelScroll(rootRef: RefObject<HTMLElement | null>, dependsOn
       if (event.defaultPrevented) return
       // Preserve browser/pinch shortcuts instead of scrolling the document.
       if (event.ctrlKey || event.metaKey) return
+      // Source rows contain no nested scrollers. Handle vertical motion in
+      // one pass and keep the general chaining policy at either boundary.
+      const target = event.target instanceof Element ? event.target : null
+      if (!event.deltaX && event.deltaY && !event.shiftKey) {
+        const source = target?.closest<HTMLElement>('[data-file-source]')
+        if (source && (event.deltaY < 0 ? source.scrollTop > 0 : source.scrollTop < source.scrollHeight - source.clientHeight - 0.5)) {
+          event.preventDefault()
+          source.scrollTop += wheelPixels(event, source).deltaY
+          return
+        }
+      }
       const ports: Array<{ node: HTMLElement; style: CSSStyleDeclaration; x: boolean; y: boolean }> = []
-      for (let node = event.target instanceof Element ? event.target : null; node; node = node.parentElement) {
+      for (let node = target; node; node = node.parentElement) {
         if (!(node instanceof HTMLElement)) continue
         const style = getComputedStyle(node)
         const x = /^(auto|scroll)$/.test(style.overflowX) && node.scrollWidth > node.clientWidth + 1

@@ -97,6 +97,7 @@ export interface VisualizationRequest {
 export interface VisualizationTheme {
   dark: boolean
   reduceMotion: boolean
+  cornerStyle?: 'squircle' | 'round'
   locale: 'en' | 'zh-CN' | 'zh-TW'
   palette: Record<string, string>
   typography?: Partial<Record<keyof typeof VISUALIZATION_TYPOGRAPHY, string>>
@@ -117,7 +118,8 @@ export interface VisualizationTheme {
 export const VISUALIZATION_PALETTE = [
   '--background', '--foreground', '--card', '--card-foreground', '--popover', '--popover-foreground',
   '--primary', '--primary-foreground', '--muted', '--muted-foreground', '--accent', '--accent-foreground',
-  '--border', '--input', '--ring'
+  '--border', '--input', '--ring',
+  '--action-fill', '--action-hover', '--action-text', '--action-selected', '--action-soft', '--on-action'
 ] as const
 
 export const VISUALIZATION_TYPOGRAPHY = {

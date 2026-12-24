@@ -1019,6 +1019,8 @@ app.whenReady().then(async()=>{
   const luminance = color => evaluate(`(()=>{const c=document.createElement('canvas');c.width=c.height=1;const ctx=c.getContext('2d');ctx.fillStyle=${JSON.stringify(color)};ctx.fillRect(0,0,1,1);const [r,g,b]=ctx.getImageData(0,0,1,1).data;return 0.2126*r+0.7152*g+0.0722*b})()`)
   const tokenColor = name => evaluate(`(()=>{const probe=document.createElement('span');probe.style.color=${JSON.stringify(name)};document.body.appendChild(probe);const value=getComputedStyle(probe).color;probe.remove();return value})()`)
   const mutedLuminance = await luminance(await tokenColor('var(--muted-foreground)'))
+  const selectedFill = await evaluate(`getComputedStyle(document.querySelector('.sessions-tree [aria-selected="true"]')).backgroundColor`)
+  assert.equal(selectedFill, await tokenColor('var(--interactive-hover)'), 'ordinary selection uses the neutral hover fill')
   const hoveredMenu = await hoverAction('/fixture/chat-0', 'button[aria-haspopup="dialog"]')
   assert.ok(hoveredMenu, 'the session row reveals its menu action')
   assert.equal(hoveredMenu.covered, false, 'the revealed menu action stays above the row title: ' + JSON.stringify(hoveredMenu))
@@ -1535,9 +1537,9 @@ app.whenReady().then(async()=>{
   await emit('agent_settled')
   assert.deepEqual(await evaluate(`(${preferences}).unread`), ['/fixture/chat-3'], 'repeated completion delivery retains a single unread mark')
   await waitForDockBadge('1')
-  const dotColor = `(()=>{const dot=${unreadDot('/fixture/chat-3')};const probe=document.createElement('span');probe.style.backgroundColor='var(--primary)';document.body.append(probe);const primary=getComputedStyle(probe).backgroundColor;probe.remove();return{color:getComputedStyle(dot).backgroundColor,primary}})()`
+  const dotColor = `(()=>{const dot=${unreadDot('/fixture/chat-3')};const probe=document.createElement('span');probe.style.backgroundColor='var(--action-fill)';document.body.append(probe);const fill=getComputedStyle(probe).backgroundColor;probe.remove();return{color:getComputedStyle(dot).backgroundColor,fill}})()`
   const firstAccent = await evaluate(dotColor)
-  assert.equal(firstAccent.color, firstAccent.primary, 'the unread dot uses the active theme accent')
+  assert.equal(firstAccent.color, firstAccent.fill, 'the unread dot uses the active theme accent')
   await shoot('unread-completed-light', null)
   await evaluate(`localStorage.setItem('pi-app:accent','emerald')`)
   if (process.platform === 'darwin') {
@@ -1548,7 +1550,7 @@ app.whenReady().then(async()=>{
   await waitFor(unreadDot('/fixture/chat-3'))
   await waitForDockBadge('1')
   const changedAccent = await evaluate(dotColor)
-  assert.equal(changedAccent.color, changedAccent.primary, 'the persisted unread dot follows an accent change')
+  assert.equal(changedAccent.color, changedAccent.fill, 'the persisted unread dot follows an accent change')
   assert.notEqual(changedAccent.color, firstAccent.color)
   assert.deepEqual(await evaluate(`(${preferences}).unread`), ['/fixture/chat-3'], 'an unseen completion survives renderer reload')
   await shoot('unread-completed-emerald', null)

@@ -4,24 +4,75 @@ import type { DockUnreadCountDTO, WindowFocusDTO, WindowTheme } from '../shared/
 
 /** Keep the real OS controls; the renderer paints the entire 52px title row. */
 export function windowChromeOptions(): BrowserWindowConstructorOptions {
+  if (process.platform === 'darwin') {
+    return {
+      titleBarStyle: 'hiddenInset',
+      trafficLightPosition: { x: 16, y: 19 },
+      vibrancy: 'sidebar',
+      visualEffectState: 'active',
+      backgroundColor: '#00000000',
+      autoHideMenuBar: true
+    }
+  }
   return {
     titleBarStyle: 'hidden',
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1e1e' : '#ffffff',
-    ...(process.platform === 'darwin'
-      ? { trafficLightPosition: { x: 16, y: 19 } }
-      : { titleBarOverlay: { color: '#00000000', symbolColor: symbolColor(), height: 52 } }),
+    backgroundColor: opaqueFill(),
+    titleBarOverlay: { ...captionColors(), height: 52 },
     autoHideMenuBar: true
   }
 }
 
-function symbolColor(): string {
-  return nativeTheme.shouldUseDarkColors ? '#eeeeef' : '#24262b'
+// Match the renderer's surface-base on Linux, surface-sidebar elsewhere.
+function opaqueFill(): string {
+  if (process.platform === 'linux') return nativeTheme.shouldUseDarkColors ? '#151517' : '#ffffff'
+  return nativeTheme.shouldUseDarkColors ? '#1b1b1c' : '#f9fafb'
+}
+
+function captionColors() {
+  return {
+    color: process.platform === 'win32' ? opaqueFill() : '#00000000',
+    symbolColor: nativeTheme.shouldUseDarkColors ? '#f9fafb' : '#0f1115'
+  }
+}
+
+function updateWindowColors(win: BrowserWindow): void {
+  if (win.isDestroyed()) return
+  if (process.platform !== 'darwin') {
+    win.setTitleBarOverlay(captionColors())
+    win.setBackgroundColor(opaqueFill())
+  } else if (win.isMinimized() || !win.isVisible()) {
+    win.setBackgroundColor(opaqueFill())
+  }
 }
 
 export function setWindowTheme(win: BrowserWindow, theme: WindowTheme): void {
   if (theme !== 'light' && theme !== 'dark' && theme !== 'system') return
   nativeTheme.themeSource = theme
-  if (process.platform !== 'darwin') win.setTitleBarOverlay({ symbolColor: symbolColor() })
+  updateWindowColors(win)
+}
+
+export function installWindowAppearanceWiring(win: BrowserWindow): void {
+  const update = () => updateWindowColors(win)
+  nativeTheme.on('updated', update)
+  win.once('closed', () => nativeTheme.off('updated', update))
+  if (process.platform !== 'darwin') return
+
+  // NSVisualEffectView can reattach late after deminiaturizing. Keep an
+  // opaque backing while hidden and restore the material before clearing it.
+  const syncBackdrop = () => {
+    if (win.isDestroyed()) return
+    if (win.isMinimized() || !win.isVisible()) {
+      win.setBackgroundColor(opaqueFill())
+      win.setVibrancy(null)
+    } else {
+      win.setVibrancy('sidebar')
+      win.setBackgroundColor('#00000000')
+    }
+  }
+  win.on('minimize', syncBackdrop)
+  win.on('hide', syncBackdrop)
+  win.on('restore', syncBackdrop)
+  win.on('show', syncBackdrop)
 }
 
 /** Only manual macOS/Windows resizes can be held at the physical window edge.
@@ -38,13 +89,16 @@ export function installWindowResizeWiring(win: BrowserWindow): void {
     const bounds = win.getContentBounds()
     if (force || bounds.width !== previous.width) {
       contents.send('window:resizeState', {
-        width: bounds.width, edge: resizeEdge(previous, bounds)
+        width: bounds.width, edge: resizeEdge(previous, bounds),
+        ...(force && { fullscreen: win.isFullScreen() })
       } satisfies WindowResizeDTO)
     }
     previous = bounds
   }
   win.on('resize', () => publish())
   win.on('move', () => publish())
+  win.on('enter-full-screen', () => publish(true))
+  win.on('leave-full-screen', () => publish(true))
   contents.ipc.on('window:requestResizeState', (event) => {
     if (event.senderFrame === contents.mainFrame) publish(true)
   })

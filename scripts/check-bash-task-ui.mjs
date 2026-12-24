@@ -1272,7 +1272,32 @@ try {
     assert.deepEqual(geometry, {gap:0,aligned:true,open:'false',inert:true,bodyHeight:0,preview:'current steer',joins:true,corners:true}, 'collapsed queue joins the composer in ' + theme)
     if (process.env.PI_BASH_SCREENSHOT_DIR) await writeFile(join(process.env.PI_BASH_SCREENSHOT_DIR, `queue-${theme}-collapsed.png`), Buffer.from((await send('Page.captureScreenshot')).data, 'base64'))
   }
-  await clickSelector(queueToggle); await pause(260)
+  const recallQueue = '#queue-fixture button[aria-label="Recall to input"]'
+  const queuePaint = () => evaluate(`(()=>{
+    const toggle=document.querySelector('${queueToggle}'), recall=document.querySelector('${recallQueue}')
+    return {fills:[toggle.parentElement,toggle,recall].map(el=>getComputedStyle(el).backgroundColor),
+      text:[...toggle.querySelectorAll('span')].map(el=>getComputedStyle(el).color),
+      icons:[toggle,recall].map(el=>getComputedStyle(el.querySelector('svg')).color)}
+  })()`)
+  await send('Input.dispatchMouseEvent', {type:'mouseMoved', x:0, y:0})
+  await pause(250)
+  const idleQueue = await queuePaint()
+  for (const selector of [recallQueue, queueToggle]) {
+    const point = await evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+    await send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point})
+    await pause(250)
+    const hover = await queuePaint()
+    assert.deepEqual(hover.fills,idleQueue.fills,'hover adds no queue background')
+    assert.deepEqual(hover.text,idleQueue.text,'preview text keeps its color')
+    assert.ok(hover.icons.every((color,i)=>color!==idleQueue.icons[i]),'both queue icons respond together')
+    if (selector === queueToggle) {
+      await send('Input.dispatchMouseEvent', {type:'mousePressed', ...point, button:'left', clickCount:1})
+      await pause(250)
+      assert.deepEqual(await queuePaint(),hover,'pressing the queue keeps only the icon highlight')
+      await send('Input.dispatchMouseEvent', {type:'mouseReleased', ...point, button:'left', clickCount:1})
+    }
+  }
+  await pause(260)
   const expandedQueue = await queueGeometry()
   assert.equal(expandedQueue.gap, 0, 'the expanded queue remains attached')
   assert.equal(expandedQueue.inert, false)

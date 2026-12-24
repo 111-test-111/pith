@@ -379,14 +379,14 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   await open('still.heic')
   await waitFor(`document.querySelector('[data-file-preview]').innerText.includes(window.en['files.media.unsupported'])`, 'unsupported notice')
   assert.equal(await evaluate(`document.querySelectorAll('[data-file-media]').length`), 0, 'an unplayable medium mounts no element')
-  assert.equal(await evaluate(`document.querySelectorAll('[data-file-view-tabs]').length`), 0, 'and takes the pane without view tabs')
+  assert.equal(await evaluate(`document.querySelectorAll('[data-file-toolbar] [data-pane-view]').length`), 0, 'and takes the pane without view tabs')
   console.log('PASS: .svgz decodes in the pane; an unplayable medium shows its notice and mounts nothing')
 
   // 3. A patch file opens on its rendered diff, split per file, with counts and
   //    a working collapse.
   await open('changes.patch')
   await waitFor('document.querySelector("[data-file-diff-preview]")', 'patch preview')
-  const selected = await evaluate(`document.querySelector('[data-file-view-tabs] [role=tab][aria-selected=true]').textContent`)
+  const selected = await evaluate(`document.querySelector('[data-file-toolbar] [data-pane-view]').textContent`)
   assert.equal(selected, await evaluate('window.en["files.preview"]'), 'a patch opens on its preview view')
   const files = await evaluate(`[...document.querySelectorAll('[data-diff-file]')].map(section=>[...section.querySelectorAll('[data-review-file-header]')].map(h=>h.innerText))`)
   assert.equal(files.length, 2, 'one section per file in the patch')
@@ -403,7 +403,7 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   assert.equal(await evaluate(`document.querySelectorAll('[data-diff-file]')[0].querySelectorAll('[data-review-diff]').length`), 0, 'the collapsed body is gone, not hidden')
   await click('[data-diff-file] [data-review-file-header] button')
   await waitFor(`document.querySelectorAll('[data-diff-file]')[0].querySelectorAll('[data-review-diff]').length === 1`, 'section expands again')
-  const patchWrap = '[data-file-view-tabs] button[aria-label="Wrap lines"]'
+  const patchWrap = '[data-file-toolbar] button[aria-label="Wrap lines"]'
   const patchWidths = `Array.from(document.querySelectorAll('[data-file-diff-preview] [data-slot="file-diff-viewport"]'), v => v.scrollWidth - v.clientWidth)`
   assert.equal(await evaluate(`document.querySelector(${JSON.stringify(patchWrap)}).getAttribute('aria-pressed')`),'true','patches default to wrapping')
   await click(patchWrap)
@@ -424,7 +424,7 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   //    through its highlighter, and every output kind including a real image.
   await open('notes.ipynb')
   await waitFor('document.querySelector("[data-file-notebook]")', 'notebook preview')
-  assert.equal(await evaluate(`document.querySelector('[data-file-view-tabs] [role=tab][aria-selected=true]').textContent`), await evaluate('window.en["files.preview"]'), 'a notebook opens on its preview')
+  assert.equal(await evaluate(`document.querySelector('[data-file-toolbar] [data-pane-view]').textContent`), await evaluate('window.en["files.preview"]'), 'a notebook opens on its preview')
   assert.equal(await evaluate(`document.querySelectorAll('[data-notebook-cell]').length`), 3, 'every cell is rendered')
   assert.equal(await evaluate(`document.querySelector('[data-notebook-markdown] strong')?.textContent`), 'bold', 'the Markdown cell is rendered, not printed')
   const codeCell = '[data-notebook-cell="1"] [data-notebook-code]'
@@ -537,7 +537,7 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   //    notice instead of a parse error.
   await open('data.json')
   await waitFor('document.querySelector("[data-file-json]")', 'json preview')
-  assert.equal(await evaluate(`document.querySelector('[data-file-view-tabs] [role=tab][aria-selected=true]').textContent`), await evaluate('window.en["files.preview"]'), 'a JSON file opens on its preview')
+  assert.equal(await evaluate(`document.querySelector('[data-file-toolbar] [data-pane-view]').textContent`), await evaluate('window.en["files.preview"]'), 'a JSON file opens on its preview')
   assert.equal(await evaluate(`document.querySelector('[data-json-summary]').textContent`), await evaluate(`window.en['files.json.keys'].replace('{count}','12')`), 'the summary counts the root keys')
   // Every value kind is rendered, typed for its colour. The fixture's BOM
   // would have killed `JSON.parse`, so this tree existing already proves it
@@ -671,7 +671,7 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
     await open('Temml.woff2')
     await waitFor('document.querySelector("[data-file-font]")', 'font preview')
     await waitFor(`document.fonts.check('16px "' + getComputedStyle(document.querySelector('[data-font-sample]')).fontFamily.replace(/"/g,'') + '"')`, 'the face is registered')
-    assert.equal(await evaluate(`document.querySelectorAll('[data-file-view-tabs]').length`), 0, 'a font takes the pane without view tabs')
+    assert.equal(await evaluate(`document.querySelectorAll('[data-file-toolbar] [data-pane-view]').length`), 0, 'a font takes the pane without view tabs')
     assert.equal(await evaluate(`document.querySelectorAll('[data-font-sample]').length`), 4, 'the specimen sets several sizes')
     assert.equal(await evaluate(`document.querySelectorAll('[data-font-glyphs]').length`), 1, 'a glyph run is shown')
     // Temml's shipped face contains Mathematical Script capitals rather than
@@ -745,7 +745,7 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   await shoot('json')
   await open('changes.patch')
   await waitFor('document.querySelector("[data-file-diff-preview]")', 'Chinese patch preview')
-  assert.ok(await evaluate(`document.querySelector('[data-file-view-tabs] [role=tab][aria-selected=true]').textContent === window.zh['files.preview']`), 'the preview tab is localized')
+  assert.ok(await evaluate(`document.querySelector('[data-file-toolbar] [data-pane-view]').textContent === window.zh['files.preview']`), 'the preview tab is localized')
   console.log('PASS: new preview strings exist in both locales and render translated')
 
   assert.deepEqual(exceptions, [], 'no renderer exceptions')

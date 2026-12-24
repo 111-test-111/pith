@@ -50,7 +50,7 @@ export function DiffChangeButtons({ controls, className }: { controls: ReturnTyp
       </Tooltip>
     })}
     <Tooltip content={foldLabel}>
-      <Button type="button" variant="ghost" size="icon" className={cn('size-6', folded && available.canFold && 'bg-muted text-primary')}
+      <Button type="button" variant="ghost" size="icon" className={cn('size-6', folded && available.canFold && 'bg-action-soft text-action-selected')}
         aria-label={foldLabel} aria-pressed={folded && available.canFold} disabled={!available.canFold} onClick={toggleFold}>
         <FoldIcon aria-hidden className="size-3.5" />
       </Button>
@@ -80,7 +80,7 @@ export function DiffWrapButton({ wrap, onChange, className }: {
   const { t } = useI18n()
   const label = t('files.wrap')
   return <Tooltip content={label} wrapperClassName="shrink-0">
-    <Button type="button" variant="ghost" size="icon" className={cn('size-7', wrap && 'bg-muted text-primary', className)}
+    <Button type="button" variant="ghost" size="icon" className={cn('size-7', wrap && 'bg-action-soft text-action-selected', className)}
       aria-label={label} aria-pressed={wrap} onClick={() => onChange(!wrap)}>
       <WrapText aria-hidden className="size-4" />
     </Button>

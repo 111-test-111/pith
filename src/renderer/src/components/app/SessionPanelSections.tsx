@@ -157,7 +157,7 @@ export function PanelSections({ cwd, sections, scope, dismiss }: {
     const folded = collapsed.has(id)
     return <section key={id} data-session-panel-section={id}
       className="py-1.5 not-first:border-t not-first:border-border/60">
-      <Button variant="ghost" size="sm" className="group/head h-auto min-h-7 w-full min-w-0 justify-start gap-1.5 px-1.5 py-0 font-medium hover:bg-transparent"
+      <Button variant="ghost" size="sm" className="group/head h-auto min-h-7 w-full min-w-0 justify-start gap-1.5 px-1.5 py-0 font-medium hover:bg-transparent active:bg-transparent"
         aria-label={label} aria-description={section?.completed != null ? t('todo.progress', { done: section.completed, total: section.rows.length }) : undefined}
         aria-expanded={!folded} onClick={() => setCollapsed(toggle(collapsed, id))}>
         {label}
@@ -181,7 +181,7 @@ export function PanelSections({ cwd, sections, scope, dismiss }: {
       const Chevron = all ? ChevronUp : ChevronDown
       return sectionView(id, label, <>
         {(limit === undefined || all ? rows : rows.slice(0, limit)).map(row => <ActivityRow key={row.id} row={row} background={id === 'bash'} />)}
-        {limit !== undefined && <Button variant="ghost" size="sm" className="h-7 w-full justify-start gap-2 px-1.5"
+        {limit !== undefined && <Button variant="ghost" size="sm" className="show-more h-7 w-full justify-start gap-2 px-1.5"
           aria-expanded={all} onClick={() => setExpanded(toggle(expanded, id))}>
           <Chevron className="size-4" />{t(all ? 'tool.filesShowLess' : 'tool.filesShowMore')}
         </Button>}

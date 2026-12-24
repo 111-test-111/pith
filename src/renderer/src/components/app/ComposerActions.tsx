@@ -169,7 +169,7 @@ export function ComposerActions({ actions, onAction, onSkillSelect, sessionPath,
               {({ gate }) => <motion.div ref={skillsRef} id={skillsId} role="menu" tabIndex={-1}
                 aria-label={t('composer.addSkill')} data-composer-skills-menu="" {...overlay} {...gate}
                 style={{ ...overlay.style, ...gate.style, top: placement.top }}
-                className={cn('absolute w-64 max-w-[calc(100vw-1rem)] rounded-card bg-background shadow-overlay-menu outline-none',
+                className={cn('absolute w-64 max-w-[calc(100vw-1rem)] rounded-card app-menu-surface shadow-overlay-menu outline-none',
                   placement.side === 'left' ? 'right-full mr-2' : 'left-full ml-2')}
                 onKeyDown={event => {
                   if (event.key === 'Escape' || event.key === 'ArrowLeft') {

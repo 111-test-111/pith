@@ -25,7 +25,7 @@ contextBridge.exposeInMainWorld('fixture',{window:()=>ipcRenderer.invoke('fixtur
   await build({ stdin: { contents: `
 import {app,BrowserWindow,ipcMain,nativeTheme} from 'electron';
 import {WINDOW_MIN_WIDTH} from ${JSON.stringify(join(repo, 'src/shared/workspace-layout.ts'))};
-import {windowChromeOptions,setWindowTheme,installWindowResizeWiring} from ${JSON.stringify(join(repo, 'src/main/window-chrome.ts'))};
+import {windowChromeOptions,setWindowTheme,installWindowAppearanceWiring,installWindowResizeWiring} from ${JSON.stringify(join(repo, 'src/main/window-chrome.ts'))};
 app.setPath('userData',${JSON.stringify(join(temporary, 'profile'))});
 app.commandLine.appendSwitch('remote-debugging-port','0');
 app.whenReady().then(()=>{
@@ -105,15 +105,17 @@ app.whenReady().then(()=>{
  ipcMain.handle('files:listRecent',()=>[]);
  ipcMain.handle('pi:searchSessions',()=>({sessions:[],groups:[],total:0,hasMore:false}));
  const w=new BrowserWindow({...windowChromeOptions(),width:1320,height:880,minWidth:WINDOW_MIN_WIDTH,minHeight:560,title:'Pith · Layout check',webPreferences:{preload:${JSON.stringify(preload)},contextIsolation:true,nodeIntegration:false,sandbox:false,backgroundThrottling:false}});
- installWindowResizeWiring(w);
+ installWindowAppearanceWiring(w);installWindowResizeWiring(w);
  ipcMain.on('window:setTheme',(event,theme)=>setWindowTheme(BrowserWindow.fromWebContents(event.sender),theme));
- ipcMain.handle('fixture:window',()=>({bounds:w.getBounds(),content:w.getContentBounds(),minimum:w.getMinimumSize()[0],buttons:process.platform==='darwin'?w.getWindowButtonPosition():null,fullscreen:w.isFullScreen(),dark:nativeTheme.shouldUseDarkColors,theme:nativeTheme.themeSource}));
+ ipcMain.handle('fixture:window',()=>({bounds:w.getBounds(),content:w.getContentBounds(),minimum:w.getMinimumSize()[0],buttons:process.platform==='darwin'?w.getWindowButtonPosition():null,fullscreen:w.isFullScreen(),shadow:w.hasShadow(),dark:nativeTheme.shouldUseDarkColors,theme:nativeTheme.themeSource}));
  ipcMain.handle('fixture:alpha',async(_,rect)=>{
   const image=await w.webContents.capturePage(rect);
   const bytes=image.toBitmap();
   let min=255,max=0;
   for(let i=3;i<bytes.length;i+=4){min=Math.min(min,bytes[i]);max=Math.max(max,bytes[i])}
-  return{min,max,pixels:bytes.length/4};
+  const pixels=bytes.length/4;
+  const sample=Array.from({length:Math.min(3,pixels)},(_,i)=>bytes.readUInt32LE(i*4));
+  return{min,max,pixels,sample};
  });
  ipcMain.handle('fixture:resize',(_,width,height,edge)=>{
    const before=w.getBounds();
@@ -236,6 +238,7 @@ app.whenReady().then(()=>{
   assert.equal(native.content.height, native.bounds.height, 'native title bar consumes no extra height')
   if (process.platform === 'darwin') assert.deepEqual(native.buttons, { x: 16, y: 19 })
   assert.equal(native.dark, true, 'native controls follow the chosen app theme')
+  if (process.platform === 'darwin') assert.equal(native.shadow, true, 'the OS supplies the window shadow')
   assert.equal(await evaluate(`document.querySelector('[data-window-titlebar]').getBoundingClientRect().height`), 52)
   const triggerPoint = await centerOf(sidebarTrigger)
   assert.equal(triggerPoint.y, 26, 'the session toggle lines up with the native controls')
@@ -255,9 +258,12 @@ app.whenReady().then(()=>{
     const matchesConversation = await evaluate(`(()=>{
       const header=[...document.querySelectorAll('[data-window-titlebar]')].find(el=>getComputedStyle(el).visibility==='visible'&&el.getBoundingClientRect().height>0);
       const title=getComputedStyle(header);
-      return title.backgroundColor===getComputedStyle(document.querySelector('main')).backgroundColor && title.backgroundImage==='none';
+      const probe=document.createElement('div');document.body.append(probe);
+      probe.style.backgroundColor=window.pi.platform==='win32'?'var(--surface-sidebar)':'var(--surface-base)';
+      const expected=getComputedStyle(probe).backgroundColor;probe.remove();
+      return title.backgroundColor===expected && title.backgroundImage==='none';
     })()`)
-    assert.ok(matchesConversation, 'the visible title row shares the conversation background')
+    assert.ok(matchesConversation, 'the visible title row matches the platform caption background')
     // Sample empty strips across the full width, below the controls and above
     // the bottom border. Pick the visible page title when the workspace is covered.
     for (const position of [0.125, 0.5, 0.875]) {
@@ -274,14 +280,23 @@ app.whenReady().then(()=>{
     const sidebar = await regionAlpha('[data-slot="sidebar"]')
     const nav = await regionAlpha(navigation, 80)
     assert.ok(sidebar.pixels > 0, 'the sidebar capture contains pixels')
-    assert.equal(sidebar.min, 255, 'the sidebar has a solid base')
-    assert.equal(nav.min, 255, 'the navigation sits on the same solid base')
-    const painted = await evaluate(`getComputedStyle(document.querySelector('[data-slot="sidebar-content"]')).backgroundImage !== 'none'`)
-    assert.equal(painted, enabled, 'Appearance changes the sidebar background')
+    const { gradient, opaque, reduced } = await evaluate(`(()=>{
+      const css=getComputedStyle(document.querySelector('[data-slot="sidebar-content"]'));
+      const ctx=document.createElement('canvas').getContext('2d');ctx.fillStyle=css.backgroundColor;ctx.fillRect(0,0,1,1);
+      return {gradient:css.backgroundImage!=='none',opaque:ctx.getImageData(0,0,1,1).data[3]===255,
+        reduced:matchMedia('(prefers-reduced-transparency: reduce)').matches};
+    })()`)
+    const nativeMaterial = process.platform === 'darwin' && enabled !== false
+    assert.equal(opaque, !nativeMaterial, 'only docked macOS material admits vibrancy')
+    if (!nativeMaterial) {
+      assert.equal(sidebar.min, 255, 'the sidebar has a solid base')
+      assert.equal(nav.min, 255, 'navigation has the same solid base')
+    }
+    assert.equal(gradient, nativeMaterial ? !reduced : enabled === true, 'the sidebar respects material and tint preferences')
     assert.equal((await regionAlpha('main')).min, 255, 'the conversation keeps its opaque background')
     await assertPlainTitlebar()
   }
-  await assertWorkspaceTint(true)
+  await assertWorkspaceTint()
   // One chrome canvas: every title-row control draws the same 16px compact
   // glyph the sessions sidebar's own controls draw (AGENTS.md · workspace).
   const chromeGlyphs = await evaluate(`(()=>{const sizes=sel=>Array.from(document.querySelectorAll(sel)).map(svg=>[svg.dataset.appIcon,svg.getBoundingClientRect().width,svg.getBoundingClientRect().height]);return{titleRow:sizes(':is([data-window-titlebar], .workspace-sidebar-toggles) button svg[data-app-icon]'),sidebar:sizes('[data-slot="sidebar"] .session-sidebar > div:first-child button svg[data-app-icon]')}})()`)
@@ -454,7 +469,7 @@ app.whenReady().then(()=>{
     assert.equal(seam.railWidth, '1px', 'the fullscreen rail keeps its 1px border box: ' + JSON.stringify(seam))
     assert.equal(seam.railRule, 'rgba(0, 0, 0, 0)', 'the fullscreen rail paints no rule of its own: ' + JSON.stringify(seam))
     assert.equal(seam.sidebarWidth, '1px')
-    assert.notEqual(seam.sidebarRule, 'rgba(0, 0, 0, 0)', 'the session sidebar draws the fullscreen seam: ' + JSON.stringify(seam))
+    assert.equal(seam.sidebarRule === 'rgba(0, 0, 0, 0)', process.platform === 'win32', 'only Windows separates by surface alone: ' + JSON.stringify(seam))
     return g
   }
   await checkWorkspacePanels({ evaluate, send, pause, waitFor, click, railToggle, fullAction, screenshot })
@@ -499,6 +514,23 @@ app.whenReady().then(()=>{
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-panel="right"]').firstElementChild).borderLeftWidth`), '1px', 'the docked rail draws its own left rule')
   assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('[data-panel="right"]').firstElementChild).borderLeftColor`), 'rgba(0, 0, 0, 0)', 'the docked rail paints its own left rule')
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('aside[data-slot="sidebar"] > div:last-child')).borderRightWidth`), '1px', 'the session sidebar keeps its right rule')
+  const split = await evaluate(`(() => {
+    const rail = getComputedStyle(document.querySelector('[data-panel="right"]').firstElementChild)
+    return { width: matchMedia('(min-resolution: 2dppx)').matches ? '0.5px' : '1px',
+      rail: rail.borderImageSource,
+      window: getComputedStyle(document.querySelector('.workspace-window')).boxShadow }
+  })()`)
+  assert.ok(split.rail.startsWith('linear-gradient(to right') && split.rail.includes(' ' + split.width), 'a hairline inside the fixed rail slot: ' + split.rail)
+  if (process.platform !== 'win32' && await evaluate('devicePixelRatio === 2')) {
+    // At 2x the 1 CSS px slot contains a single bright pixel on the dark theme.
+    // Painting it on the outer edge leaves a dark gap against the sidebar.
+    const { sample } = await evaluate(`(() => {
+      const edge = document.querySelector('.app-sidebar-rule').getBoundingClientRect()
+      return fixture.alpha({x: Math.round(edge.right) - 1, y: Math.floor(edge.height / 2), width: 2, height: 1})
+    })()`)
+    assert.ok(sample[0] > sample[1] && sample[1] === sample[2], 'one hairline directly against the sidebar: ' + sample)
+  }
+  assert.equal(split.window, 'none', 'no second shadow on the renderer shell')
   await evaluate(`window.__railBeforeFullscreen=document.querySelector('[data-panel="right"]');window.__composerBeforeFullscreen=document.querySelector('[data-prompt-editor]');void 0`)
   await toggleFull()
   await assertFull()
@@ -817,6 +849,9 @@ app.whenReady().then(()=>{
   await waitFor(`document.querySelector('${tintCheckbox}')`)
   await evaluate(`document.querySelector('${tintCheckbox}').scrollIntoView({block:'center'})`)
   await pause(300)
+  assert.equal(await evaluate(`document.querySelector('${tintCheckbox}').getAttribute('aria-checked')`), 'false', 'user tint is opt-in')
+  await click(tintCheckbox)
+  assert.equal(await evaluate(`document.querySelector('${tintCheckbox}').getAttribute('aria-checked')`), 'true')
   await click(tintCheckbox)
   assert.equal(await evaluate(`document.querySelector('${tintCheckbox}').getAttribute('aria-checked')`), 'false')
   await assertPlainTitlebar()
@@ -984,10 +1019,13 @@ app.whenReady().then(()=>{
   await screenshot('light-projectless')
   await evaluate(`fixture.fullscreen(true)`)
   await waitFor(`fixture.window().then(w=>w.fullscreen)`)
+  await waitFor(`document.documentElement.hasAttribute('data-window-fullscreen')`)
+  assert.equal((await regionAlpha('[data-slot="sidebar"]')).min, 255, 'native fullscreen restores a solid sidebar')
   await pause(800)
   assert.ok(await evaluate(`document.querySelector('[data-slot="sidebar-trigger"]').getBoundingClientRect().left>=${process.platform === 'darwin' ? 92 : 12}`))
   await evaluate(`fixture.fullscreen(false)`)
   await waitFor(`fixture.window().then(w=>!w.fullscreen)`)
+  await waitFor(`!document.documentElement.hasAttribute('data-window-fullscreen')`)
   assert.deepEqual(exceptions, [])
   console.log('PASS: native title row, integrated navigation, composited chrome, control hit targets, titlebar pocket, session row menu, settings/draft, modal ownership, narrow layout, long titles, projectless privacy and fullscreen')
   if (process.env.PI_WINDOW_INSPECT) {

@@ -21,7 +21,7 @@ const suite = (id, layer, area, description, options = {}) => ({
 })
 
 export const suites = [
-  suite('accent', 'ui', 'appearance', 'Preset accents persist across reloads and unknown ids fall back to indigo. Dark selections stay readable and Markdown links brighten on hover and keyboard focus.'),
+  suite('accent', 'ui', 'appearance', 'Preset accents persist across reloads and unknown ids fall back to blue. Neutral controls stay stable, preset actions remain legible and links underline on hover and keyboard focus.'),
   suite('ask-user', 'contract', 'ask-user', 'Questions validate ownership, settle cancellation and preserve asynchronous answers.'),
   suite('ask-user-ui', 'ui', 'ask-user', 'Answer, skip, keyboard and history flows keep the request and selected responses intact.'),
   suite('bash-task-ui', 'ui', 'bash', 'Task controls, queued-message actions, continuation and settled folds preserve state and identity.'),
@@ -79,7 +79,7 @@ export const suites = [
   suite('git', 'integration', 'git', 'Real repositories and remotes preserve literal paths, staging, discard previews, history, multi-branch graph frontiers and checkout admission.'),
   suite('git-ui', 'ui', 'git', 'Production preload and Git IPC drive staging, discard, commits, history, windowed graphs, instant branch selection, inline creation and persistent pane state.', { requiresBuild: true }),
   suite('html-preview', 'ui', 'files', 'Production HTML previews confine resources and prevent app-bridge or origin escapes.', { requiresBuild: true }),
-  suite('icons', 'ui', 'appearance', 'Obsolete corner preferences are ignored, Pith file icons follow the app theme, and all file icons decode offline across trees, tabs, cards and links.', { requiresBuild: true }),
+  suite('icons', 'ui', 'appearance', 'Corner styles switch live and persist across reloads, Pith file icons follow the app theme, and all file icons decode offline across trees, tabs, cards and links.', { requiresBuild: true }),
   suite('image-safety', 'integration', 'context', 'Corrupt tool images never enter persisted SDK state or cold-session continuation.'),
   suite('vision', 'integration', 'models', 'Text-only sessions bridge attachments and tool images with branch-scoped references, cancellation and exactly-once usage; native image sessions retain their request and tool surface.'),
   suite('vision-ui', 'ui', 'models', 'Vision selection filters image-capable models and persists; rejected send/queue drafts retain images and localized progress uses the existing status row.'),

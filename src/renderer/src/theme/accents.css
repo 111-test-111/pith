@@ -1,0 +1,176 @@
+/* Swatches and the document read the same paired sRGB values. Text is
+ * contrast-corrected separately for the canvas and for selected surfaces.
+ * Keep blue as the CSS fallback even before the preference store mounts. */
+:root,
+[data-accent='blue'] {
+  --preset-fill: #4176e6;
+  --preset-hover: #3466d0;
+  --preset-text: #3466d0;
+  --preset-selected: #3466d0;
+  --preset-soft: #e4edfd;
+  --preset-bubble: #edf3fe;
+  --preset-dark-fill: #7aaaff;
+  --preset-dark-hover: #6699ef;
+  --preset-dark-selected: #87b4ff;
+  --preset-dark-soft: #34415b;
+}
+[data-accent='indigo'] {
+  --preset-fill: #4e57d1;
+  --preset-hover: #474fbb;
+  --preset-text: #4e57d1;
+  --preset-selected: #4e57d1;
+  --preset-soft: #e6e7f9;
+  --preset-bubble: #eeeffb;
+  --preset-dark-fill: #a0b0ff;
+  --preset-dark-hover: #abb9ff;
+  --preset-dark-selected: #a0b0ff;
+  --preset-dark-soft: #393d53;
+}
+[data-accent='violet'] {
+  --preset-fill: #7c39c9;
+  --preset-hover: #6f34b4;
+  --preset-text: #7c39c9;
+  --preset-selected: #7c39c9;
+  --preset-soft: #ede3f7;
+  --preset-bubble: #f3ecfa;
+  --preset-dark-fill: #c8a6ff;
+  --preset-dark-hover: #ceb0ff;
+  --preset-dark-selected: #c8a6ff;
+  --preset-dark-soft: #443b53;
+}
+[data-accent='pink'] {
+  --preset-fill: #b93c8c;
+  --preset-hover: #a5377e;
+  --preset-text: #b63b8a;
+  --preset-selected: #af3985;
+  --preset-soft: #f5e4ef;
+  --preset-bubble: #f8ecf4;
+  --preset-dark-fill: #ff94d4;
+  --preset-dark-hover: #ffa0d9;
+  --preset-dark-selected: #ff94d4;
+  --preset-dark-soft: #523648;
+}
+[data-accent='rose'] {
+  --preset-fill: #c23750;
+  --preset-hover: #ad3349;
+  --preset-text: #c23750;
+  --preset-selected: #bb354e;
+  --preset-soft: #f6e3e6;
+  --preset-bubble: #f9ecee;
+  --preset-dark-fill: #ff98a1;
+  --preset-dark-hover: #ffa4ac;
+  --preset-dark-selected: #ff98a1;
+  --preset-dark-soft: #52373b;
+}
+[data-accent='orange'] {
+  --preset-fill: #be5300;
+  --preset-hover: #aa4b02;
+  --preset-text: #b44f01;
+  --preset-selected: #ac4c02;
+  --preset-soft: #f6e7db;
+  --preset-bubble: #f9efe7;
+  --preset-dark-fill: #ffa561;
+  --preset-dark-hover: #ffaf73;
+  --preset-dark-selected: #ffa561;
+  --preset-dark-soft: #523a2a;
+}
+[data-accent='amber'] {
+  --preset-fill: #b96f07;
+  --preset-hover: #a56409;
+  --preset-text: #9c5f09;
+  --preset-selected: #985d09;
+  --preset-soft: #f5ebdc;
+  --preset-bubble: #f8f1e7;
+  --preset-dark-fill: #ffc05a;
+  --preset-dark-hover: #ffc76d;
+  --preset-dark-selected: #ffc05a;
+  --preset-dark-soft: #524128;
+}
+[data-accent='green'] {
+  --preset-fill: #287f3d;
+  --preset-hover: #257238;
+  --preset-text: #277c3c;
+  --preset-selected: #26783a;
+  --preset-soft: #e1ede4;
+  --preset-bubble: #ebf3ed;
+  --preset-dark-fill: #6ed781;
+  --preset-dark-hover: #7fdc8f;
+  --preset-dark-selected: #6ed781;
+  --preset-dark-soft: #2c4733;
+}
+[data-accent='emerald'] {
+  --preset-fill: #007e54;
+  --preset-hover: #02714d;
+  --preset-text: #007c53;
+  --preset-selected: #017750;
+  --preset-soft: #dbede7;
+  --preset-bubble: #e7f3ef;
+  --preset-dark-fill: #46daa0;
+  --preset-dark-hover: #5bdeab;
+  --preset-dark-selected: #46daa0;
+  --preset-dark-soft: #22483b;
+}
+[data-accent='teal'] {
+  --preset-fill: #007e79;
+  --preset-hover: #02716e;
+  --preset-text: #017a75;
+  --preset-selected: #027570;
+  --preset-soft: #dbedec;
+  --preset-bubble: #e7f3f2;
+  --preset-dark-fill: #43d3cc;
+  --preset-dark-hover: #59d8d2;
+  --preset-dark-selected: #43d3cc;
+  --preset-dark-soft: #214646;
+}
+[data-accent='cyan'] {
+  --preset-fill: #007e98;
+  --preset-hover: #027189;
+  --preset-text: #017790;
+  --preset-selected: #02728a;
+  --preset-soft: #dbedf1;
+  --preset-bubble: #e7f3f5;
+  --preset-dark-fill: #42d2f0;
+  --preset-dark-hover: #58d7f2;
+  --preset-dark-selected: #42d2f0;
+  --preset-dark-soft: #21464f;
+}
+[data-accent='sky'] {
+  --preset-fill: #007bb2;
+  --preset-hover: #026fa0;
+  --preset-text: #0173a5;
+  --preset-selected: #026f9f;
+  --preset-soft: #dbedf4;
+  --preset-bubble: #e7f2f8;
+  --preset-dark-fill: #59c7ff;
+  --preset-dark-hover: #6ccdff;
+  --preset-dark-selected: #59c7ff;
+  --preset-dark-soft: #274353;
+}
+
+:root, [data-accent], [data-code-theme-preview='light'] {
+  --action-fill: var(--preset-fill);
+  --action-hover: var(--preset-hover);
+  --action-text: var(--preset-text);
+  --action-selected: var(--preset-selected);
+  --action-soft: var(--preset-soft);
+  --on-action: var(--ink-0);
+  --message-user-bg: var(--preset-bubble);
+}
+.dark, .dark [data-accent], [data-code-theme-preview='dark'] {
+  --action-fill: var(--preset-dark-fill);
+  --action-hover: var(--preset-dark-hover);
+  --action-text: var(--preset-dark-fill);
+  --action-selected: var(--preset-dark-selected);
+  --action-soft: var(--preset-dark-soft);
+  --on-action: var(--ink-1000);
+  --message-user-bg: var(--ink-850);
+}
+
+:root, [data-accent], [data-code-theme-preview] {
+  --accent-swatch: var(--action-fill);
+  --ring: var(--action-fill);
+  /* Compatibility for existing text utilities, diagrams and embedded frames.
+   * New fills must explicitly request action-fill or button-primary. */
+  --primary: var(--action-text);
+  --primary-foreground: var(--on-action);
+}

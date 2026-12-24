@@ -24,6 +24,8 @@ import {
 import { createPortal } from "react-dom";
 // local patch (pi-app): all picker panels use the app's shared overlay motion.
 import { OVERLAY_ENTER, useOverlayMotion } from "@/lib/overlay-motion";
+// local patch (pi-app): anchor the menu material over native vibrancy.
+import { useMenuBacking } from "@/lib/menu-backing";
 import { cn } from "@/lib/utils";
 
 type Placement = "bottom" | "top";
@@ -291,6 +293,7 @@ export function SelectContent({ className, children, portal = false, portalAlign
   const open = ctx.open;
   const { setPlacement } = ctx;
   const overlay = useOverlayMotion(ctx.placement);
+  useMenuBacking(ctx.panelRef, open && (!portal || portalReady));
 
   // local patch (pi-app): measure the full border box for placement only;
   // natural height keeps every row and both padding edges visible during motion.
@@ -413,7 +416,7 @@ export function SelectContent({ className, children, portal = false, portalAlign
       className={cn(
         // local patch (pi-app): the floating list uses the card radius and overlay shadow.
         portal ? "fixed z-[110]" : "absolute left-0 right-0 z-20",
-        "rounded-card bg-background shadow-overlay-menu",
+        "rounded-card app-menu-surface shadow-overlay-menu",
         !portal && (isTop ? "bottom-full mb-2" : "top-full mt-2"),
         className,
       )}
@@ -459,10 +462,9 @@ export function SelectItem({
         className={cn(
           "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left outline-none transition-colors",
           ctx.textClassName,
-          // local patch (pi-app): a committed single choice keeps its theme tint.
-          selected
-            ? "bg-primary/15 text-foreground"
-            : "text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:bg-muted",
+          // local patch (pi-app): distinguish a committed choice from pointer and keyboard hover.
+          "text-text-primary active:bg-interactive-active",
+          selected ? "bg-interactive-active" : "hover:bg-interactive-hover focus-visible:bg-interactive-hover",
           "disabled:pointer-events-none disabled:opacity-50",
           className,
         )}

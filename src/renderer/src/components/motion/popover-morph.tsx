@@ -21,6 +21,8 @@ import { createPortal } from "react-dom";
 import { usePopoverPortalPosition } from "@/components/motion/popover-position";
 // local patch (pi-app): use the same entrance and exit as pickers and menus.
 import { useOverlayMotion } from "@/lib/overlay-motion";
+// local patch (pi-app): anchor the menu material over native vibrancy.
+import { useMenuBacking } from "@/lib/menu-backing";
 // local patch (pi-app): release focus/pointer ownership as soon as exit starts.
 import { PresenceGate } from "@/lib/presence-gate";
 import { cn } from "@/lib/utils";
@@ -222,6 +224,8 @@ export interface MorphPopoverContentProps {
   sideOffset?: number;
   /** local patch (pi-app): follow the trigger as its pane resizes. */
   matchTriggerWidth?: boolean;
+  /** local patch (pi-app): information panels are solid; menus use glass. */
+  surface?: "menu" | "panel";
   /** local patch (pi-app): accept a theme token; defaults to the card radius. */
   radius?: CSSProperties["borderRadius"];
   /** local patch (pi-app): skip the morph entirely — the panel mounts and
@@ -239,6 +243,7 @@ export function MorphPopoverContent({
   align = "end",
   sideOffset = 8,
   matchTriggerWidth = false,
+  surface = "menu",
   radius = "var(--app-radius-card)",
   instant = false,
   inert = false,
@@ -284,6 +289,7 @@ export function MorphPopoverContent({
     top = Math.max(8, Math.min(top, window.innerHeight - layout.content.height - 8));
   }
   const overlay = useOverlayMotion(placement, instant);
+  useMenuBacking(ctx.contentRef, surface === "menu" && ctx.open && !!layout, String(radius));
 
   // Keep the server and first client render identical, then mount the portal.
   if (!portalReady) return null;
@@ -320,8 +326,9 @@ export function MorphPopoverContent({
                 aria-labelledby={ctx.triggerId}
                 style={{ borderRadius: radius, width: matchTriggerWidth ? layout?.trigger.width : undefined }}
                 className={cn(
-                  // local patch (pi-app): the menu shadow includes its hairline.
-                  "overflow-hidden bg-background shadow-overlay-menu",
+                  // local patch (pi-app): each shadow includes its own hairline.
+                  "overflow-hidden",
+                  surface === "menu" ? "app-menu-surface shadow-overlay-menu" : "bg-surface-layer-2 text-text-primary shadow-panel",
                   className,
                 )}
               >

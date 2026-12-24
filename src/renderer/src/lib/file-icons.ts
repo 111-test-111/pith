@@ -1,3 +1,4 @@
+import dshMap from './dsh-file-icons.map.json'
 import materialCodeMap from './material-file-icons.map.json'
 import pithMap from './pith-file-icons.map.json'
 import pierreMap from './pierre-file-icons.map.json'
@@ -10,6 +11,7 @@ import { fileIconPack } from './icon-family'
 
 type IconRules = {
   names: Record<string, string>
+  prefixes?: Record<string, string>
   globs?: { n: string[]; e: string[]; i: string }[]
   extensions: Record<string, string>
 }
@@ -25,7 +27,7 @@ function prepareMap<T extends IconRules>(icons: T) {
       else globsByName.set(name, [entry])
     }
   }
-  return { icons, globsByName }
+  return { icons, globsByName, prefixes: Object.entries(icons.prefixes ?? {}) }
 }
 
 function appFormatExtensions(artwork: ReadonlyMap<string, string>): Record<string, string> {
@@ -90,10 +92,11 @@ function pithAssociations(): IconMap {
 
 const isMinimal = fileIconPack === 'minimal' || fileIconPack === 'minimal-contour' || fileIconPack === 'minimal-dsh'
 const activeFamily = fileIconPack === 'unfancy' ? 'unfancy-lucide'
-  : isMinimal || fileIconPack === 'pierre' || fileIconPack === 'tabler' || fileIconPack === 'untitled-ui'
+  : isMinimal || fileIconPack === 'dsh' || fileIconPack === 'pierre' || fileIconPack === 'tabler' || fileIconPack === 'untitled-ui'
     ? fileIconPack : 'pith'
 
 function associations() {
+  if (activeFamily === 'dsh') return dshMap
   if (activeFamily === 'pith' || isMinimal) return pithAssociations()
   if (activeFamily === 'pierre') {
     return { ...pierreMap, extensions: { ...pierreMap.extensions, ...pierreExtensions.extensions } }
@@ -116,9 +119,12 @@ const codeMap = prepareMap(materialCodeMap)
  * The most specific match wins: an exact file name, then a known name pattern,
  * then the longest extension (`tar.gz` before `gz`).
  */
-function matchIcon(name: string, { icons, globsByName }: ReturnType<typeof prepareMap>): string | undefined {
+function matchIcon(name: string, { icons, globsByName, prefixes }: ReturnType<typeof prepareMap>): string | undefined {
   const named = Object.hasOwn(icons.names, name) ? icons.names[name] : undefined
   if (named) return named
+  for (const [prefix, icon] of prefixes) {
+    if (name.startsWith(prefix)) return icon
+  }
 
   const parts = name.split('.')
   if (parts.length > 1) {
@@ -136,20 +142,28 @@ function matchIcon(name: string, { icons, globsByName }: ReturnType<typeof prepa
   return undefined
 }
 
-function resolveIcon(path: string) {
+// DSH distinguishes Flutter only when the caller already has a project snapshot.
+export type FileIconContext = { files: Readonly<Record<string, string | undefined>> }
+
+function resolveIcon(path: string, context?: FileIconContext) {
   const name = basename(path).toLowerCase()
   const code = activeFamily === 'untitled-ui' ? matchIcon(name, codeMap) : undefined
   if (code) return { family: 'material-file-icons', name: code } as const
-  return { family: activeFamily, name: matchIcon(name, activeMap) ?? activeMap.icons.default }
+  const icon = matchIcon(name, activeMap) ?? activeMap.icons.default
+  if (activeFamily === 'dsh' && icon === 'dart' && context) {
+    const pubspec = Object.entries(context.files).find(([key]) => basename(key).toLowerCase() === 'pubspec.yaml')?.[1]
+    if (pubspec?.includes('flutter:')) return { family: activeFamily, name: 'flutter' }
+  }
+  return { family: activeFamily, name: icon }
 }
 
-export function fileIconName(path: string): string {
-  return resolveIcon(path).name
+export function fileIconName(path: string, context?: FileIconContext): string {
+  return resolveIcon(path, context).name
 }
 
 /** Relative on purpose: the packaged renderer is loaded from `file://`, where
  * an absolute path would resolve against the filesystem root instead of the app. */
-export function fileIconArtwork(path: string) {
-  const { family, name } = resolveIcon(path)
+export function fileIconArtwork(path: string, context?: FileIconContext) {
+  const { family, name } = resolveIcon(path, context)
   return { family, src: `./file-icons/${family}/${name}.svg` }
 }

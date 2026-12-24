@@ -551,7 +551,7 @@ export function UsageTrendsPanel({ stats, today }: { stats: UsageStatsDTO; today
       {/* summary cards */}
       <div className="grid grid-cols-1 gap-3 min-[560px]:grid-cols-2">
         {statCards.map((card) => (
-          <div key={card.label} data-usage-stat={card.label} className="rounded-card border border-border/70 bg-card px-4 py-3.5">
+          <div key={card.label} data-usage-stat={card.label} className="rounded-card border border-border-l4 bg-card px-4 py-3.5">
             <div className="text-xs text-muted-foreground">{card.label}{card.source && ` · ${card.source}`}</div>
             <div className="mt-1 text-base font-medium tabular-nums text-foreground">
               <NumberTicker
@@ -574,7 +574,7 @@ export function UsageTrendsPanel({ stats, today }: { stats: UsageStatsDTO; today
       ) : null}
 
       {/* chart card */}
-      <section className="rounded-card border border-border/70 bg-card p-4 sm:p-5">
+      <section className="rounded-card border border-border-l4 bg-card p-4 sm:p-5">
         <div className="mb-3 flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
           <div>
             <div className="text-sm font-medium text-foreground">{t('settings.usage.chart.title')}</div>
@@ -631,7 +631,7 @@ export function UsageTrendsPanel({ stats, today }: { stats: UsageStatsDTO; today
       </section>
 
       {/* per-request records */}
-      <section className="rounded-card border border-border/70 bg-card p-4 sm:p-5">
+      <section className="rounded-card border border-border-l4 bg-card p-4 sm:p-5">
         <div className="mb-3 flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
           <div>
             <div className="text-sm font-medium text-foreground">{t('settings.usage.records.title')}</div>

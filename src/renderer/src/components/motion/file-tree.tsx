@@ -2,7 +2,7 @@
 "use client";
 // beui.dev/components/motion/file-tree
 
-import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useIsPresent, usePresenceData, useReducedMotion } from "motion/react";
 // local patch (pi-app): archive collections reuse this tree with windowed rows.
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 // local patch (pi-app): use the shared UI icon adapter.
@@ -127,6 +127,11 @@ const FOLDER_VARIANTS = {
 
 function FolderContents({ children, animate }: { children: ReactNode; animate: boolean }) {
   const present = useIsPresent();
+  // local patch (pi-app): the exiting child has the previous render's props.
+  // Only manual exits need a retained grid. Even a zero-duration animation
+  // can leave its old height in the first frame of an external reset.
+  const animateExit = usePresenceData();
+  if (!present && !animateExit) return null;
   return (
     <motion.div
       className="grid min-w-0"

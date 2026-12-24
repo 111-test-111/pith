@@ -10,7 +10,9 @@ export function diffGutterColumns(lines: FileDiffLine[]): number {
 }
 
 export function diffGutterWidth(columns: number): string {
-  return `max(2.25rem, calc(${columns}ch + 0.5rem))`
+  // Reserve padding on both sides of the number. The left reserve clears the
+  // 3px change marker for multi-digit numbers (the right side keeps pr-2).
+  return `max(2.25rem, calc(${columns}ch + 1rem))`
 }
 
 export function diffContentLines(lines: FileDiffLine[]): FileDiffLine[] {

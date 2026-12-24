@@ -237,7 +237,7 @@ function ImagePreviewHost({
         initialFocusRef={viewportRef}
         ariaLabel={image?.label || t('imagePreview.dialogLabel')}
         closeButtonLabel={t('imagePreview.close')}
-        className="h-(--image-preview-height) max-w-(--image-preview-width) bg-background/35 backdrop-blur-md"
+        className="h-(--image-preview-height) max-w-(--image-preview-width) bg-white/10 backdrop-blur-sm"
       >
         {request && image ? <ImageZoom key={request.id} image={image} viewportRef={viewportRef}
           navigation={index >= 0 && (images.length > 1 || request.group?.loadMore) ? {
@@ -299,7 +299,7 @@ function ImageZoom({ image, viewportRef, navigation }: { image: PreviewImage; vi
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Centre the caption on the modal's own close control. */}
-      <div className="flex h-(--image-preview-header) flex-none items-center gap-3 border-b border-border bg-background px-4 pr-14">
+      <div className="flex h-(--image-preview-header) flex-none items-center gap-3 border-b-(length:--app-frame-width) border-border-thin bg-surface-layer-2 px-4 pr-14">
         <p className="min-w-0 flex-1 truncate text-sm text-foreground">
           {image.label || t('imagePreview.dialogLabel')}
         </p>
@@ -352,13 +352,13 @@ function ImageZoom({ image, viewportRef, navigation }: { image: PreviewImage; vi
         />}
         {failed ? (
           // Give the message consistent contrast over the frosted page.
-          <p className="absolute inset-x-6 mx-auto w-fit max-w-full rounded-control border border-border bg-background/90 px-4 py-2 text-center text-sm text-muted-foreground shadow-overlay backdrop-blur-sm">
+          <p className="absolute inset-x-6 mx-auto w-fit max-w-full rounded-control bg-surface-layer-3 px-4 py-2 text-center text-sm text-text-secondary shadow-overlay">
             {t('imagePreview.failed')}
           </p>
         ) : null}
       </div>
 
-      <div className="flex h-(--image-preview-footer) flex-none items-center justify-end gap-2 border-t border-border bg-background px-4">
+      <div className="flex h-(--image-preview-footer) flex-none items-center justify-end gap-2 border-t-(length:--app-frame-width) border-border-thin bg-surface-layer-2 px-4">
         {subtitle ? (
           <p className="mr-auto min-w-0 truncate text-xs tabular-nums text-muted-foreground">
             {subtitle}

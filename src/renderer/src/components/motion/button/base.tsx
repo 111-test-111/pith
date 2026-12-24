@@ -19,7 +19,7 @@ import {
 import { EASE_OUT, SPRING_PRESS } from "@/lib/ease";
 import { cn } from "@/lib/utils";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "outline" | "destructive";
+export type ButtonVariant = "action" | "primary" | "send" | "secondary" | "ghost" | "outline" | "destructive";
 export type ButtonSize = "sm" | "md" | "lg" | "icon";
 
 export interface ButtonProps extends Omit<
@@ -45,13 +45,15 @@ export interface ButtonLinkProps extends Omit<
 type Ripple = { id: number; x: number; y: number; size: number };
 
 const VARIANT_CLASS: Record<ButtonVariant, string> = {
-  // local patch (pi-app): actions have no painted frame or resting fill.
-  // Ordinary hover fills are neutral; destructive actions retain their red cue.
-  primary: "bg-transparent text-primary hover:bg-muted hover:text-primary",
-  secondary: "bg-transparent text-foreground hover:bg-muted",
-  ghost: "bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
-  outline: "bg-transparent text-foreground hover:bg-muted",
-  destructive: "bg-transparent text-destructive hover:bg-destructive/10 hover:text-destructive",
+  // local patch (pi-app): keep implicit toolbar actions quiet; only explicit
+  // confirmations and the composer get a solid fill.
+  action: "bg-transparent text-action-text hover:bg-interactive-hover active:bg-interactive-active",
+  primary: "bg-button-primary text-on-button hover:bg-button-hover disabled:opacity-40",
+  send: "bg-action-fill text-on-action hover:bg-action-hover disabled:opacity-40",
+  secondary: "bg-transparent text-foreground hover:bg-interactive-hover active:bg-interactive-active",
+  ghost: "bg-transparent text-muted-foreground hover:bg-interactive-hover active:bg-interactive-active hover:text-foreground",
+  outline: "inset-ring-(length:--app-frame-width) inset-ring-border-l3 bg-transparent text-foreground hover:bg-interactive-hover active:bg-interactive-active",
+  destructive: "bg-transparent text-destructive hover:bg-interactive-danger hover:text-destructive",
 };
 
 // local patch (pi-app): controls share the semantic squircle scale; full-round
@@ -66,7 +68,7 @@ const SIZE_CLASS: Record<ButtonSize, string> = {
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
   function Button(
     {
-      variant = "primary",
+      variant = "action",
       size = "md",
       ripple = false,
       className,
@@ -115,7 +117,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
           "inline-flex items-center justify-center font-normal select-none",
           "transition-colors",
           // local patch (pi-app): keyboard rings follow the same native corners.
-          "outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+          "outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
           "disabled:pointer-events-none disabled:opacity-50",
           ripple && "relative overflow-hidden",
           VARIANT_CLASS[variant],
@@ -161,7 +163,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
 export const ButtonLink = forwardRef<HTMLAnchorElement, ButtonLinkProps>(
   function ButtonLink(
     {
-      variant = "primary",
+      variant = "action",
       size = "md",
       className,
       children,
@@ -178,7 +180,7 @@ export const ButtonLink = forwardRef<HTMLAnchorElement, ButtonLinkProps>(
           "inline-flex items-center justify-center font-normal select-none",
           "transition-colors",
           // local patch (pi-app): links share the button's keyboard focus geometry.
-          "outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+          "outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
           VARIANT_CLASS[variant],
           SIZE_CLASS[size],
           className,

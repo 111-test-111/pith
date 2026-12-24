@@ -82,8 +82,8 @@ function themeValue(input: unknown): VisualizationTheme | undefined {
       if (typeof value === 'string' && value.length <= 160) labels.advancedChart[key] = value
     }
   }
-  return { dark: theme.dark, reduceMotion: theme.reduceMotion, locale: theme.locale, palette, typography,
-    labels }
+  const cornerStyle = theme.cornerStyle === 'round' ? 'round' : 'squircle'
+  return { dark: theme.dark, reduceMotion: theme.reduceMotion, cornerStyle, locale: theme.locale, palette, typography, labels }
 }
 
 function location(url: string): URL | undefined {

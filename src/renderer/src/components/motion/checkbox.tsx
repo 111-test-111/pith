@@ -76,12 +76,12 @@ export function Checkbox({
           // radius. `corner-round` keeps the frame circular.
           "inline-flex size-3.5 shrink-0 items-center justify-center rounded-control corner-round border outline-none transition-colors duration-200",
           "focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-          "disabled:cursor-not-allowed disabled:opacity-60",
+          "disabled:cursor-not-allowed disabled:opacity-50",
           // local patch (pi-app): selection keeps a visible frame at rest;
           // hover changes its fill without changing the border colour.
           showMark
-            ? "border-primary bg-primary text-primary-foreground hover:bg-primary/90"
-            : "border-muted-foreground/50 bg-muted/50 hover:bg-muted",
+            ? "border-button-primary bg-button-primary text-on-button hover:bg-button-hover"
+            : "border-border-l4 bg-surface-layer-1 hover:bg-interactive-hover",
         )}
       >
         <AnimatePresence initial={false}>

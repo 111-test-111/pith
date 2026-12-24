@@ -106,15 +106,65 @@ window.resize=width=>{const node=document.querySelector('#rail');node.style.widt
   const statusColor = async code => page.locator(`[data-git-status="${code}"]`).first().evaluate(node=>getComputedStyle(node).color)
   const modifiedColor = await statusColor('M'), addedColor = await statusColor('?'); assert.notEqual(modifiedColor, addedColor)
   const switchBranch=page.locator('[data-git-toolbar]').getByRole('button',{name:'Switch branch',exact:true})
+  const viewButton=page.locator('[data-git-toolbar] [data-pane-view]')
+  const chooseView=async name=>{
+    await viewButton.click()
+    await page.getByRole('menuitemradio',{name,exact:true}).click()
+    assert.equal(await viewButton.textContent(),name)
+  }
   const headerOrder=()=>page.locator('[data-git-toolbar] button').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label')??node.textContent.trim()))
   const headerRows=()=>page.locator('[data-git-toolbar]').evaluate(node=>new Set(Array.from(node.querySelectorAll('button'),button=>{const box=button.getBoundingClientRect();return Math.round(box.top+box.height/2)})).size)
-  assert.deepEqual(await headerOrder(),['Switch branch','Changes','History','Graph','Fetch remotes','Pull (fast-forward only)','Push','Refresh Git'],'one header row reads branch context, the three views, remote sync and reload in order')
+  assert.deepEqual(await headerOrder(),['Switch branch','Changes','Fetch remotes','Pull (fast-forward only)','Push','Refresh Git'],'one header row reads branch context, the current view, remote sync and reload in order')
   await page.evaluate(()=>window.resize(1000));await page.waitForTimeout(80)
   assert.equal(await headerRows(),1,'a docked pane keeps branch context, views and repo actions on a single header row')
   assert.equal(await page.locator('[data-git-upstream]').innerText(),'No upstream','an unconfigured upstream must not imply synchronized zero counts')
   await page.evaluate(()=>window.resize(420));await page.waitForTimeout(80)
   assert.equal(await headerRows(),1,'a narrow pane truncates the branch label instead of wrapping a header group')
   assert.equal(await page.locator('[data-git-upstream]').isVisible(),false,'the widest optional hint steps aside before anything wraps')
+  assert.equal(await page.locator('[data-git-toolbar] [data-git-summary] [aria-label="2 changed files"]').count(),1)
+  const fill = () => viewButton.evaluate(async button => {
+    const color = () => getComputedStyle(button).backgroundColor
+    color()
+    await Promise.all(button.getAnimations().map(animation=>animation.finished))
+    return color()
+  })
+  for (const dark of [true, false]) {
+    await page.evaluate(dark=>document.documentElement.classList.toggle('dark',dark),dark)
+    await page.mouse.move(0,0)
+    const resting=await fill()
+    await viewButton.hover()
+    const hover=await fill()
+    assert.notEqual(hover,resting)
+    await page.mouse.down()
+    assert.equal(await fill(),hover,'holding the view picker keeps the hover fill')
+    await page.mouse.up()
+    const modes=page.getByRole('menuitemradio')
+    await modes.first().waitFor()
+    assert.deepEqual(await modes.allTextContents(),['Changes','History','Graph'])
+    assert.deepEqual(await modes.evaluateAll(nodes=>nodes.map(n=>n.ariaChecked)),['true','false','false'])
+    await page.mouse.move(0,0)
+    assert.equal(await fill(),hover,'the open picker retains the same fill')
+    await capture('git-views-'+(dark?'dark':'light'))
+    await modes.first().press('Escape')
+    assert.equal(await viewButton.evaluate(node=>node===document.activeElement),true)
+    assert.equal(await fill(),resting)
+  }
+  for (const width of [260,300,420,1000]) {
+    await page.evaluate(width=>window.resize(width),width)
+    await page.waitForTimeout(80)
+    assert.equal(await headerRows(),1)
+    assert(await page.locator('[data-git-toolbar]').evaluate(node=>node.scrollWidth<=node.clientWidth+1 && node.querySelector('[data-git-summary]').scrollWidth<=node.querySelector('[data-git-summary]').clientWidth+1))
+    assert(await switchBranch.evaluate(button=>{
+      const arrow=button.querySelector('svg:last-child')
+      return button.querySelector('span').clientWidth>0 && button.getBoundingClientRect().right-arrow.getBoundingClientRect().right<=parseFloat(getComputedStyle(button).paddingRight)+1
+    }),'the hover fill ends at the disclosure arrow plus the button padding')
+    if(width===260){
+      await page.locator('[data-git-toolbar] [data-pane-more]').click()
+      await page.getByRole('menuitem',{name:'Refresh Git'}).click()
+    }
+    await capture('git-toolbar-'+width)
+  }
+  await page.evaluate(()=>window.resize(420))
   const branchPicker=page.getByRole('combobox',{name:'Search branches…'})
   const branchFrame=()=>switchBranch.evaluate(button=>{
     const style=getComputedStyle(button)
@@ -158,7 +208,7 @@ window.resize=width=>{const node=document.querySelector('#rail');node.style.widt
     await page.waitForFunction(()=>{
       const panel=document.querySelector('[data-git-branches]').closest('[role="dialog"]')
       const trigger=document.getElementById(panel.getAttribute('aria-labelledby')).getBoundingClientRect(),box=panel.getBoundingClientRect()
-      return Math.abs(trigger.left-box.left)<1 && Math.abs(trigger.right-box.right)<1
+      return Math.abs(trigger.left-box.left)<1 && box.width>=trigger.width-1 && box.right<=innerWidth
     })
   }
   assert(popup.y>=anchor.y+anchor.height && popup.y-anchor.y<80,'branch dropdown is anchored to the toolbar')
@@ -167,7 +217,7 @@ window.resize=width=>{const node=document.querySelector('#rail');node.style.widt
   // Deleting from the index and recreating a path creates two layers of one file.
   git(project,'rm','--cached','README.md');await page.evaluate(()=>window.git.refresh())
   assert.equal(await page.locator('[data-git-path="README.md"]').count(),2)
-  assert.match(await page.locator('[data-git-summary]').innerText(),/2 changed files/)
+  assert.equal(await page.locator('[data-git-summary] [aria-label="2 changed files"]').count(),1)
   assert.deepEqual(await counts('[data-git-path="README.md"][data-git-area="staged"] [data-git-file-stats]'),[0,1])
   assert.deepEqual(await counts('[data-git-path="README.md"][data-git-area="untracked"] [data-git-file-stats]'),[1,0])
   const deletedColor = await statusColor('D'); assert.notEqual(deletedColor, modifiedColor); assert.notEqual(deletedColor, addedColor)
@@ -283,13 +333,14 @@ window.resize=width=>{const node=document.querySelector('#rail');node.style.widt
     assert(Math.abs(text.x + text.width / 2 - area.x - area.width / 2) < 1 &&
       Math.abs(text.y + text.height / 2 - area.y - area.height / 2) < 1, `clean message centered at ${width}px`)
   }
-  await page.getByRole('tab',{name:'History',exact:true}).click();await page.waitForFunction(()=>!window.git.getState().historyLoading)
+  await chooseView('History');await page.waitForFunction(()=>!window.git.getState().historyLoading)
   const listSelector='[data-git-history][data-mode="list"]',historyList=await page.locator(listSelector).elementHandle(),historyHead=git(project,'rev-parse','HEAD'),historyRoot=git(project,'rev-parse','HEAD^')
   const historyRows=await page.locator(`${listSelector} [data-git-commit]`).count()
   await page.evaluate(()=>window.resize(1000));await page.locator(`[data-git-commit="${historyHead}"]`).click();await page.waitForFunction(()=>!window.git.getState().commitFilesLoading)
   assert.equal(await page.locator(`${listSelector} [data-git-commit]`).count(),historyRows,'opening a commit preserves the history list')
   assert.equal(await historyList.evaluate(node=>node===document.querySelector('[data-git-history][data-mode="list"]')),true)
   assert.equal(await page.locator(`[data-git-commit="${historyHead}"]`).getAttribute('aria-pressed'),'true');assert.equal(await page.locator('[data-git-diff]').count(),0)
+  assert.deepEqual(await counts('[data-git-commit-file="new file.txt"] [data-git-file-stats]'),[1,0])
   await assertSplit('.git-content > [data-git-commit-details]',true)
   await page.getByRole('button',{name:'View changes in new file.txt',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[data-git-diff]')?.textContent.includes('new content'))
   await assertWrap(true)
@@ -307,12 +358,12 @@ window.resize=width=>{const node=document.querySelector('#rail');node.style.widt
   const inspector=await page.locator('[data-git-commit-details]').elementHandle(),historyDiff=await page.locator('[data-git-diff]').elementHandle(),historyReadCounts=await page.evaluate(()=>window.gitFixture.readCounts()),historySelection=await page.evaluate(()=>window.git.getState().selection)
   for(const width of [300,780,1000,420]){await page.evaluate(width=>window.resize(width),width);await page.waitForTimeout(80);await assertSplit('.git-content > [data-git-commit-details]',width>=768);assert.equal(await historyList.evaluate(node=>node===document.querySelector('[data-git-history][data-mode="list"]')),true);assert.equal(await inspector.evaluate(node=>node===document.querySelector('[data-git-commit-details]')),true);assert.equal(await historyDiff.evaluate(node=>node===document.querySelector('[data-git-diff]')),true);assert.deepEqual(await page.evaluate(()=>window.git.getState().selection),historySelection);await capture('git-history-'+width)}
   assert.deepEqual(await page.evaluate(()=>window.gitFixture.readCounts()),historyReadCounts,'history width changes preserve requests and selected diffs')
-  await page.evaluate(()=>window.hide(true));await page.waitForSelector('[data-git-pane]',{state:'hidden'});await page.evaluate(()=>window.hide(false));await page.waitForSelector('[data-git-history]');assert.equal(await page.getByRole('tab',{name:'History',exact:true}).getAttribute('aria-selected'),'true');await page.waitForFunction(()=>document.querySelector('[data-git-diff]')?.textContent.includes('new content'))
+  await page.evaluate(()=>window.hide(true));await page.waitForSelector('[data-git-pane]',{state:'hidden'});await page.evaluate(()=>window.hide(false));await page.waitForSelector('[data-git-history]');assert.equal(await viewButton.textContent(),'History');await page.waitForFunction(()=>document.querySelector('[data-git-diff]')?.textContent.includes('new content'))
   await assertWrap(true)
   await capture('git-history')
   assert.equal(await page.evaluate(()=>window.git.getState().splitWidths.history),historySplit,'pane remounts preserve the history split')
   // Multi-file rename patches and mode-only metadata never become bogus hunk rows.
-  await page.getByRole('tab',{name:'Changes',exact:true}).click();await rename(join(project,'new file.txt'),join(project,'renamed file.txt'));git(project,'add','-A');await page.evaluate(()=>window.git.refresh())
+  await chooseView('Changes');await rename(join(project,'new file.txt'),join(project,'renamed file.txt'));git(project,'add','-A');await page.evaluate(()=>window.git.refresh())
   await page.locator('[data-git-path="renamed file.txt"]').click();await page.waitForFunction(()=>document.querySelectorAll('[data-git-diff] [data-review-diff]').length===2)
   assert.equal(await page.locator('[data-git-diff] [data-review-diff]').allTextContents().then(text=>text.every(text=>text.includes('new content')&&!text.includes('diff --git'))),true)
   await assertWrap(true)
@@ -416,7 +467,7 @@ window.resize=width=>{const node=document.querySelector('#rail');node.style.widt
   assert(wideLabel.width>160,'the branch label is not clamped to a fixed narrow cap')
   await page.evaluate(()=>window.resize(300));await page.waitForTimeout(80)
   assert.equal(await branchLabel.evaluate(node=>node.scrollWidth>node.clientWidth+1),true,'a label wider than the pinned pane ellipsizes instead of overflowing')
-  assert(await page.locator('[data-git-toolbar]').evaluate(node=>node.scrollWidth<=node.clientWidth+1),'the header groups wrap inside a 300px pane')
+  assert(await page.locator('[data-git-toolbar]').evaluate(node=>node.scrollWidth<=node.clientWidth+1),'the header fits inside a 300px pane')
   await page.evaluate(()=>window.resize(420));await page.waitForTimeout(80)
   await switchBranch.click();await selectMainWithKeyboard();git(project,'branch','-D',longBranch)
   await switchBranch.click();await page.getByRole('option',{name:'ui-feature',exact:true}).click();await page.waitForFunction(()=>window.git.getState().repository.branch==='ui-feature'&&!window.git.getState().busy)
@@ -441,10 +492,9 @@ window.resize=width=>{const node=document.querySelector('#rail');node.style.widt
   git(project,'tag','v-graph',graphFeature);git(project,'update-ref','refs/remotes/origin/feature',graphFeature);git(project,'update-ref','refs/remotes/origin/orphan',graphOrphan);git(project,'update-ref','refs/pith/checkpoints/private',privateGraph)
   for(const name of ['aaa-head','aab-head','aac-head'])git(project,'update-ref',`refs/heads/${name}`,graphHead)
   await page.evaluate(()=>window.git.refresh());await page.waitForFunction(()=>!window.git.getState().busy)
-  const graphTab=page.getByRole('tab',{name:'Graph',exact:true})
-  assert.equal(await page.evaluate(()=>['[data-git-graph-tab]','[data-git-toolbar] button[aria-label="Switch branch"]'].map(selector=>{const box=document.querySelector(selector).getBoundingClientRect();return Math.round(box.top+box.height/2)}).every((center,index,all)=>center===all[0])),true,'the graph view shares one header row with the branch chip')
-  await graphTab.click();await page.waitForFunction(()=>!!window.git.getState().graph&&!window.git.getState().graphLoading)
-  assert.equal(await graphTab.getAttribute('aria-selected'),'true');assert.equal(await page.getByRole('tab',{name:'Changes',exact:true}).count(),1,'graph mode keeps the sibling view tabs instead of hiding them');assert.equal(await page.getByRole('tab',{name:'History',exact:true}).count(),1);assert.equal(await draft.count(),0)
+  assert.equal(await page.evaluate(()=>['[data-git-toolbar] [data-pane-view]','[data-git-toolbar] button[aria-label="Switch branch"]'].map(selector=>{const box=document.querySelector(selector).getBoundingClientRect();return Math.round(box.top+box.height/2)}).every((center,index,all)=>center===all[0])),true,'the graph view shares one header row with the branch chip')
+  await chooseView('Graph');await page.waitForFunction(()=>!!window.git.getState().graph&&!window.git.getState().graphLoading)
+  assert.equal(await viewButton.textContent(),'Graph');assert.equal(await page.locator('[data-git-summary]').count(),0);assert.equal(await draft.count(),0)
   assert.equal(await page.locator('[data-git-graph] > :first-child').evaluate(node=>node.classList.contains('git-graph-body')),true,'the graph starts directly under the pane header without a second title row')
   assert.equal(await gitPane.getByText(completedMessage,{exact:true}).count(),0,'old mutation notices do not intrude into graph mode')
   assert.equal(await page.locator('[data-git-graph-ref="HEAD"]').count(),1,'HEAD remains visible when many refs share its commit')
@@ -465,12 +515,13 @@ window.resize=width=>{const node=document.querySelector('#rail');node.style.widt
   assert(await page.locator('[data-git-graph-commit]').count()<graphFacts.commits.length,'graph rows and nodes are windowed')
   await page.evaluate(()=>window.git.setVisible(false));const graphReadCount=await page.evaluate(()=>window.gitFixture.graphReads())
   const canvas=await page.locator('[data-git-graph-canvas]').elementHandle()
-  for(const width of [300,1000,420]){await page.evaluate(width=>window.resize(width),width);await page.waitForTimeout(80);assert.equal(await graphTab.getAttribute('aria-selected'),'true');assert.equal(await canvas.evaluate(node=>node===document.querySelector('[data-git-graph-canvas]')),true);await capture('git-graph-'+width)}
+  for(const width of [300,1000,420]){await page.evaluate(width=>window.resize(width),width);await page.waitForTimeout(80);assert.equal(await viewButton.textContent(),'Graph');assert.equal(await canvas.evaluate(node=>node===document.querySelector('[data-git-graph-canvas]')),true);await capture('git-graph-'+width)}
   assert.equal(await headerRows(),1,'ahead/behind counts do not push the header into a second row at a docked width')
   assert.equal(await page.locator('[data-git-upstream]').isVisible(),false,'the upstream block steps aside once the row has no spare width')
   assert.equal(await page.evaluate(()=>window.gitFixture.graphReads()),graphReadCount,'resizing graph does not issue reads')
   await page.evaluate(id=>{const rows=window.git.getState().graph.commits;document.querySelector('[data-git-graph-scroll]').scrollTop=rows.findIndex(row=>row.id===id)*60},graphFeature)
   await page.locator(`[data-git-graph-commit="${graphFeature}"]`).click();await page.waitForSelector('[data-git-graph-details]');await page.getByText('Graph feature body',{exact:true}).waitFor()
+  assert.deepEqual(await counts('[data-git-graph-details] [data-git-commit-file="graph.txt"] [data-git-file-stats]'),[1,0])
   await page.getByRole('button',{name:'View changes in graph.txt',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[data-git-diff]')?.textContent.includes('graph payload'))
   await assertWrap(true)
   const graphSplit=await resizeSplit('graph');assert.equal(await page.evaluate(()=>window.git.getState().splitWidths.history),historySplit)
@@ -480,11 +531,11 @@ window.resize=width=>{const node=document.querySelector('#rail');node.style.widt
   await assertWrap(true)
   assert.equal(git(project,'rev-parse','HEAD'),graphHead);assert.equal(git(project,'branch','--show-current'),'main','graph navigation never checks out a branch')
   await capture('git-graph-detail');await page.getByRole('button',{name:'Back to graph',exact:true}).click();assert.equal(await page.locator('[data-git-graph-details]').count(),0)
-  await page.evaluate(()=>window.hide(true));await page.waitForSelector('[data-git-pane]',{state:'hidden'});await page.evaluate(()=>window.hide(false));await page.waitForSelector('[data-git-graph]');assert.equal(await graphTab.getAttribute('aria-selected'),'true','the restored pane keeps the selected graph view')
+  await page.evaluate(()=>window.hide(true));await page.waitForSelector('[data-git-pane]',{state:'hidden'});await page.evaluate(()=>window.hide(false));await page.waitForSelector('[data-git-graph]');assert.equal(await viewButton.textContent(),'Graph','the restored pane keeps the selected graph view')
   assert.equal(await page.evaluate(()=>window.git.getState().splitWidths.graph),graphSplit)
   for(const locale of ['zh-CN','zh-TW']){await page.evaluate(locale=>window.locale(locale),locale);await capture('git-graph-'+locale)}await page.evaluate(()=>window.locale('en'))
-  await page.getByRole('tab',{name:'Changes',exact:true}).click();assert.equal(await page.getByRole('tab',{name:'Changes',exact:true}).getAttribute('aria-selected'),'true');assert.equal(await draft.inputValue(),'Persist me')
-  await page.getByRole('tab',{name:'History',exact:true}).click();await graphTab.click();await page.getByRole('tab',{name:'History',exact:true}).click();assert.equal(await page.evaluate(()=>window.git.getState().view),'history','view tabs switch among all three views')
+  await chooseView('Changes');assert.equal(await viewButton.textContent(),'Changes');assert.equal(await draft.inputValue(),'Persist me')
+  await chooseView('History');await chooseView('Graph');await chooseView('History');assert.equal(await page.evaluate(()=>window.git.getState().view),'history','view choices switch among all three views')
   // Pagination and selection remain independent; the mounted list retains its scroll.
   await page.evaluate(()=>window.git.setVisible(false));await page.evaluate(()=>window.resize(1000));await page.waitForFunction(()=>!window.git.getState().historyLoading)
   const longList=await page.locator(listSelector).elementHandle(),longScroll=page.locator(`${listSelector} [data-git-history-scroll]`)
@@ -499,7 +550,7 @@ window.resize=width=>{const node=document.querySelector('#rail');node.style.widt
   assert.equal(await page.evaluate(()=>window.git.getState().commit.id),commitBeforeMore);assert.equal((await page.evaluate(()=>window.gitFixture.readCounts())).commits,readsBeforeMore.commits)
   const beforeCloseScroll=await longScroll.evaluate(node=>node.scrollTop);await page.getByRole('button',{name:'Close commit details',exact:true}).click()
   assert.equal(await longScroll.evaluate(node=>node.scrollTop),beforeCloseScroll);assert.equal(await longList.evaluate(node=>node===document.querySelector('[data-git-history][data-mode="list"]')),true)
-  await capture('git-history-paginated');await page.evaluate(()=>window.resize(420));await page.getByRole('tab',{name:'Changes',exact:true}).click()
+  await capture('git-history-paginated');await page.evaluate(()=>window.resize(420));await chooseView('Changes')
   for(const locale of ['zh-CN','zh-TW','en']){
     await page.evaluate(locale=>window.locale(locale),locale);await page.waitForTimeout(80);assert.equal(await page.evaluate(()=>document.querySelector('[data-git-pane]').textContent.includes('git.error.')),false)
     if(process.env.PI_GIT_SCREENSHOT_DIR && locale!=='en'){

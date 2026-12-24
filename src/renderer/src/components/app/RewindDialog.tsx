@@ -5,6 +5,7 @@ import { Button } from '@/components/motion/button'
 import { AgentDisclosure } from '@/components/agents/agent-disclosure'
 import { RewindPatchCache, type RewindTotals } from '@/lib/rewind-preview'
 import type { DiffLayout } from '@/lib/diff-layout'
+import { useDiffLayout } from '@/lib/diff-style'
 import { refreshViewportVisibility, useViewportVisibility } from '@/lib/hooks/use-viewport-visibility'
 import { estimateDiffHeight, ReviewCollapseButton, ReviewFileHeader, ReviewDiffBody, useDiffBodyHeight } from './ReviewDiff'
 import { DiffChangeButtons, DiffLayoutButton, DiffWrapButton, useDiffControls } from './DiffControls'
@@ -36,7 +37,7 @@ function SkippedHistory({ paths }: { paths: RewindUncoveredPathDTO[] }) {
   const [open, setOpen] = useState(false)
   const id = useId()
   return <div data-rewind-skipped>
-    <Button variant="ghost" size="sm" className="h-auto px-0 py-1 text-xs text-amber-600 dark:text-amber-400" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><AlertTriangle className="size-3.5 shrink-0" />{t('rewind.skippedCount', { count: paths.length })}</Button>
+    <Button variant="ghost" size="sm" className="h-auto px-0 py-1 text-xs text-warn-text" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><AlertTriangle className="size-3.5 shrink-0" />{t('rewind.skippedCount', { count: paths.length })}</Button>
     <AgentDisclosure id={id} open={open}>{open ? <UncoveredFiles paths={paths} /> : null}</AgentDisclosure>
   </div>
 }
@@ -74,7 +75,7 @@ function HistoryRow({ operation, selected, disabled, dates, onPreview }: {
     <time dateTime={new Date(operation.timestamp).toISOString()} className="text-caption tabular-nums text-muted-foreground">{timestamp}</time>
   </>
   const rowClass = 'flex h-auto w-full flex-col items-stretch gap-1.5 px-3 py-2.5 text-left font-normal'
-  return <li data-rewind-history-entry={operation.id} className={cn('rounded-control border border-transparent', selected && 'bg-primary/10')}>
+  return <li data-rewind-history-entry={operation.id} className={cn('rounded-control border border-transparent', selected && 'bg-surface-selected')}>
     {available ? <Button data-rewind-history-preview={operation.canRedo ? 'redo' : 'undo'} variant="ghost" disabled={disabled} aria-current={selected ? 'true' : undefined}
       aria-label={t('rewind.historyPreview', { action: t(operation.canRedo ? 'rewind.redo' : 'rewind.undo'), subject, time: timestamp })}
       className={rowClass} onClick={onPreview}>{content}</Button>
@@ -127,7 +128,7 @@ function PreviewTotals({ path, preview, cache }: { path: string; preview: Rewind
   }, [path, preview, cache, retry])
   return <span data-rewind-totals aria-busy={!totals && !failed} className="flex min-w-0 shrink-0 items-center gap-1.5 whitespace-nowrap text-xs">
     <span className="hidden text-muted-foreground @min-[500px]:inline">{t('rewind.total')}</span>
-    {totals ? <span aria-label={t('rewind.totalLines', { added: totals.added, removed: totals.removed })} className="flex gap-1.5 font-mono tabular-nums"><span className="text-emerald-600 dark:text-emerald-400">+{totals.added}</span><span className="text-rose-600 dark:text-rose-400">−{totals.removed}</span></span>
+    {totals ? <span aria-label={t('rewind.totalLines', { added: totals.added, removed: totals.removed })} className="flex gap-1.5 font-mono tabular-nums"><span className="text-success-text">+{totals.added}</span><span className="text-error-text">−{totals.removed}</span></span>
       : failed ? <Button variant="ghost" size="sm" className="h-6 px-1 text-xs" onClick={() => setRetry(value => value + 1)}>{t('rewind.totalRetry')}</Button>
       : <span className="text-muted-foreground">{t('rewind.totalLoading')}</span>}
     {totals?.binary ? <span className="text-muted-foreground">{t('rewind.totalBinary', { count: totals.binary })}</span> : null}
@@ -221,7 +222,7 @@ export function RewindDialog({ sessionPath, messageTimestamp, messageEntryId, in
   const { t, locale } = useI18n()
   const [list, setList] = useState<RewindListDTO>()
   const [preview, setPreview] = useState<RewindPreviewDTO>()
-  const [layout, setLayout] = useState<DiffLayout>('stacked')
+  const [layout, setLayout] = useDiffLayout()
   const [wrap, setWrap] = useState(true)
   const [mode, setMode] = useState<RewindMode>('conversation')
   const [error, setError] = useState<RewindErrorDTO>()
@@ -414,7 +415,7 @@ export function RewindDialog({ sessionPath, messageTimestamp, messageEntryId, in
               {!list.enabled ? <p className="p-2 text-xs text-muted-foreground">{t('rewind.disabled')}</p> : null}
               <div className="space-y-2">
                 <h3 className="px-2 text-xs font-medium text-muted-foreground">{t('rewind.checkpoints')}</h3>
-                {!checkpoints?.length ? <p className="p-2 text-xs text-muted-foreground">{t(messageTimestamp === undefined ? (list?.error ? 'rewind.emptyFailed' : 'rewind.empty') : 'rewind.noMessageCheckpoint')}</p> : checkpoints.map(cp => <Button key={cp.id} data-rewind-checkpoint variant="ghost" disabled={loading || fileLoading || executing} aria-pressed={preview?.checkpointId === cp.id} onClick={() => void select(cp.id)} className={cn('h-auto w-full flex-col items-stretch gap-2.5 border border-transparent px-3 py-3 text-left', preview?.checkpointId === cp.id && 'bg-primary/10')}>
+                {!checkpoints?.length ? <p className="p-2 text-xs text-muted-foreground">{t(messageTimestamp === undefined ? (list?.error ? 'rewind.emptyFailed' : 'rewind.empty') : 'rewind.noMessageCheckpoint')}</p> : checkpoints.map(cp => <Button key={cp.id} data-rewind-checkpoint variant="ghost" disabled={loading || fileLoading || executing} aria-pressed={preview?.checkpointId === cp.id} onClick={() => void select(cp.id)} className={cn('h-auto w-full flex-col items-stretch gap-2.5 border border-transparent px-3 py-3 text-left', preview?.checkpointId === cp.id && 'bg-surface-selected')}>
                   <span className="flex items-start gap-2">
                     <span data-rewind-checkpoint-title className="min-w-0 flex-1 line-clamp-2 break-words text-sm font-medium leading-ui text-foreground">{cp.description || t('rewind.untitledTurn')}</span>
                     {preview?.checkpointId === cp.id ? <Check aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-primary" /> : null}
@@ -486,7 +487,7 @@ export function RewindDialog({ sessionPath, messageTimestamp, messageEntryId, in
                     {!preview.changes.length ? <p className="px-4 py-3 text-xs text-muted-foreground">{t(preview.uncovered?.length ? 'rewind.noCoveredChanges' : 'rewind.noChanges')}</p> : preview.changes.slice(0, visibleRows).map((change, index) => <DiffRow key={patchKey(preview, change)} path={sessionPath!} preview={preview} change={change} layout={layout} wrap={wrap} index={index} rowHeight={rowHeight} collapsed={!!collapsed[changeKey(change)]} layoutKey={collapsed} onToggle={toggleChange} scrollRootRef={bodyRef} scrollContentRef={contentRef} cache={cache}
                       onRestore={change.singleFile && !preview.action ? requestFile : undefined}
                       restoreDisabled={restoreDisabled || (!!preview.blocked && preview.blocked.code !== 'uncovered')} />)}
-                    {visibleRows < preview.changes.length ? <div className="p-4"><Button variant="ghost" size="sm" onClick={() => setVisibleRows(value => value + 100)}>{t('rewind.showMore')}</Button></div> : null}
+                    {visibleRows < preview.changes.length ? <div className="p-4"><Button variant="ghost" size="sm" className="show-more" onClick={() => setVisibleRows(value => value + 100)}>{t('rewind.showMore')}</Button></div> : null}
                   </>
                 </> : null}
               </div>

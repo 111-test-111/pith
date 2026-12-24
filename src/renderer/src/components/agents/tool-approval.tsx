@@ -1,3 +1,4 @@
+// local patch (pi-app): use semantic status colours for badges and their labels.
 // local patch (pi-app): shared scalable typography for UI annotations.
 // local patch (pi-app): keep UI frames and focus rings in this component at 1px.
 "use client";
@@ -94,15 +95,15 @@ function getStatusCopy(status: ToolApprovalStatus) {
 
 function getStatusBadgeClass(status: ToolApprovalStatus) {
   if (status === "pending") {
-    return "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400";
+    return "border-status-warn/30 bg-status-warn/10 text-warn-text";
   }
   if (status === "approving" || status === "running") {
-    return "border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400";
+    return "border-status-info/30 bg-status-info/10 text-info-text";
   }
   if (status === "approved" || status === "complete") {
-    return "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400";
+    return "border-status-success/30 bg-status-success/10 text-success-text";
   }
-  return "border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400";
+  return "border-status-error/30 bg-status-error/10 text-error-text";
 }
 
 export function ToolApprovalCode({
@@ -183,7 +184,7 @@ export function ToolApproval({
             aria-hidden="true"
             className={cn(
               "grid size-8 shrink-0 place-items-center rounded-xl border border-border/60 bg-background text-muted-foreground",
-              error && "text-destructive",
+              error && "text-status-error",
               iconClassName,
             )}
           >

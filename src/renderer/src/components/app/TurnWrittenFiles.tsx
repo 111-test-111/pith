@@ -18,12 +18,12 @@ function LineStats({ added, removed, className }: { added: number; removed: numb
   return (
     <span className={cn('flex shrink-0 items-center gap-1.5 font-mono text-sm tabular-nums', className)}>
       {added ? (
-        <span className="text-emerald-600 dark:text-emerald-400">
+        <span className="text-success-text">
           <LineStat value={added} sign="+" />
         </span>
       ) : null}
       {removed ? (
-        <span className="text-rose-600 dark:text-rose-400">
+        <span className="text-error-text">
           <LineStat value={removed} sign="−" />
         </span>
       ) : null}
@@ -79,7 +79,7 @@ export const TurnWrittenFiles = memo(function TurnWrittenFiles({
   const hidden = Math.max(0, files.length - VISIBLE_FILE_LIMIT)
   return (
     <div data-written-files className="w-full overflow-hidden rounded-2xl border border-border/70">
-      <div data-written-files-header className="flex items-center gap-2 border-b border-border/60 px-3 py-1 text-content">
+      <div data-written-files-header className="flex items-center gap-2 border-b app-divider px-3 py-1 text-content">
         <Diff aria-hidden="true" className="size-[1.2em] shrink-0 text-muted-foreground" />
         <span className="flex min-w-0 flex-1 items-baseline gap-2">
           <span className="truncate font-medium text-foreground">
@@ -89,7 +89,7 @@ export const TurnWrittenFiles = memo(function TurnWrittenFiles({
         </span>
         <span className="flex shrink-0 items-center gap-1.5">
           {hidden > 0 ? (
-            <Button variant="ghost" size="sm" data-written-files-more aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
+            <Button variant="ghost" size="sm" className="show-more" data-written-files-more aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
               {expanded ? t('tool.filesShowLess') : t('tool.filesShowMore')}
               <ChevronDown aria-hidden="true" className={cn('size-3.5 transition-transform', expanded && 'rotate-180')} />
             </Button>

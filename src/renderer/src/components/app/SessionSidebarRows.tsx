@@ -77,9 +77,9 @@ export function SessionSidebarSessionLabel({ title, time, formatter, running, un
   return <span data-session-row className={cn('flex min-w-0 flex-1 items-center gap-2', unread && 'font-medium')}>
     {running || unread ? <span data-session-gutter>
       <span className="relative grid place-items-center">
-        {running ? <span role="status" aria-label={t('sessionSidebar.runningStatus')} className="text-primary"><LoaderCircle aria-hidden="true" className="size-4 animate-spin" /></span> : null}
+        {running ? <span role="status" aria-label={t('sessionSidebar.runningStatus')} className="text-status-info"><LoaderCircle aria-hidden="true" className="size-4 animate-spin" /></span> : null}
         {unread ? <span role="img" data-session-unread aria-label={t('sessionSidebar.unread')}
-          className={cn('size-1.5 rounded-full bg-primary', running && 'absolute -right-0.5 -top-0.5 ring-1 ring-background')} /> : null}
+          className={cn('size-1.5 rounded-full bg-action-fill', running && 'absolute -right-0.5 -top-0.5 ring-1 ring-surface-sidebar')} /> : null}
       </span>
     </span> : null}
     <span data-resource-label ref={viewportRef} className="session-row-title min-w-0 flex-1 overflow-hidden whitespace-nowrap">
@@ -110,9 +110,9 @@ export function SessionSidebarRowTooltip({ session, projectCount, title, time, d
 }
 
 const STATUS_MARKS: Record<SubagentRunStatus, { Icon: IconComponent; tone: string }> = {
-  running: { Icon: LoaderCircle, tone: 'text-primary animate-spin' },
-  completed: { Icon: CircleCheck, tone: 'text-emerald-600 dark:text-emerald-400' },
-  failed: { Icon: CircleX, tone: 'text-destructive' },
+  running: { Icon: LoaderCircle, tone: 'text-status-info animate-spin' },
+  completed: { Icon: CircleCheck, tone: 'text-status-success' },
+  failed: { Icon: CircleX, tone: 'text-status-error' },
   aborted: { Icon: Ban, tone: 'text-muted-foreground' },
   interrupted: { Icon: Ban, tone: 'text-muted-foreground' }
 }
@@ -126,7 +126,7 @@ export function SessionSidebarSubagentsLabel({ agents, countLabel, expanded, act
     </span>
     {expanded ? <SubagentAvatars agents={agents} activePath={activePath} onOpen={onOpen} /> : <span data-subagents-content className="session-subagents-count flex min-w-0 items-center gap-1.5 leading-ui">
       <span className="truncate">{countLabel}</span>
-      {agents.some(({ status }) => status === 'running') ? <LoaderCircle aria-hidden="true" className="size-3 shrink-0 animate-spin text-primary" /> : null}
+      {agents.some(({ status }) => status === 'running') ? <LoaderCircle aria-hidden="true" className="size-3 shrink-0 animate-spin text-status-info" /> : null}
     </span>}
   </span>
 }
@@ -148,16 +148,16 @@ function SubagentAvatars({ agents, activePath, onOpen }: {
       const { Icon, tone } = STATUS_MARKS[agent.status]
       const label = `${agent.description} · ${t(`subagent.${agent.status}`)}`
       return <LabelTooltip key={agent.path} content={label} wrap side="right" delay={SESSION_ROW_TOOLTIP_DELAY} className={TOOLTIP_CLASS}>
-        <Button variant="ghost" size="icon" className="size-6 shrink-0 aria-[current=true]:bg-accent" aria-label={label}
+        <Button variant="ghost" size="icon" className="size-6 shrink-0 aria-[current=true]:bg-interactive-hover" aria-label={label}
           aria-current={agent.path === activePath || undefined} data-sidebar-subagent={agent.path} onClick={(event) => { event.stopPropagation(); onOpen(agent.path) }}>
           <span className="relative grid size-6 place-items-center">
             <SubagentAvatar path={agent.path} className="size-4" />
-            <span aria-hidden="true" className="absolute -bottom-0.5 -right-0.5 rounded-full bg-background"><Icon className={cn('size-2.5', tone)} /></span>
+            <span aria-hidden="true" className="absolute -bottom-0.5 -right-0.5 rounded-full bg-surface-sidebar"><Icon className={cn('size-2.5', tone)} /></span>
           </span>
         </Button>
       </LabelTooltip>
     })}
-    {ordered.length > AVATAR_LIMIT ? <Button variant="ghost" size="icon" className="size-6 shrink-0" aria-expanded={showAll}
+    {ordered.length > AVATAR_LIMIT ? <Button variant="ghost" size="icon" className="show-more size-6 shrink-0" aria-expanded={showAll}
       aria-label={t(showAll ? 'sessionSidebar.fewerSubagents' : 'sessionSidebar.moreSubagents')}
       onClick={(event) => { event.stopPropagation(); setShowAll((value) => !value) }}>
       <ChevronDown aria-hidden="true" className={cn('size-3.5', showAll && 'rotate-180')} />

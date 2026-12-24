@@ -518,10 +518,10 @@ try {
   assert.equal(reduceBox.checked, 'true', 'and the row shows the new state: ' + json(reduceBox))
 
   const tintBox = await evaluate(`window.__reveal(${json(dict.en['settings.sidebarTint'])})`)
-  assert.equal(tintBox.checked, 'true', 'changing motion leaves sidebar tint enabled')
+  assert.equal(tintBox.checked, 'false', 'changing motion does not opt into sidebar tint')
   await clickAt(tintBox.x, tintBox.y)
   await pause(150)
-  assert.equal(await evaluate(`localStorage.getItem('pi-app:sidebar-glass')`), 'off')
+  assert.equal(await evaluate(`localStorage.getItem('pi-app:sidebar-glass')`), 'on')
   assert.equal((await evaluate('window.__state()')).skip, true, 'changing the tint preserves reduced motion')
 
   // The section's newer transcript switch rides the same pattern — its own
@@ -554,7 +554,7 @@ try {
   await evaluate(`window.__mount('settings', 'zh-CN')`)
   await pause(200)
   const zhBoxes = await evaluate(`window.__checkboxes()`)
-  assert.equal(zhBoxes.find(box => box.label === dict.zhCN['settings.sidebarTint'])?.checked, 'false',
+  assert.equal(zhBoxes.find(box => box.label === dict.zhCN['settings.sidebarTint'])?.checked, 'true',
     'the localized tint control retains the selection')
   assert.ok(
     zhBoxes.some((box) => box.label === dict.zhCN['settings.reduceMotion']),

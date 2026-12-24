@@ -209,7 +209,7 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   assert.equal(containerState.position, 'absolute', `the pdf.js container must be absolutely positioned: ${JSON.stringify(containerState)}`)
   assert.equal(containerState.error, '', `the viewer must not report a failure: ${JSON.stringify(containerState)}`)
   await waitFor(`(()=>{const c=document.querySelector('[data-pdf-scroller] .page[data-page-number="1"] canvas');return Boolean(c&&c.width>0)})()`, 'first page painted')
-  const geometry = await evaluate(`(()=>{const page=document.querySelector('[data-pdf-scroller] .page[data-page-number="1"]');const canvas=page.querySelector('canvas');const box=page.getBoundingClientRect();const labels=[...document.querySelectorAll('[data-file-preview] [role=tab]')].map(tab=>tab.textContent);return {pageWidth:Math.round(box.width),pageHeight:Math.round(box.height),canvasWidth:canvas.width,canvases:document.querySelectorAll('[data-pdf-scroller] canvas').length,pageViews:document.querySelectorAll('[data-pdf-scroller] .page').length,textSpans:document.querySelectorAll('[data-pdf-scroller] .textLayer span').length,toolbar:!!document.querySelector('[data-file-pdf-toolbar]'),textTabs:labels.filter(label=>label===window.en['files.source']||label===window.en['files.preview']||label===window.en['files.diff']).length}})()`)
+  const geometry = await evaluate(`(()=>{const page=document.querySelector('[data-pdf-scroller] .page[data-page-number="1"]');const canvas=page.querySelector('canvas');const box=page.getBoundingClientRect();const labels=[...document.querySelectorAll('[data-file-toolbar] [data-pane-view]')].map(tab=>tab.textContent);return {pageWidth:Math.round(box.width),pageHeight:Math.round(box.height),canvasWidth:canvas.width,canvases:document.querySelectorAll('[data-pdf-scroller] canvas').length,pageViews:document.querySelectorAll('[data-pdf-scroller] .page').length,textSpans:document.querySelectorAll('[data-pdf-scroller] .textLayer span').length,toolbar:!!document.querySelector('[data-file-pdf-toolbar]'),textTabs:labels.filter(label=>label===window.en['files.source']||label===window.en['files.preview']||label===window.en['files.diff']).length}})()`)
   assert.ok(geometry.pageWidth > 100 && geometry.pageHeight > 100, `a page is laid out for real: ${JSON.stringify(geometry)}`)
   assert.ok(geometry.canvasWidth >= geometry.pageWidth, 'the canvas is rendered at the layout size (HiDPI aware)')
   assert.equal(geometry.pageViews, PAGES, 'every page of the document has a page view')
@@ -319,7 +319,7 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
 
   // 6. Text and media tabs still behave (regression guard for the PDF branch).
   await evaluate(`window.openFile('notes.txt')`)
-  await waitFor(`document.querySelectorAll('[data-file-preview] [role=tab]').length > 0`, 'text tabs')
+  await waitFor(`document.querySelectorAll('[data-file-toolbar] [data-pane-view]').length > 0`, 'text tabs')
   assert.equal(await evaluate(`document.querySelectorAll('[data-file-pdf]').length`), 0, 'a text file does not mount the PDF viewer')
   // The document counter is sampled from the main process, so give it a beat.
   let documentsRead = 0

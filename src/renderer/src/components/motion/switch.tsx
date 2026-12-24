@@ -80,17 +80,17 @@ export function Switch({
             // control's geometry, so the track keeps no radius at all.
             "group peer inline-flex h-5 w-8 shrink-0 cursor-pointer items-center rounded-control px-0.5 outline-none transition-colors duration-200",
             "focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-            "disabled:cursor-not-allowed disabled:opacity-60",
+            "disabled:cursor-not-allowed disabled:opacity-50",
             // local patch (pi-app): the state fill deepens on hover without
             // adding a track frame.
-            checked ? "justify-end bg-primary hover:bg-primary/90" : "justify-start bg-muted-foreground/60 hover:bg-muted-foreground/80",
+            checked ? "justify-end bg-button-primary hover:bg-button-hover" : "justify-start bg-border-l3 hover:bg-border-l4",
           )}
         >
           <motion.div
             ref={thumbRef}
             layout
             animate={{ scale: squish ? 0.9 : 1 }}
-            className="pointer-events-none block size-4 rounded-control bg-background shadow-md"
+            className={cn("pointer-events-none block size-4 rounded-control", checked ? "bg-on-button" : "bg-switch-thumb")}
           >
             {/* Stretch toward the destination while active. */}
             <div

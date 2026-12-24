@@ -17,7 +17,7 @@ try {
   const longSource = Array.from({ length: 14000 }, (_, index) => {
     if (index === 11999) return '/*'
     if (index === 13039) return '*/'
-    return `export const line${index + 1} = "${index}";`
+    return `export const line${index + 1} = (items: string[]) => items.map((item, i) => ({ id: i + ${index}, value: item.trim() }));`
   }).join('\n')
   const samples = {
     'AGENTS.md': await readFile(join(repo, 'AGENTS.md'), 'utf8'),
@@ -30,16 +30,25 @@ try {
   const fixture = `<!doctype html><html><body><div id="root"></div><script type="module">
 import React from 'react';import {createRoot} from 'react-dom/client';
 import {FileSource} from '/src/components/app/FileSource.tsx';
+import {setCodeThemes} from '/src/lib/code-theme-settings.ts';window.setCodeThemes=setCodeThemes;
+import {useWheelScroll} from '/src/lib/hooks/use-wheel-scroll.ts';
+function Pane({children}) {
+  const body = React.useRef(null)
+  useWheelScroll(body)
+  return React.createElement('div',{id:'pane',ref:body,style:{width:500,height:720,display:'flex',flexDirection:'column'}},children)
+}
 import {I18nProvider} from '/src/i18n/index.tsx';
 import {FileBrowserStore} from '/src/state/file-browser-store.ts';
 import {searchFile} from '/src/lib/file-search.ts';import '/src/styles.css';
 window.samples=${JSON.stringify(samples)};window.files=new FileBrowserStore();
 window.state={name:'AGENTS.md',wrap:false,search:undefined,visit:0};
 const root=createRoot(document.getElementById('root'));
+window.durations=[];
 window.show=(patch={})=>{Object.assign(state,patch);const text=samples[state.name];window.sourceText=text;
 root.render(React.createElement(React.StrictMode,null,React.createElement(I18nProvider,null,
-React.createElement('div',{id:'pane',style:{width:500,height:720,display:'flex',flexDirection:'column'}},
-React.createElement(FileSource,{key:state.mount,text,store:files,tab:{path:'/fixture/'+state.name,cwd:'/fixture',view:'source',visit:state.visit,treeOpen:true,line:state.line},wrap:state.wrap,search:state.search})))))};
+React.createElement(Pane,null,
+React.createElement(React.Profiler,{id:'source',onRender:(_,phase,ms)=>durations.push(ms)},
+React.createElement(FileSource,{key:state.mount,text,store:files,tab:{path:'/fixture/'+state.name,cwd:'/fixture',view:'source',visit:state.visit,treeOpen:true,line:state.line},wrap:state.wrap,search:state.search}))))))};
 window.find=query=>show({search:{result:searchFile(sourceText,query,{matchCase:true,wholeWord:false,regex:false}),current:0}});
 show();</script></body></html>`
   server = await createServer({ configFile: false, root: join(repo, 'src/renderer'), logLevel: 'error', cacheDir: join(temporary, 'vite'), resolve: { alias: { '@': join(repo, 'src/renderer/src') } }, plugins: [react({ exclude: /(?:node_modules|\/vite\/deps\/)/ }), tailwindcss(), { name: 'source-fixture', configureServer(server) { server.middlewares.use(async (req, res, next) => { if (req.url !== '/fixture.html') return next(); try { res.setHeader('Content-Type', 'text/html'); res.end(await server.transformIndexHtml('/fixture.html', fixture)) } catch (error) { next(error) } }) } }], server: { host: '127.0.0.1', port: 0, fs: { allow: [repo] } } })
@@ -125,14 +134,56 @@ show();</script></body></html>`
   assert.ok(await evaluate(`(()=>{const row=document.querySelector('[data-source-line="100"]'),s=document.querySelector('[data-file-source]').getBoundingClientRect();if(!row)return false;const r=row.getBoundingClientRect();return r.top>=s.top&&r.top<s.bottom})()`), 'a cold wrapped mount reveals the requested line after measuring columns')
   const top = await paintLine({ name: 'window.ts', wrap: false, line: null, visit: 4, mount: 2 }, 1)
   assert.ok(top && new Set(top.colors).size > 1, 'the first line paints syntax colors in a long source preview')
-  const distant = await paintLine({ name: 'anchor.ts', line: 13000, visit: 5, mount: 3 }, 13000)
+  const scrollProbe = rows => evaluate(`(async()=>{
+    const pane = document.querySelector('[data-file-source]')
+    const height = pane.querySelector('[data-source-line]').getBoundingClientRect().height
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve))
+    const intervals = []
+    durations.length = 0
+    let last = await frame(), missing = 0, blank = 0, peak = 0
+    for (let step = 1; step <= 160; step++) {
+      const first = Math.min(step, 160 - step) * ${rows}
+      const target = pane.querySelector('[data-agent-code-token]') ?? pane
+      target.dispatchEvent(new WheelEvent('wheel', { deltaY: (step <= 80 ? 1 : -1) * ${rows} * height, bubbles: true, cancelable: true }))
+      const now = await frame()
+      peak = Math.max(peak, pane.scrollTop / height)
+      intervals.push(now - last)
+      last = now
+      const edge = first + (step <= 80 ? Math.floor(pane.clientHeight / height) : 1)
+      const row = pane.querySelector('[data-source-line="' + edge + '"]')
+      if (!row) blank++
+      else if (!row.querySelector('[data-agent-code-token]')) missing++
+    }
+    intervals.sort((a,b) => a-b)
+    return { frames: intervals.length, p95: intervals[Math.floor(intervals.length * .95)], max: intervals.at(-1), blank, missing, peak, renderMs: durations.reduce((a,b)=>a+b,0) }
+  })()`)
+  console.log('PERF: bidirectional source scroll ' + JSON.stringify(await scrollProbe(3)))
+  const fast = await scrollProbe(16)
+  console.log('PERF: fast source scroll ' + JSON.stringify(fast))
+  assert.equal(fast.peak, 1280, 'the wheel traverses multiple highlight pages')
+  assert.equal(await evaluate(`document.querySelector('[data-file-source]').scrollTop`), 0, 'wheel reversal returns to the first line')
+  console.log('PERF: page-sized steps ' + JSON.stringify(await scrollProbe(36)))
+  await waitFor(`document.querySelector('[data-source-line="1"] [data-agent-code-token]')!==null`, 'highlight after scrolling back')
+  // Confirm the far end of the scroll is warm before reversing again. This
+  // checks the first paint of a cache hit independently of machine speed.
+  const forward = await paintLine({ line: 240, visit: 5 }, 240)
+  assert.ok(forward && new Set(forward.colors).size > 1, 'scrolling across several pages highlights the target')
+  const reverse = await paintLine({ line: 1, visit: 6 }, 1)
+  assert.ok(reverse && reverse.source === reverse.highlight, 'returning across several pages paints cached syntax immediately')
+  await fidelity()
+  const distant = await paintLine({ name: 'anchor.ts', line: 13000, visit: 7, mount: 3 }, 13000)
   assert.ok(distant && new Set(distant.colors).size === 1, 'a cold line target inside a multiline comment retains its grammar context')
-  const afterComment = await paintLine({ line: 13060, visit: 6 }, 13060)
+  const afterComment = await paintLine({ line: 13060, visit: 8 }, 13060)
   assert.ok(afterComment && new Set(afterComment.colors).size > 1, 'rows after the comment return to ordinary syntax colors')
-  const revisit = await paintLine({ name: 'window.ts', line: null, visit: 7, mount: 4 }, 1)
+  const revisit = await paintLine({ name: 'window.ts', line: null, visit: 9, mount: 4 }, 1)
   assert.ok(revisit && revisit.source === revisit.highlight, 'a cached window is highlighted on its first visible frame')
   console.log('PERF: long source first paint ' + JSON.stringify({ top: { source: top.source, highlight: top.highlight }, distant: { source: distant.source, highlight: distant.highlight } }))
   console.log('PASS: a cold long source paints both the top and a distant anchor with the correct grammar context')
+  await evaluate(`setCodeThemes({ light: 'github-light', dark: 'github-dark' })`)
+  await waitFor(`document.querySelector('[data-source-line="1"] [data-agent-code-token]')?.style.getPropertyValue('--agent-code-light').startsWith('#')`, 'custom theme syntax on first page')
+  console.log('PERF: cold dual-theme scroll ' + JSON.stringify(await scrollProbe(24)))
+  await waitFor(`document.querySelector('[data-source-line="1"] [data-agent-code-token]')!==null`, 'dual-theme syntax after returning')
+  await fidelity()
   assert.deepEqual(exceptions, [])
   console.log('PASS: Unicode/CRLF, bounded long-line wrapping, far-match navigation, resize highlights and end-of-file toggle')
 } finally {

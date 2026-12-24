@@ -15,4 +15,4 @@ const pithFilePacks = {
   minimal: 'minimal'
 } as const
 export const fileIconPack = import.meta.env?.VITE_PITH_FILE_ICON_FAMILY ||
-  (iconFamily === 'pith' ? pithFilePacks[pithCut] : iconFamily === 'dsh' ? 'minimal-dsh' : 'pith')
+  (iconFamily === 'pith' ? pithFilePacks[pithCut] : iconFamily === 'dsh' ? 'dsh' : 'pith')

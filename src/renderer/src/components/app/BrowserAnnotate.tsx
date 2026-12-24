@@ -445,7 +445,7 @@ export function BrowserAnnotate({ wv, wrapEl, pageZoom, active, onExit, page }: 
           {bubble ? (
             <div
               data-browser-annotate-bubble
-              className="absolute z-30 flex w-72 flex-col gap-1.5 rounded-card border border-border bg-background p-2 shadow-overlay"
+              className="absolute z-30 flex w-72 flex-col gap-1.5 rounded-card bg-surface-layer-2 p-2 shadow-overlay"
               style={{ left: bubble.left, top: bubble.top }}
             >
               <p className="truncate font-mono text-xs text-muted-foreground" title={annotation.path}>
@@ -500,7 +500,7 @@ export function BrowserAnnotate({ wv, wrapEl, pageZoom, active, onExit, page }: 
         data-browser-annotate-hint
         className="pointer-events-none absolute inset-x-0 top-2 z-30 flex justify-center"
       >
-        <span className="rounded-card border border-border/60 bg-background/90 px-2.5 py-1 text-xs text-muted-foreground shadow-overlay">
+        <span className="rounded-card border border-transparent bg-background/90 px-2.5 py-1 text-xs text-muted-foreground shadow-panel">
           {t('browser.annotateHint')}
           <span className="ml-1.5 text-muted-foreground/70">{t('browser.annotateExit')}</span>
         </span>

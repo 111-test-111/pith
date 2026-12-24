@@ -12,6 +12,20 @@ export async function checkSessionPanel({ evaluate, send, waitFor, click, hover,
       width:button.getBoundingClientRect().width
     }
   })()`)
+  const pressAndCheck = async (selector, check) => {
+    const point = await evaluate(`(()=>{
+      const rect=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect()
+      return {x:rect.x+rect.width/2,y:rect.y+rect.height/2}
+    })()`)
+    await send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point})
+    await send('Input.dispatchMouseEvent', {type:'mousePressed', ...point, button:'left', clickCount:1})
+    try {
+      await pause(250)
+      await check()
+    } finally {
+      await send('Input.dispatchMouseEvent', {type:'mouseReleased', ...point, button:'left', clickCount:1})
+    }
+  }
   const moveAway = async () => {
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 480, y: 480 })
     await pause(200)
@@ -86,7 +100,10 @@ export async function checkSessionPanel({ evaluate, send, waitFor, click, hover,
   const checklist = () => evaluate(`document.querySelector('[data-session-panel-section="todo"] > button').textContent`)
   assert.equal(await checklist(),'任务清单1/3')
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-session-panel-row="one"] > span:last-child')).textDecorationLine`),'line-through')
-  await click('[data-session-panel-section="todo"] button')
+  const todoHeading = '[data-session-panel-section="todo"] > button'
+  await pressAndCheck(todoHeading, async () => {
+    assert.equal(await evaluate(`getComputedStyle(document.querySelector('${todoHeading}')).backgroundColor`), 'rgba(0, 0, 0, 0)', 'pressing a section title keeps its background clear')
+  })
   assert.equal(await evaluate(`!!document.querySelector('[data-session-panel-row="one"]')`), false)
   assert.equal(await checklist(),'任务清单1/3')
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' })
@@ -351,7 +368,11 @@ export async function checkSessionPanel({ evaluate, send, waitFor, click, hover,
   assert.ok(fading.every(([,command])=>command===resting[1]),'no partial background remains after leaving the row')
   assert.deepEqual(fading.at(-1),resting)
   await hover(job+' button')
-  await click(job+' [data-app-icon="ChevronDown"]')
+  await pressAndCheck(job+' [data-app-icon="ChevronDown"]', async () => {
+    const pressed = await jobPaint()
+    assert.notEqual(pressed[0],highlighted[0],'pressing the arrow changes the entire row fill')
+    assert.equal(pressed[1],resting[1],'the command has no independent pressed fill')
+  })
   await moveAway()
   assert.deepEqual(await timeState(),{time:true,arrow:false,gap:6})
   await waitFor(`document.querySelector('${job}').textContent.includes('Checking application types')`)
@@ -363,7 +384,19 @@ export async function checkSessionPanel({ evaluate, send, waitFor, click, hover,
   assert.equal(await jobDetails('last'),'退出码 0打开日志')
   await waitFor(`document.querySelector('[data-session-panel-row="last"]').textContent.includes('Build completed successfully')`)
   assert.equal(await evaluate(`document.querySelector('[data-session-panel-row="last"] [data-bash-command]').textContent.trim()`),'npm run build')
-  await click('[data-session-panel-row="last"] [data-bash-open-log]')
+  const logButton = '[data-session-panel-row="last"] [data-bash-open-log]'
+  const logPaint = () => evaluate(`(()=>{const s=getComputedStyle(document.querySelector('${logButton}'));return {fill:s.backgroundColor,color:s.color}})()`)
+  await moveAway()
+  const idleLog = await logPaint()
+  await hover(logButton)
+  await pause(250)
+  const hoverLog = await logPaint()
+  assert.equal(hoverLog.fill,idleLog.fill,'Open log has no hover fill')
+  assert.notEqual(hoverLog.color,idleLog.color,'Open log text highlights on hover')
+  await pressAndCheck(logButton, async () => {
+    assert.deepEqual(await logPaint(),hoverLog,'pressing Open log keeps only the text highlight')
+  })
+  await waitFor(`fixture.log().then(path => path === '/fixture/last.log')`)
   assert.equal(await evaluate('fixture.log()'),'/fixture/last.log')
   await moveAway()
   await screenshot('session-panel-details')
@@ -391,6 +424,32 @@ export async function checkSessionPanel({ evaluate, send, waitFor, click, hover,
   await checkOverlayCoverage()
   await click('[data-sidebar-tab="git"] button[aria-label="关闭 Git"]')
   await waitFor(`document.querySelector('[data-session-panel="docked"]')`)
+  // Exercise both directions on a list long enough to fold.
+  await evaluate(`fixture.event({type:'subagents_update',sessionPath:'/fixture/chat-0',
+    subagents:Array.from({length:9},(_,i)=>({sessionId:'done-'+i,runId:'run-done-'+i,sessionPath:'/fixture/done-'+i,
+      description:'Review '+i,status:'completed',createdAt:new Date(Date.now()-120000).toISOString(),seq:1}))})`)
+  const more = '[data-session-panel-section=agents] > button[aria-expanded]:last-child'
+  await waitFor(`document.querySelector('${more}')`)
+  const moreStyle = () => evaluate(`(()=>{
+    const button=document.querySelector('${more}'), style=getComputedStyle(button)
+    return {color:style.color,icon:getComputedStyle(button.querySelector('svg')).color,
+      fill:style.backgroundColor,foreground:getComputedStyle(document.body).color}
+  })()`)
+  for (const expanded of [false,true]) {
+    await moveAway()
+    assert.equal(await evaluate(`document.querySelector('${more}').getAttribute('aria-expanded')`),String(expanded))
+    const idle = await moreStyle()
+    await hover(more)
+    await pause(250)
+    const over = await moreStyle()
+    assert.notEqual(over.color,idle.color)
+    assert.equal(over.color,over.foreground)
+    assert.equal(over.icon,over.color)
+    assert.equal(over.fill,'rgba(0, 0, 0, 0)','expansion controls keep a transparent background on hover')
+    await screenshot(expanded ? 'session-panel-show-less' : 'session-panel-show-more')
+    await click(more)
+  }
+  await moveAway()
   await evaluate(`fixture.event({type:'agent_start',sessionPath:'/fixture/chat-0',todos:{toolCallId:'long',items:
     Array.from({length:32}, (_,i)=>({id:'task-'+i,content:i===1?'Check '+('nested/path/'.repeat(12)):'Check '+i,status:i===2?'in_progress':'pending'}))}})`)
   const todo = '[data-session-panel-section="todo"]'

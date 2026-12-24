@@ -1,7 +1,7 @@
 import { createHighlighter, type GrammarState } from 'shiki'
 import type { AgentCodeTokenLines } from '@/components/agents/agent-code'
-import { normalizeCodeThemes } from './code-themes'
-import type { FileHighlightRequest, FileHighlightResponse, FileHighlightSource } from './file-highlight'
+import { DEFAULT_CODE_THEMES, normalizeCodeThemes, shikiTheme } from './code-themes'
+import { HIGHLIGHT_PAGE_LINES, type FileHighlightRequest, type FileHighlightResponse, type FileHighlightSource } from './file-highlight'
 
 interface Checkpoint {
   offset: number
@@ -9,10 +9,18 @@ interface Checkpoint {
 }
 
 async function loadSource({ code, language, lineCount, themes: requestedThemes }: FileHighlightSource) {
-  const themes = normalizeCodeThemes(requestedThemes)
-  const highlighter = await createHighlighter({ themes: [themes.light, themes.dark], langs: [language] })
+  const ids = normalizeCodeThemes(requestedThemes)
+  const themes = { light: shikiTheme(ids.light), dark: shikiTheme(ids.dark) }
+  // Both built-in palettes resolve the same CSS variables in the renderer.
+  // One grammar pass supplies both modes, including all preceding checkpoints.
+  const shared = ids.light === DEFAULT_CODE_THEMES.light && ids.dark === DEFAULT_CODE_THEMES.dark
+  const highlighter = await createHighlighter({ themes: shared ? [themes.light] : Object.values(themes), langs: [language] })
   const checkpoints: Checkpoint[] = [{ offset: 0 }]
-  return { code, highlighter, options: { lang: language, themes: { ...themes } }, checkpoints, stride: Math.max(128, Math.ceil(lineCount / 1024)) }
+  const stride = HIGHLIGHT_PAGE_LINES * Math.ceil(lineCount / (1024 * HIGHLIGHT_PAGE_LINES))
+  const tokenize = (text: string, grammarState?: GrammarState) => shared
+    ? highlighter.codeToTokensBase(text, { lang: language, theme: themes.light, grammarState })
+    : highlighter.codeToTokensWithThemes(text, { lang: language, themes, grammarState })
+  return { code, highlighter, tokenize, checkpoints, stride }
 }
 
 function offsetAfterLines(code: string, offset: number, count: number) {
@@ -35,7 +43,7 @@ function yieldToRequests() {
   })
 }
 
-async function highlightWindow({ code, highlighter, options, checkpoints, stride }: Awaited<ReturnType<typeof loadSource>>, request: FileHighlightRequest) {
+async function highlightWindow({ code, highlighter, tokenize, checkpoints, stride }: Awaited<ReturnType<typeof loadSource>>, request: FileHighlightRequest) {
   const lines: AgentCodeTokenLines = []
   let block = Math.min(Math.floor(request.start / stride), checkpoints.length - 1)
   let lastYield = performance.now()
@@ -44,7 +52,7 @@ async function highlightWindow({ code, highlighter, options, checkpoints, stride
     const { offset, grammarState } = checkpoints[block]
     const nextOffset = end === first + stride && checkpoints[block + 1]
       ? checkpoints[block + 1].offset : offsetAfterLines(code, offset, end - first)
-    const tokens = highlighter.codeToTokensWithThemes(code.slice(offset, nextOffset), { ...options, grammarState })
+    const tokens = tokenize(code.slice(offset, nextOffset), grammarState)
     if (end === first + stride && block + 1 === checkpoints.length) {
       checkpoints.push({ offset: nextOffset, grammarState: highlighter.getLastGrammarState(tokens) })
     }
@@ -57,8 +65,8 @@ async function highlightWindow({ code, highlighter, options, checkpoints, stride
       const row = tokens[line - first].map(token => ({
         content: token.content,
         offset: offset + token.offset,
-        light: token.variants.light?.color,
-        dark: token.variants.dark?.color
+        light: 'variants' in token ? token.variants.light?.color : token.color,
+        dark: 'variants' in token ? token.variants.dark?.color : token.color
       }))
       const nextLineOffset = offsetAfterLines(code, lineOffset, 1)
       // Shiki consumes CRLF as one separator. Source rows are split on LF

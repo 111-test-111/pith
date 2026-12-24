@@ -325,7 +325,7 @@ export function ShortcutsSection() {
                   {(editing && error) || (!editing && rowIssue?.id === id) ? (
                     <p
                       role="alert"
-                      className="pointer-events-none absolute right-0 top-full z-20 mt-1.5 w-max max-w-72 rounded-card border border-border bg-card px-2.5 py-1.5 text-xs leading-ui-tight text-destructive shadow-overlay"
+                      className="pointer-events-none absolute right-0 top-full z-20 mt-1.5 w-max max-w-72 rounded-card border border-transparent bg-card px-2.5 py-1.5 text-xs leading-ui-tight text-destructive shadow-panel"
                     >
                       {editing ? error : rowIssue?.message}
                     </p>

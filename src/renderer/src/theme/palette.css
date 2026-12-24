@@ -1,0 +1,37 @@
+/* DeepSeek Harness desktop palette (ui-theme/design-platform.css).
+ * Retain the two neutral ramps: cards and inline code use the warmer grays. */
+:root {
+  --ink-0: #ffffff;
+  --ink-50: #f9fafb;
+  --ink-60: #f5f6f7;
+  --ink-75: #f1f3f5;
+  --ink-100: #ebeef2;
+  --ink-150: #e9ecf2;
+  --ink-300: #cfd3d6;
+  --ink-400: #adb2b8;
+  --ink-600: #81858c;
+  --ink-700: #61666b;
+  --ink-750: #43454a;
+  --ink-800: #353638;
+  --ink-850: #2c2c2e;
+  --ink-875: #232324;
+  --ink-900: #1b1b1c;
+  --ink-950: #151517;
+  --ink-1000: #0f1115;
+
+  --gray-50: #fafafa;
+  --gray-100: #f5f5f5;
+  --gray-300: #d4d4d4;
+  --gray-600: #545557;
+  --gray-800: #292929;
+  --gray-850: #212123;
+
+  --blue-400: #7aaaff;
+  --blue-500: #4176e6;
+  --green-500: #22c55e;
+  --red-400: #f25a5a;
+  --red-600: #ec1313;
+  --amber-500: #f59e0b;
+  --violet-400: #a78bfa;
+  --violet-600: #7c3aed;
+}

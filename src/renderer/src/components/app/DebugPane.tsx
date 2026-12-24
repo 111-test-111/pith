@@ -46,11 +46,11 @@ function readSplitWidth(): number | undefined {
 
 function statusTone(status: DebugSessionDTO['status']): string {
   switch (status) {
-    case 'running': return 'bg-emerald-500'
-    case 'stopped': return 'bg-amber-500'
-    case 'starting': return 'bg-sky-500 animate-pulse'
-    case 'failed': return 'bg-destructive'
-    default: return 'bg-muted-foreground'
+    case 'running': return 'bg-status-success'
+    case 'stopped': return 'bg-status-warn'
+    case 'starting': return 'bg-status-info animate-pulse'
+    case 'failed': return 'bg-status-error'
+    default: return 'bg-status-idle'
   }
 }
 
@@ -77,7 +77,7 @@ export function DebugPane({ store, debug }: { store: PiStore; debug: DebugStore 
     </div>
   )
   return <div className="sidebar-pane-container flex h-full min-h-0 min-w-0 flex-col">
-    <div className="shrink-0 border-b border-border/60 p-2" data-debug-selector>
+    <div className="shrink-0 border-b app-divider p-2" data-debug-selector>
       <Select value={session.id} onValueChange={select} textClassName="text-xs">
         <SelectTrigger aria-label={t('debug.sessions')} className="min-w-0"><SelectValue className="min-w-0 flex-1 truncate text-left" /></SelectTrigger>
         <SelectContent><FadeScroll className="max-h-[min(24rem,calc(100vh-8rem))] p-1">{sessions.map(target => <SelectItem key={target.id} value={target.id} className="text-xs [overflow-wrap:anywhere]">
@@ -251,7 +251,7 @@ function DebugDetails({ session, debug, cwd, split }: { session: DebugSessionDTO
       <div key={`${variable.variablesReference}:${variable.name}`}>
         <div className="flex min-w-0 items-center">
         <Button variant="ghost" aria-expanded={expandable ? isOpen : undefined} disabled={!expandable}
-          className={cn('h-auto w-full justify-start disabled:opacity-100', 'flex min-w-0 items-center gap-1 rounded-control px-1 py-0.5 font-mono text-code', expandable && 'cursor-pointer hover:bg-muted/60')}
+          className={cn('h-auto w-full justify-start disabled:opacity-100', 'flex min-w-0 items-center gap-1 rounded-control px-1 py-0.5 font-mono text-code', expandable && 'cursor-pointer hover:bg-interactive-hover')}
           style={{ paddingLeft: `${depth * 12 + 4}px` }}
           onClick={expandable ? () => toggleVariables(variable.variablesReference) : undefined}
         >
@@ -281,7 +281,7 @@ function DebugDetails({ session, debug, cwd, split }: { session: DebugSessionDTO
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-background" data-debug-pane data-debug-id={debugId} data-debug-stop={stopId}>
       {/* Header: adapter, target, status, and the stepping controls. */}
-      <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-2">
+      <div className="flex shrink-0 items-center gap-2 border-b app-divider px-3 py-2">
         <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', statusTone(session.status))} />
         <span className="shrink-0 text-xs font-medium text-foreground">{session.adapterLabel}</span>
         <LabelTooltip content={session.target} wrapperClassName="min-w-0 flex-1">
@@ -290,7 +290,7 @@ function DebugDetails({ session, debug, cwd, split }: { session: DebugSessionDTO
         <span className="shrink-0 text-xs text-muted-foreground">{t(`debug.status.${session.status}`)}</span>
       </div>
 
-      <div className="flex shrink-0 items-center gap-0.5 border-b border-border/60 px-2 py-1.5" role="toolbar" aria-label={t('debug.controls')}>
+      <div className="flex shrink-0 items-center gap-0.5 border-b app-divider px-2 py-1.5" role="toolbar" aria-label={t('debug.controls')}>
         {running ? (
           <Tooltip content={t('debug.pause')}>
             <Button variant="ghost" size="icon" className="size-7" aria-label={t('debug.pause')} disabled={launcher || busy !== null} onClick={() => control('pause')}>
@@ -350,7 +350,7 @@ function DebugDetails({ session, debug, cwd, split }: { session: DebugSessionDTO
         ) : null}
       </div>
 
-      {stopped && !core && (session.capabilities?.supportsSteppingGranularity || granularity !== 'statement') ? <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 py-1.5">
+      {stopped && !core && (session.capabilities?.supportsSteppingGranularity || granularity !== 'statement') ? <div className="flex shrink-0 items-center justify-between gap-2 border-b app-divider px-3 py-1.5">
         <span className="text-xs text-muted-foreground">{t('debug.steppingMode')}</span>
         <Select value={granularity} onValueChange={value => debug.setStepping(debugId, value as DebugSteppingGranularity)} textClassName="text-xs">
           <SelectTrigger aria-label={t('debug.steppingMode')} className="w-36"><SelectValue /></SelectTrigger>
@@ -362,8 +362,8 @@ function DebugDetails({ session, debug, cwd, split }: { session: DebugSessionDTO
         </Select>
       </div> : null}
 
-      {actionError ? <p role="alert" className="shrink-0 px-3 py-1 text-xs text-destructive">{t('debug.actionFailed')}</p> : null}
-      {session.error ? <p role="alert" className="shrink-0 whitespace-pre-wrap px-3 py-1 text-xs text-destructive">{session.error}</p> : null}
+      {actionError ? <p role="alert" className="shrink-0 px-3 py-1 text-xs text-error-text">{t('debug.actionFailed')}</p> : null}
+      {session.error ? <p role="alert" className="shrink-0 whitespace-pre-wrap px-3 py-1 text-xs text-error-text">{session.error}</p> : null}
 
       <FadeScroll className="min-h-0 flex-1 p-1">
         <div ref={split.ref} data-debug-columns data-resizable="true" className="pane-columns">
@@ -371,7 +371,7 @@ function DebugDetails({ session, debug, cwd, split }: { session: DebugSessionDTO
         {core ? <p className="px-3 py-2 text-xs text-muted-foreground">{t('debug.coreHint')}</p> : null}
         {stopped && (session.stopDescription || session.stopText || session.stopDiagnostics) ? (
           <div className="space-y-1 px-3 py-2 text-xs" role={session.conditionError ? 'alert' : undefined}>
-            {session.conditionError ? <p className="text-destructive">{t('debug.conditionError')}</p> : null}
+            {session.conditionError ? <p className="text-error-text">{t('debug.conditionError')}</p> : null}
             <p className="whitespace-pre-wrap break-words text-muted-foreground">{[session.stopDescription, session.stopText, session.stopDiagnostics].filter(Boolean).join('\n')}</p>
             {session.conditionError && session.adapterId === 'lldb-dap' ? <p className="text-muted-foreground">{t('debug.lldbConditionHint')}</p> : null}
           </div>
@@ -381,9 +381,9 @@ function DebugDetails({ session, debug, cwd, split }: { session: DebugSessionDTO
           <Button variant="ghost"
             type="button"
             onClick={() => { setSelectedThread(activeThreadId ?? selectedThread); setSelectedFrame(frames[0]?.id); setMemorySelection(undefined); setFrameVisit(visit => visit + 1); openSource(session.location?.file, session.location?.line) }}
-            className="h-auto justify-start flex w-full min-w-0 items-center gap-2 border-b border-border/60 px-3 py-1.5 text-left hover:bg-muted/50"
+            className="h-auto justify-start flex w-full min-w-0 items-center gap-2 border-b app-divider px-3 py-1.5 text-left hover:bg-interactive-hover"
           >
-            <span className="shrink-0 rounded-item bg-amber-500/15 px-1.5 py-0.5 text-caption text-amber-600 dark:text-amber-400">
+            <span className="shrink-0 rounded-item bg-status-warn/15 px-1.5 py-0.5 text-caption text-warn-text">
               {session.stopReason ?? t('debug.status.stopped')}
             </span>
             <span className="min-w-0 truncate font-mono text-code-inline text-foreground">
@@ -396,7 +396,7 @@ function DebugDetails({ session, debug, cwd, split }: { session: DebugSessionDTO
         ) : null}
 
         {/* Breakpoints */}
-        <section aria-label={t('debug.breakpoints')} className="border-b border-border/60 px-3 py-2">
+        <section aria-label={t('debug.breakpoints')} className="border-b app-divider px-3 py-2">
           <h3 className="mb-1 text-xs font-medium text-muted-foreground">{t('debug.breakpoints')}</h3>
           {breakpoints.length === 0 ? (
             <p className="text-xs text-muted-foreground/70">{t('debug.noBreakpoints')}</p>
@@ -405,18 +405,18 @@ function DebugDetails({ session, debug, cwd, split }: { session: DebugSessionDTO
               {breakpoints.map((bp, index) => (
                 <li key={`${bp.file}:${bp.line}:${index}`}>
                   <Button variant="ghost" type="button" onClick={() => openSource(bp.file, bp.line)}
-                    className="h-auto justify-start flex w-full min-w-0 items-center gap-2 rounded-control px-1 py-0.5 text-left hover:bg-muted/50">
-                    <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', bp.verified ? 'bg-destructive' : 'bg-muted-foreground/40')} />
+                    className="h-auto justify-start flex w-full min-w-0 items-center gap-2 rounded-control px-1 py-0.5 text-left hover:bg-interactive-hover">
+                    <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', bp.verified ? 'bg-status-error' : 'bg-status-idle')} />
                     <MiddleEllipsis name={bp.file} className="min-w-0 flex-1 font-mono text-xs text-foreground" />
                     <span className="shrink-0 font-mono text-xs text-muted-foreground">{bp.line}</span>
                     {!bp.verified ? <span className="shrink-0 text-caption text-muted-foreground/70">{t('debug.unverified')}</span> : null}
                   </Button>
                   {bp.message ? <p className="whitespace-pre-wrap break-words px-1 text-xs text-muted-foreground">{bp.message}</p> : null}
                   {bp.condition ? <p className="break-words px-1 font-mono text-code text-muted-foreground">{bp.condition}</p> : null}
-                  {bp.conditionStatus ? <p className={cn('px-1 text-caption', bp.conditionStatus === 'error' ? 'text-destructive' : 'text-muted-foreground')}>
+                  {bp.conditionStatus ? <p className={cn('px-1 text-caption', bp.conditionStatus === 'error' ? 'text-error-text' : 'text-muted-foreground')}>
                     {t(bp.conditionStatus === 'error' ? 'debug.conditionError' : 'debug.conditionUnvalidated')}
                   </p> : null}
-                  {bp.conditionError ? <p className="whitespace-pre-wrap break-words px-1 text-xs text-destructive">{bp.conditionError}</p> : null}
+                  {bp.conditionError ? <p className="whitespace-pre-wrap break-words px-1 text-xs text-error-text">{bp.conditionError}</p> : null}
                 </li>
               ))}
             </ul>
@@ -425,7 +425,7 @@ function DebugDetails({ session, debug, cwd, split }: { session: DebugSessionDTO
 
         {/* Threads + call stack (stopped only) */}
         {stopped ? (
-          <section aria-label={t('debug.stack')} className="border-b border-border/60 px-3 py-2">
+          <section aria-label={t('debug.stack')} className="border-b app-divider px-3 py-2">
             {threads.length > 1 ? (
               <div className="mb-1.5 flex flex-wrap gap-1" role="group" aria-label={t('debug.threads')}>
                 {threads.map((thread) => (
@@ -436,7 +436,7 @@ function DebugDetails({ session, debug, cwd, split }: { session: DebugSessionDTO
 
                     }}
                     className={cn('rounded-item px-1.5 py-0.5 text-xs',
-                      thread.id === selectedThread ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-muted/60')}>
+                      thread.id === selectedThread ? 'bg-surface-selected text-foreground' : 'text-muted-foreground hover:bg-interactive-hover')}>
                     {thread.name}
                   </Button>
                 ))}
@@ -449,7 +449,7 @@ function DebugDetails({ session, debug, cwd, split }: { session: DebugSessionDTO
                   <Button variant="ghost" type="button"
                     onClick={() => { setSelectedFrame(frame.id); setMemorySelection(undefined); setFrameVisit(visit => visit + 1); openSource(frame.file, frame.line) }}
                     className={cn('h-auto justify-start flex w-full min-w-0 items-center gap-2 rounded-control px-1 py-0.5 text-left',
-                      frame.id === selectedFrame ? 'bg-accent' : 'hover:bg-muted/50')}>
+                      frame.id === selectedFrame ? 'bg-surface-selected' : 'hover:bg-interactive-hover')}>
                     <span className="shrink-0 font-mono text-code-inline text-foreground">{frame.name}</span>
                     <span className="min-w-0 flex-1 truncate font-mono text-caption text-muted-foreground">
                       {frame.file ? `${frame.file}${frame.line !== undefined ? `:${frame.line}` : ''}` : frame.instructionPointerReference ?? frame.source?.name ?? ''}
@@ -471,7 +471,7 @@ function DebugDetails({ session, debug, cwd, split }: { session: DebugSessionDTO
         {stopped ? (['variables', 'registers'] as const).map(group => {
           const entries = scopes.filter(scope => (scope.presentationHint === 'registers' || scope.name.toLowerCase() === 'registers') === (group === 'registers'))
           if (group === 'registers' && !entries.length) return null
-          return <section key={group} aria-label={t(group === 'registers' ? 'debug.registers' : 'debug.variables')} className="border-b border-border/60 px-3 py-2">
+          return <section key={group} aria-label={t(group === 'registers' ? 'debug.registers' : 'debug.variables')} className="border-b app-divider px-3 py-2">
             <h3 className="mb-1 text-xs font-medium text-muted-foreground">{t(group === 'registers' ? 'debug.registers' : 'debug.variables')}</h3>
             <div>
               {entries.map((scope) => (
@@ -479,7 +479,7 @@ function DebugDetails({ session, debug, cwd, split }: { session: DebugSessionDTO
                   <Button variant="ghost" type="button"
                     aria-expanded={expanded.has(scope.variablesReference)}
                     onClick={() => toggleVariables(scope.variablesReference)}
-                    className="h-auto justify-start flex w-full items-center gap-1 rounded-control px-1 py-0.5 text-left text-xs font-medium text-foreground hover:bg-muted/50">
+                    className="h-auto justify-start flex w-full items-center gap-1 rounded-control px-1 py-0.5 text-left text-xs font-medium text-foreground hover:bg-interactive-hover">
                     {expanded.has(scope.variablesReference)
                       ? <ChevronDown aria-hidden="true" className="size-3 text-muted-foreground" />
                       : <ChevronRight aria-hidden="true" className="size-3 text-muted-foreground" />}
@@ -496,7 +496,7 @@ function DebugDetails({ session, debug, cwd, split }: { session: DebugSessionDTO
         }) : null}
 
         {/* Watch expressions */}
-        {!core ? <section aria-label={t('debug.watch')} className="border-b border-border/60 px-3 py-2">
+        {!core ? <section aria-label={t('debug.watch')} className="border-b app-divider px-3 py-2">
           <h3 className="mb-1 text-xs font-medium text-muted-foreground">{t('debug.watch')}</h3>
           <form className="mb-1.5 flex items-center gap-1" onSubmit={(event) => { event.preventDefault(); addWatch() }}>
             <Input
@@ -518,7 +518,7 @@ function DebugDetails({ session, debug, cwd, split }: { session: DebugSessionDTO
                 return (
                   <li key={expression} className="group flex min-w-0 items-center gap-1.5 rounded-control px-1 py-0.5">
                     <span className="shrink-0 font-mono text-code-inline text-foreground">{expression}</span>
-                    <span className={cn('min-w-0 flex-1 truncate font-mono text-code-inline', result?.error ? 'text-destructive' : 'text-muted-foreground')}>
+                    <span className={cn('min-w-0 flex-1 truncate font-mono text-code-inline', result?.error ? 'text-error-text' : 'text-muted-foreground')}>
                       {result?.result ?? (stopped ? '…' : '—')}
                     </span>
                     <Button

@@ -1,4 +1,5 @@
 // beui.dev/components/agents/context-meter
+// local patch (pi-app): match the context chart palette in the meter and legend.
 // local patch (pi-app): only the bar and list. The composer owns the trigger,
 // popover, live usage, labels and formatting.
 import { useState } from "react";
@@ -19,7 +20,7 @@ export interface ContextSegment {
 const FILL = { type: "spring", duration: 0.55, bounce: 0.18 } as const;
 const BAR_DELAY = 0.12;
 const BAR_STAGGER = 0.05;
-const SHADES = ["bg-primary", "bg-primary/65", "bg-primary/40", "bg-primary/25"];
+const SHADES = ["bg-chart-messages", "bg-chart-tools", "bg-chart-system", "bg-chart-other"];
 
 const LIST: Variants = {
   hidden: {},

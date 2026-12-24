@@ -243,7 +243,7 @@ export function SettingsPage({ open, onBack, requestedSection, ...sectionProps }
           {/* The page owns its exit. Hidden retained sections and persistent
               overlay owners must not extend the page's presence lifetime. */}
           <PresenceContext.Provider value={null}>
-          <WindowTitlebar className="gap-1.5 border-b border-border/50">
+          <WindowTitlebar className="gap-1.5 app-title-rule">
             <Button variant="ghost" size="icon" aria-label={t('settings.back')} onClick={onBack}>
               <ArrowLeft className="size-4" />
             </Button>
@@ -256,7 +256,7 @@ export function SettingsPage({ open, onBack, requestedSection, ...sectionProps }
             variant="pill"
             className="@container/settings flex min-h-0 flex-1"
           >
-            <div className="my-4 ml-2 mr-1 flex w-14 shrink-0 flex-col rounded-card bg-card @min-[56rem]/settings:ml-4 @min-[56rem]/settings:mr-2 @min-[56rem]/settings:w-60">
+            <div className="my-4 ml-2 mr-1 flex w-14 shrink-0 flex-col rounded-card bg-surface-layer-2 @min-[56rem]/settings:ml-4 @min-[56rem]/settings:mr-2 @min-[56rem]/settings:w-60">
               <FadeScroll className="min-h-0 overscroll-contain" contentClassName="p-1.5">
                 <TabsList className="flex flex-col items-stretch bg-transparent p-0">
                   {SECTIONS.map((entry) => (

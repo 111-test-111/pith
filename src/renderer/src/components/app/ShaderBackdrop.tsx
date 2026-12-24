@@ -32,7 +32,7 @@ function resolveColor(expression: string): string | null {
 
 function buildPalette(): string[] {
   const mix = (primary: number) =>
-    resolveColor(`color-mix(in oklch, var(--primary) ${primary}%, var(--background))`)
+    resolveColor(`color-mix(in oklch, var(--action-fill) ${primary}%, var(--background))`)
   return [mix(60), mix(30), resolveColor('var(--background)')].filter(
     (color): color is string => Boolean(color)
   )

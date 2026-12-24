@@ -1,0 +1,81 @@
+/* Menu glass is independent of both the page and solid dialog surfaces. */
+:root {
+  --menu-fill: rgb(252 253 254 / 70%);
+  --menu-group-fill: rgb(248 249 250 / 94%);
+  --menu-icon: var(--ink-800);
+  --tooltip-fill: var(--ink-850);
+  --toast-fill: var(--ink-800);
+  --toast-action: var(--blue-400);
+}
+
+.dark {
+  --menu-fill: rgb(48 49 54 / 64%);
+  --menu-group-fill: rgb(48 49 54 / 94%);
+  --menu-icon: var(--ink-100);
+  --tooltip-fill: var(--ink-750);
+  --toast-fill: var(--ink-750);
+}
+
+@layer components {
+  .app-menu-surface {
+    position: relative;
+    isolation: isolate;
+    --menu-material: var(--menu-fill);
+    background-color: var(--menu-material);
+    color: var(--text-primary);
+  }
+
+  /* Blur only the paint layer, not an ancestor of a nested submenu. A list
+   * that scrolls its own box needs the fill fixed to its scrollport instead. */
+  .app-menu-surface:not(.overflow-y-auto, .overflow-auto)::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+  .app-menu-surface:not(.overflow-y-auto, .overflow-auto)::before,
+  .app-menu-surface:is(.overflow-y-auto, .overflow-auto) {
+    backdrop-filter: blur(40px) saturate(150%);
+  }
+
+  .app-menu-backing {
+    position: fixed;
+    top: anchor(top);
+    left: anchor(left);
+    width: anchor-size(width, 0px);
+    height: anchor-size(height, 0px);
+    z-index: -1;
+    background: var(--surface-base);
+    pointer-events: none;
+  }
+
+  /* Unbacked menus over native vibrancy must stay legible even when Chromium
+   * cannot sample the page. Use the same near-opaque paint as group headings. */
+  html[data-platform='darwin'] .app-menu-surface:not([data-menu-backed]) {
+    --menu-material: var(--menu-group-fill);
+  }
+  @supports not (backdrop-filter: blur(1px)) {
+    .app-menu-surface { --menu-material: var(--menu-group-fill); }
+  }
+  .app-menu-group-header {
+    background-color: var(--menu-group-fill);
+    color: var(--text-tertiary);
+  }
+
+  /* Inverse labels include rich chart readouts, room activity and shortcuts.
+   * Keep their nested text and keycaps readable in either window theme. */
+  .app-tooltip,
+  .app-toast {
+    --foreground: var(--ink-0);
+    --muted-foreground: rgb(255 255 255 / 82%);
+    --border: rgb(255 255 255 / 20%);
+    --destructive: color-mix(in srgb, var(--status-error), white 55%);
+    color: var(--foreground);
+  }
+  .app-tooltip {
+    --card: color-mix(in srgb, var(--tooltip-fill), white 18%);
+    background-color: var(--tooltip-fill);
+  }
+}

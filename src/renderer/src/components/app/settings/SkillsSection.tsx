@@ -69,7 +69,7 @@ export function SkillsSection() {
   return (
     <div className="space-y-4">
       {data.skillDiagnostics.length > 0 ? (
-        <div className="space-y-1.5 rounded-xl border border-border/70 bg-card px-3 py-2">
+        <div className="space-y-1.5 rounded-xl border border-border-l4 bg-card px-3 py-2">
           {data.skillDiagnostics.map((diagnostic, index) => (
             <p key={index} className="break-words text-xs text-muted-foreground">
               <span className="font-medium text-destructive">{diagnostic.type}</span>{' '}
@@ -115,7 +115,7 @@ export function SkillsSection() {
                   aria-hidden
                   className={cn(
                     'size-1.5 shrink-0 rounded-full',
-                    skill.disableModelInvocation ? 'bg-muted-foreground/40' : 'bg-primary'
+                    skill.disableModelInvocation ? 'bg-muted-foreground/40' : 'bg-status-success'
                   )}
                 />
               </TabsTrigger>

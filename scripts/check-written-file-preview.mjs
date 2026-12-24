@@ -143,6 +143,8 @@ if (checkPreference) {
   window.pi = {onBashTask:()=>()=>{},listBashTasks:async()=>[]};
   const store = new PiStore();
   const delivery = {type:'toolCall',id:'deliver-report',name:'present',arguments:{}};
+  const fence = String.fromCharCode(96).repeat(3);
+  const example = fence+'diff\\n'+files[4].patch+'\\n'+fence;
   const messages = [
     {role:'user',timestamp:1,content:'Update the file and deliver the report.'},
     {role:'assistant',timestamp:2,stopReason:'toolUse',content:[calls[0],delivery]},
@@ -151,7 +153,7 @@ if (checkPreference) {
       details:{kind:'pith-present-v1',files:[{path:'/fixture/report.txt',size:42}]}},
     {role:'assistant',timestamp:5,stopReason:'stop',content:[{type:'text',text:'The update is complete.'}]},
     {role:'user',timestamp:6,content:'What should I check next?'},
-    {role:'assistant',timestamp:7,stopReason:'stop',content:[{type:'text',text:'The next step is to confirm the configuration.\\n\\n'.repeat(36)}]}
+    {role:'assistant',timestamp:7,stopReason:'stop',content:[{type:'text',text:'The next step is to confirm the configuration.\\n\\n'.repeat(36)+example}]}
   ];
   store.applySnapshot({sessionId:'changes',sessionPath:'/fixture/changes.jsonl',cwd:'/fixture',messages,isStreaming:false,model:null,thinkingLevel:'off'});
   const h = React.createElement;
@@ -632,6 +634,15 @@ app.on('window-all-closed',()=>app.quit());`)
   const navChecked = value => `${navCheckbox}?.getAttribute('aria-checked') === '${value}'`
   await waitFor(`${checked(true)} && !!${list}`, 'the file changes preference starts on and lists the committed write beneath the reply')
   await waitFor(`${navChecked(true)} && !!${rail}`, 'turn navigation starts on in a scrollable conversation')
+  const layouts = `document.querySelectorAll('[role="radiogroup"][aria-label="Default diff layout"] [role="radio"]')`
+  const markdownToggle = `document.querySelector('#preference-chat [data-code-block] [data-diff-layout-toggle]')`
+  const reviewSplit = `document.querySelector('[data-diff-layout-toggle]:not(#preference-chat *)')?.getAttribute('aria-pressed')`
+  const markdownSplit = `document.querySelector('#preference-chat [data-code-block] [data-diff-split]')`
+  await waitFor(`${layouts}[0]?.getAttribute('aria-checked')==='true' && ${reviewSplit}==='false' && ${markdownToggle}?.getAttribute('aria-pressed')==='false'`, 'Review and Markdown start stacked')
+  await evaluate(`${layouts}[1].click()`)
+  await waitFor(`${reviewSplit}==='true' && !!${markdownSplit}`, 'changing the default updates both mounted diffs')
+  await evaluate(`${markdownToggle}.click()`)
+  await waitFor(`!${markdownSplit} && ${reviewSplit}==='true' && ${layouts}[1].getAttribute('aria-checked')==='true'`, 'the Markdown override affects neither Review nor the default')
   const widthWithRail = await evaluate(`${transcript}.getBoundingClientRect().width`)
   await evaluate(`window.preferenceTranscript = ${transcript}; ${navCheckbox}.click()`)
   await waitFor(`${navChecked(false)} && !${rail}`, 'turn navigation disappears immediately when switched off')
@@ -652,6 +663,9 @@ app.on('window-all-closed',()=>app.quit());`)
   const priorDocument = await evaluate('performance.timeOrigin')
   await send('Page.reload')
   await waitFor(`performance.timeOrigin !== ${priorDocument} && ${checked(false)} && ${navChecked(false)}`, 'reloading restores both off preferences')
+  await waitFor(`${layouts}[1]?.getAttribute('aria-checked')==='true' && ${reviewSplit}==='true' && !!${markdownSplit}`, 'reload restores the saved layout without the local override')
+  await evaluate(`${layouts}[0].click()`)
+  await waitFor(`${reviewSplit}==='false' && !${markdownSplit}`, 'both diffs return to stacked')
   assert.equal(await evaluate(`!!${list}`), false, 'the reloaded chat starts with the list hidden')
   assert.equal(await evaluate(`!!${rail}`), false, 'the reloaded chat starts with turn navigation hidden')
   await evaluate(`${checkbox}.click(); ${navCheckbox}.click()`)

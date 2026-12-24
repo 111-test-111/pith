@@ -1,6 +1,6 @@
 import type { PithGlyphSet } from './icons'
 import { UI_ICON_SIZE } from './icon-metrics'
-import { DSH_ARTWORK, DSH_MEDIUM, DSH_REGULAR } from './dsh-artwork'
+import { DSH_ARTWORK, DSH_MEDIUM, DSH_PAPERCLIP, DSH_REGULAR } from './dsh-artwork'
 import { dot, flip, ring, rotate, transform, type Mark, type Part, type PithGlyph } from './pith-glyph'
 
 // Keep native coordinates for the artwork and additions. The adapter uses a
@@ -19,8 +19,7 @@ function fit(parts: readonly Part[], viewBox = '0 0 16 16', width = DSH_REGULAR)
 type Catalog = typeof DSH_ARTWORK
 type FlatGlyph = { [K in keyof Catalog]: Catalog[K]['paths'] extends readonly Mark[] ? K : never }[keyof Catalog]
 
-function native(key: FlatGlyph, weight = DSH_REGULAR) {
-  const source = DSH_ARTWORK[key]
+function fitNative(source: Catalog[FlatGlyph], weight = DSH_REGULAR) {
   const marks = weight === DSH_MEDIUM && 'medium' in source ? source.medium : source.paths
   const paths = marks.map(([tag, props]): Mark => {
     // A filled point or outlined-to-path detail must not inherit the host stroke.
@@ -34,6 +33,8 @@ function native(key: FlatGlyph, weight = DSH_REGULAR) {
   return fit(paths, source.viewBox, weight)
 }
 
+const native = (key: FlatGlyph, weight = DSH_REGULAR) => fitNative(DSH_ARTWORK[key], weight)
+export const dshPaperclip = /* @__PURE__ */ fitNative(DSH_PAPERCLIP)
 const draw = (...parts: Part[]) => fit(parts)
 const add = (base: PithGlyph, ...parts: Part[]): PithGlyph => ({
   ...base, paths: [...base.paths, ...draw(...parts).paths]
@@ -56,7 +57,6 @@ function navigation() {
   const external = draw('M7.5 2.5h-5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-5M6 10l8.5-8.5M9 1.5h4.5a1 1 0 0 1 1 1V7')
   const forward = draw('M9.5 2.5 14 7a.7.7 0 0 1 0 1l-4.5 4.5M14 7.5H6a4.5 4.5 0 0 0-4.5 4.5v1.5')
   const pin = native('pin-outline')
-  const clip = native('paperclip-outline')
   return {
     Home: draw('M1.5 7.25a1 1 0 0 1 .35-.76l5.5-4.72a1 1 0 0 1 1.3 0l5.5 4.72a1 1 0 0 1 .35.76v6.25a1 1 0 0 1-1 1h-4v-5h-3v5h-4a1 1 0 0 1-1-1Z'),
     ArrowUp: arrow, ArrowDown: rotate(arrow, 180), ArrowLeft: rotate(arrow, -90), ArrowRight: rotate(arrow, 90),
@@ -87,7 +87,7 @@ function navigation() {
     InstallingUpdates: draw(circle, 'M8 4v7m-3-3 3 3 3-3'),
     Pin: pin, PinLocation: pin, LicensePin: native('pin-fill'),
     PinOff: draw('M1 1l14 14M7 4.8l3-3.1 3.2 2.25-2.3 4.2.55 2.55M4.9 5.7l-1.6.45-.8 1.1 8.2 5.75.7-.95M6.5 10l-3.1 4.25'),
-    Paperclip: clip, AttachFile: clip, Search: search,
+    Paperclip: dshPaperclip, AttachFile: dshPaperclip, Search: search,
     ZoomIn: add(search, 'M4 6.5h5M6.5 4V9'), ZoomOut: add(search, 'M4 6.5h5'),
     SearchX: add(search, 'M4.5 4.5l4 4m0-4-4 4'), SearchCode: add(search, 'M5.5 4.5l-2 2 2 2m2.25-4 2 2-2 2'),
     Trash2: native('trash-outline')

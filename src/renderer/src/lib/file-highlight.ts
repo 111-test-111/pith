@@ -1,6 +1,9 @@
 import type { AgentCodeLanguage, AgentCodeTokenLines } from '@/components/agents/agent-code'
 import type { CodeThemes } from './code-themes'
 
+/** Align fetches with grammar checkpoints for incremental scrolling. */
+export const HIGHLIGHT_PAGE_LINES = 64
+
 export interface FileHighlightSource {
   code: string
   language: AgentCodeLanguage

@@ -316,7 +316,7 @@ export function RoomConversation({
   return (
     <section className={cn('rooms-conversation min-h-0 min-w-0 flex-1', desktopMembersOpen && 'rooms-panel-open')}
       data-room-conversation={roomId} aria-labelledby="room-title">
-      <header className="rooms-conversation-header flex min-w-0 items-center gap-2 border-b border-border/60 px-4 py-3 sm:px-5">
+      <header className="rooms-conversation-header flex min-w-0 items-center gap-2 border-b app-divider px-4 py-3 sm:px-5">
         {listToggle}
         <Button variant="ghost" size="icon" aria-label={t('rooms.backToList')} className="rooms-back size-8 shrink-0" onClick={onBack}>
           <ChevronLeft className="size-4" aria-hidden="true" />

@@ -66,7 +66,7 @@ function BotPresetCard({ presetId, installed, onAdded, modelName }: {
     }
   }
 
-  return <li className="flex min-w-0 flex-col gap-2.5 rounded-card border border-border/70 bg-card px-3.5 py-3">
+  return <li className="flex min-w-0 flex-col gap-2.5 rounded-card border border-border-l4 bg-card px-3.5 py-3">
     <div className="flex min-w-0 items-center justify-between gap-2">
       <h4 className="flex min-w-0 items-center gap-2 text-sm font-medium text-foreground">
         <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />

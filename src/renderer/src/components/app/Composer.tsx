@@ -599,7 +599,7 @@ export function Composer({
                       editorRef.current?.focus({ preventScroll: true })
                       void changeMode('normal')
                     }}
-                    className="group h-8 gap-1.5 px-2 text-xs text-primary hover:bg-muted hover:text-primary"
+                    className="group h-8 gap-1.5 px-2 text-xs text-primary hover:bg-interactive-hover hover:text-primary"
                   >
                     <span aria-hidden="true" className="relative size-4 shrink-0">
                       <NotebookPen className="absolute inset-0 size-4 transition-opacity group-hover:opacity-0" />
@@ -611,7 +611,7 @@ export function Composer({
                 {goalEnabled ? <Button type="button" variant="ghost" size="sm" data-goal-mode-control=""
                   aria-label={t('goal.exit')} aria-pressed="true" disabled={readOnly || goalPending || !sessionPath}
                   onMouseDown={event => event.preventDefault()} onClick={() => { editorRef.current?.focus({ preventScroll: true }); onGoalModeChange?.(false) }}
-                  className="group h-8 gap-1.5 px-2 text-xs text-primary hover:bg-muted hover:text-primary">
+                  className="group h-8 gap-1.5 px-2 text-xs text-primary hover:bg-interactive-hover hover:text-primary">
                   <span aria-hidden="true" className="relative size-4 shrink-0">
                     <Target className="absolute inset-0 size-4 transition-opacity group-hover:opacity-0" />
                     <X className="absolute inset-0 size-4 opacity-0 transition-opacity group-hover:opacity-100" />

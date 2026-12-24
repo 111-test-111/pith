@@ -140,7 +140,7 @@ export function BotsSection({ active }: { active: boolean }) {
           <Plus aria-hidden="true" className="size-4" />{t('bots.create')}
         </Button>
       </>}>
-        {catalog.bots.length ? <ul className="divide-y divide-border/60">
+        {catalog.bots.length ? <ul className="divide-y-(length:--app-frame-width) divide-border-l2">
           {catalog.bots.map(bot => {
             const displayName = roomDisplayName(bot, t)
             const description = bot.presetId ? t(`bots.market.${bot.presetId}.description`) : bot.description
@@ -411,7 +411,7 @@ function BotEditor({ seed, latest, models, modelsError, onRetryModels, onSaved, 
           </div> : null}
           <div className="mt-4 flex shrink-0 justify-end gap-2">
             <Button variant="ghost" size="sm" disabled={saving} onClick={requestClose}>{t('common.cancel')}</Button>
-            <Button type="submit" size="sm" disabled={saving || stale || removed || !dirty}>{t(saving ? 'common.saving' : 'common.save')}</Button>
+            <Button type="submit" variant="primary" size="sm" disabled={saving || stale || removed || !dirty}>{t(saving ? 'common.saving' : 'common.save')}</Button>
           </div>
         </form>
       </CenterMorphModalContent>

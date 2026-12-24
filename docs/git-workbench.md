@@ -1,6 +1,6 @@
 # Git workbench
 
-The right rail's Git pane operates on the whole repository containing the active workspace, including linked worktrees. The pane always displays the repository root; a workspace opened below that root does not silently restrict repository operations. Projectless and read-only child/scheduled conversations cannot mutate repositories.
+The right rail's Git pane operates on the whole repository containing the active workspace, including linked worktrees. Opening a workspace below the repository root keeps the whole repository in scope. Projectless and read-only child/scheduled conversations cannot mutate repositories.
 
 ## Ownership and admission
 
@@ -23,6 +23,8 @@ Revisions include HEAD/status, index contents, Git configuration and dirty-file 
 - Fetch remotes, fast-forward-only pull, ordinary push and explicit first-push upstream selection. No force push, automatic stash or reset-hard. Repository facts expose remote names rather than credential-bearing configuration. Reads have a 15-second deadline; write and network commands allow two minutes and remain cancellable. Terminal authentication/editor prompts are disabled.
 - Manual refresh plus visible-pane polling/focus refresh. Superseded requests cannot replace another workspace or file's result. Pane reopening and width changes preserve the selected view, selection, drafts and read state.
 
+The toolbar’s view button opens Changes, History and Graph with a checkmark beside the current view. In Changes, the toolbar shows the number of changed files and the added and deleted line totals. The branch button fits its label while the search panel keeps enough room for branch names. In narrow panes, More actions contains Fetch, Pull, Push and Refresh.
+
 Changes and History use the named sidebar container for their layout. At 48rem and wider, the source list stays left and the selected file diff or commit inspector opens right. The Changes composer occupies the left column while the diff spans its full height. Narrow panes stack list and inspector and keep the composer at the bottom. The inspector combines commit metadata/files with an independently scrollable diff, shares its composition with the graph, and has its own loading/error state. Closing it preserves history pagination/scroll; changing width retains the same list, editor and diff nodes without new reads.
 
 The diff header's Wrap lines button applies to every section of a patch, including rename and mode-only patches. Changes, History and Graph share the conversation's saved Git wrapping preference.
@@ -39,7 +41,7 @@ All paths are exact literal repository-relative paths obtained from Git's NUL-de
 
 ## Multi-branch graph
 
-The graph toggle is in the repository-directory row immediately before Refresh. Its selected state replaces everything below that row with a graph, hiding the checkout toolbar, Changes/History tabs and commit composer. Turning it off returns to the preceding Changes or History view and preserves the draft. The checkout branch does not act as a graph filter. HEAD, local branches, remote branches and commit tags decorate graph nodes; browsing nodes never checks out a branch.
+Choosing Graph replaces the list and commit composer below the toolbar. Switching back to Changes restores the draft. The checkout branch does not act as a graph filter. HEAD, local branches, remote branches and commit tags decorate graph nodes; browsing nodes never checks out a branch.
 
 Main traverses explicit public tips in topological order, including detached HEAD and annotated/nested commit tags, excluding private checkpoint refs. Each 50-row page pins the full ref frontier, HEAD, traversal configuration and shallow/graft boundaries. A before/after validation rejects ref changes even when the checkout remains unchanged. Offset requests cannot append rows from another frontier. Main keeps eight bounded pages; renderer keeps at most 5,000 commits and 8 MiB of metadata, preserves unchanged layout/page identity on polling, and reloads rather than combining stale pages. Bodies and first-parent file lists load only when a commit is selected; existing immutable-commit diff reads are reused.
 

@@ -1,8 +1,10 @@
 import { lstat } from 'node:fs/promises'
-import type { GitChange, GitLineStats, GitRepository } from '../../shared/git'
+import type { GitChange, GitCommitFile, GitLineStats, GitRepository } from '../../shared/git'
 import { GitFailure } from './errors'
 import { GitRunner } from './runner'
 import { entryPath, mapBounded, MAX_FILES, readPreviewFile } from './repository'
+
+const NUMSTAT_FLAGS = ['--numstat', '-z', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color']
 
 /** Only the first two tabs are delimiters; paths can contain tabs/newlines. */
 export function parseNumstat(text: string): Map<string, GitLineStats> {
@@ -63,10 +65,29 @@ export class GitStatistics {
     while (this.untracked.size > MAX_FILES) this.untracked.delete(this.untracked.keys().next().value!)
     return stats
   }
+  async commitFiles(root: string, commit: string, parent?: string): Promise<GitCommitFile[]> {
+    const flags = ['--raw', ...NUMSTAT_FLAGS]
+    const args = parent ? ['diff', ...flags, parent, commit, '--'] : ['diff-tree', '--root', '--no-commit-id', '-r', ...flags, commit, '--']
+    const { stdout } = await this.runner.run(root, args, { strictUtf8: true })
+    // --raw precedes --numstat. With --no-renames each status has exactly one literal path.
+    const raw = /:(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ ([A-Z])\0([^\0]+)\0/y
+    const entries = []
+    while (stdout[raw.lastIndex] === ':') {
+      const match = raw.exec(stdout)
+      if (!match) throw new GitFailure('unsupported')
+      if (entries.length >= MAX_FILES) throw new GitFailure('output-limit')
+      const [, before, after, status, path] = match
+      entries.push({ status, path, submodule: before === '160000' || after === '160000' })
+    }
+    const counts = parseNumstat(stdout.slice(raw.lastIndex))
+    return mapBounded(entries, async ({ status, path, submodule }) => {
+      await entryPath(root, path)
+      return { status, path, stats: submodule ? null : counts.get(path) ?? null }
+    })
+  }
   async files(repo: Pick<GitRepository, 'root' | 'files'>, scope?: { config: string[]; paths: string[] }): Promise<GitChange[]> {
-    const flags = ['--numstat', '-z', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color']
     const readouts = await mapBounded([
-      [...flags, '--cached'], flags
+      [...NUMSTAT_FLAGS, '--cached'], NUMSTAT_FLAGS
     ], args => this.runner.run(repo.root, [...(scope?.config ?? []), 'diff', ...args, '--', ...(scope?.paths ?? [])], { strictUtf8: true }))
     const staged = parseNumstat(readouts[0].stdout), worktree = parseNumstat(readouts[1].stdout)
     return mapBounded(repo.files, async file => ({

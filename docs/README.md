@@ -49,6 +49,7 @@ Start with [README](../README.md) for the product, setup and development command
 | [File previews](file-preview.md) | Local Office and TeX PDF previews, bounded archive/data readers, structured trees, automatic text decoding and cached diffs |
 | [Session sidebar](session-sidebar.md) | Projects, custom groups, timeline, archive and presentation preferences |
 | [Floating surface motion](overlay-motion.md) | Shared picker, menu, tooltip and dialog entrances, exits and reduced motion |
+| [Desktop colors](desktop-colors.md) | Color roles, accent preferences, window materials and independent content palettes |
 | [Typography](typography.md) | Independent interface/content/code sizes, text ownership, line metrics and persistence |
 | [Code highlighting](code-highlighting.md) | Shared light/dark palettes, searchable theme choices, live updates and cache identity |
 | [Tool result views](tool-result-views.md) | Search highlighting, file-list artwork, source tokens, navigation and bounded expanded output |

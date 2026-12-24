@@ -39,8 +39,8 @@ export function SettingsList({ children, leadingDivider, ...props }: Omit<Compon
 }) {
   return (
     <div {...props} className={cn(
-      'min-w-0 *:border-border/70 [&>:not(:first-child,[role=alert],[role=status])]:border-t',
-      leadingDivider && '[&>:first-child]:border-t'
+      'min-w-0 *:border-border-l2 [&>:not(:first-child,[role=alert],[role=status])]:border-t-(length:--app-frame-width)',
+      leadingDivider && '[&>:first-child]:border-t-(length:--app-frame-width)'
     )}>
       {children}
     </div>

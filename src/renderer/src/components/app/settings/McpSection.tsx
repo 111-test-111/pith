@@ -110,12 +110,12 @@ type LoginTarget = {
 
 const STATUS_META: Record<McpRuntimeStatus, { dot: string; labelKey: MessageKey }> = {
   configured: { dot: 'border border-muted-foreground/50', labelKey: 'mcp.status.configured' },
-  connecting: { dot: 'bg-sky-500', labelKey: 'mcp.status.connecting' },
-  connected: { dot: 'bg-emerald-500', labelKey: 'mcp.status.connected' },
+  connecting: { dot: 'bg-status-info', labelKey: 'mcp.status.connecting' },
+  connected: { dot: 'bg-status-success', labelKey: 'mcp.status.connected' },
   disconnected: { dot: 'border border-muted-foreground/50', labelKey: 'mcp.status.disconnected' },
-  failed: { dot: 'bg-destructive', labelKey: 'mcp.status.failed' },
-  'needs-auth': { dot: 'bg-amber-500', labelKey: 'mcp.status.needsAuth' },
-  disabled: { dot: 'bg-muted-foreground/40', labelKey: 'mcp.status.disabled' }
+  failed: { dot: 'bg-status-error', labelKey: 'mcp.status.failed' },
+  'needs-auth': { dot: 'bg-status-warn', labelKey: 'mcp.status.needsAuth' },
+  disabled: { dot: 'bg-status-idle', labelKey: 'mcp.status.disabled' }
 }
 
 function shortenPath(path: string): string {
@@ -404,7 +404,7 @@ export function McpSection({ active, onOpenProviders }: { active: boolean; onOpe
             <Button variant="ghost" size="sm" onClick={() => void openWebLink(MCP_DOCS_URL)}>
               {t('mcp.docs')}<ExternalLink className="size-3.5" />
             </Button>
-            <Button ref={installButton} variant="primary" size="sm" className="bg-primary/10 hover:bg-primary/15" disabled={Boolean(busy)} onClick={(event) => startNew(event.currentTarget)}>
+            <Button ref={installButton} variant="primary" size="sm" disabled={Boolean(busy)} onClick={(event) => startNew(event.currentTarget)}>
               <Plus className="size-4" />{t('mcp.add')}
             </Button>
           </div>
@@ -511,11 +511,11 @@ export function McpSection({ active, onOpenProviders }: { active: boolean; onOpe
 function ConfigIssues({ issues }: { issues: McpConfigIssueDTO[] }) {
   const { t } = useI18n()
   return (
-    <div className="mb-3 space-y-2 rounded-item border border-amber-500/30 bg-amber-500/5 px-3 py-2.5">
-      <p className="flex items-center gap-2 text-xs font-medium text-amber-700 dark:text-amber-400">
+    <div className="mb-3 space-y-2 rounded-item border border-status-warn/30 bg-status-warn/5 px-3 py-2.5">
+      <p className="flex items-center gap-2 text-xs font-medium text-warn-text">
         <Info className="size-3.5 shrink-0" />{t('mcp.configIssuesTitle')}
       </p>
-      <ul className="list-disc space-y-1 pl-5 text-xs text-amber-700 dark:text-amber-400">
+      <ul className="list-disc space-y-1 pl-5 text-xs text-warn-text">
         {issues.map((issue, index) => (
           <li key={index}>
             {t(issue.scope === 'global' ? 'mcp.scope.global' : 'mcp.scope.project')}: {' '}
@@ -531,7 +531,7 @@ function ConfigIssues({ issues }: { issues: McpConfigIssueDTO[] }) {
           </li>
         ))}
       </ul>
-      <p className="text-xs text-amber-700 dark:text-amber-400">{t('mcp.configIssuesHint')}</p>
+      <p className="text-xs text-warn-text">{t('mcp.configIssuesHint')}</p>
     </div>
   )
 }
@@ -1431,7 +1431,7 @@ function ServerToolsDialog({
                     </p>
                     <ul className="space-y-2">
                       {detail.prompts.map((prompt) => (
-                        <li key={prompt.name} className="min-w-0 rounded-xl border border-border/60 bg-card px-3 py-2.5">
+                        <li key={prompt.name} className="min-w-0 rounded-xl border border-border-l4 bg-surface-layer-2 px-3 py-2.5">
                           <code className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs font-medium text-foreground">
                             {prompt.name}
                           </code>
@@ -1439,7 +1439,7 @@ function ServerToolsDialog({
                             <p className="mt-1.5 text-xs leading-ui-tight text-muted-foreground">{prompt.description}</p>
                           ) : null}
                           {prompt.arguments && prompt.arguments.length > 0 ? (
-                            <div className="mt-2 border-t border-border/60 pt-2">
+                            <div className="mt-2 border-t app-divider pt-2">
                               <p className="mb-1 text-micro uppercase tracking-wide text-muted-foreground/70">
                                 {t('mcp.promptArguments')}
                               </p>
@@ -1478,7 +1478,7 @@ function ToolDetailBlock({ tool }: { tool: McpServerDetailDTO['tools'][number] }
   const { t } = useI18n()
   const fields = getToolParameterFields(tool.inputSchema ?? {})
   return (
-    <li className="min-w-0 rounded-xl border border-border/60 bg-card px-3 py-2.5">
+    <li className="min-w-0 rounded-xl border border-border-l4 bg-surface-layer-2 px-3 py-2.5">
       <div className="flex flex-wrap items-center gap-1.5">
         <code className="rounded-control bg-muted px-1.5 py-0.5 font-mono text-xs font-medium text-foreground">
           {tool.name}
@@ -1497,7 +1497,7 @@ function ToolDetailBlock({ tool }: { tool: McpServerDetailDTO['tools'][number] }
         </FadeScroll>
       ) : null}
       {fields.length > 0 ? (
-        <div className="mt-2 divide-y divide-border/60 border-t border-border/60">
+        <div className="mt-2 divide-y divide-border/60 border-t app-divider">
           {fields.map((field) => (
             <div key={field.name} className="grid gap-2 py-2 sm:grid-cols-[minmax(0,7rem)_minmax(0,1fr)]">
               <div className="min-w-0">

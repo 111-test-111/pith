@@ -23,6 +23,8 @@ const UNFANCY_DIR = join(root, 'resources/unfancy-file-icons')
 const OUT_DIR = join(root, 'src/renderer/public/file-icons')
 const MARKER = join(OUT_DIR, '.generated.json')
 const map = JSON.parse(await readFile(join(root, 'src/renderer/src/lib/file-icons.map.json'), 'utf8'))
+const dshMap = JSON.parse(await readFile(join(root, 'src/renderer/src/lib/dsh-file-icons.map.json'), 'utf8'))
+const dshArtwork = JSON.parse(await readFile(join(root, 'resources/dsh-file-icons/artwork.json'), 'utf8'))
 const pithMap = JSON.parse(await readFile(join(root, 'src/renderer/src/lib/pith-file-icons.map.json'), 'utf8'))
 const untitledMap = JSON.parse(await readFile(join(root, 'src/renderer/src/lib/untitled-ui-file-icons.map.json'), 'utf8'))
 const materialCodeMap = JSON.parse(await readFile(join(root, 'src/renderer/src/lib/material-file-icons.map.json'), 'utf8'))
@@ -36,10 +38,13 @@ const tablerPalette = JSON.parse(await readFile(join(TABLER_DIR, 'palette.json')
 const reachable = icons => [...new Set([
   icons.default,
   ...Object.values(icons.names),
+  ...Object.values(icons.prefixes ?? {}),
   ...Object.values(icons.extensions),
   ...(icons.globs ?? []).map(glob => glob.i)
 ].filter(Boolean))].sort()
 const wanted = reachable(map)
+// Folders are an explicit upstream kind and Flutter requires project context.
+const dshWanted = [...reachable(dshMap), 'folder', 'flutter']
 const pithWanted = reachable(pithMap)
 const minimalNames = [...sharedMarks, ...Object.keys(minimalFileIcons)].sort()
 if (minimalNames.join('/') !== pithWanted.join('/')) {
@@ -117,6 +122,11 @@ const pithFiles = await Promise.all(pithWanted.map(async name => {
   ]
 }))
 files.push(...pithFiles.flat())
+for (const name of dshWanted) {
+  if (!/^[\w-]+$/.test(name) || !Object.hasOwn(dshArtwork, name)) throw new Error('Missing DSH file icon: ' + name)
+  files.push([`dsh/${name}.svg`, markupFor(dshArtwork[name], name)])
+}
+files.push(['dsh/LICENSE.txt', await readFile(join(root, 'src/renderer/public/licenses/deepseek-harness.txt'), 'utf8')])
 const untitledFiles = await Promise.all(untitledWanted.map(async name => {
   if (!/^[\w-]+$/.test(name)) throw new Error(`Invalid Untitled UI name: ${name}`)
   const [Icon] = Object.values(await import(`@untitledui/file-icons/dist/${name}.mjs`))
@@ -178,12 +188,12 @@ const pierreFiles = await Promise.all(pierreWanted.map(async name => {
 files.push(...pierreFiles)
 for (const name of ['LICENSE.txt', 'NOTICE.txt']) files.push([`pierre/${name}`, await readFile(join(root, 'resources/pierre-icons', name), 'utf8')])
 files.push(['pierre/EXTENSIONS-NOTICE.txt', await readFile(join(root, 'resources/pierre-icons-extensions/NOTICE.txt'), 'utf8')])
-const sources = [pithMap.source, 'Pith Minimal', 'Pith Minimal for Contour', 'Pith Minimal for DSH', map.source, pierreMap.source, pierreExtensions.source, unfancyMap.source, tablerTheme.source, untitledMap.source, materialCodeMap.source]
+const sources = [pithMap.source, dshMap.source, 'Pith Minimal', 'Pith Minimal for Contour', 'Pith Minimal for DSH', map.source, pierreMap.source, pierreExtensions.source, unfancyMap.source, tablerTheme.source, untitledMap.source, materialCodeMap.source]
 const hash = createHash('sha256').update(JSON.stringify(sources))
 for (const [name, contents] of files) hash.update(`\0${name}\0`).update(contents)
 const fingerprint = hash.digest('hex')
 const current = await readFile(MARKER, 'utf8').then(JSON.parse).catch(() => null)
-const counts = `${pithWanted.length} Pith Soft Geometry, ${minimalNames.length} Pith Minimal per weight, ${untitledWanted.length} Untitled UI, ${materialWanted.length} Material, ${tablerWanted.length} Tabler Outline, ${unfancyWanted.length} Unfancy Lucide, ${pierreWanted.length} Pierre, ${wanted.length} Bearded`
+const counts = `${pithWanted.length} Pith Soft Geometry, ${minimalNames.length} Pith Minimal per weight, ${dshWanted.length} DSH, ${untitledWanted.length} Untitled UI, ${materialWanted.length} Material, ${tablerWanted.length} Tabler Outline, ${unfancyWanted.length} Unfancy Lucide, ${pierreWanted.length} Pierre, ${wanted.length} Bearded`
 if (current?.fingerprint === fingerprint) {
   console.log(`file icons: up to date (${counts})`)
   process.exit(0)
@@ -191,6 +201,7 @@ if (current?.fingerprint === fingerprint) {
 
 await rm(OUT_DIR, { recursive: true, force: true })
 await mkdir(OUT_DIR, { recursive: true })
+await mkdir(join(OUT_DIR, 'dsh'), { recursive: true })
 await mkdir(join(OUT_DIR, 'pith'), { recursive: true })
 await mkdir(join(OUT_DIR, 'minimal'), { recursive: true })
 await mkdir(join(OUT_DIR, 'minimal-contour'), { recursive: true })

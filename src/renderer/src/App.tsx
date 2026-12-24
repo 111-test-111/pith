@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTheme } from 'next-themes'
 import { WindowTitlebar } from './components/app/WindowTitlebar'
 import { ImagePreviewProvider } from './components/app/ImagePreview'
@@ -8,7 +8,7 @@ import { Workspace } from './components/app/Workspace'
 import { PiStore } from './state/pi-store'
 import { useNotificationSoundEvents, useScheduledTaskCompletionCue } from './lib/notification-sounds'
 import { I18nProvider, useI18n } from './i18n'
-import { applyAccent, useAccent } from './lib/accent'
+import { useAccent } from './lib/accent'
 import type { StartupSidebarDTO } from '../../shared/types'
 import { applyGeneralSettings } from './lib/general-settings'
 
@@ -33,8 +33,6 @@ function AppInner() {
   const [hasCwd, setHasCwd] = useState(false)
   const [initError, setInitError] = useState<string | null>(null)
   const [accent, setAccent] = useAccent()
-  // Apply the saved preset before the first paint.
-  useLayoutEffect(() => applyAccent(accent), [accent])
 
   useEffect(() => {
     const offEvent = window.pi.onEvent((event) => store.dispatch(event))

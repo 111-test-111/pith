@@ -36,6 +36,8 @@ export async function checkTerminalAppearance({ evaluate, send, input, waitFor, 
     assert.ok(contrast(palette.foreground, palette.background) >= 7, `${scheme} normal text contrast`)
     assert.ok(contrast(palette.cursor, palette.background) >= 7, `${scheme} cursor contrast`)
     assert.ok(contrast(palette.black, palette.white) >= 7, `${scheme} literal black/white ANSI pair`)
+    assert.equal(palette.selectionForeground, palette.background, 'terminal selection reverses the text and canvas')
+    assert.equal(palette.selectionBackground, palette.foreground)
     for (const background of ['selectionBackground', 'selectionInactiveBackground']) {
       assert.ok(contrast(palette.selectionForeground, palette[background]) >= 4.5, `${scheme} ${background} text`)
       assert.ok(contrast(palette[background], palette.background) >= 3, `${scheme} ${background} visibility`)
@@ -43,7 +45,7 @@ export async function checkTerminalAppearance({ evaluate, send, input, waitFor, 
     // UI accents cannot turn shell status colors into different meanings or
     // trigger needless atlas rebuilds (font changes are checked by the caller).
     await evaluate('window.savedTerminalTheme=terminal().options.theme')
-    for (const accent of ['indigo', 'blue', 'violet', 'emerald', 'amber', 'rose', 'cyan']) {
+    for (const accent of ['blue', 'indigo', 'violet', 'pink', 'rose', 'orange', 'amber', 'green', 'emerald', 'teal', 'cyan', 'sky']) {
       await evaluate(`document.documentElement.dataset.accent=${JSON.stringify(accent)}`)
       await pause(20)
       assert.equal(await evaluate('terminal().options.theme === savedTerminalTheme'), true, 'accent preserves terminal theme identity')

@@ -1,7 +1,7 @@
 // local patch (pi-app): shared scalable typography for content and code.
 // local patch (pi-app): keep UI frames and focus rings in this component at 1px.
 "use client";
-// local patch (pi-app): the expand action shares the control radius.
+// local patch (pi-app): the expand action shares the control radius and text-only hover.
 // beui.dev/components/agents/chat-app
 
 // local patch (pi-app): use the shared UI icon adapter.
@@ -190,7 +190,8 @@ function bubbleSurfaceClass(
     align === "end" ? "origin-bottom-right" : "origin-bottom-left",
     variant === "solid" && "bg-foreground",
     variant === "soft" && "bg-muted",
-    variant === "tint" && "bg-primary/14",
+    // local patch (pi-app): opaque user surface, independent of the backdrop.
+    variant === "tint" && "bg-message-user-bg",
     variant === "outline" && "border border-border/70 bg-background",
     variant === "danger" && "bg-destructive/10",
   );
@@ -368,7 +369,7 @@ export function MessageBubbleCollapsible({
         aria-controls={contentId}
         onClick={() => setOpen(!currentOpen)}
         className={cn(
-          "mt-2 inline-flex h-7 items-center gap-1 rounded-control px-2 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
+          "show-more mt-2 inline-flex h-7 items-center gap-1 rounded-control px-2 text-xs font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring",
           triggerClassName,
         )}
       >

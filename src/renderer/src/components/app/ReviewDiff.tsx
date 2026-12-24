@@ -37,14 +37,14 @@ export function ReviewFileHeader({ displayPath, fullPath, collapsed, onToggle, a
   const name = slash >= 0 ? displayPath.slice(slash + 1) : displayPath
   const disclosure = <Button variant="ghost" size="sm" aria-expanded={!collapsed} aria-controls={contentId} onClick={onToggle} className="h-8 min-w-0 flex-1 justify-start gap-2 rounded-none px-3 font-normal hover:bg-transparent">
         <ChevronDown aria-hidden="true" className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', collapsed && '-rotate-90')} />
-        <span className="min-w-0 truncate text-left text-xs">{dir ? <span className="text-muted-foreground/60">{dir}/</span> : null}<span className="text-foreground">{name}</span></span>
-        {!statsLabel && (added || removed || showZeroStats) ? <span data-review-stats className="flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums">{added || showZeroStats ? <span className="text-emerald-600 dark:text-emerald-400">+{added}</span> : null}{removed || showZeroStats ? <span className="text-rose-600 dark:text-rose-400">−{removed}</span> : null}</span> : null}
+        <span className="min-w-0 truncate text-left text-xs">{dir ? <span className="text-text-secondary">{dir}/</span> : null}<span className="text-foreground">{name}</span></span>
+        {!statsLabel && (added || removed || showZeroStats) ? <span data-review-stats className="flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums">{added || showZeroStats ? <span className="text-success-text">+{added}</span> : null}{removed || showZeroStats ? <span className="text-error-text">−{removed}</span> : null}</span> : null}
         {detail || statsLabel ? <span className="ml-auto flex shrink-0 items-center gap-2">
           {detail}
           {statsLabel ? <span data-review-stats className="text-xs text-muted-foreground">{statsLabel}</span> : null}
         </span> : null}
       </Button>
-  return <div data-review-file-header className="group/file sticky top-0 z-1 flex items-center gap-1 border-b border-border/60 bg-background pr-1.5 transition-colors hover:bg-muted">
+  return <div data-review-file-header className="group/file sticky top-0 z-1 flex items-center gap-1 border-b border-border-l2 bg-surface-base pr-1.5 transition-colors hover:bg-surface-subtle">
     {pathTooltip ? <LabelTooltip content={fullPath ?? displayPath} wrap wrapperClassName="min-w-0 flex-1">{disclosure}</LabelTooltip> : disclosure}
     {action}
     {fullPath ? <Tooltip content={t('review.openFile', { name })} wrapperClassName="shrink-0"><Button variant="ghost" size="icon" className="size-6 shrink-0 rounded-none hover:bg-transparent" aria-label={t('review.openFile', { name })} onClick={() => fileNavigation.openPath(fullPath)}><ExternalLink aria-hidden="true" className="size-3.5" /></Button></Tooltip> : null}

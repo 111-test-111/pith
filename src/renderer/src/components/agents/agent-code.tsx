@@ -11,7 +11,7 @@ import { createHighlighter, type Highlighter, type BundledLanguage } from "shiki
 import { cn } from "@/lib/utils";
 // local patch (pi-app): all code surfaces share the persisted theme pair.
 import { getCodeThemes, useCodeThemes } from "@/lib/code-theme-settings";
-import { codeThemeKey, codeTokenCacheKey, type CodeThemes } from "@/lib/code-themes";
+import { codeThemeKey, codeTokenCacheKey, shikiTheme, type CodeThemes } from "@/lib/code-themes";
 
 // local patch (pi-app): file previews use Shiki's full language set, loaded on
 // demand. Existing transcript consumers retain the same initial grammars.
@@ -88,11 +88,11 @@ function ensureAgentCodeTokens(
       // local patch (pi-app): requests retain their theme snapshot across awaits;
       // a late result cannot overwrite a newly selected palette's cache entry.
       const missingThemes = [themes.light, themes.dark].filter(theme => !highlighter.getLoadedThemes().includes(theme));
-      if (missingThemes.length) await highlighter.loadTheme(...missingThemes);
+      if (missingThemes.length) await highlighter.loadTheme(...missingThemes.map(shikiTheme));
       const lines = highlighter
         .codeToTokensWithThemes(code, {
           lang: language,
-          themes: { ...themes },
+          themes: { light: shikiTheme(themes.light), dark: shikiTheme(themes.dark) },
         })
         .map((line) =>
           line.map((token) => ({
@@ -216,6 +216,7 @@ export function AgentCode({
 
   return (
     <pre
+      data-agent-code=""
       className={cn(
         // local patch (pi-app): uncoloured code retains primary content contrast.
         "m-0 overflow-x-auto whitespace-pre font-mono text-code text-foreground",

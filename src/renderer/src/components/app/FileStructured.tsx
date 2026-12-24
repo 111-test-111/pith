@@ -20,6 +20,6 @@ export function FileStructured({ text, format, truncated }: { text: string; form
   if ('error' in result) return <div data-file-structured-invalid role="status" className="flex min-h-0 flex-1 items-center justify-center p-5 text-center text-xs text-muted-foreground">{t(result.error === 'tooLarge' ? 'files.structured.tooLarge' : result.line ? 'files.structured.invalidLine' : 'files.structured.invalid', { line: result.line ?? 0 })}</div>
   return <div data-file-structured={format} className="flex min-h-0 flex-1 flex-col">
     <JsonTree value={result.value} />
-    {result.truncated ? <p role="status" className="shrink-0 border-t border-border/40 px-3 py-2 text-xs text-muted-foreground">{t('files.structured.records', { count: result.records ?? 0 })}</p> : null}
+    {result.truncated ? <p role="status" className="shrink-0 border-t app-divider px-3 py-2 text-xs text-muted-foreground">{t('files.structured.records', { count: result.records ?? 0 })}</p> : null}
   </div>
 }

@@ -16,7 +16,7 @@ export function pithIconCut() {
 export function fileIconFamily(path) {
   const family = process.env.VITE_PITH_FILE_ICON_FAMILY
   const ui = interfaceIconFamily()
-  if (!family && ui === 'dsh') return 'minimal-dsh'
+  if (family === 'dsh' || (!family && ui === 'dsh')) return 'dsh'
   if (!family && ui === 'pith') {
     const cut = pithIconCut()
     if (cut === 'facet') return 'minimal-dsh'

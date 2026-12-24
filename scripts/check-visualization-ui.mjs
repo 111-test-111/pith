@@ -753,6 +753,23 @@ try {
     getComputedStyle(document.querySelector('[data-visualization-select] button')).fontSize === '17px' &&
     getComputedStyle(document.querySelector('[data-visualization-chart="column"] svg text')).fontSize === '14px' &&
     getComputedStyle(document.body).fontFamily.includes('Georgia')`), 'theme changes include the live guest’s typeface and size')
+  const seriesColor = `getComputedStyle(document.querySelector('[data-visualization-chart="column"]')).getPropertyValue('--viz-series-0').trim()`
+  const category = await inner(seriesColor)
+  assert.ok(category, 'the guest has a category palette')
+  const newAccent = await page.evaluate(() => {
+    const root = document.documentElement
+    root.dataset.accent = 'rose'
+    return getComputedStyle(root).getPropertyValue('--action-fill').trim()
+  })
+  assert.ok(newAccent)
+  await eventually(async () => await inner(`getComputedStyle(document.documentElement).getPropertyValue('--action-fill').trim()`) === newAccent,
+    'changing the accent updates actions inside a mounted visualization')
+  assert.equal(await inner(seriesColor), category, 'accent changes do not recolor chart categories')
+  for (const [style, shape] of [['round', 'superellipse(1)'], ['squircle', 'superellipse(2)']]) {
+    await page.evaluate(value => { document.documentElement.dataset.cornerStyle = value }, style)
+    await eventually(async () => await inner(`getComputedStyle(document.querySelector('[data-visualization-select] button')).cornerShape`) === shape,
+      style + ' corners reach controls inside a mounted visualization')
+  }
   assert.equal(await slider(), '3')
   assert.equal(requests.length, requestCount, 'interacting with the view never calls the provider')
 

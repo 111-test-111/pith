@@ -9,7 +9,7 @@ export type { FileMarkdownFind } from '@/lib/hooks/use-markdown-preview-search'
 const FileMarkdownBody = memo(function FileMarkdownBody({ text }: { text: string }) {
   const { frontmatter, sections } = splitFileMarkdown(text)
   return <>
-    {frontmatter !== null ? <pre data-file-frontmatter className="rounded-card bg-muted/60 px-4 py-3 font-mono text-code text-muted-foreground whitespace-pre-wrap [overflow-wrap:anywhere] [tab-size:2]">{frontmatter}</pre> : null}
+    {frontmatter !== null ? <pre data-file-frontmatter className="rounded-card bg-code-bg px-4 py-3 font-mono text-code text-text-primary whitespace-pre-wrap [overflow-wrap:anywhere] [tab-size:2]">{frontmatter}</pre> : null}
     {sections.map((section, index) => section.kind === 'tag-block'
       ? <pre key={index} data-file-tag-block className="font-sans text-content text-foreground whitespace-pre-wrap [overflow-wrap:anywhere] [tab-size:2]">{section.text}</pre>
       : <Markdown key={index} preserveLineBreaks>{section.text}</Markdown>)}

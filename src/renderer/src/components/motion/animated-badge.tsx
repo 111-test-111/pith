@@ -1,3 +1,4 @@
+// local patch (pi-app): use semantic status colours for badges and their labels.
 // local patch (pi-app): shared scalable typography for UI annotations.
 "use client";
 // beui.dev/components/motion/animated-badge
@@ -48,11 +49,11 @@ export interface AnimatedBadgeProps extends Omit<
 
 const STATUS_CLASS: Record<AnimatedBadgeStatus, string> = {
   neutral: "border-border bg-card text-muted-foreground",
-  info: "border-primary/30 bg-primary/10 text-primary",
-  success: "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-  warning: "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400",
-  danger: "border-destructive/30 bg-destructive/10 text-destructive",
-  loading: "border-primary/30 bg-primary/10 text-primary",
+  info: "border-status-info/30 bg-status-info/10 text-info-text",
+  success: "border-status-success/30 bg-status-success/10 text-success-text",
+  warning: "border-status-warn/30 bg-status-warn/10 text-warn-text",
+  danger: "border-status-error/30 bg-status-error/10 text-error-text",
+  loading: "border-status-info/30 bg-status-info/10 text-info-text",
 };
 
 const SIZE_CLASS: Record<AnimatedBadgeSize, string> = {

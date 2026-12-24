@@ -1,0 +1,53 @@
+/* Windows paints the native caption buttons over the row shared by all
+ * three columns. Keep the reserved right-hand pocket on the same surface. */
+:root[data-platform='win32'] :is(.window-titlebar, .workspace-caption-end) {
+  background-color: var(--surface-sidebar);
+}
+
+/* Sheets, hover previews and non-native platforms always have a solid base. */
+.workspace-sidebar {
+  background-color: var(--surface-sidebar);
+  background-image: var(--sidebar-user-wash, none);
+}
+
+.workspace-sidebar[data-sidebar-tint='on'] {
+  --sidebar-user-wash: linear-gradient(to bottom,
+    color-mix(in srgb, var(--action-fill) 9%, transparent),
+    transparent 35% 68%,
+    color-mix(in srgb, var(--action-fill) 5%, transparent));
+}
+
+/* Open the backing only while a docked sidebar is actually on screen. The
+ * startup page, covered workspaces and native fullscreen keep their base.
+ * The inset behind both content columns stays opaque through rail motion. */
+:root[data-platform='darwin']:not([data-window-fullscreen]):has(.workspace-window[data-sidebar-material]) {
+  &, body, .workspace-window {
+    background-color: transparent;
+  }
+
+  .workspace-sidebar {
+    --sidebar-wash-top: rgb(122 155 240 / 10%);
+    --sidebar-wash-bottom: rgb(143 137 184 / 9%);
+    background-color: color-mix(in srgb, color-mix(in srgb, var(--surface-sidebar) 97%, rgb(122 155 240)) 40%, transparent);
+    background-image: var(--sidebar-user-wash, none), linear-gradient(to bottom,
+      var(--sidebar-wash-top), transparent 35% 68%, var(--sidebar-wash-bottom));
+  }
+
+  &.dark .workspace-sidebar {
+    --sidebar-wash-top: rgb(122 155 240 / 8%);
+    --sidebar-wash-bottom: rgb(143 137 184 / 7%);
+    background-color: color-mix(in srgb, var(--surface-sidebar) 50%, transparent);
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .workspace-sidebar, &.dark .workspace-sidebar {
+      background: color-mix(in srgb, var(--surface-sidebar) 90%, transparent);
+    }
+  }
+}
+
+/* beUI uses its muted fill for row hovers. Keep the wash translucent and
+ * neutral without changing menu, dialog or drag-and-drop feedback. */
+.sessions-tree [role='treeitem'] {
+  --muted: var(--interactive-hover);
+}

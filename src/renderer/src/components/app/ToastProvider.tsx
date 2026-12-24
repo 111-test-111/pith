@@ -82,7 +82,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         position="bottom-right"
         fixed
         maxVisible={3}
-        classNames={{ root: TOAST_REGION_CLASS }}
+        classNames={{
+          root: TOAST_REGION_CLASS,
+          surface: 'app-toast border-0 bg-(--toast-fill) shadow-(--app-shadow-toast) backdrop-blur-none',
+          action: 'bg-transparent text-(--toast-action) hover:bg-white/10 active:bg-white/15',
+          close: 'hover:bg-white/10 active:bg-white/15'
+        }}
       />
     </ToastContext.Provider>
   )

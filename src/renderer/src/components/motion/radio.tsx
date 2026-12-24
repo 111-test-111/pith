@@ -109,7 +109,7 @@ export function RadioGroupItem({
   const id = idProp ?? autoId;
   const reduce = useReducedMotion();
   const selected = groupValue === value;
-  const markClassName = "size-1.5 rounded-capsule bg-primary";
+  const markClassName = "size-1.5 rounded-capsule bg-on-button";
 
   return (
     <label
@@ -138,12 +138,12 @@ export function RadioGroupItem({
           "relative inline-flex size-3.5 shrink-0 items-center justify-center rounded-control corner-round border outline-none",
           animateSelection && "transition-colors duration-200",
           "focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-          "disabled:cursor-not-allowed disabled:opacity-60",
+          "disabled:cursor-not-allowed disabled:opacity-50",
           // local patch (pi-app): keep the dot and visible frame at rest;
           // hover changes the fill without changing the border colour.
           selected
-            ? "border-primary bg-primary/15 hover:bg-primary/25"
-            : "border-muted-foreground/50 bg-muted/50 hover:bg-muted",
+            ? "border-button-primary bg-button-primary hover:bg-button-hover"
+            : "border-border-l4 bg-surface-layer-1 hover:bg-interactive-hover",
         )}
       >
         {selected && (animateSelection ? (

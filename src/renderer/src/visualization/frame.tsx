@@ -30,6 +30,7 @@ import './frame.css'
 function applyTheme(theme: VisualizationTheme) {
   const root = document.documentElement
   root.lang = theme.locale
+  root.dataset.cornerStyle = theme.cornerStyle ?? 'squircle'
   // A different CSS color scheme from the shell makes Chromium paint the
   // otherwise transparent iframe canvas. Theme the contents through tokens.
   root.classList.toggle('dark', theme.dark)

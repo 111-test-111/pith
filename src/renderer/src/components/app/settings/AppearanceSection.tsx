@@ -6,6 +6,7 @@ import { Checkbox } from '@/components/motion/checkbox'
 import { Tooltip } from '@/components/motion/tooltip'
 import { useFontSettings } from '@/lib/fonts'
 import { useSidebarTint } from '@/lib/sidebar-tint'
+import { setCornerStyle, useCornerStyle } from '@/lib/corner-style'
 import { setReduceMotion, useReduceMotion } from '@/lib/reduce-motion'
 import { setCompactTools, useCompactTools } from '@/lib/compact-tools'
 import { useShowFileChanges } from '@/lib/show-file-changes'
@@ -13,7 +14,7 @@ import { useShowReasoning } from '@/lib/show-reasoning'
 import { useShowTurnNavigation } from '@/lib/show-turn-navigation'
 import { useSpinnerVerbs } from '@/lib/spinner-verbs'
 import { useToolGrouping } from '@/lib/tool-grouping'
-import { setDiffStyle, useDiffStyle } from '@/lib/diff-style'
+import { setDefaultDiffLayout, setDiffStyle, useDefaultDiffLayout, useDiffStyle } from '@/lib/diff-style'
 import { setMermaidDefaultView, useMermaidDefaultView } from '@/lib/mermaid-default-view'
 import { useI18n, LOCALE_NAMES, type Locale } from '@/i18n'
 import { ACCENT_PRESETS } from '@/lib/accent'
@@ -72,10 +73,12 @@ export function AppearanceSection({
 }) {
   const { t, locale, setLocale } = useI18n()
   const { theme, setTheme } = useTheme()
+  const cornerStyle = useCornerStyle()
   const [fonts, setFonts] = useFontSettings()
   const [sidebarTint, setSidebarTint] = useSidebarTint()
   const reduceMotion = useReduceMotion()
   const compactTools = useCompactTools()
+  const diffLayout = useDefaultDiffLayout()
   const diffStyle = useDiffStyle()
   const mermaidDefaultView = useMermaidDefaultView()
   // Transcript display preferences, shared with the message rows.
@@ -115,6 +118,18 @@ export function AppearanceSection({
             <RadioGroupItem value="light" label={t('settings.light')} />
             <RadioGroupItem value="dark" label={t('settings.dark')} />
             <RadioGroupItem value="system" label={t('settings.system')} />
+          </RadioGroup>
+        </SettingsRow>
+        <SettingsRow label={t('settings.cornerStyle')}>
+          <RadioGroup
+            orientation="horizontal"
+            aria-label={t('settings.cornerStyle')}
+            value={cornerStyle}
+            onValueChange={setCornerStyle}
+            className="gap-6"
+          >
+            <RadioGroupItem value="squircle" label={t('settings.cornerStyleSquircle')} />
+            <RadioGroupItem value="round" label={t('settings.cornerStyleRound')} />
           </RadioGroup>
         </SettingsRow>
       </SettingsGroup>
@@ -161,9 +176,9 @@ export function AppearanceSection({
                   aria-label={t('settings.accentAria', { id })}
                   aria-pressed={accent === id}
                   onClick={() => onAccentChange(id)}
-                  className="grid size-6 place-items-center rounded-capsule bg-(--accent-swatch) transition-[filter] hover:brightness-110"
+                  className="grid size-6 place-items-center rounded-capsule bg-(--accent-swatch) outline-offset-2 focus-visible:outline-2 focus-visible:outline-foreground"
                 >
-                  {accent === id ? <span className="size-2 rounded-full bg-white/90 dark:bg-primary-foreground" /> : null}
+                  {accent === id ? <span className="size-2 rounded-full bg-on-action" /> : null}
                 </button>
               </Tooltip>
             ))}
@@ -172,6 +187,12 @@ export function AppearanceSection({
       </SettingsGroup>
 
       <SettingsGroup title={t('settings.interfaceGroup')}>
+        <SettingsRow label={t('settings.diffLayout')} description={t('settings.diffLayoutDesc')}>
+          <RadioGroup orientation="horizontal" aria-label={t('settings.diffLayout')} value={diffLayout} onValueChange={setDefaultDiffLayout} className="gap-6">
+            <RadioGroupItem value="stacked" label={t('settings.diffLayoutStacked')} />
+            <RadioGroupItem value="side-by-side" label={t('settings.diffLayoutSideBySide')} />
+          </RadioGroup>
+        </SettingsRow>
         <SettingsRow label={t('settings.diffStyle')} description={t('settings.diffStyleDesc')}>
           <RadioGroup orientation="horizontal" value={diffStyle} onValueChange={setDiffStyle} className="gap-6">
             <RadioGroupItem value="detailed" label={t('settings.diffStyleDetailed')} />

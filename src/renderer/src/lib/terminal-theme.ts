@@ -4,9 +4,9 @@ const TOKENS = {
   background: '--background', foreground: '--foreground',
   // A thin cursor must stay visible with every UI accent (including amber).
   cursor: '--foreground', cursorAccent: '--background',
-  selectionBackground: '--terminal-selection-background',
-  selectionForeground: '--terminal-selection-foreground',
-  selectionInactiveBackground: '--terminal-selection-inactive-background',
+  // Invert the opaque foreground and canvas, including over ANSI cell fills.
+  selectionBackground: '--foreground', selectionForeground: '--background',
+  selectionInactiveBackground: '--foreground',
   black: '--terminal-black', red: '--terminal-red', green: '--terminal-green',
   yellow: '--terminal-yellow', blue: '--terminal-blue', magenta: '--terminal-magenta',
   cyan: '--terminal-cyan', white: '--terminal-white',

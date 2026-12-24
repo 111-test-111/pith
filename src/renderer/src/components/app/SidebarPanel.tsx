@@ -180,7 +180,7 @@ function tabClass(active: boolean) {
   return cn(
     'h-8 max-w-[calc(100cqw-3rem)] gap-2 pl-2.5 pr-8 duration-100 ease-out motion-reduce:transition-none',
     // Fade in on the target only. A departing fill must not trail across the gap.
-    active ? 'bg-muted' : 'transition-[color] hover:bg-muted/50 motion-safe:hover:transition-colors'
+    active ? 'bg-surface-selected' : 'transition-[color] hover:bg-interactive-hover motion-safe:hover:transition-colors'
   )
 }
 
@@ -310,12 +310,12 @@ function SidebarTabStrip({
           </div>
           <Tooltip content={t('sidebar.newTab')}>
             <Button
-              variant={pickerOpen ? 'primary' : 'ghost'}
+              variant="ghost"
               size="icon"
               aria-label={t('sidebar.newTab')}
               aria-pressed={pickerOpen}
               onClick={onTogglePicker}
-              className={cn('shrink-0', pickerOpen && 'hover:bg-transparent')}
+              className={cn('shrink-0', pickerOpen && 'bg-surface-selected text-foreground hover:bg-surface-selected-hover')}
             >
               <Plus aria-hidden="true" className="size-4" />
             </Button>
@@ -543,9 +543,8 @@ export function SidebarPanel({
             className={cn(
               'border-l',
               sessionActive ? 'row-span-2 grid grid-rows-subgrid min-w-0' : 'flex h-full flex-col',
-              fullscreen
-                ? 'border-l-transparent'
-                : edgeActive ? 'border-primary' : 'border-border'
+              fullscreen ? 'border-l-transparent' : 'app-rail-rule',
+              edgeActive && 'app-edge-active'
             )}
             style={{ width: fullscreen ? '100%' : resizing ? 'var(--panel-right)' : width }}
           >
@@ -553,7 +552,7 @@ export function SidebarPanel({
                 buttons. Wrap the tabs below the controls when necessary. */}
             <PresentedContent>
               <header data-sidebar-tabs inert={!open}
-                className={cn('window-titlebar flex min-w-0 shrink-0 flex-wrap-reverse items-center gap-x-1 border-b border-border/50 pl-1.5',
+                className={cn('window-titlebar flex min-w-0 shrink-0 flex-wrap-reverse items-center gap-x-1 app-title-rule pl-1.5',
                   sessionActive && '@container/chat')}>
                 {hasTabs || fullscreen ? (
                   <SidebarTabStrip

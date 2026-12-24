@@ -109,7 +109,7 @@ export function FileSubtitle({ text, format = 'srt' }: { text: string; format?: 
   const truncated = cues.length >= MAX_CUES
   if (cues.length === 0) return <div role="status" data-file-subtitle-empty className="flex min-h-0 flex-1 items-center justify-center p-5 text-center text-xs leading-ui text-muted-foreground">{t(lyrics ? 'files.lyrics.empty' : 'files.subtitle.empty')}</div>
   return <div data-file-subtitle className="flex min-h-0 flex-1 flex-col">
-    <div data-file-subtitle-bar role="status" className="flex h-9 shrink-0 items-center border-b border-border/40 px-3 text-caption tabular-nums text-muted-foreground">{t(lyrics ? 'files.lyrics.count' : 'files.subtitle.count', { count: cues.length })}</div>
+    <div data-file-subtitle-bar role="status" className="flex h-9 shrink-0 items-center border-b app-divider px-3 text-caption tabular-nums text-muted-foreground">{t(lyrics ? 'files.lyrics.count' : 'files.subtitle.count', { count: cues.length })}</div>
     <FadeScroll className="min-h-0 flex-1 py-1">
       <ol className="m-0 list-none p-0">
         {cues.map((cue, index) => <li key={`${index}:${cue.start}`} data-subtitle-cue={index + 1} className={cn('grid items-baseline gap-3 px-3 py-1.5 hover:bg-primary/5', lyrics ? 'grid-cols-[6.5rem_minmax(0,1fr)]' : 'grid-cols-[13.5rem_minmax(0,1fr)]')}>

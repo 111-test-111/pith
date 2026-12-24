@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils'
 export function WindowTitlebar({ children, className }: { children?: ReactNode; className?: string }) {
   return (
     <header data-window-titlebar className={cn(
-      'window-titlebar flex shrink-0 items-center gap-3 bg-background pl-(--window-titlebar-start) pr-(--window-titlebar-end)',
+      'window-titlebar flex shrink-0 items-center gap-3 bg-surface-base pl-(--window-titlebar-start) pr-(--window-titlebar-end)',
       className
     )}>
       {children}

@@ -5,7 +5,7 @@
 // beui.dev/components/agents/chat-app
 
 // local patch (pi-app): use the shared icon adapter and size scale.
-import { Plus, Send, Stop } from "@/lib/icons";
+import { ComposerSend, Plus, Stop } from "@/lib/icons";
 import { UI_ICON_SIZE } from "@/lib/icon-metrics";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
@@ -248,7 +248,7 @@ export function PromptInput({
       onSubmit={submit}
       className={cn(
         // local patch (pi-app): one multiline frame with a stable border on focus.
-        "relative w-full rounded-card border border-input bg-background p-2",
+        "relative w-full rounded-card border border-input bg-surface-layer-2 p-2",
         disabled && "opacity-60",
         className,
       )}
@@ -277,7 +277,7 @@ export function PromptInput({
           {visibleSuggestion ? <>
             <span ref={suggestionRef} aria-hidden="true" data-composer-prediction="" className="pointer-events-none col-start-1 row-start-1 min-w-0 select-none pr-px text-muted-foreground">{visibleSuggestion.text}</span>
             <span id={suggestionId} className="sr-only">{visibleSuggestion.description}</span>
-          </> : !currentValue ? <span aria-hidden="true" className="pointer-events-none absolute text-muted-foreground/55">{placeholder}</span> : null}
+          </> : !currentValue ? <span aria-hidden="true" className="pointer-events-none absolute text-text-placeholder">{placeholder}</span> : null}
           <span
             {...editorProps}
             key={editorKey}
@@ -351,7 +351,7 @@ export function PromptInput({
                   }}
                   // local patch (pi-app): single-line rows — icon and entry
                   // name only, the second-line explanation is dropped.
-                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left outline-none transition-colors hover:bg-muted focus-visible:bg-muted disabled:pointer-events-none disabled:opacity-50"
+                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left outline-none transition-colors hover:bg-interactive-hover focus-visible:bg-interactive-hover disabled:pointer-events-none disabled:opacity-50"
                 >
                   {action.icon ? (
                     <span className="grid size-5 shrink-0 place-items-center text-muted-foreground [&_svg]:size-4">
@@ -422,27 +422,16 @@ export function PromptInput({
           {/* local patch (pi-app): while loading, the button queues a non-empty
               draft (submit path) and only falls back to stop when it is empty —
               send doubles as queue-while-busy, like pi's TUI. */}
-          {/* local patch (pi-app): the send control is a quiet glyph button, not
-              a filled primary square — the shape only appears as a faded wash on
-              hover, so the composer's corner stays calm. Send uses an accent
-              glyph on the neutral button fill; stop uses the error red for both.
-              It keeps the shared icon-control radius, not a capsule. */}
+          {/* local patch (pi-app): send, queue and stop share a circular action surface;
+              the glyph and label distinguish the operation. */}
           <Button
             type={loading && !canQueue ? "button" : "submit"}
-            variant="ghost"
+            variant="send"
             size="icon"
             disabled={loading && !canQueue ? !onStop : !canQueue && !canSubmit}
             aria-label={loading && !canQueue ? stopLabel : submitLabel ?? (loading ? "Queue message" : "Send prompt")}
             onClick={loading && !canQueue ? onStop : undefined}
-            className={cn(
-              "size-8 disabled:opacity-40",
-              // local patch (pi-app): the stop state wears the error red —
-              // glyph and frame wash alike — so the control never flashes the
-              // accent under a red glyph, in either theme.
-              loading && !canQueue
-                ? "text-destructive hover:bg-destructive/10 hover:text-destructive"
-                : "text-primary hover:bg-muted hover:text-primary",
-            )}
+            className="size-8 rounded-full"
           >
             <AnimatePresence initial={false} mode="popLayout">
               <motion.span
@@ -455,11 +444,10 @@ export function PromptInput({
               >
                 {loading && !canQueue ? (
                   // local patch (pi-app): send/stop share the 20px primary-action
-                  // canvas. The stop wears the ban mark, stroked so it stays
-                  // legible in the error red.
+                  // canvas. Stop uses the stroked ban mark on the same fill.
                   <Stop size={UI_ICON_SIZE.primary} />
                 ) : (
-                  <Send size={UI_ICON_SIZE.primary} />
+                  <ComposerSend size={UI_ICON_SIZE.primary} />
                 )}
               </motion.span>
             </AnimatePresence>

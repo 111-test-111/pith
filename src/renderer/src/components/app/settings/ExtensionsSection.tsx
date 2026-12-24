@@ -122,7 +122,7 @@ export function ExtensionsSection() {
                   aria-hidden
                   className={cn(
                     'size-1.5 shrink-0 rounded-full',
-                    extension.enabled ? 'bg-primary' : 'bg-muted-foreground/40'
+                    extension.enabled ? 'bg-status-success' : 'bg-muted-foreground/40'
                   )}
                 />
               </TabsTrigger>

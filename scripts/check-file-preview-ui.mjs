@@ -31,12 +31,10 @@ import React from 'react';import {createRoot} from 'react-dom/client';import {Th
 import {FilePreviewPane} from '/src/components/app/FilesPane.tsx';import {FileBrowserStore} from '/src/state/file-browser-store.ts';
 import {ImagePreviewProvider} from '/src/components/app/ImagePreview.tsx';import {ToastProvider} from '/src/components/app/ToastProvider.tsx';
 import {I18nProvider,useI18n} from '/src/i18n/index.tsx';import {initFonts} from '/src/lib/fonts.ts';import '/src/styles.css';
-import {Button} from '/src/components/motion/button';import {MENU_ITEM_CLASS} from '/src/lib/menu-item.ts';
 localStorage.setItem('pi-app:locale','en');initFonts();const files=new FileBrowserStore();files.toggleTree();
 window.files=files;window.openFile=name=>files.open(${JSON.stringify(project)},{path:${JSON.stringify(project)}+'/'+name});
 const App=()=>{window.setLocale=useI18n().setLocale;const state=React.useSyncExternalStore(files.subscribe,files.getSnapshot);return React.createElement(FilePreviewPane,{files,filePath:state.active,cwd:${JSON.stringify(project)}})};
-function HoverReference(){const [show,setShow]=React.useState(false);window.showHoverReference=setShow;return show?React.createElement('div',{'data-menu-reference':'',className:'fixed left-[666px] top-4 w-56 rounded-card border border-border bg-background p-1.5'},React.createElement(Button,{'data-menu-reference-item':'',variant:'ghost',size:'sm',className:MENU_ITEM_CLASS+' text-foreground'},'Reference action')):null}
-createRoot(document.getElementById('root')).render(React.createElement(React.StrictMode,null,React.createElement(ThemeProvider,{attribute:'class',defaultTheme:'light'},React.createElement(I18nProvider,null,React.createElement(ImagePreviewProvider,null,React.createElement(ToastProvider,null,React.createElement(App),React.createElement(HoverReference)))))));
+createRoot(document.getElementById('root')).render(React.createElement(React.StrictMode,null,React.createElement(ThemeProvider,{attribute:'class',defaultTheme:'light'},React.createElement(I18nProvider,null,React.createElement(ImagePreviewProvider,null,React.createElement(ToastProvider,null,React.createElement(App)))))));
 window.ready=true;</script></body></html>`
   server = await createServer({ configFile: false, root: join(repo, 'src/renderer'), logLevel: 'error', optimizeDeps: { include: ['jsonc-parser', 'yaml', 'smol-toml', 'fast-xml-parser'] }, cacheDir: join(temp, 'vite'), resolve: { alias: { '@': join(repo, 'src/renderer/src') } }, plugins: [react({ exclude: /(?:node_modules|\/vite\/deps\/)/ }), tailwindcss(), { name: 'preview-fixture', configureServer(server) { server.middlewares.use(async (req, res, next) => { if (req.url !== fixturePath) return next(); try { res.setHeader('Content-Type', 'text/html'); res.end(await server.transformIndexHtml(fixturePath, fixture)) } catch (error) { next(error) } }) } }], server: { host: '127.0.0.1', port: 0, fs: { allow: [repo] } } })
   await server.listen()
@@ -66,7 +64,7 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   page.on('pageerror', error => errors.push(String(error)))
   await page.waitForFunction(() => window.ready && window.setLocale)
   const open = async name => { await page.evaluate(name => window.openFile(name), name) }
-  const view = async label => { await page.locator('[data-file-view-tabs]').getByRole('tab', { name: label, exact: true }).click() }
+  const view = async label => { await page.locator('[data-file-toolbar] [data-pane-view]').click(); await page.getByRole('menuitemradio', { name: label, exact: true }).click() }
   const screenshot = async name => { if (!process.env.PI_FILE_PREVIEW_SCREENSHOT_DIR) return; await mkdir(process.env.PI_FILE_PREVIEW_SCREENSHOT_DIR, { recursive: true }); await page.screenshot({ path: join(process.env.PI_FILE_PREVIEW_SCREENSHOT_DIR, name + '.png') }) }
   await open('默认应用 #100%.txt')
   await page.locator('[data-file-source]').waitFor()
@@ -80,7 +78,7 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
       return image?.src === icon && image.complete && image.naturalWidth > 0
     }, defaultApp.icon)
     assert.equal(await defaultButton.locator('img').evaluate(image => {
-      const adjacent = document.querySelector('[aria-label="Open enclosing folder"] svg')
+      const adjacent = document.querySelector('[aria-label="Refresh files"] svg')
       const logo = image.getBoundingClientRect(), glyph = adjacent.getBoundingClientRect()
       return logo.width > glyph.width && logo.width <= glyph.width * 1.2 && logo.width === logo.height
     }), true, 'the native logo is slightly larger than adjacent glyphs without changing the button geometry')
@@ -105,6 +103,15 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
     await view('Preview')
   }
   await screenshot('structured')
+  const mode = page.locator('[data-file-toolbar] [data-pane-view]')
+  await mode.click()
+  await page.getByRole('menuitemradio', { name: 'Preview', checked: true }).waitFor()
+  await page.waitForFunction(() => document.activeElement?.matches('[role=menuitemradio][aria-checked=true]'))
+  await screenshot('file-modes')
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('Enter')
+  await page.locator('[data-file-source]').waitFor()
+  assert.equal(await mode.textContent(), 'Source')
   await open('bad.yaml'); await view('Preview'); await page.locator('[data-file-structured-invalid]').waitFor()
   console.log('PASS: worker-parsed JSONC/JSONL/YAML/TOML/XML trees, source switching and invalid syntax notice')
 
@@ -138,18 +145,34 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
     return { height: node.offsetHeight, color: css.color, font: css.font, gap: css.gap, padding: css.padding, radius: css.borderRadius }
   })
   assert.deepEqual(await rowAppearance(archiveItem('src')), await rowAppearance(diskFolder), 'archive and filesystem rows share their UI')
-  await page.evaluate(() => window.showHoverReference(true))
-  const reference = page.locator('[data-menu-reference-item]')
+  await page.locator('[data-file-toolbar] [data-pane-more]').click()
+  const reference = page.getByRole('menuitem', { name: 'Save as…', exact: true })
   const normalHover = await pointerHoverStory(page, reference, away)
-  assertHoverSettles(normalHover, 'ordinary menu action')
+  assertHoverSettles(normalHover, 'toolbar menu action')
+  // Menu glass composites over different content in the two locations.
+  // Compare the actual hover fill before compositing, and the painted fade
+  // against each menu's own resting pixels via assertHoverSettles above.
+  const hoverFill = async item => {
+    await item.hover()
+    return item.evaluate(async node => {
+      getComputedStyle(node).backgroundColor
+      await Promise.all(node.getAnimations().map(animation => animation.finished))
+      return getComputedStyle(node).backgroundColor
+    })
+  }
+  const toolbarFill = await hoverFill(reference)
+  const toolbarAppearance = await rowAppearance(reference)
+  await screenshot('file-actions')
+  await page.keyboard.press('Escape')
+  await reference.waitFor({ state: 'hidden' })
   await diskTree.getByRole('treeitem', { name: 'bundle.zip', exact: true }).click({ button: 'right' })
   const fileMenu = page.getByRole('menu', { name: 'File actions', exact: true })
   const contextHover = await pointerHoverStory(page, fileMenu.getByRole('menuitem', { name: 'Save as…', exact: true }), away)
   assertHoverSettles(contextHover, 'context menu action')
   const copyBox = await fileMenu.getByRole('menuitem', { name: 'Copy path', exact: true }).boundingBox()
   assertHoverSettles(await pointerHoverStory(page, fileMenu.getByRole('menuitem', { name: 'Save as…', exact: true }), { x: copyBox.x + copyBox.width / 2, y: copyBox.y + copyBox.height / 2 }), 'context menu row transfer')
-  assert.deepEqual(contextHover.hovered, normalHover.hovered, 'ordinary and right-click menus paint the same hover')
-  assert.deepEqual(await rowAppearance(fileMenu.getByRole('menuitem', { name: 'Save as…', exact: true })), await rowAppearance(reference), 'ordinary and right-click menus share row geometry and typography')
+  assert.equal(await hoverFill(fileMenu.getByRole('menuitem', { name: 'Save as…', exact: true })), toolbarFill, 'ordinary and right-click menus use the same hover fill')
+  assert.deepEqual(await rowAppearance(fileMenu.getByRole('menuitem', { name: 'Save as…', exact: true })), toolbarAppearance, 'ordinary and right-click menus share row geometry and typography')
   await fileMenu.getByRole('menuitem', { name: 'Save as…', exact: true }).press('ArrowDown')
   assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Copy path', 'menu retains keyboard navigation after pointer exit')
   await page.keyboard.press('Escape')
@@ -157,7 +180,6 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   await fileMenu.getByRole('menuitem', { name: 'Save as…', exact: true }).press('Enter')
   await fileMenu.waitFor({ state: 'hidden' })
   assert.equal(await page.evaluate(async () => (await window.pi.appInfo()).io.saves.at(-1)), join(project, 'bundle.zip'), 'keyboard selection runs the right-clicked file action and closes the menu')
-  await page.evaluate(() => window.showHoverReference(false))
   console.log('PASS: painted mouse enter/leave/row transfer without flashes, identical archive/filesystem rows and ordinary/context menu actions')
   assert.equal(await archiveItem('pointer').isDisabled(), true)
   assert.equal(await archiveItem('src').count(), 1, 'implicit/explicit directory entries form one branch')

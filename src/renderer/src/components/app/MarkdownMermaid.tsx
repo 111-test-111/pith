@@ -97,11 +97,11 @@ export const MarkdownMermaid = memo(function MarkdownMermaid({ code, streaming }
     link.download = 'mermaid.svg'
     link.click()
   }
-  const actionClass = 'size-7 shrink-0 hover:bg-background/70'
+  const actionClass = 'size-7 shrink-0 hover:bg-interactive-hover'
 
   return <div data-mermaid-block data-mermaid-state={streaming ? 'streaming' : tooLarge ? 'oversized' : current?.failed ? 'failed' : current?.image ? 'ready' : 'loading'}
-    className="@container/mermaid w-full overflow-hidden rounded-card bg-muted/80 text-sm">
-    <div className="flex h-10 items-center gap-2.5 px-3">
+    className="@container/mermaid w-full overflow-hidden rounded-card bg-code-bg text-sm">
+    <div className="flex h-10 items-center gap-2.5 bg-code-banner px-3">
       <FileCode2 aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/70" />
       <span className="sr-only min-w-0 truncate text-micro font-medium uppercase tracking-wide text-muted-foreground/55 @min-[26em]/mermaid:not-sr-only">Mermaid</span>
       <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -119,7 +119,7 @@ export const MarkdownMermaid = memo(function MarkdownMermaid({ code, streaming }
           </Button>
         </Tooltip>
         <Tooltip content={t('mermaid.wrap')}>
-          <Button variant="ghost" size="icon" className={cn(actionClass, wrap && view === 'source' && 'bg-background/70 text-foreground')}
+          <Button variant="ghost" size="icon" className={cn(actionClass, wrap && view === 'source' && 'bg-surface-selected text-foreground')}
             aria-label={t('mermaid.wrap')} aria-pressed={wrap} disabled={view !== 'source'} onClick={() => setWrap(value => !value)}>
             <WrapText className="size-3.5" />
           </Button>
@@ -137,11 +137,11 @@ export const MarkdownMermaid = memo(function MarkdownMermaid({ code, streaming }
         </Tooltip>
       </div>
     </div>
-    {notice && view === 'preview' ? <p role={current?.failed ? 'status' : undefined} className="border-t border-foreground/[0.06] px-3 py-2 text-xs text-muted-foreground">{notice}</p> : null}
+    {notice && view === 'preview' ? <p role={current?.failed ? 'status' : undefined} className="border-t border-transparent px-3 py-2 text-xs text-muted-foreground">{notice}</p> : null}
     {source ? <CodeBlock code={code} language="mermaid" status={streaming ? 'streaming' : 'complete'} showHeader={false} wrap={wrap} onWrapChange={setWrap} copyable={false} className="rounded-inherit bg-transparent" />
       : <div ref={previewRef} data-mermaid-viewport role="region" aria-label={t('mermaid.diagram')} tabIndex={current?.image ? 0 : undefined}
         onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}
-        className={cn('min-h-24 max-h-[70vh] overflow-auto overscroll-contain border-t border-foreground/[0.06] bg-background p-4 outline-none',
+        className={cn('min-h-24 max-h-[70vh] overflow-auto overscroll-contain border-t border-transparent bg-background p-4 outline-none',
           current?.image && [TOUCH_GESTURE_CLASS, 'touch-none', dragging ? 'cursor-grabbing' : 'cursor-grab'])}
         style={{ maskImage, maskComposite: horizontalFade && verticalFade ? 'intersect' : undefined }}>
         <div className="flex min-h-16 w-max min-w-full items-center justify-center">

@@ -1,3 +1,4 @@
+// local patch (pi-app): theme status marks separately from readable labels and row hover.
 // local patch (pi-app): shared scalable typography for UI line metrics.
 // local patch (pi-app): keep UI frames and focus rings in this component at 1px.
 "use client";
@@ -90,7 +91,7 @@ function TodoHeaderIcon({ complete }: { complete: boolean }) {
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0 }}
             transition={reduce ? { duration: 0 } : SPRING_SWAP}
-            className="absolute size-5.5 overflow-visible text-emerald-500"
+            className="absolute size-5.5 overflow-visible text-status-done"
           />
         ) : (
           <motion.span
@@ -140,7 +141,7 @@ function TodoStatusIcon({
           // local patch (pi-app): the shared task panel's rows all lead with a
           // size-4 box — the same one the bash/subagent rows' `ToolResult`
           // slot gives their icon — so the three panels line up.
-          "size-4 shrink-0 text-primary",
+          "size-4 shrink-0 text-status-info",
           spinning && "animate-spin",
         )}
       >
@@ -174,9 +175,9 @@ function TodoStatusIcon({
         // slot gives their icon — so the three panels line up.
         "size-4 shrink-0",
         // local patch (pi-app): every settled status owns a colour — done, dropped.
-        status === "pending" && "text-muted-foreground",
-        status === "completed" && "text-emerald-600 dark:text-emerald-400",
-        status === "cancelled" && "text-rose-600 dark:text-rose-400",
+        status === "pending" && "text-status-idle",
+        status === "completed" && "text-status-done",
+        status === "cancelled" && "text-status-warn",
       )}
     />
   );
@@ -297,7 +298,7 @@ export function TodoList({
         aria-controls={contentId}
         onClick={() => setOpen(!currentOpen)}
         // local patch (pi-app): the expandable header fills on hover.
-        className="group flex h-11 w-full items-center gap-2.5 rounded-2xl px-3.5 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:ring-1 focus-visible:ring-ring"
+        className="group flex h-11 w-full items-center gap-2.5 rounded-2xl px-3.5 text-left outline-none transition-colors hover:bg-interactive-hover focus-visible:ring-1 focus-visible:ring-ring"
       >
         <TodoHeaderIcon complete={allComplete} />
         {/* local patch (pi-app): task headings keep primary text contrast. */}
@@ -307,7 +308,7 @@ export function TodoList({
         <span
           className={cn(
             "shrink-0 text-xs font-medium tabular-nums text-muted-foreground",
-            allComplete && "text-emerald-600 dark:text-emerald-400",
+            allComplete && "text-done-text",
           )}
         >
           <span className="sr-only">
@@ -405,10 +406,8 @@ export function TodoList({
                           "shrink-0 text-sm text-muted-foreground/55",
                           // local patch (pi-app): the label carries the same status colour.
                           status === "in-progress" && "text-foreground/70",
-                          status === "completed" &&
-                            "text-emerald-600 dark:text-emerald-400",
-                          status === "cancelled" &&
-                            "text-rose-600 dark:text-rose-400",
+                          status === "completed" && "text-done-text",
+                          status === "cancelled" && "text-warn-text",
                         )}
                       >
                         {item.detail}

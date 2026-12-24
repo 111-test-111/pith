@@ -59,7 +59,8 @@ try {
   const history = ok(await service.history({ cwd: active }))
   assert.equal(history.commits[0].subject, 'Initial fixture'); assert(history.commits[0].body.includes('Body with newlines.')); assert.deepEqual(history.commits[0].parents, [])
   const firstCommit = history.commits[0].id
-  assert.deepEqual(ok(await service.commitFiles({ cwd: active, commit: firstCommit })).map(file => file.path), ['README.md', 'nested/file.txt'])
+  const rootFiles = ok(await service.commitFiles({ cwd: active, commit: firstCommit }))
+  assert.deepEqual(rootFiles, ['README.md', 'nested/file.txt'].map(path => ({ path, status: 'A', stats: { added: 1, removed: 0, binary: false } })))
   assert.deepEqual(ok(await service.treeStatus({ cwd: nested })), [], 'clean subdirectory is still a Git workspace')
   await writeFile(join(nested, 'new [file].txt'), 'nested addition\nsecond line\n')
   await writeFile(join(project, 'outside nested.txt'), 'outside workspace\n')
@@ -120,13 +121,21 @@ try {
   await execute('stage', { paths: weird })
   repo = await status(); for (const path of weird) assert.equal(repo.files.find(file => file.path === path).stagedStats.added, path.split('\n').length)
   await execute('commit', { message: 'Literal filenames' })
-  for (const path of weird) assert.equal(git(project, 'show', `HEAD:${path}`), path)
+  const literalFiles = ok(await service.commitFiles({ cwd: active, commit: git(project, 'rev-parse', 'HEAD') }))
+  for (const path of weird) {
+    assert.equal(git(project, 'show', `HEAD:${path}`), path)
+    assert.deepEqual(literalFiles.find(file => file.path === path).stats, repo.files.find(file => file.path === path).stagedStats)
+  }
   await rename(join(project, 'a space.txt'), join(project, 'renamed space.txt')); git(project, 'add', '-A')
   repo = await status(); const renamed = repo.files.find(file => file.path === 'renamed space.txt'); assert.equal(renamed.oldPath, 'a space.txt')
   assert.deepEqual(renamed.stagedStats, { added: 1, removed: 1, binary: false }, 'rename counts agree with the two-file no-renames preview')
   await execute('unstage', { paths: [renamed.path] })
   assert.equal(git(project, 'diff', '--cached'), '', 'unstaging a rename handles both paths')
   await execute('stage', { paths: (await status()).files.map(file => file.path) }); await execute('commit', { message: 'Rename' })
+  assert.deepEqual(ok(await service.commitFiles({ cwd: active, commit: git(project, 'rev-parse', 'HEAD') })), [
+    { path: 'a space.txt', status: 'D', stats: { added: 0, removed: 1, binary: false } },
+    { path: 'renamed space.txt', status: 'A', stats: { added: 1, removed: 0, binary: false } }
+  ], 'commit rows follow the old and new paths of the no-renames preview')
   rejected(await service.prepareDiscard({ cwd: active, revision: (await status()).revision, paths: ['../outside'] }), 'stale')
   rejected(await service.diff({ cwd: active, revision: (await status()).revision, path: '.git/config', area: 'unstaged' }), 'invalid')
   await writeFile(join(project, 'trash me.txt'), 'trash bytes\n')
@@ -155,6 +164,9 @@ try {
   await writeFile(join(project, 'binary.dat'), Buffer.from([1, 0, 2]))
   assert.equal(ok(await service.diff({ cwd: active, revision: (await status()).revision, path: 'binary.dat', area: 'unstaged' })).binary, true)
   await execute('stage', { paths: ['binary.dat'] }); await execute('commit', { message: 'Binary' })
+  assert.deepEqual(ok(await service.commitDetails({ cwd: active, commit: git(project, 'rev-parse', 'HEAD') })).files, [
+    { path: 'binary.dat', status: 'A', stats: { added: 0, removed: 0, binary: true } }
+  ])
   for (const kind of ['run', 'tool', 'process', 'subagent', 'terminal']) {
     const release = coordinator.acquire(project, kind)
     const blocked = await status(); assert.equal(blocked.blocked, kind === 'terminal' ? 'terminal' : 'busy')
@@ -243,7 +255,9 @@ try {
   const graphBase = git(graphProject, 'rev-parse', 'HEAD'), graphTree = git(graphProject, 'rev-parse', 'HEAD^{tree}')
   let graphTip = graphBase
   for (let i = 0; i < 60; i++) graphTip = git(graphProject, 'commit-tree', graphTree, '-p', graphTip, '-m', `Graph ${i}`)
-  const sideTip = git(graphProject, 'commit-tree', graphTree, '-p', graphBase, '-m', 'Feature tip'), mergeTip = git(graphProject, 'commit-tree', graphTree, '-p', graphTip, '-p', sideTip, '-m', 'Merged feature', '-m', 'Lazy commit body')
+  await writeFile(join(graphProject, 'root.txt'), 'new text\nsecond line\n'); git(graphProject, 'add', 'root.txt')
+  const featureTree = git(graphProject, 'write-tree')
+  const sideTip = git(graphProject, 'commit-tree', featureTree, '-p', graphBase, '-m', 'Feature tip'), mergeTip = git(graphProject, 'commit-tree', featureTree, '-p', graphTip, '-p', sideTip, '-m', 'Merged feature', '-m', 'Lazy commit body')
   const remoteTip = git(graphProject, 'commit-tree', graphTree, '-m', 'Remote orphan'), privateTip = git(graphProject, 'commit-tree', graphTree, '-m', 'Private checkpoint')
   git(graphProject, 'update-ref', 'HEAD', mergeTip); git(graphProject, 'update-ref', 'refs/heads/feature', sideTip); git(graphProject, 'update-ref', 'refs/remotes/origin/orphan', remoteTip); git(graphProject, 'update-ref', 'refs/pith/checkpoints/private', privateTip)
   git(graphProject, 'tag', '-a', 'v1', graphBase, '-m', 'Annotated'); git(graphProject, 'tag', '-a', 'nested-tag', 'v1', '-m', 'Nested'); git(graphProject, 'tag', 'blob-tag', git(graphProject, 'hash-object', 'root.txt'))
@@ -258,8 +272,11 @@ try {
   assert(merged.refs.some(ref => ref.kind === 'head')); assert(merged.refs.some(ref => ref.kind === 'branch' && ref.name === 'main'))
   assert(graphRows.find(row => row.id === graphBase).refs.some(ref => ref.kind === 'tag' && ref.name === 'nested-tag'))
   assert(!graphRows.flatMap(row => row.refs).some(ref => ref.name === 'blob-tag'))
-  assert.equal(ok(await service.commitDetails({ cwd: active, commit: mergeTip })).commit.body, 'Lazy commit body\n')
-  assert.deepEqual(ok(await service.commitDetails({ cwd: active, commit: graphBase })).files, [{ path: 'root.txt', status: 'A' }])
+  const mergeDetails = ok(await service.commitDetails({ cwd: active, commit: mergeTip }))
+  assert.equal(mergeDetails.commit.body, 'Lazy commit body\n')
+  assert.deepEqual(mergeDetails.files, [{ path: 'root.txt', status: 'M', stats: { added: 2, removed: 1, binary: false } }], 'a merge is compared against its first parent')
+  assert.deepEqual(ok(await service.commitFiles({ cwd: active, commit: graphTip })), [], 'empty commits have no file rows')
+  assert.deepEqual(ok(await service.commitDetails({ cwd: active, commit: graphBase })).files, [{ path: 'root.txt', status: 'A', stats: { added: 1, removed: 0, binary: false } }])
   const rootSnapshot = await status(); assert.match(ok(await service.diff({ cwd: active, revision: rootSnapshot.revision, area: 'commit', commit: graphBase, path: 'root.txt' })).patch, /\+graph root/)
   const geometry = layoutGitGraph(graphRows), graphPositions = new Map(geometry.rows.map(row => [row.commit.id, row]))
   assert(geometry.laneCount > 1); assert.equal(geometry.edges.filter(edge => edge.fromHash === mergeTip).length, 2)
@@ -324,7 +341,7 @@ try {
   window.pi.gitStatus = async () => ({ ok: true, value: sample }); mutationStore.bind('C'); await mutationStore.refresh(); mutationStore.setDraft('Retain until committed')
   window.pi.gitStatus = () => new Promise(resolve => reads.push(resolve))
   window.pi.gitExecute = async () => ({ ok: true, value: { repository: updated, output: 'committed' } })
-  window.pi.gitCommitFiles = async () => ({ ok: true, value: [{ path: 'README.md', status: 'A' }] })
+  window.pi.gitCommitFiles = async () => ({ ok: true, value: rootFiles })
   const oldRefresh = mutationStore.refresh(), mutation = mutationStore.execute('commit', { message: 'Retain until committed' })
   await new Promise(resolve => setImmediate(resolve)); assert.equal(mutationStore.getState().repository.revision, 'new-revision'); assert(mutationStore.getState().busy)
   await mutationStore.selectCommit(history.commits[0])
@@ -386,7 +403,7 @@ try {
   inspectorStore.bind('I'); await inspectorStore.refresh(); await inspectorStore.loadHistory()
   window.pi.gitHistory = async () => ({ ok: false, code: 'timeout' }); await inspectorStore.loadHistory()
   await inspectorStore.selectCommit(history.commits[0]); assert.equal(inspectorStore.getState().commitError.code, 'unsupported'); assert.equal(inspectorStore.getState().historyError.code, 'timeout')
-  window.pi.gitCommitFiles = async () => ({ ok: true, value: [{ path: 'README.md', status: 'A' }] }); await inspectorStore.selectCommit(history.commits[0])
+  window.pi.gitCommitFiles = async () => ({ ok: true, value: rootFiles }); await inspectorStore.selectCommit(history.commits[0])
   assert.equal(inspectorStore.getState().commitError, null); assert.equal(inspectorStore.getState().historyError.code, 'timeout')
   window.pi.gitCommitFiles = async () => ({ ok: false, code: 'unsupported' }); await inspectorStore.selectCommit(history.commits[0])
   window.pi.gitHistory = async () => ({ ok: true, value: { ...history, head: sample.head } }); await inspectorStore.loadHistory()

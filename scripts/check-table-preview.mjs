@@ -178,7 +178,7 @@ window.__alignment=()=>{const header=document.querySelector('[data-table-header]
 window.__clipped=()=>[...document.querySelectorAll('[data-table-header] span.truncate, [data-table-row] span.truncate')].filter(span=>span.scrollWidth>span.clientWidth+1).map(span=>span.textContent);
 window.__flashProbe=async ms=>{const rows=[];const start=performance.now();window.dispatchEvent(new Event('focus'));while(performance.now()-start<ms){await new Promise(requestAnimationFrame);rows.push(document.querySelectorAll('[data-table-row]').length)}return {min:Math.min(...rows),frames:rows.length}};
 window.__reopenProbe=async name=>{window.openFile(name);await new Promise(r=>setTimeout(r,50));return {status:window.__status(),rows:document.querySelectorAll('[data-table-row]').length,count:window.__count()}};
-window.__sheetIndicator=()=>{const tab=document.querySelector('[data-file-table-sheets] [role=tab][aria-selected=true]');if(!tab)return null;const mark=tab.querySelector('span.bg-primary');const strip=document.querySelector('[data-file-table-sheets]');const box=node=>{const r=node.getBoundingClientRect();return {left:Math.round(r.left),right:Math.round(r.right),top:Math.round(r.top),bottom:Math.round(r.bottom)}};return {tab:box(tab),mark:mark?box(mark):null,strip:box(strip),label:tab.textContent}};
+window.__sheetIndicator=()=>{const tab=document.querySelector('[data-file-table-sheets] [role=tab][aria-selected=true]');if(!tab)return null;const mark=[...tab.children].find(child=>getComputedStyle(child).position==='absolute');const strip=document.querySelector('[data-file-table-sheets]');const box=node=>{const r=node.getBoundingClientRect();return {left:Math.round(r.left),right:Math.round(r.right),top:Math.round(r.top),bottom:Math.round(r.bottom)}};return {tab:box(tab),mark:mark?box(mark):null,strip:box(strip),label:tab.textContent}};
 window.__ready=true;</script></body></html>`
 
   server = await createServer({ configFile: false, root: join(repo, 'src/renderer'), logLevel: 'error', cacheDir: join(temporary, 'vite'), resolve: { alias: { '@': join(repo, 'src/renderer/src') } }, plugins: [tailwindcss(), { name: 'table-fixture', configureServer(server) { server.middlewares.use(async (req, res, next) => { if (req.url !== fixturePath) return next(); res.setHeader('Content-Type', 'text/html'); res.end(await server.transformIndexHtml(fixturePath, fixture)) }) } }], server: { host: '127.0.0.1', port: 0, fs: { allow: [repo] } } })
@@ -259,7 +259,10 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   assert.equal(csv.rows[1].cells[2], 'line one\nline two', 'a quoted newline stays inside its cell')
   assert.equal(csv.rows[2].cells[1], '李雷', 'multi-byte text survives the slice decode')
   assert.equal(csv.count, `3 rows × 3 columns`, `the bar reports the loaded shape: ${csv.count}`)
-  assert.equal(await evaluate(`document.querySelectorAll('[data-file-view-tabs] [role=tab]').length`), 2, 'a delimited file keeps its source and preview views')
+  await evaluate(`document.querySelector('[data-file-toolbar] [data-pane-view]').click()`)
+  await waitFor(`document.querySelectorAll('[role=menuitemradio]').length === 2`, 'source and preview options')
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('[role=menuitemradio]')].map(item=>item.textContent)`), ['Source','Preview'])
+  await evaluate(`document.querySelector('[role=menuitemradio][aria-checked=true]').click()`)
   // One grid: the header and the body columns must line up exactly (a `ch`
   // differs with font weight, which shifted every header column right), and a
   // value that fits its measured column must not be ellipsised.
@@ -353,7 +356,7 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   assert.equal(await evaluate('window.__sheet()'), 'People', 'the first worksheet is selected')
   // A spreadsheet has no text view: no source/preview tabs and no find/wrap/copy
   // cluster, only the grid and its own footer.
-  assert.equal(await evaluate(`document.querySelectorAll('[data-file-view-tabs]').length`), 0, 'a spreadsheet takes the pane without the text view tabs')
+  assert.equal(await evaluate(`document.querySelectorAll('[data-file-toolbar] [data-pane-view]').length`), 0, 'a spreadsheet takes the pane without the text view tabs')
   assert.equal(await evaluate(`document.querySelectorAll('[data-file-table-sheets] [role=tab]').length`), 2, 'the worksheets are tabs in the bottom strip')
   assert.deepEqual(await evaluate('window.__sheets()'), ['People', 'Big'], 'every worksheet is listed')
   const bookLayout = await evaluate('window.__layout()')
@@ -426,7 +429,7 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   await settle()
   const marker = Date.now()
   await evaluate(`window.openFile('notes.txt')`)
-  await waitFor(`document.querySelectorAll('[data-file-view-tabs]').length > 0`, 'text tab')
+  await waitFor(`document.querySelectorAll('[data-file-toolbar] [data-pane-view]').length > 0`, 'text tab')
   const revisited = await evaluate(`window.__reopenProbe('people.csv')`)
   const afterRevisit = (await settle()) ?? samples[samples.length - 1]
   assert.equal(revisited.status, 'ready', `a revisited table is served from cache, not reloaded: ${JSON.stringify(revisited)}`)
@@ -443,7 +446,7 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   assert.ok(failure.includes((await evaluate("window.en['files.error.unreadable']"))), `a broken workbook fails in the localized words: ${failure}`)
   assert.equal(await evaluate(`document.querySelectorAll('[data-file-pdf]').length`), 0, 'a workbook never mounts the PDF viewer')
   await evaluate(`window.openFile('notes.txt')`)
-  await waitFor(`document.querySelectorAll('[data-file-view-tabs]').length > 0`, 'text tabs again')
+  await waitFor(`document.querySelectorAll('[data-file-toolbar] [data-pane-view]').length > 0`, 'text tabs again')
   assert.equal(await evaluate(`document.querySelectorAll('[data-file-table]').length`), 0, 'a text file does not mount the table grid')
   console.log('PASS: a broken workbook shows the localized failure; text files still open as text')
 

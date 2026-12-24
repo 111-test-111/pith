@@ -31,7 +31,7 @@ export const SubagentCompletionRow = memo(function SubagentCompletionRow({ run }
         collapseOnComplete={false}>
         {open ? (
           <div className="space-y-2">
-            {run.error ? <p className="whitespace-pre-wrap break-words text-code text-destructive">{run.error}</p> : null}
+            {run.error ? <p className="whitespace-pre-wrap break-words text-code text-error-text">{run.error}</p> : null}
             {run.writtenFiles?.length ? (
               <div className="space-y-1 text-code">
                 {run.writtenFiles.map((file) => (
@@ -40,8 +40,8 @@ export const SubagentCompletionRow = memo(function SubagentCompletionRow({ run }
                     <span className="truncate" title={file.filePath}>{file.displayPath}</span>
                     {file.added !== undefined || file.removed !== undefined ? (
                       <span className="ml-auto shrink-0 tabular-nums">
-                        <span className="text-emerald-600 dark:text-emerald-400">+{file.added ?? 0}</span>{' '}
-                        <span className="text-rose-600 dark:text-rose-400">-{file.removed ?? 0}</span>
+                        <span className="text-success-text">+{file.added ?? 0}</span>{' '}
+                        <span className="text-error-text">-{file.removed ?? 0}</span>
                       </span>
                     ) : null}
                   </div>
@@ -182,15 +182,15 @@ function SubagentRow({ run, onOpenSession }: {
                     <span className="truncate" title={file.filePath}>{file.displayPath}</span>
                     {file.added !== undefined || file.removed !== undefined ? (
                       <span className="ml-auto shrink-0 tabular-nums">
-                        <span className="text-emerald-600 dark:text-emerald-400">+{file.added ?? 0}</span>{' '}
-                        <span className="text-rose-600 dark:text-rose-400">-{file.removed ?? 0}</span>
+                        <span className="text-success-text">+{file.added ?? 0}</span>{' '}
+                        <span className="text-error-text">-{file.removed ?? 0}</span>
                       </span>
                     ) : null}
                   </div>
                 ))}
               </div>
             ) : null}
-            {run.error ? <p className="whitespace-pre-wrap break-words text-code text-destructive">{run.error}</p> : null}
+            {run.error ? <p className="whitespace-pre-wrap break-words text-code text-error-text">{run.error}</p> : null}
             {run.result ? <p className="whitespace-pre-wrap break-words text-code">{run.result}</p> : null}
             {live && !hasContent ? <p className="text-code text-muted-foreground">{t('subagent.running')}</p> : null}
           </div>
@@ -203,7 +203,7 @@ function SubagentRow({ run, onOpenSession }: {
           only the hover underline. */}
       {onOpenSession ? (
         <button type="button" data-subagent-open={run.sessionId}
-          className="flex min-h-9 shrink-0 items-center whitespace-nowrap rounded-control px-2 text-xs text-primary transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          className="flex min-h-9 shrink-0 items-center whitespace-nowrap rounded-control px-2 text-xs text-action-text transition-colors hover:bg-action-soft hover:text-action-selected focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           onClick={() => onOpenSession(run.sessionPath)}>
           {t('subagent.openSession')}
         </button>

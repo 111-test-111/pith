@@ -2,13 +2,13 @@ import { useMemo, useState } from 'react'
 import { CodeBlock } from '@/components/agents/code-block'
 import { useI18n } from '@/i18n'
 import { countDiffChanges } from '@/lib/diff'
-import type { DiffLayout } from '@/lib/diff-layout'
+import { useDiffLayout } from '@/lib/diff-style'
 import { DiffLayoutButton } from './DiffControls'
 import { FileDiffPreview } from './FileDiffPreview'
 
 export function MarkdownDiff({ code, streaming }: { code: string; streaming: boolean }) {
   const { t } = useI18n()
-  const [layout, setLayout] = useState<DiffLayout>('stacked')
+  const [layout, setLayout] = useDiffLayout()
   const [wrap, setWrap] = useState(true)
   const { added, removed } = useMemo(() => countDiffChanges(code), [code])
   const canCompare = added + removed > 0

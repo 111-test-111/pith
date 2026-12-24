@@ -146,11 +146,11 @@ const ICON_VARIANTS: Record<CoreAnimation, Variants> = {
 const VARIANT_CLASS: Record<ActionSwapButtonVariant, string> = {
   // local patch (pi-app): keep animated actions on the shared borderless
   // button palette, including neutral hover fills and red destructive actions.
-  primary: "bg-transparent text-primary hover:bg-muted hover:text-primary",
-  secondary: "bg-transparent text-foreground hover:bg-muted",
-  outline: "bg-transparent text-foreground hover:bg-muted",
-  ghost: "bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
-  destructive: "bg-transparent text-destructive hover:bg-destructive/10 hover:text-destructive",
+  primary: "bg-transparent text-action-text hover:bg-interactive-hover hover:text-action-text",
+  secondary: "bg-transparent text-foreground hover:bg-interactive-hover",
+  outline: "bg-transparent text-foreground hover:bg-interactive-hover",
+  ghost: "bg-transparent text-muted-foreground hover:bg-interactive-hover hover:text-foreground",
+  destructive: "bg-transparent text-destructive hover:bg-interactive-danger hover:text-destructive",
 };
 
 // local patch (pi-app): match the shared Button's continuous control geometry.

@@ -63,7 +63,7 @@ function ImageView({ path }: { path: string }) {
       // Match the window radius used by the image overlay.
       className="max-h-full max-w-full select-none rounded-window object-contain will-change-transform"
     />
-    <div data-file-media-zoom className="absolute bottom-3 right-3 flex items-center gap-0.5 rounded-control border border-border bg-background/90 p-0.5 pl-2 shadow-overlay backdrop-blur-sm">
+    <div data-file-media-zoom className="absolute bottom-3 right-3 flex items-center gap-0.5 rounded-control border border-transparent bg-background/90 p-0.5 pl-2 shadow-panel backdrop-blur-sm">
       {size ? <span className="pr-1.5 text-micro tabular-nums text-muted-foreground">{size.width} × {size.height}</span> : null}
       <Tooltip content={t('imagePreview.zoomOut')}><Button variant="ghost" size="icon" className="size-7" aria-label={t('imagePreview.zoomOut')} disabled={view.scale <= ZOOM_MIN} onClick={() => zoomAt(1 / ZOOM_STEP)}><ZoomOut aria-hidden className="size-3.5" /></Button></Tooltip>
       <Tooltip content={t('imagePreview.resetZoom')}><Button variant="ghost" size="icon" style={{ width: 'auto', paddingInline: '0.125rem' }} className="h-7 justify-center text-caption leading-ui-loose tabular-nums" aria-label={t('imagePreview.resetZoom')} disabled={!zoomed} onClick={reset}>{Math.round(view.scale * 100)}%</Button></Tooltip>

@@ -44,7 +44,7 @@ type PdfStatus = 'loading' | 'password' | 'ready' | 'error'
 type FindCountEvent = { matchesCount: typeof NO_MATCHES }
 
 function ToolButton({ label, icon: Icon, onClick, disabled, pressed }: { label: string; icon: IconComponent; onClick: () => void; disabled?: boolean; pressed?: boolean }) {
-  return <Tooltip content={label}><Button variant="ghost" size="icon" className={cn('size-7 shrink-0', pressed && 'bg-muted text-primary')} aria-label={label} aria-pressed={pressed} disabled={disabled} onClick={onClick}><Icon aria-hidden className="size-3.5" /></Button></Tooltip>
+  return <Tooltip content={label}><Button variant="ghost" size="icon" className={cn('size-7 shrink-0', pressed && 'bg-action-soft text-action-selected')} aria-label={label} aria-pressed={pressed} disabled={disabled} onClick={onClick}><Icon aria-hidden className="size-3.5" /></Button></Tooltip>
 }
 
 function PdfNotice({ children, loading = false }: { children: ReactNode; loading?: boolean }) {
@@ -415,11 +415,11 @@ export function FilePdf({ tab, source, onOpenFile }: { tab: FileTab; source?: Ge
   }
 
   return <div data-file-pdf data-pdf-error={failure || undefined} className="flex min-h-0 min-w-0 flex-1 flex-col" onKeyDown={onFindKeyDown}>
-    <div data-file-pdf-toolbar className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border/40 px-2 py-1">
+    <div data-file-pdf-toolbar className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b app-divider px-2 py-1">
       <div className="flex items-center gap-0.5">
         <Tooltip content={t('files.pdf.thumbnails')}>
           <Button {...thumbnails.trigger} data-pdf-thumbnail-toggle variant="ghost" size="icon" disabled={!pdf || status !== 'ready'} aria-label={t('files.pdf.thumbnails')}
-            className={cn('size-7 shrink-0', thumbnails.open && 'bg-muted text-primary')}><PanelLeftOpen aria-hidden className="size-3.5" /></Button>
+            className={cn('size-7 shrink-0', thumbnails.open && 'bg-action-soft text-action-selected')}><PanelLeftOpen aria-hidden className="size-3.5" /></Button>
         </Tooltip>
         <ToolButton label={t('files.pdf.previousPage')} icon={ChevronLeft} disabled={status !== 'ready' || page <= 1} onClick={() => turn(-1)} />
         <span aria-label={t('files.pdf.page')} className="select-none px-0.5 text-caption leading-ui-loose tabular-nums"><span data-pdf-page>{page}</span><span className="text-muted-foreground"> / {pages || '—'}</span></span>
@@ -449,10 +449,10 @@ export function FilePdf({ tab, source, onOpenFile }: { tab: FileTab; source?: Ge
         {status === 'loading' ? <PdfNotice loading>{t(source ? 'files.office.preparing' : 'files.loading')}</PdfNotice> : null}
         {status === 'error' ? <PdfNotice>{t(fileError === 'missing' ? 'files.error.missing' : fileError === 'unreadable' ? 'files.error.unreadable' : 'files.pdf.failed')}</PdfNotice> : null}
         {status === 'password' ? <div className="absolute inset-0 flex items-center justify-center bg-background/90 p-6">
-          <form onSubmit={submitPassword} className="flex w-full max-w-xs flex-col gap-3 rounded-card border border-border bg-background p-4 shadow-overlay">
+          <form onSubmit={submitPassword} className="flex w-full max-w-xs flex-col gap-3 rounded-card border border-transparent bg-background p-4 shadow-floating">
             <p className="text-xs leading-ui text-muted-foreground">{t('files.pdf.passwordPrompt')}</p>
             <Input type="password" value={password} onChange={setPassword} aria-label={t('files.pdf.password')} autoComplete="off" error={wrongPassword}  />
-            <Button size="sm" type="submit" disabled={!password}>{t('files.pdf.passwordSubmit')}</Button>
+            <Button variant="primary" size="sm" type="submit" disabled={!password}>{t('files.pdf.passwordSubmit')}</Button>
           </form>
         </div> : null}
       </div>

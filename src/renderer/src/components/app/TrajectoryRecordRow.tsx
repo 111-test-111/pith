@@ -32,7 +32,7 @@ function ToolCallLinks({ record, onSelect }: { record: TrajectoryRecord; onSelec
   return <div ref={viewport} data-trajectory-tool-calls className="absolute bottom-1.5 left-7 right-1.5 h-4 overflow-x-auto overflow-y-hidden" style={{ maskImage }}>
     <div ref={content} className="flex h-4 w-max min-w-full items-center gap-1">
       {record.toolCalls?.map((call, index) => <Button key={`${call.id}:${index}`} data-trajectory-tool-call={call.id} variant="ghost" size="icon"
-        className="h-4 w-4 shrink-0 p-0 text-muted-foreground hover:bg-transparent hover:text-primary focus-visible:ring-inset focus-visible:ring-offset-0"
+        className="h-4 w-4 shrink-0 p-0 text-muted-foreground hover:bg-transparent hover:text-action-text focus-visible:ring-inset focus-visible:ring-offset-0"
         aria-label={t('trajectory.jumpTool', { name: call.name, index: index + 1 })} title={t('trajectory.jumpTool', { name: call.name, index: index + 1 })}
         onClick={() => onSelect({ recordId: record.id, callId: call.id })}><Wrench aria-hidden="true" className="size-3.5" /></Button>)}
     </div>
@@ -52,7 +52,7 @@ export function TrajectoryRecordRow({ record, selected, reduce, onSelect, onTool
   const hasCalls = Boolean(record.toolCalls?.length)
   const name = hasCalls ? record.model ?? (record.name !== 'assistant' ? record.name : undefined)
     : record.kind === 'assistant' ? record.model : record.kind === 'run' || record.kind === 'user' ? undefined : record.name
-  return <div data-trajectory-entry={record.id} className="border-b border-border/50 last:border-b-0">
+  return <div data-trajectory-entry={record.id} className="border-b app-divider last:border-b-0">
   <div className="relative">
   <Button data-trajectory-record={record.id} size="sm" variant="ghost" className="trajectory-choice h-auto min-h-8 w-full items-start justify-start gap-2 px-1.5 py-1.5 text-xs leading-ui-tight" aria-pressed={selected} onClick={() => onSelect(record)}>
     <Icon data-trajectory-content-icon={record.kind === 'tool' ? record.name : displayKind} aria-hidden="true" className="mt-px size-3.5 shrink-0 text-muted-foreground" />
@@ -61,7 +61,7 @@ export function TrajectoryRecordRow({ record, selected, reduce, onSelect, onTool
         <span className="min-w-0 flex-1 truncate"><span className="text-muted-foreground">{hasCalls ? t('trajectory.modelToolCalls') : t(`trajectory.kind.${displayKind}`)}</span>{name ? <> · {name}</> : null}</span>
         {record.durationMs !== undefined || record.finishedAt !== undefined ? <span data-trajectory-duration className="shrink-0 tabular-nums text-muted-foreground">{Math.round(Math.max(0, record.durationMs ?? (record.finishedAt! - record.startedAt)) / 1000)} s</span> : null}
         <span data-trajectory-status={record.status} title={t(`trajectory.status.${record.status}`)} className={cn('inline-flex shrink-0 items-center',
-          status === 'running' ? 'text-blue-600 dark:text-blue-400' : status === 'success' ? 'text-emerald-600 dark:text-emerald-400' : status === 'error' ? 'text-rose-600 dark:text-rose-400' : 'text-muted-foreground')}>
+          status === 'running' ? 'text-status-info' : status === 'success' ? 'text-status-success' : status === 'error' ? 'text-status-error' : 'text-status-idle')}>
           <span aria-hidden="true"><StatusRing className="size-3" reduce={reduce} status={status} /></span>
           <span className="sr-only">{t(`trajectory.status.${record.status}`)}</span>
         </span>

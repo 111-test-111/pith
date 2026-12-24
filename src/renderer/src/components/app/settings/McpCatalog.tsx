@@ -227,10 +227,10 @@ export function McpPresetDialog({ preset, canSignIn, signingIn, busy, error, onC
             ) : null}
             {error || (validation && !validation.field) ? <p role="alert" className="break-words text-xs text-destructive">{error ?? validation?.text}</p> : null}
           </FadeScroll>
-          <div className="mt-4 flex justify-end gap-2 border-t border-border/60 pt-3">
+          <div className="mt-4 flex justify-end gap-2 border-t app-divider pt-3">
             <Button variant="outline" size="sm" onClick={onClose} disabled={busy}>{t(docsOnly ? 'common.close' : 'common.cancel')}</Button>
             {docsOnly ? null : (
-              <Button type="submit" variant="primary" size="sm" disabled={submitDisabled} className="bg-primary/10 hover:bg-primary/15">
+              <Button type="submit" variant="primary" size="sm" disabled={submitDisabled}>
                 {t(busy ? 'common.saving' : signIn ? 'mcp.login.action' : 'mcp.add')}
               </Button>
             )}

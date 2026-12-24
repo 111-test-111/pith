@@ -47,7 +47,7 @@ function QueuedMessages({ steering, followUp, compactionQueued = false, onPromot
 
   return (
     <div data-queue-panel className="flex w-full min-w-0 flex-col">
-      <div className="flex min-w-0 items-center gap-1 px-1.5 py-0.5">
+      <div className="group/queue flex min-w-0 items-center gap-1 px-1.5 py-0.5">
         <Button
           type="button"
           variant="ghost"
@@ -56,7 +56,7 @@ function QueuedMessages({ steering, followUp, compactionQueued = false, onPromot
           aria-expanded={open}
           aria-controls={bodyId}
           onClick={() => setOpen(!open)}
-          className="h-8 min-w-0 flex-1 justify-start gap-2.5 rounded-inner px-2.5"
+          className="h-8 min-w-0 flex-1 justify-start gap-2.5 rounded-inner px-2.5 hover:bg-transparent active:bg-transparent group-hover/queue:text-foreground group-active/queue:text-foreground"
         >
           <span className="shrink-0 font-medium tabular-nums text-foreground/85">
             {t('composer.queuedTitle', { count: rows.length + Number(compactionQueued) })}
@@ -68,7 +68,7 @@ function QueuedMessages({ steering, followUp, compactionQueued = false, onPromot
         </Button>
         {rows.length > 0 ? (
           <Tooltip content={t('composer.recallQueueTitle')} side="top">
-            <Button type="button" variant="ghost" size="icon" className="size-7 shrink-0"
+            <Button type="button" variant="ghost" size="icon" className="size-7 shrink-0 hover:bg-transparent active:bg-transparent group-hover/queue:text-foreground group-active/queue:text-foreground"
               aria-label={t('composer.recallQueue')} onClick={onRecall}>
               <ArrowLeftFromLine aria-hidden="true" className="size-4" />
             </Button>
@@ -77,12 +77,12 @@ function QueuedMessages({ steering, followUp, compactionQueued = false, onPromot
       </div>
 
       <AgentDisclosure id={bodyId} open={open}>
-        <FadeScroll className="max-h-[min(15rem,30dvh)] overscroll-contain border-t border-border/60 py-1 pl-1.5 pr-0.5">
+        <FadeScroll className="max-h-[min(15rem,30dvh)] overscroll-contain border-t app-divider py-1 pl-1.5 pr-0.5">
           {/* Row actions share the header control's right edge and size: the
               body's own inset is tuned (2px + FadeScroll's inner 4px) to match the
               header's 6px, and a row keeps no right padding of its own. */}
           {rows.map(row => (
-            <div key={row.key} data-queue-row className="flex min-w-0 items-center gap-2 rounded-inner py-1 pl-2.5 pr-0 transition-colors hover:bg-muted/60 focus-within:bg-muted/60">
+            <div key={row.key} data-queue-row className="flex min-w-0 items-center gap-2 rounded-inner py-1 pl-2.5 pr-0 transition-colors hover:bg-interactive-hover focus-within:bg-interactive-hover">
               <Tooltip content={t(row.kind === 'steering' ? 'composer.kindSteer' : 'composer.kindFollowUp')} side="bottom">
                 <span className="grid size-4 shrink-0 place-items-center">
                   {row.kind === 'steering' ? <Zap aria-hidden="true" className="size-4 text-primary" />

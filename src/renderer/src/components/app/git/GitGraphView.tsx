@@ -15,7 +15,7 @@ const ROW_HEIGHT = 60
 const EMPTY: NonNullable<GitState['graph']>['commits'] = []
 const COLORS = ['text-sky-500', 'text-violet-500', 'text-emerald-500', 'text-amber-500', 'text-rose-500', 'text-cyan-500']
 const color = (lane: number) => COLORS[lane % COLORS.length]
-const refColor = (kind: GitGraphRef['kind']) => kind === 'head' ? 'border-primary/30 bg-primary/10 text-primary' : kind === 'tag' ? 'border-amber-500/25 text-amber-600 dark:text-amber-400' : kind === 'remote' ? 'border-sky-500/25 text-sky-600 dark:text-sky-400' : 'border-emerald-500/25 text-emerald-600 dark:text-emerald-400'
+const refColor = (kind: GitGraphRef['kind']) => kind === 'head' ? 'border-action-fill/30 bg-action-soft text-action-selected' : kind === 'tag' ? 'border-amber-500/25 text-amber-600 dark:text-amber-400' : kind === 'remote' ? 'border-sky-500/25 text-sky-600 dark:text-sky-400' : 'border-emerald-500/25 text-emerald-600 dark:text-emerald-400'
 
 /** All public refs, independent of checkout; DOM paths and rows share one window. */
 export function GitGraphView({ state, store }: { state: GitState; store: GitStore }) {
@@ -34,13 +34,13 @@ export function GitGraphView({ state, store }: { state: GitState; store: GitStor
   return <section data-git-graph className="flex min-h-0 min-w-0 flex-1 flex-col">
     <div ref={split.ref} className="git-graph-body min-h-0 min-w-0 flex-1" data-has-commit={!!state.commit}>
       <div data-git-master data-pane-master className="git-master flex min-h-0 min-w-0 flex-col">
-        {state.graphError ? <div role="alert" className="flex shrink-0 items-center gap-2 px-3 py-2"><p className="min-w-0 flex-1 text-xs text-destructive">{t(`git.error.${state.graphError.code}`)}</p><Button variant="outline" size="sm" className="h-7 text-xs" disabled={state.graphLoading} onClick={() => void store.loadGraph()}>{t('git.retry')}</Button></div> : null}
+        {state.graphError ? <div role="alert" className="flex shrink-0 items-center gap-2 px-3 py-2"><p className="min-w-0 flex-1 text-xs text-error-text">{t(`git.error.${state.graphError.code}`)}</p><Button variant="outline" size="sm" className="h-7 text-xs" disabled={state.graphLoading} onClick={() => void store.loadGraph()}>{t('git.retry')}</Button></div> : null}
         <div ref={scroll} data-git-graph-scroll className="min-h-0 flex-1 overflow-auto px-1 py-1" style={{ maskImage, WebkitMaskImage: maskImage }}>
           <div className="relative min-w-full" style={{ height: virtual.getTotalSize(), minWidth: layout.width + 200 }}>
             {items.map(item => {
               const row = layout.rows[item.index], commit = row.commit, selected = state.commit?.id === commit.id
               return <div key={item.key} className="absolute left-0 top-0 w-full px-1" style={{ height: item.size, transform: `translateY(${item.start}px)` }}>
-                <Button variant="ghost" size="sm" data-git-graph-commit={commit.id} aria-pressed={selected} title={t('git.graphCommit', { subject: commit.subject, hash: commit.id, parents: commit.parents.length })} className={cn('h-full w-full justify-start gap-0 px-0 font-normal', selected && 'bg-primary/10')} onClick={() => void store.selectCommit(commit)}>
+                <Button variant="ghost" size="sm" data-git-graph-commit={commit.id} aria-pressed={selected} title={t('git.graphCommit', { subject: commit.subject, hash: commit.id, parents: commit.parents.length })} className={cn('h-full w-full justify-start gap-0 px-0 font-normal', selected && 'bg-surface-selected')} onClick={() => void store.selectCommit(commit)}>
                   <span aria-hidden className="shrink-0" style={{ width: layout.width }} />
                   <span className="min-w-0 flex-1 space-y-1 pr-2 text-left"><span className="block truncate text-xs font-medium">{commit.subject}</span><span className="flex min-w-0 items-center gap-1 overflow-hidden">
                     {commit.refs.slice(0, 3).map(ref => <span key={`${ref.kind}:${ref.name}`} data-git-graph-ref={ref.name} title={t(`git.graphRef.${ref.kind}`, { name: ref.name })} className={cn('max-w-40 shrink-0 truncate rounded-inner border px-1 text-caption', refColor(ref.kind))}>{ref.name}</span>)}

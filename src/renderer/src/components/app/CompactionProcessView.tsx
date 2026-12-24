@@ -63,8 +63,8 @@ export function CompactionProcessView({ process, detail }: { process?: Compactio
     {process ? <>
       <ol className="mt-3 flex flex-col gap-2" aria-label={t('chat.compactionStages')}>
         {steps.map(step => <li key={step.key} data-compaction-step={step.key} data-state={step.status} className="flex items-start gap-2">
-          <span aria-hidden="true" className={cn('mt-px shrink-0', step.status === 'success' ? 'text-emerald-600 dark:text-emerald-400'
-            : step.status === 'error' ? 'text-rose-600 dark:text-rose-400' : step.status === 'running' ? 'text-primary' : 'text-muted-foreground/50')}>
+          <span aria-hidden="true" className={cn('mt-px shrink-0', step.status === 'success' ? 'text-status-success'
+            : step.status === 'error' ? 'text-status-error' : step.status === 'running' ? 'text-status-info' : 'text-status-idle')}>
             {step.status === 'pending' ? <Circle className="size-3.5" /> : <StatusRing status={step.status} reduce={reduce} className="size-3.5" />}
           </span>
           <span className="min-w-0">
@@ -74,7 +74,7 @@ export function CompactionProcessView({ process, detail }: { process?: Compactio
           </span>
         </li>)}
       </ol>
-      {before !== undefined ? <div data-compaction-context className="mt-3 border-t border-border/50 pt-2.5">
+      {before !== undefined ? <div data-compaction-context className="mt-3 border-t app-divider pt-2.5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <span className="text-muted-foreground">{t('chat.compactionContext')}</span>
           <span className="inline-flex items-center gap-1.5 tabular-nums text-foreground/80">
@@ -83,11 +83,11 @@ export function CompactionProcessView({ process, detail }: { process?: Compactio
           </span>
         </div>
         {remainingBar !== undefined ? <div data-compaction-context-bar aria-hidden="true" className="mt-1.5 h-1 rounded-detail bg-muted-foreground/25">
-          <div data-compaction-context-fill className="h-full rounded-inherit bg-primary/70"
+          <div data-compaction-context-fill className="h-full rounded-inherit bg-chart-messages/70"
             style={{ width: `${remainingBar * 100}%` }} />
         </div> : null}
       </div> : null}
     </> : <p className="mt-2 text-muted-foreground">{t('chat.compactionProcessUnavailable')}</p>}
-    {detail ? <p data-compaction-error className="mt-2 whitespace-pre-wrap break-words text-rose-600 dark:text-rose-400">{detail}</p> : null}
+    {detail ? <p data-compaction-error className="mt-2 whitespace-pre-wrap break-words text-error-text">{detail}</p> : null}
   </section>
 }

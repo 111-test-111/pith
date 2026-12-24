@@ -261,7 +261,7 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   // 2. Images: decoded by Chromium, zoomed through the shared hook.
   await open('still.png')
   await waitFor(`document.querySelector('[data-file-media=image] img')?.complete`, 'png decoded')
-  const image = await evaluate(`(()=>{const img=document.querySelector('[data-file-media=image] img');return {w:img.naturalWidth,h:img.naturalHeight,src:img.getAttribute('src'),tabs:document.querySelectorAll('[data-file-preview] [role=tab]').length}})()`)
+  const image = await evaluate(`(()=>{const img=document.querySelector('[data-file-media=image] img');return {w:img.naturalWidth,h:img.naturalHeight,src:img.getAttribute('src'),tabs:document.querySelectorAll('[data-file-toolbar] [data-pane-view]').length}})()`)
   assert.equal(image.w, 64, 'png natural width')
   assert.equal(image.h, 64, 'png natural height')
   assert.ok(image.src.startsWith('pith-media://media/'), 'the image loads through the media scheme: ' + image.src)
@@ -352,7 +352,7 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   assert.deepEqual(svg, [48, 24], 'svg decodes as an image')
   await open('still.heic')
   await waitFor(`document.querySelector('[data-file-preview]')?.innerText.includes(window.en['files.media.unsupported'])`, 'unsupported notice')
-  const heic = await evaluate(`(()=>({media:document.querySelectorAll('[data-file-media]').length,tabs:document.querySelectorAll('[data-file-preview] [role=tab]').length}))()`)
+  const heic = await evaluate(`(()=>({media:document.querySelectorAll('[data-file-media]').length,tabs:document.querySelectorAll('[data-file-toolbar] [data-pane-view]').length}))()`)
   assert.equal(heic.media, 0, 'no media view for an unsupported format')
   assert.equal(heic.tabs, 0, 'no view tabs for an unsupported medium')
   assert.ok(!docPaths.includes(join(project, 'still.heic')), 'a recognized non-previewable medium is never read as text')
@@ -360,7 +360,7 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
 
   // 4. Text keeps the old path (regression guard for the media branch).
   await open('notes.txt')
-  await waitFor(`document.querySelectorAll('[data-file-preview] [role=tab]').length > 0`, 'text tabs')
+  await waitFor(`document.querySelectorAll('[data-file-toolbar] [data-pane-view]').length > 0`, 'text tabs')
   assert.equal(await evaluate(`document.querySelectorAll('[data-file-media]').length`), 0, 'a text file still renders its source view')
   assert.ok(docPaths.includes(join(project, 'notes.txt')), 'a text file is still read as a document')
   console.log('PASS: text files still read as documents and show their view tabs')

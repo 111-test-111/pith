@@ -25,7 +25,7 @@ function DirectoryRow({ cwd }: { cwd: string }) {
   }
   return <ContextMenu>
     <ContextMenuTrigger>
-      <Button variant="secondary" size="sm" className="h-7 w-full justify-start gap-2 px-1.5 text-sm hover:bg-muted" onClick={open}
+      <Button variant="secondary" size="sm" className="h-7 w-full justify-start gap-2 px-1.5 text-sm hover:bg-interactive-hover" onClick={open}
         aria-label={t('sessionSidebar.openProjectFolder') + ' · ' + cwd}>
         <Folder className="size-4 shrink-0" />
         <span className="truncate">{name}</span>
@@ -96,7 +96,7 @@ export function SessionPanelEnvironment({ cwd, scope, dismiss, active }: {
         {summary.linked && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{t('sessionPanel.worktree')}</span>}
       </div>
       <Button data-session-changes="" variant="secondary" size="sm" onClick={openChanges}
-        className="h-7 w-full justify-start gap-2 px-1.5 text-sm hover:bg-muted">
+        className="h-7 w-full justify-start gap-2 px-1.5 text-sm hover:bg-interactive-hover">
         <FileDiff className="size-4 shrink-0" />
         <span className="min-w-0 flex-1 truncate text-left">{t('sessionPanel.localChanges')}
           {summary.count > 0 && <> · {t(summary.count === 1 ? 'sessionPanel.oneFile' : 'sessionPanel.files', { count: summary.count })}</>}

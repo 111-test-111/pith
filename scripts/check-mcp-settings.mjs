@@ -359,6 +359,15 @@ app.on('window-all-closed',()=>app.quit());`
     await pause(80)
   }
   const rowSelector = (name) => `[data-mcp-server="${name}"]`
+  const statusColor = (name, role) => evaluate(`(() => {
+    const dot = document.querySelector(${JSON.stringify(rowSelector(name) + ' [data-mcp-status]')});
+    const probe = document.createElement('span');
+    probe.style.backgroundColor = 'var(--status-' + ${JSON.stringify(role)} + ')';
+    document.body.append(probe);
+    const color = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return color !== 'rgba(0, 0, 0, 0)' && getComputedStyle(dot).backgroundColor === color;
+  })()`)
 
   for (let i = 0; i < 200; i++) {
     if (await evaluate(`!!window.fixtureReady && !!document.querySelector('[role=tablist]')`)) break
@@ -403,11 +412,11 @@ app.on('window-all-closed',()=>app.quit());`
   assert.ok(beuiRow.includes('Global'), 'beui carries the Global badge')
   assert.ok(beuiRow.includes('4 tools'), 'beui carries its tool count')
   assert.ok(
-    await evaluate(`document.querySelector(${JSON.stringify(rowSelector('beui') + ' [data-mcp-status]')})?.classList.contains('bg-emerald-500')`),
+    await statusColor('beui', 'success'),
     'beui shows the connected dot'
   )
   assert.ok(
-    await evaluate(`document.querySelector(${JSON.stringify(rowSelector('shared-server') + ' [data-mcp-status]')})?.classList.contains('bg-destructive')`),
+    await statusColor('shared-server', 'error'),
     'shared-server shows the failed dot'
   )
   // Extension-registered rows are read-only and have no config toggle.
@@ -474,7 +483,7 @@ app.on('window-all-closed',()=>app.quit());`
   const toggleCall = await evaluate(`window.calls.find((c) => c[0] === 'mcpSetServerDisabled')`)
   assert.deepEqual(toggleCall, ['mcpSetServerDisabled', 'beui', true], 'toggle writes the disabled flag')
   assert.ok(
-    await evaluate(`document.querySelector(${JSON.stringify(rowSelector('beui') + ' [data-mcp-status]')})?.classList.contains('bg-muted-foreground/40')`),
+    await statusColor('beui', 'idle'),
     'the disabled dot replaces connected'
   )
 
@@ -482,7 +491,7 @@ app.on('window-all-closed',()=>app.quit());`
   await evaluate(`window.emitMcpStatus({ localStatus: 'connected', localTools: 7 })`)
   await pause(200)
   assert.ok(
-    await evaluate(`document.querySelector(${JSON.stringify(rowSelector('local-server') + ' [data-mcp-status]')})?.classList.contains('bg-emerald-500')`),
+    await statusColor('local-server', 'success'),
     'the push re-marks local-server connected'
   )
   const localRow = await evaluate(`document.querySelector(${JSON.stringify(rowSelector('local-server'))}).textContent`)

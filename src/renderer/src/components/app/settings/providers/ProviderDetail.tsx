@@ -443,7 +443,7 @@ export function ProviderDetail({
         description={
           <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs leading-ui-tight">
             <span className="break-all font-mono">{provider.id}</span>
-            <span role="status" className={saving ? 'text-primary' : ''}>
+            <span role="status" className={saving ? 'text-info-text' : ''}>
               {saving ? t('settings.providerSaving') : t('settings.providerAutoSave')}
             </span>
           </div>
@@ -610,9 +610,9 @@ export function ProviderDetail({
                     {row.name && row.id && row.name !== row.id ? <span className="block truncate font-mono text-xs font-normal text-muted-foreground">{row.id}</span> : null}
                   </span>
                   <span className="flex max-w-[50%] shrink-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-xs font-normal text-muted-foreground">
-                    {row.source === 'draft' ? <span className="rounded-capsule bg-amber-500/10 px-1.5 py-0.5 text-caption text-amber-600 dark:text-amber-400">{t('settings.modelDraft')}</span> : null}
+                    {row.source === 'draft' ? <span className="rounded-capsule bg-status-warn/10 px-1.5 py-0.5 text-caption text-warn-text">{t('settings.modelDraft')}</span> : null}
                     {row.source === 'custom' || row.source === 'both' ? <span className="rounded-capsule bg-muted px-1.5 py-0.5 text-caption">{t('settings.modelCustom')}</span> : null}
-                    {row.hasOverride ? <span className="rounded-capsule bg-primary/10 px-1.5 py-0.5 text-caption text-primary">{t('settings.modelEdited')}</span> : null}
+                    {row.hasOverride ? <span className="rounded-capsule bg-status-info/10 px-1.5 py-0.5 text-caption text-info-text">{t('settings.modelEdited')}</span> : null}
                     {row.hidden ? <span className="rounded-capsule bg-muted px-1.5 py-0.5 text-caption">{t('settings.modelHidden')}</span> : null}
                     {row.contextWindow ? <span className="whitespace-nowrap">{t('model.contextK', { k: Math.round(row.contextWindow / 1000) })}</span> : null}
                     {row.reasoning ? <span>{t('settings.reasoning')}</span> : null}

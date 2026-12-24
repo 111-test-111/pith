@@ -1,67 +1,69 @@
 import { useSyncExternalStore } from 'react'
 
 const ACCENT_KEY = 'pi-app:accent'
-const DEFAULT_ACCENT = 'indigo'
 
-/** Settings follows the hue wheel from the default. Colors live in styles.css. */
+/** Keep persisted IDs stable. Each well samples the same tones as the composer. */
 export const ACCENT_PRESETS = [
-  'indigo', 'violet', 'pink', 'rose', 'orange', 'amber',
-  'green', 'emerald', 'teal', 'cyan', 'sky', 'blue'
+  'blue', 'indigo', 'violet', 'pink', 'rose', 'orange',
+  'amber', 'green', 'emerald', 'teal', 'cyan', 'sky'
 ] as const
 
-export function applyAccent(accent: string): void {
-  document.documentElement.dataset.accent = accent
-}
-
-function isAccentId(value: string | null): value is string {
-  return ACCENT_PRESETS.some(preset => preset === value)
-}
-
-let currentAccent: string = DEFAULT_ACCENT
-/** Lazily initialized on first read so module import never touches storage. */
-let initialized = false
-
+type Accent = typeof ACCENT_PRESETS[number]
+const DEFAULT_ACCENT = ACCENT_PRESETS[0]
 const listeners = new Set<() => void>()
+let current: Accent | undefined
 
-function init(): void {
-  if (initialized) return
-  initialized = true
+function readAccent(): Accent {
   try {
-    const storedAccent = window.localStorage.getItem(ACCENT_KEY)
-    if (isAccentId(storedAccent)) currentAccent = storedAccent
+    const id = window.localStorage.getItem(ACCENT_KEY)
+    return ACCENT_PRESETS.find(preset => preset === id) ?? DEFAULT_ACCENT
   } catch {
-    /* storage can be unavailable; the defaults still apply */
+    return DEFAULT_ACCENT
   }
 }
 
-function getAccent(): string {
-  init()
-  return currentAccent
+function getAccent(): Accent {
+  return current ??= readAccent()
 }
 
-function persist(value: string): void {
-  try {
-    window.localStorage.setItem(ACCENT_KEY, value)
-  } catch {
-    /* persistence is best-effort; the in-memory value still applies */
-  }
+/** Called before mounting React, including on a fresh or legacy profile. */
+export function initAccent(): void {
+  document.documentElement.dataset.accent = getAccent()
+}
+
+function publish(value: Accent): void {
+  if (current === value) return
+  current = value
+  document.documentElement.dataset.accent = value
+  for (const listener of listeners) listener()
 }
 
 export function setAccent(next: string): void {
-  if (!isAccentId(next) || getAccent() === next) return
-  currentAccent = next
-  persist(next)
-  applyAccent(next)
-  for (const listener of listeners) listener()
+  const value = ACCENT_PRESETS.find(preset => preset === next)
+  if (!value || getAccent() === value) return
+  try {
+    window.localStorage.setItem(ACCENT_KEY, value)
+  } catch {
+    // The current window can still use the new preset without persistence.
+  }
+  publish(value)
+}
+
+function onStorage(event: StorageEvent): void {
+  if (event.storageArea === window.localStorage && (event.key === ACCENT_KEY || event.key === null)) {
+    publish(readAccent())
+  }
 }
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener)
-  return () => listeners.delete(listener)
+  if (listeners.size === 1) window.addEventListener('storage', onStorage)
+  return () => {
+    listeners.delete(listener)
+    if (!listeners.size) window.removeEventListener('storage', onStorage)
+  }
 }
 
-/** Subscribable accent preference shared by the app shell and Settings. */
-export function useAccent(): [string, typeof setAccent] {
-  const accent = useSyncExternalStore(subscribe, getAccent)
-  return [accent, setAccent]
+export function useAccent(): [Accent, typeof setAccent] {
+  return [useSyncExternalStore(subscribe, getAccent), setAccent]
 }

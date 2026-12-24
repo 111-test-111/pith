@@ -1,3 +1,4 @@
+// local patch (pi-app): use theme colours for change counts and linked result hover.
 // local patch (pi-app): shared scalable typography for content and code.
 // local patch (pi-app): keep UI frames and focus rings in this component at 1px.
 // local patch (pi-app): use the shared icon adapter for the configured icon family.
@@ -102,7 +103,7 @@ function SearchResultRow({
   const className = cn(
     "flex min-h-7 items-center gap-2 rounded-md px-1.5 py-1 text-left outline-none transition-colors",
     // local patch (pi-app): linked results fill on hover; plain results stay inert.
-    result.url && "hover:bg-muted/50 focus-visible:ring-1 focus-visible:ring-ring",
+    result.url && "hover:bg-interactive-hover focus-visible:ring-1 focus-visible:ring-ring",
   );
 
   return result.url ? (
@@ -196,10 +197,10 @@ function ToolRow({ item }: { item: AgentActivityTool }) {
       {typeof item.additions === "number" || typeof item.deletions === "number" ? (
         <span className="flex shrink-0 items-center gap-2 font-mono tabular-nums">
           {typeof item.additions === "number" ? (
-            <span className="text-emerald-500">+{item.additions}</span>
+            <span className="text-success-text">+{item.additions}</span>
           ) : null}
           {typeof item.deletions === "number" ? (
-            <span className="text-rose-500">−{item.deletions}</span>
+            <span className="text-error-text">−{item.deletions}</span>
           ) : null}
         </span>
       ) : null}

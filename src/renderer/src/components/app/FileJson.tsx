@@ -138,9 +138,9 @@ function flatten(root: JsonContainer, explicit: Record<string, boolean>, force: 
 function Key({ name, indexed }: { name: string; indexed: boolean }) {
   return <>
     {indexed
-      ? <span data-json-index className="shrink-0 tabular-nums text-muted-foreground/70">{name}</span>
+      ? <span data-json-index className="shrink-0 tabular-nums text-json-icon">{name}</span>
       : <span data-json-key className="shrink-0 whitespace-nowrap">{name}</span>}
-    <span aria-hidden className="shrink-0 text-muted-foreground">:</span>
+    <span aria-hidden className="shrink-0">:</span>
   </>
 }
 
@@ -152,14 +152,14 @@ function StringValue({ value }: { value: string }) {
   return <span data-json-value="string" className="min-w-0 whitespace-pre-wrap break-words">
     &quot;{folded ? value.slice(0, MAX_STRING) + '…' : value}&quot;
     {long ? <button data-json-string type="button" onClick={() => setFull(!full)}
-      className="ms-1 whitespace-nowrap text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground">
+      className="show-more ms-1 whitespace-nowrap underline decoration-dotted underline-offset-2">
       {t(full ? 'files.json.showLess' : 'files.json.showAll')}
     </button> : null}
   </span>
 }
 
 function Primitive({ value }: { value: JsonValue }) {
-  if (value === null) return <span data-json-value="null" className="italic text-muted-foreground">null</span>
+  if (value === null) return <span data-json-value="null" className="italic">null</span>
   if (typeof value === 'string') return <StringValue value={value} />
   if (typeof value === 'number') return <span data-json-value="number" className="tabular-nums">{String(value)}</span>
   return <span data-json-value="boolean">{String(value)}</span>
@@ -178,13 +178,13 @@ function RowView({ row, onToggle, onMore }: { row: Row; onToggle: (path: string,
     // The root is the document itself, not a child of anything: no entry marker.
     const entry = row.name !== null ? { 'data-json-entry': '' } : {}
     return <button {...entry} data-json-toggle type="button" aria-expanded={row.open} onClick={() => onToggle(row.path, row.open)}
-      className="flex w-full min-w-0 items-baseline gap-1 rounded-detail py-px pe-1 text-start hover:bg-muted/50" style={{ paddingInlineStart: indent }}>
-      <ChevronRight aria-hidden className={cn('size-3 shrink-0 self-center text-muted-foreground transition-transform motion-safe:duration-150', row.open && 'rotate-90')} />
+      className="flex w-full min-w-0 items-baseline gap-1 rounded-detail py-px pe-1 text-start hover:bg-json-hover" style={{ paddingInlineStart: indent }}>
+      <ChevronRight aria-hidden className={cn('size-3 shrink-0 self-center text-json-icon transition-transform motion-safe:duration-150', row.open && 'rotate-90')} />
       {row.name !== null ? <Key name={row.name} indexed={row.indexed} /> : null}
-      <span className="text-muted-foreground">{row.isArray ? '[' : '{'}</span>
+      <span>{row.isArray ? '[' : '{'}</span>
       {row.open
-        ? <span data-json-count className="shrink-0 rounded-detail bg-muted/70 px-1 text-micro leading-ui-tight text-muted-foreground">{label}</span>
-        : <span className="shrink-0 text-muted-foreground/70">… {label} {row.isArray ? ']' : '}'}</span>}
+        ? <span data-json-count className="shrink-0 rounded-detail bg-json-hover px-1 text-micro leading-ui-tight text-json-icon">{label}</span>
+        : <span className="shrink-0"><span className="text-json-icon">… {label}</span> {row.isArray ? ']' : '}'}</span>}
     </button>
   }
   if (row.type === 'primitive') return <div data-json-entry className="flex min-w-0 items-baseline gap-1 py-px pe-1" style={{ paddingInlineStart: indent }}>
@@ -195,14 +195,14 @@ function RowView({ row, onToggle, onMore }: { row: Row; onToggle: (path: string,
   if (row.type === 'empty') return <div data-json-entry className="flex min-w-0 items-baseline gap-1 py-px pe-1" style={{ paddingInlineStart: indent }}>
     <Slot />
     {row.name !== null ? <Key name={row.name} indexed={row.indexed} /> : null}
-    <span className="text-muted-foreground">{row.isArray ? '[]' : '{}'}</span>
+    <span>{row.isArray ? '[]' : '{}'}</span>
   </div>
   if (row.type === 'more') return <button data-json-more type="button" onClick={() => onMore(row.path)}
-    className="flex w-full min-w-0 items-baseline gap-1 rounded-detail py-px pe-1 text-start text-muted-foreground hover:bg-muted/50 hover:text-foreground" style={{ paddingInlineStart: indent }}>
+    className="show-more flex w-full min-w-0 items-baseline gap-1 rounded-detail py-px pe-1 text-start" style={{ paddingInlineStart: indent }}>
     <Slot />
     {t('files.json.more', { count: Math.min(PAGE, row.remaining) })}
   </button>
-  if (row.type === 'closing') return <div aria-hidden className="flex py-px pe-1 text-muted-foreground" style={{ paddingInlineStart: indent }}>
+  if (row.type === 'closing') return <div aria-hidden className="flex py-px pe-1" style={{ paddingInlineStart: indent }}>
     <Slot />
     {row.brace}
   </div>
@@ -246,7 +246,7 @@ export function JsonTree({ value }: { value: StructuredValue }) {
   const onMore = (path: string) => setPages(current => ({ ...current, [path]: (current[path] ?? PAGE) + PAGE }))
   const foldAll = () => { setExplicit({}); setPages({}); setForce(!allOpen) }
   return <div data-file-json className="flex min-h-0 flex-1 flex-col">
-    {root ? <div data-file-json-bar className="flex h-9 shrink-0 items-center gap-2 border-b border-border/40 px-3">
+    {root ? <div data-file-json-bar className="flex h-9 shrink-0 items-center gap-2 border-b app-divider px-3">
       <span data-json-summary className="text-xs text-muted-foreground">
         {t(Array.isArray(root) ? 'files.json.items' : 'files.json.keys', { count: Array.isArray(root) ? root.length : Object.keys(root).length })}
       </span>

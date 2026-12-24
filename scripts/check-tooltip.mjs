@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import electron from 'electron'
@@ -40,7 +40,7 @@ function Fixture(){
   const [open,setOpen]=React.useState(false);window.setPanelOpen=setOpen;
   return React.createElement(I18nProvider,null,
     React.createElement('div',{id:'plain-fixture',style:{padding:'24px 24px 8px'}},
-      React.createElement(Tooltip,{content:'Plain label'},
+      React.createElement(Tooltip,{content:React.createElement(React.Fragment,null,'Plain label ',React.createElement('span',{className:'text-muted-foreground'},'Detail'))},
         React.createElement(Button,{id:'plain-trigger',variant:'ghost',size:'icon','aria-label':'Plain trigger'},'?')),
       React.createElement('span',{id:'status-fixture',style:{position:'fixed',right:64,bottom:40}},React.createElement(MeterFixture))),
     React.createElement(CenterMorphModal,{open,onOpenChange:setOpen},
@@ -110,6 +110,29 @@ try {
     assert.deepEqual(corners.radii, Array(4).fill(corners.card), node + ' follows the active card radius')
   }
   await assertCardCorners("document.querySelector('[role=tooltip]')")
+
+  // Rich readouts must not inherit light-theme secondary ink on a dark label.
+  const contrast = await evaluate(`(() => {
+    const node = document.querySelector('[role=tooltip]'), root = document.documentElement;
+    const ctx = document.createElement('canvas').getContext('2d');
+    const luminance = color => {
+      ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b] = [...ctx.getImageData(0, 0, 1, 1).data].map(v => v / 255)
+        .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    return [true, false].map(dark => {
+      root.classList.toggle('dark', dark);
+      const bg = getComputedStyle(node).backgroundColor;
+      return [node, node.firstElementChild].map(label => {
+        const base = luminance(bg), ink = luminance(getComputedStyle(label).color);
+        return (ink + 0.05) / (base + 0.05);
+      });
+    });
+  })()`)
+  for (const [label, detail] of contrast) {
+    assert.ok(label >= 7 && detail >= 4.5, `tooltip text stays light and readable on its dark surface: ${label}, ${detail}`)
+  }
 
   // 2. Pressing the trigger hides it — the overlay the press opens must never
   //    carry the old bubble above itself. The pointer never left, so nothing

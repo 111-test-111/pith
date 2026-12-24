@@ -188,7 +188,7 @@ export function TabsTrigger({
           fillRadius,
           // local patch (pi-app): inactive tabs use a fill rather than a
           // border-only or text-only hover cue.
-          active ? "text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+          active ? "text-foreground" : "text-muted-foreground hover:bg-interactive-hover hover:text-foreground",
           className,
         )}
       >
@@ -198,7 +198,7 @@ export function TabsTrigger({
           layoutId={layoutId}
           layout="position"
           className={cn(
-            "absolute -bottom-px left-0 right-0 h-px bg-primary",
+            "absolute -bottom-px left-0 right-0 h-px bg-action-fill",
             indicatorClassName,
           )}
         />
@@ -224,7 +224,7 @@ export function TabsTrigger({
           // local patch (pi-app): tabs and single-choice segments keep a theme
           // tint for selection while their labels retain primary text contrast.
           className={cn(
-            "absolute inset-0 bg-primary/15",
+            "absolute inset-0 bg-surface-selected",
             fillRadius,
             indicatorClassName,
           )}
@@ -242,7 +242,7 @@ export function TabsTrigger({
           "transition-colors",
           active
             ? "text-foreground"
-            : "text-muted-foreground hover:bg-muted hover:text-foreground",
+            : "text-muted-foreground hover:bg-interactive-hover hover:text-foreground",
           fillRadius,
           className,
         )}

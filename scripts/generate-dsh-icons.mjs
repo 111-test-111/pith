@@ -31,16 +31,21 @@ const lines = [
   '// Copyright (c) 2026 DeepSeek. MIT, see public/licenses/deepseek-harness.txt.',
   '// Refresh with node scripts/generate-dsh-icons.mjs <checkout>.',
   'export const DSH_REGULAR = ' + ICON_REGULAR_STROKE,
-  'export const DSH_MEDIUM = ' + ICON_MEDIUM_STROKE,
-  'export const DSH_ARTWORK = {'
+  'export const DSH_MEDIUM = ' + ICON_MEDIUM_STROKE
 ]
+const catalog = []
 for (const [key, icon] of Object.entries(ICON_ARTWORK)) {
   const regular = read(icon.svg(ICON_REGULAR_STROKE), ICON_REGULAR_STROKE)
   const medium = read(icon.svg(ICON_MEDIUM_STROKE), ICON_MEDIUM_STROKE)
   const data = { size: icon.size, aspect: icon.aspect, ...regular }
   if (JSON.stringify(regular) !== JSON.stringify(medium)) data.medium = medium.paths
-  lines.push(`  '${key}': ${JSON.stringify(data)},`)
+  // Facet shares this one drawing without bundling the entire DSH catalog.
+  if (key === 'paperclip-outline') {
+    lines.push(`export const DSH_PAPERCLIP = ${JSON.stringify(data)} as const`)
+    catalog.push(`  '${key}': DSH_PAPERCLIP,`)
+  } else catalog.push(`  '${key}': ${JSON.stringify(data)},`)
 }
+lines.push('export const DSH_ARTWORK = {', ...catalog)
 // DSH keeps the permission controls outside its product sprite.
 const permissions = await readFile(resolve(root, source, '../../PermissionIcon.tsx'), 'utf8')
 const drawings = [...permissions.matchAll(/function (\w+)Artwork\([^]*?<svg [^>]*>([^]*?)<\/svg>/g)]

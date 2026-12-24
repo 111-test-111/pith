@@ -1,5 +1,6 @@
 .visualization-chart {
-  --viz-series-0: var(--pith-viz-accent, var(--primary));
+  /* Category colors must not change meaning when a user changes the UI accent. */
+  --viz-series-0: var(--chart-messages);
   --viz-series-1: var(--pith-viz-cyan);
   --viz-series-2: var(--pith-viz-amber);
   --viz-series-3: var(--pith-viz-red);

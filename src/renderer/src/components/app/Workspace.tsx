@@ -63,7 +63,7 @@ import type {
   UserMsg
 } from '../../../../shared/types'
 import { PiStore } from '@/state/pi-store'
-import { useSidebarTint } from '@/lib/sidebar-tint'
+import { useSidebarTintMode } from '@/lib/sidebar-tint'
 import type { StreamingBehavior } from '@/lib/streaming-behavior'
 import { ChatView, type ReviewPromptLocation } from './ChatView'
 import { Composer } from './Composer'
@@ -164,7 +164,7 @@ export function Workspace({ store, startupSidebar, accent, onAccentChange }: Wor
   const [sidebarPreferences, setSidebarPreferences] = useState(loadSidebarPreferences)
   const sidebarPreferencesRef = useRef(sidebarPreferences)
   const [sidebarSaveError, setSidebarSaveError] = useState(false)
-  const [sidebarTint] = useSidebarTint()
+  const sidebarTint = useSidebarTintMode()
   const persistSidebarPreferences = useCallback((update: (current: SessionSidebarPreferences) => SessionSidebarPreferences): boolean => {
     try {
       const next = update(sidebarPreferencesRef.current)
@@ -1292,7 +1292,7 @@ export function Workspace({ store, startupSidebar, accent, onAccentChange }: Wor
         <Button
           variant="ghost"
           size="icon"
-          className={cn('size-8', alwaysOnTop && 'bg-muted text-foreground')}
+          className={cn('size-8', alwaysOnTop && 'bg-interactive-hover text-text-primary')}
           aria-label={t(alwaysOnTop ? 'workspace.unpinOnTop' : 'workspace.pinOnTop')}
           aria-pressed={alwaysOnTop}
           data-titlebar-action="always-on-top"
@@ -1301,14 +1301,14 @@ export function Workspace({ store, startupSidebar, accent, onAccentChange }: Wor
           {/* One glyph in both states: pinned reads from the accent-tinted
               mark, so the toggle never swaps its silhouette under the
               pointer. */}
-          <PinLocation className={cn('size-4', alwaysOnTop && 'text-primary/70')} />
+          <PinLocation className="size-4" />
         </Button>
       </Tooltip>
     </div>
   )
   const conversationTitlebar = (
     <WindowTitlebar className={cn(
-      'border-b border-border/50',
+      newSessionStart ? 'border-b border-transparent' : 'app-title-rule',
       sessionActive && 'hidden',
       sidebarOpen && 'pl-3',
       sidePanelOpen ? 'pr-3' : 'pr-(--rail-toggle-inset)'
@@ -1341,6 +1341,7 @@ export function Workspace({ store, startupSidebar, accent, onAccentChange }: Wor
     <SessionSearch sessions={sessions} activePath={shell.sessionPath ?? null} runningPaths={runningPaths} onOpen={openSidebarSession} open={sessionSearchOpen} onOpenChange={setSessionSearchOpen}>
     <ChatApp
       className="workspace-window relative h-full flex-1 flex-col rounded-none border-0"
+      data-sidebar-material={(homeOpen && sidebarOpen && !panels.mobile && sidebarTint !== 'off') || undefined}
       open={sidebarOpen}
       onOpenChange={panels.setSidebarOpen}
       openMobile={panels.mobileOpen}
@@ -1365,20 +1366,20 @@ export function Workspace({ store, startupSidebar, accent, onAccentChange }: Wor
         resizing={panels.resizing}
         // Keep the panel above the conversation as the underlying split grows
         // to meet it. The resize handle still owns the shared edge.
-        className="min-h-0 data-[slot=sidebar]:block data-[slot=sidebar]:z-1"
+        className="min-h-0 data-[mobile=true]:bg-surface-sidebar data-[slot=sidebar]:block data-[slot=sidebar]:z-1"
         panelClassName={cn(
-          'absolute inset-y-0 left-0 h-full border-border/50 motion-safe:transition-shadow',
-          activeEdge.left && 'border-primary',
-          sidebarFloating && 'shadow-overlay'
+          'absolute inset-y-0 left-0 h-full bg-transparent motion-safe:transition-shadow',
+          sidebarFloating ? 'border-transparent shadow-floating' : 'app-sidebar-rule',
+          activeEdge.left && 'app-edge-active'
         )}
       >
         {/* pb-0 overrides the vendored content's own py-2: the session list's
             last row must reach the panel's bottom line, not stop 8px above it
             (the row's own leading keeps the text off the edge). */}
-        <AnimatedSidebarContent className={cn(
-          'relative gap-3 overflow-hidden px-0.5 pb-0 pt-[calc(var(--app-titlebar-height)+0.5rem)]',
-          sidebarTint && 'workspace-sidebar-tint'
-        )}>
+        <AnimatedSidebarContent
+          data-sidebar-tint={sidebarTint}
+          className="workspace-sidebar relative gap-3 overflow-hidden px-0.5 pb-0 pt-[calc(var(--app-titlebar-height)+0.5rem)]"
+        >
           <AnimatedSidebarHeader className="window-titlebar absolute inset-x-0 top-0 justify-center py-0 pl-(--window-titlebar-start)">
             {panels.mobile && (
               <AnimatedSidebarClose aria-label={t('workspace.toggleSessions')} className="size-8 text-muted-foreground">
@@ -1440,12 +1441,12 @@ export function Workspace({ store, startupSidebar, accent, onAccentChange }: Wor
 
       {/* Offset the mounted resize strip's half-width to keep the pane on the
           sidebar's right border. When the sidebar folds, the pane meets the window edge. */}
-      <AnimatedSidebarInset className={cn('isolate min-h-0 overflow-hidden bg-background', sidebarOpen && '-ml-[3px]')}>
+      <AnimatedSidebarInset className={cn('isolate min-h-0 overflow-hidden bg-surface-base', sidebarOpen && '-ml-[3px]')}>
         {/* Share the rail's actual header height, including wrapped native controls.
             The transcript and editable draft stay in their original DOM nodes. */}
         <div className={cn('min-h-0 flex-1', sessionActive ? 'grid grid-cols-1 grid-rows-[auto_minmax(0,1fr)]' : 'flex')}>
-          <div data-main-chat className={cn('chat-layout relative flex min-h-0 flex-1 flex-col',
-            sessionActive && 'col-start-1 row-start-2 z-10 bg-background')}
+          <div data-main-chat className={cn('chat-layout relative flex min-h-0 flex-1 flex-col bg-surface-base',
+            sessionActive && 'col-start-1 row-start-2 z-10')}
             style={{ minWidth: CHAT_MIN }} inert={chatCovered} aria-hidden={chatCovered || undefined}>
             {conversationTitlebar}
             <div className={cn('session-stage grid min-h-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)]',
@@ -1649,12 +1650,12 @@ export function Workspace({ store, startupSidebar, accent, onAccentChange }: Wor
             onPointerEnter={canPreviewSidebar ? sidebarPreview.enterTrigger : undefined}
             onPointerLeave={canPreviewSidebar ? sidebarPreview.leave : undefined}
             onPointerCancel={canPreviewSidebar ? sidebarPreview.leave : undefined}
-            className="size-8 text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="size-8 text-muted-foreground hover:bg-interactive-hover hover:text-text-primary"
           >
             {sidebarOpen || panels.mobileOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
           </AnimatedSidebarTrigger>
         </Tooltip>
-        <div className="mb-px flex w-(--rail-toggle-inset) items-center self-stretch bg-background pl-1">
+        <div className="workspace-caption-end mb-px flex w-(--rail-toggle-inset) items-center self-stretch bg-surface-base pl-1">
           <Tooltip content={t('workspace.sidebar')} wrapperClassName="pointer-events-auto">
             <Button
               variant="ghost"
@@ -1662,7 +1663,7 @@ export function Workspace({ store, startupSidebar, accent, onAccentChange }: Wor
               aria-label={t('workspace.sidebar')}
               aria-pressed={sidePanelOpen}
               onClick={() => setSidePanelOpen((open) => !open)}
-              className={cn('size-8', sidePanelOpen && 'bg-muted text-foreground')}
+              className={cn('size-8', sidePanelOpen && 'bg-interactive-hover text-text-primary')}
             >
               {sidePanelOpen ? <PanelRightClose className="size-4" /> : <PanelRightOpen className="size-4" />}
             </Button>

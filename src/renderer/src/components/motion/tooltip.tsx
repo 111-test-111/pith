@@ -394,8 +394,8 @@ export function Tooltip({
                     transformOrigin: originFor(placement),
                   }}
                   className={cn(
-                    // local patch (pi-app): trigger and chart tooltips share the card radius and regular weight.
-                    "pointer-events-none fixed z-[9999] block whitespace-nowrap rounded-card bg-background px-2.5 py-1 text-xs font-normal text-foreground shadow-overlay-menu",
+                    // local patch (pi-app): trigger and chart tooltips share an inverse surface.
+                    "pointer-events-none fixed z-[9999] app-tooltip block whitespace-nowrap rounded-card px-2.5 py-1 text-xs font-normal shadow-overlay",
                     className,
                   )}
                 >

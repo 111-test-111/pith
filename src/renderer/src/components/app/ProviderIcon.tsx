@@ -112,7 +112,7 @@ export function ProviderIcon({
   return (
     <span
       aria-hidden="true"
-      className="grid shrink-0 place-items-center rounded-md bg-primary/10 font-semibold leading-none text-primary"
+      className="grid shrink-0 place-items-center rounded-md bg-surface-selected font-semibold leading-none text-foreground"
       style={{ width: size, height: size, fontSize: inheritFontSize ? undefined : size <= 14 ? 10 : size <= 20 ? 14 : 16 }}
     >
       {letter}

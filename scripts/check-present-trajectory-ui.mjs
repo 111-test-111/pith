@@ -38,8 +38,8 @@ window.mount=files=>{window.files=files;window.root=createRoot(document.getEleme
 function RecordFixture(){const [selected,setSelected]=React.useState(null);const {setLocale}=useI18n();window.setLocale=setLocale;return h('div',{id:'record-wrap',style:{width:'400px'}},
  h('div',{id:'tool-reference',style:{display:'none'}},window.rowRecords.map(record=>{
    const status=({running:'running',completed:'success',failed:'error'})[record.status]??'cancelled';
-   const color={running:'text-blue-600 dark:text-blue-400',success:'text-emerald-600 dark:text-emerald-400',error:'text-rose-600 dark:text-rose-400',cancelled:'text-muted-foreground'}[status];
-   return h('div',{key:record.id,'data-reference':record.id,className:color},h(ToolIcon,{name:record.name}),h(StatusRing,{status,className:'size-3'}));
+   const color={running:'var(--status-info)',success:'var(--status-success)',error:'var(--status-error)',cancelled:'var(--status-idle)'}[status];
+   return h('div',{key:record.id,'data-reference':record.id,style:{color}},h(ToolIcon,{name:record.name}),h(StatusRing,{status,className:'size-3'}));
  })),
  window.rowRecords.map(record=>h(TrajectoryRecordRow,{key:record.id,record,selected:selected===record.id,reduce:false,onSelect:record=>setSelected(record.id),onToolSelect:call=>{window.lastToolJump=call;setSelected(window.rowRecords.find(record=>record.parentId===call.recordId&&record.toolCallId===call.callId)?.id)}}))) }
 window.mountRecords=records=>{window.rowRecords=records;window.root=createRoot(document.getElementById('root'));window.root.render(h(I18nProvider,null,h(RecordFixture)))};
@@ -394,7 +394,7 @@ await win.loadURL(${JSON.stringify(url)}+'?session='+encodeURIComponent(f.manage
         const icon=row.querySelector('[data-trajectory-content-icon]'),status=row.querySelector('[data-trajectory-status]'),ring=status.querySelector('[data-status-ring]'),reference=document.querySelector('[data-reference="'+row.dataset.trajectoryRecord+'"]'),preview=row.querySelector('[data-trajectory-preview]')
         const refRing=reference.querySelector('[data-status-ring]'),refIcon=reference.querySelector('svg:not([data-status-ring])')
         return {name:icon.dataset.trajectoryContentIcon,iconMatches:icon.innerHTML===refIcon.innerHTML,statusMatches:ring.dataset.statusRing===refRing.dataset.statusRing&&ring.innerHTML===refRing.innerHTML,
-          colorMatches:getComputedStyle(status).color===getComputedStyle(refRing.parentElement).color,
+          colorMatches:getComputedStyle(ring).color===getComputedStyle(refRing.parentElement).color,
           statusRight:status.getBoundingClientRect().x>icon.getBoundingClientRect().right,
           hiddenLabel:getComputedStyle(status.querySelector('.sr-only')).position==='absolute',font:getComputedStyle(preview).fontFamily,
           overflow:row.scrollWidth>row.clientWidth+1,ringSize:parseFloat(getComputedStyle(ring).width),duration:row.querySelector('[data-trajectory-duration]')?.textContent}
@@ -448,8 +448,7 @@ await win.loadURL(${JSON.stringify(url)}+'?session='+encodeURIComponent(f.manage
     assert.equal(geometry.links,geometry.text,'wrench line matches the text preview line height exactly')
     assert.equal(geometry.nestedButtons,0,'selection and wrench actions are sibling beUI buttons')
     assert.equal(geometry.divider,'1px');assert.equal(geometry.lastDivider,'0px','subtle dividers appear only between records')
-    const divider=await page.locator('#record-wrap').evaluate(wrap=>{const sample=document.createElement('div');sample.className='border-b border-border/50';wrap.append(sample);const expected=getComputedStyle(sample).borderBottomColor;sample.remove();return expected})
-    assert.equal(geometry.dividerColor,divider,'the divider uses the slightly stronger half-strength theme border')
+    assert.equal(geometry.dividerColor,dark?'rgba(255, 255, 255, 0.12)':'rgba(0, 0, 0, 0.1)','the record divider uses the level-two stroke in both themes')
     assert(!geometry.overflow&&geometry.fade!=='none'&&geometry.scrollbar==='none','overflowing tool-use actions stay on one faded line with invisible scrollbars')
     await model.click()
     const resting=await call.evaluate(button=>({color:getComputedStyle(button).color,background:getComputedStyle(button).backgroundColor,border:getComputedStyle(button).borderWidth}))

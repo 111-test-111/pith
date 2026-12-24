@@ -162,7 +162,7 @@ export const FileTree = memo(function FileTree({ root, projectless, expanded, se
         {!query && !missing && !value ? <FileTreeFile value={`loading:${path}`} name={t('files.loading')} disabled icon={<LoaderCircle className="size-3.5 motion-safe:animate-spin" />} /> : null}
         {!missing && value?.error ? <FileTreeFile value={`retry:${path}`} name={t('files.treeError')} icon={<RefreshCw className="size-3.5" />} /> : null}
         {value && !value.error && !entries.length ? <FileTreeFile value={`empty:${path}`} name={t('files.emptyFolder')} disabled icon={<span />} /> : null}
-        {value?.nextOffset !== undefined ? <FileTreeFile value={`more:${path}`} name={t('files.loadMore')} icon={<ChevronDown className="size-3.5" />} /> : null}
+        {value?.nextOffset !== undefined ? <FileTreeFile value={`more:${path}`} name={t('files.loadMore')} className="show-more" icon={<ChevronDown className="size-3.5" />} /> : null}
       </FileTreeFolder>
     }
     const children = !query || filtered ? folder(root, projectless ? t('files.workspace') : basename(root) || root) : null

@@ -159,7 +159,7 @@ export function RoomMembers({ snapshot, activity, models, editedMemberId, disabl
                       title={description ? `${name} · ${description}` : name}>{name}</span>
                     <span aria-live="polite" data-room-status-badge
                       className={cn('shrink-0 whitespace-nowrap rounded-capsule px-1.5 py-0.5 text-caption',
-                        status === 'running' ? 'bg-primary/10 text-primary'
+                        status === 'running' ? 'bg-action-soft text-action-selected'
                           : status === 'failed' || status === 'stopping' ? 'bg-destructive/10 text-destructive' : 'bg-muted text-muted-foreground')}>
                       {t(`rooms.run.${status}`)}
                     </span>

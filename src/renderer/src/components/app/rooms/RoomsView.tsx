@@ -129,7 +129,7 @@ export function RoomsView({ open, models, onBack, onOpenBots }: {
     <AnimatePresence initial={false}>
       {open && (
         <WorkspacePage data-rooms-view>
-          <WindowTitlebar className="gap-1.5 border-b border-border/50">
+          <WindowTitlebar className="gap-1.5 app-title-rule">
             <Button variant="ghost" size="icon" aria-label={t('rooms.back')} onClick={onBack}><ArrowLeft className="size-4" aria-hidden="true" /></Button>
             <h1 className="flex min-w-0 items-center gap-2 px-1 text-sm font-medium text-foreground">
               <Discuss className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -142,7 +142,7 @@ export function RoomsView({ open, models, onBack, onOpenBots }: {
               </Button>
             </div>
           </WindowTitlebar>
-          {actionError && <p role="alert" className="border-b border-border/60 px-5 py-2 text-sm text-destructive">{t(`rooms.error.${actionError}`)}</p>}
+          {actionError && <p role="alert" className="border-b app-divider px-5 py-2 text-sm text-destructive">{t(`rooms.error.${actionError}`)}</p>}
           <div className={cn('rooms-layout flex min-h-0 flex-1', mobileDetail && selected && 'rooms-show-detail')}>
             {catalogError && !catalog ? (
               <div className="grid min-w-0 flex-1 place-items-center p-5 text-center">

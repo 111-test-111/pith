@@ -274,7 +274,7 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
     <AnimatePresence initial={false}>
       {open ? (
         <WorkspacePage data-scheduled-tasks-view>
-          <WindowTitlebar className="gap-1.5 border-b border-border/50">
+          <WindowTitlebar className="gap-1.5 app-title-rule">
             <Button variant="ghost" size="icon" aria-label={t('scheduledTasks.back')} onClick={onBack}>
               <ArrowLeft className="size-4" />
             </Button>
@@ -300,7 +300,7 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
             </div>
           </WindowTitlebar>
 
-          <nav aria-label={t('scheduledTasks.views')} className="shrink-0 border-b border-border/60 px-3 py-1.5">
+          <nav aria-label={t('scheduledTasks.views')} className="shrink-0 border-b app-divider px-3 py-1.5">
             <Tabs value={view} onValueChange={value => { setView(value as 'tasks' | 'history'); setQuery(''); setMobileDetail(false) }} variant="underline">
               <TabsList className="h-8 border-b-0">
                 <TabsTrigger value="tasks" className="h-8 min-h-0" aria-current={view === 'tasks' ? 'page' : undefined}>
@@ -363,7 +363,7 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
                           >
                             <span className="flex items-center gap-1.5">
                               <span className="truncate text-xs text-foreground">{run.taskName}</span>
-                              {!isScheduledTaskRunActive(run) && !run.readAt ? <span aria-label={t('scheduledTasks.unread', { count: 1 })} className="size-1.5 shrink-0 rounded-full bg-primary" /> : null}
+                              {!isScheduledTaskRunActive(run) && !run.readAt ? <span aria-label={t('scheduledTasks.unread', { count: 1 })} className="size-1.5 shrink-0 rounded-full bg-action-fill" /> : null}
                             </span>
                             <span className="mt-0.5 block truncate text-caption text-muted-foreground">
                               {formatDateTime(run.startedAt ?? run.scheduledFor, locale)} · {t(`scheduledTasks.run.status.${run.status}`)}
@@ -372,7 +372,7 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
                         ))}
                       </section>
                     )) : <p className="py-6 text-center text-xs text-muted-foreground">{t('scheduledTasks.history.empty')}</p>}
-                    {filteredRuns.length > historyLimit ? <Button variant="ghost" size="sm" onClick={() => setHistoryLimit((limit) => limit + RUN_PAGE_SIZE)}>{t('scheduledTasks.history.showMore')}</Button> : null}
+                    {filteredRuns.length > historyLimit ? <Button variant="ghost" size="sm" className="show-more" onClick={() => setHistoryLimit((limit) => limit + RUN_PAGE_SIZE)}>{t('scheduledTasks.history.showMore')}</Button> : null}
                   </div>
                 </FadeScroll>
               </div>
@@ -447,7 +447,7 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1.5">
                                 <span className="truncate text-xs text-foreground">{task.name}</span>
-                                {unread ? <span aria-label={t('scheduledTasks.unread', { count: unread })} className="size-1.5 shrink-0 rounded-full bg-primary" /> : null}
+                                {unread ? <span aria-label={t('scheduledTasks.unread', { count: unread })} className="size-1.5 shrink-0 rounded-full bg-action-fill" /> : null}
                               </div>
                               <p className="mt-0.5 truncate text-caption text-muted-foreground">
                                 {scheduleText(task.schedule, t)}
@@ -458,10 +458,10 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
                               className={cn(
                                 'mt-0.5 shrink-0 rounded-control px-1.5 py-px text-micro leading-ui-tight',
                                 task.status === 'active'
-                                  ? 'bg-primary/10 text-primary'
+                                  ? 'bg-action-soft text-action-selected'
                                   : task.status === 'paused'
                                     ? 'bg-muted text-muted-foreground'
-                                    : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                                    : 'bg-status-success/10 text-success-text'
                               )}
                             >
                               {t(`scheduledTasks.status.${task.status}`)}
@@ -483,7 +483,7 @@ export const ScheduledTasksView = memo(function ScheduledTasksView({
           )}
 
           {actionError ? (
-            <p role="alert" className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-item border border-destructive/40 bg-background px-3 py-1.5 text-xs text-destructive shadow-overlay">
+            <p role="alert" className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-item border border-destructive/40 bg-surface-layer-2 px-3 py-1.5 text-xs text-destructive shadow-overlay">
               <AlertCircle aria-hidden="true" className="size-3.5 shrink-0" />
               {actionError}
             </p>

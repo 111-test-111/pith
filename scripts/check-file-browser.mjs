@@ -1,7 +1,7 @@
 /** File browser IO + actual Workspace/Chromium. Isolated data, no model calls.
  * Run after building: node scripts/check-file-browser.mjs */
 import assert from 'node:assert/strict'
-import { fileIconFamily, interfaceIconFamily } from './lib/icon-families.mjs'
+import { fileIconFamily, interfaceIconFamily, pithIconCut } from './lib/icon-families.mjs'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdtemp, mkdir, writeFile, readFile, symlink, rm, realpath, readdir } from 'node:fs/promises'
@@ -232,9 +232,14 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
     assert.ok(clicked, `Missing click target ${selector}`)
     await pause(80)
   }
-  const view=async name=>{await evaluate(`Array.from(shownAll('[data-file-preview] [role=tab]')).find(b=>b.textContent===${JSON.stringify(name)}).click()`);await pause(80)}
+  const viewButton = '[data-file-toolbar] [data-pane-view]'
+  const moreButton = '[data-file-toolbar] [data-pane-more]'
+  const view = async name => {
+    await click(viewButton)
+    await click(`[role=menuitemradio][aria-label="${name}"]`)
+  }
   const selectTab=async name=>{await evaluate(`Array.from(shownAll('[data-sidebar-tabs] [role=tab]')).find(b=>b.textContent===${JSON.stringify(name)}).click()`);await pause(80)}
-  const wrapDiffButton = '[data-file-view-tabs] button[aria-label="Wrap lines"]'
+  const wrapDiffButton = '[data-file-toolbar] button[aria-label="Wrap lines"]'
   const diffOverflows = `Array.from(shownAll('[data-file-diff], [data-file-diff] [data-review-diff], [data-file-diff] [data-slot="file-diff-viewport"]')).some(v => v.scrollWidth > v.clientWidth + 1)`
   const holdDiff=()=>evaluate(`window.pi.readFileGitDiff({cwd:${JSON.stringify(project)},path:'__hold_diff__'})`)
   const releaseDiff=()=>evaluate(`window.pi.readFileGitDiff({cwd:${JSON.stringify(project)},path:'__release_diff__'})`)
@@ -309,6 +314,7 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
     './file-icons/untitled-ui/txt.svg'
   ] : {
     pith: ['md.svg','pkg.svg','json.svg','txt.svg'],
+    dsh: ['markdown.svg','node.svg','json.svg','other.svg'],
     tabler: ['info-circle.svg','brand-npm.svg','json.svg','file-description.svg'],
     'unfancy-lucide': ['info.svg','package.svg','data.svg','doc.svg'],
     pierre: ['markdown.svg','json.svg','json.svg','text.svg']
@@ -331,6 +337,11 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
     await waitFor(`${link}.matches(':hover')`, `hovered ${link}`)
   }
   const decorationLine = link => evaluate(`getComputedStyle(${link}).textDecorationLine`)
+  const labelDecoration = link => evaluate(`(() => {
+    const anchor = ${link}
+    const label = getComputedStyle(anchor.querySelector('[data-markdown-link-label]') ?? anchor)
+    return [label.textDecorationLine, label.textDecorationStyle]
+  })()`)
   const tsxIcon = () => {
     const family = fileIconFamily('App.tsx')
     const icon = { pith: 'tsx', 'material-file-icons': 'react_ts', tabler: 'brand-react', 'unfancy-lucide': 'template' }[family.startsWith('minimal') ? 'pith' : family] ?? 'react'
@@ -393,13 +404,14 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
     })()`
     for (const [part, target] of [['icon', icon], ['label', labelRange]]) {
       await hoverLink(link, target)
-      assert.equal(await decorationLine(link), 'none', `${region} hovering the file link ${part} shows no underline`)
+      assert.equal(await decorationLine(link), 'none', `${region} file artwork is never underlined`)
+      assert.deepEqual(await labelDecoration(link), ['underline', 'dotted'], `${region} hovering the file link ${part} emphasizes only its label`)
     }
     for (const href of ['https://example.com', '#file-preview']) {
       const otherLink = `shown(${JSON.stringify(`${region} a[href="${href}"]`)})`
       assert.ok(await evaluate(`${otherLink}?.querySelector('[data-file-icon]') === null`), `${region} ${href} has no file icon`)
       await hoverLink(otherLink)
-      assert.equal(await decorationLine(otherLink), 'none', `${region} ${href} shows no underline on hover`)
+      assert.deepEqual(await labelDecoration(otherLink), ['underline', 'dotted'], `${region} ${href} has a visible hover cue`)
     }
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
   }
@@ -431,8 +443,16 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   await click('a[href="My%20Notes.md"]')
   await waitFor(`files.getSnapshot().active===${JSON.stringify(join(project,'My Notes.md'))}`,'spaced-name link opens its file')
   assert.equal(await evaluate('shown("[data-file-markdown] strong").textContent'),'带空格的文件'); console.log('PASS: spaced link destination opens its file')
-  assert.equal(await evaluate(`getComputedStyle(shown('[data-file-preview] [role=tab][aria-selected=true]')).backgroundColor`),'rgba(0, 0, 0, 0)','view switch uses underline with no filled segment')
-  assert.equal(await evaluate(`shown('[data-file-preview] [role=tab][aria-selected=true] > span').getBoundingClientRect().height`),1,'native beUI underline indicator')
+  assert.ok(await evaluate(`(() => {
+    const row = shown('[data-file-toolbar]'), buttons = [...row.querySelectorAll('button')]
+    return buttons.at(-1).hasAttribute('data-pane-more') && row.scrollWidth <= row.clientWidth &&
+      buttons.every(button => Math.abs(button.getBoundingClientRect().top + button.offsetHeight/2 - row.getBoundingClientRect().top - row.offsetHeight/2) <= 1)
+  })()`), 'the view and file actions share one row with more at the right edge')
+  await click(viewButton)
+  assert.deepEqual(await evaluate(`shownAll('[role=menuitemradio]').map(button=>[button.textContent,button.ariaChecked,!!button.querySelector('svg')])`),
+    [['Source','false',false],['Preview','true',true],['Diff','false',false]], 'only the active view is checked')
+  await press('Escape',27)
+  assert.ok(await evaluate(`document.activeElement===shown('${viewButton}')`))
   await click('[aria-label="Show file tree"]')
   await waitFor('shown("[data-file-tree] [data-file-icon$=\\"package.json\\"]")','file type icons')
   assert.deepEqual(await evaluate(`['README.md','package.json','data.json','file#25%.txt'].map(name=>shown('[data-file-tree] [data-file-icon$="'+name+'"]').getAttribute('src'))`),treeIcons,'the file tree renders the configured filename and extension associations at relative URLs')
@@ -444,7 +464,7 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   }
   await assertUiGlyph(srcFolder, 'Folder')
   assert.equal(await evaluate(`shown(${JSON.stringify(srcFolder)}).querySelector('img[data-file-icon]') === null`),true,'the actual folder row does not render a file-pack image')
-  await assertUiGlyph('[data-file-toolbar] [aria-label="Hide file tree"]', 'FolderTree')
+  await assertUiGlyph('[data-file-toolbar] [aria-label="Hide file tree"]', 'Folder')
   await assertUiGlyph('[data-file-toolbar] [aria-label="Refresh files"]', 'RefreshCw')
   // The icons are separate SVG files in the public directory, so this also
   // proves the relative URL resolves in the packaged file:// renderer.
@@ -486,7 +506,8 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   assert.ok(await evaluate('shown("[data-file-diff]").innerText.includes("original")'))
   await waitFor('shown("[data-file-diff] [data-agent-code-token]")','diff highlighting')
   await view('Source');await holdDiff()
-  const warmFrames=await diffFrames(`Array.from(shownAll('[data-file-view-tabs] [role=tab]')).find(tab=>tab.textContent==='Diff').click()`)
+  await click(viewButton)
+  const warmFrames=await diffFrames(`shown('[role=menuitemradio][aria-label="Diff"]').click()`)
   assert.ok(warmFrames.every(frame=>frame.present&&frame.rows>0),'each warm Diff frame paints the cached rows while validating')
   const unchangedBody=await evaluate(`shown('[data-file-diff]').innerHTML`)
   await releaseDiff();await pause(100)
@@ -521,7 +542,8 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   })()`)
   const diffTop=await evaluate(`shown('[data-file-diff]').scrollTop`)
   await view('Source');await holdDiff()
-  const distantFrames=await diffFrames(`Array.from(shownAll('[data-file-view-tabs] [role=tab]')).find(tab=>tab.textContent==='Diff').click()`)
+  await click(viewButton)
+  const distantFrames=await diffFrames(`shown('[role=menuitemradio][aria-label="Diff"]').click()`)
   assert.ok(distantFrames.every(frame=>frame.present&&frame.rows>0&&frame.top===diffTop),'restored distant diffs never paint an empty virtual window: '+JSON.stringify(distantFrames))
   await releaseDiff()
   await click(wrapDiffButton)
@@ -537,11 +559,12 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   assert.ok(Math.abs(wrappedDiff.top) <= 1, 'wrapping keeps the distant logical line at the top')
   await click('[data-file-toolbar] button[aria-label="Hide file tree"]')
   await waitFor(`shown('[data-file-diff]').scrollHeight < ${wrappedDiff.height} && !(${diffOverflows})`, 'widening the pane reflows wrapped virtual rows')
+  await assertUiGlyph('[data-file-toolbar] [aria-label="Show file tree"]', 'Folder')
   await click('[data-file-toolbar] button[aria-label="Show file tree"]')
   await waitFor(`shown('[data-file-diff]').scrollHeight === ${wrappedDiff.height}`, 'narrowing the pane restores the wrapped row heights')
   await click(wrapDiffButton)
   await waitFor(`${diffOverflows} && shown('[data-file-diff]').scrollTop === ${diffTop}`, 'unwrapping restores the same reading line and horizontal scrolling')
-  const diffLayoutButton = '[data-file-view-tabs] [data-diff-layout-toggle]'
+  const diffLayoutButton = '[data-file-toolbar] [data-diff-layout-toggle]'
   await click(diffLayoutButton)
   await waitFor(`shown('[data-diff-side="before"]')?.textContent.includes('original400') && shown('[data-diff-side="after"]')?.textContent.includes('updated400')`, 'split diff keeps the distant change in the viewport')
   const aligned = await evaluate(`(() => {
@@ -573,7 +596,16 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   // runs unconfined — wears the warning colour in the list and in the trigger.
   // The panel stays mounted while closed, so the options are readable without
   // opening it.
-  const modeList = await evaluate(`(()=>{const probe=document.createElement('span');probe.className='text-amber-600 dark:text-amber-400';document.body.appendChild(probe);const warning=getComputedStyle(probe).color;probe.remove();const icons=[...shownAll('[data-sandbox-mode-option]')];const trigger=shown('[data-sandbox-mode-icon]');return {warning,triggerMode:trigger.dataset.sandboxModeIcon,trigger:getComputedStyle(trigger).color,options:icons.map(node=>({mode:node.dataset.sandboxModeOption,label:node.textContent.trim(),color:getComputedStyle(node.querySelector('svg')).color}))}})()`)
+  const modeList = await evaluate(`(()=>{
+    const probe=document.createElement('span');document.body.appendChild(probe)
+    probe.style.color='var(--status-warn)';const warning=getComputedStyle(probe).color
+    probe.style.color='var(--warn-text)';const warningText=getComputedStyle(probe).color
+    probe.remove()
+    const trigger=shown('[data-sandbox-mode-icon]')
+    return {warning,warningText,triggerMode:trigger.dataset.sandboxModeIcon,trigger:getComputedStyle(trigger).color,
+      options:shownAll('[data-sandbox-mode-option]').map(node=>({mode:node.dataset.sandboxModeOption,label:node.textContent.trim(),
+        color:getComputedStyle(node.querySelector('svg')).color,labelColor:getComputedStyle(node.querySelector('[data-sandbox-mode-label]')).color}))}
+  })()`)
   assert.deepEqual(
     modeList.options.map((option) => option.mode),
     ['read-only', 'workspace-write', 'danger-full-access'],
@@ -582,6 +614,7 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   assert.ok(modeList.options.every((option) => option.label), `entries stay labelled: ${JSON.stringify(modeList.options)}`)
   const fullAccess = modeList.options.find((option) => option.mode === 'danger-full-access')
   assert.equal(fullAccess.color, modeList.warning, `full access wears the warning colour: ${JSON.stringify(modeList)}`)
+  assert.equal(fullAccess.labelColor, modeList.warningText, `the full access label uses readable warning text: ${JSON.stringify(modeList)}`)
   assert.ok(
     modeList.options.filter((option) => option.mode !== 'danger-full-access').every((option) => option.color !== modeList.warning),
     `the confined modes do not: ${JSON.stringify(modeList)}`
@@ -630,9 +663,11 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   assert.equal((await evaluate('window.pi.appInfo()')).fileIo.opened.at(-1),join(project,'src/App.tsx'),'default open passes the literal file path')
   await click('[aria-label="Open in default app"]')
   await waitFor('!shown(".app-toast-region")?.textContent.includes("Could not complete")','retry clears the previous failure toast')
-  await click('[aria-label="Open enclosing folder"]')
+  await click(moreButton)
+  await click('[role=menuitem][aria-label="Open enclosing folder"]')
   assert.equal((await evaluate('window.pi.appInfo()')).fileIo.revealed.at(-1),join(project,'src/App.tsx'),'reveal passes the literal file path')
-  await click('[aria-label="Save as…"]')
+  await click(moreButton)
+  await click('[role=menuitem][aria-label="Save as…"]')
   assert.equal((await evaluate('window.pi.appInfo()')).fileIo.saved.at(-1),join(project,'src/App.tsx'),'save copy invoked')
   await pause(300)
   const ioBeforeResize=(await evaluate('window.pi.appInfo()')).fileIo
@@ -706,9 +741,17 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   await waitFor(`${draft}.getSnapshot().files.some(file=>file.relPath==='package.json')`, 'the menu references the clicked file')
   const previewPath = await evaluate('files.getSnapshot().active')
   assert.notEqual(previewPath, join(project, 'package.json'), 'the selected preview and the menu target are different files')
-  const referenceButton = '[data-file-toolbar] [aria-label="Add file to draft"]'
+  await click(moreButton)
+  const referenceButton = '[role=menuitem][aria-label="Add file to draft"]'
+  await assertUiGlyph(referenceButton, 'AttachFile')
+  if (uiFamily === 'dsh' || (uiFamily === 'pith' && pithIconCut() === 'facet')) {
+    const { DSH_PAPERCLIP } = await import('../src/renderer/src/lib/dsh-artwork.ts')
+    const clip = await evaluate(`shown(${JSON.stringify(referenceButton)}).querySelector('svg path').getAttribute('d')`)
+    assert.equal(clip, DSH_PAPERCLIP.paths[0][1].d, 'the preview references a file with the DSH paperclip')
+  }
   await click(referenceButton)
   await waitFor(`${draft}.getSnapshot().files.length===2 && shownAll('[data-composer-attachments] [data-attachment-card]').length===2`, 'both references render in the composer')
+  await click(moreButton)
   await click(referenceButton)
   await waitFor(`!${draft}.hasPendingAttachments()`, 'duplicate reference resolves')
   assert.deepEqual(await evaluate(`${draft}.getSnapshot().files.map(file=>file.path)`), [join(project, 'package.json'), previewPath], 'the preview references its own file and repeated clicks do not add duplicates')
@@ -884,6 +927,18 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   await waitFor(selectedTreeVisible,'paged tree reveals selected file')
   await click('[data-file-tree] [role=treeitem][aria-label="large.ts"]')
   await waitFor('shown(\'[data-source-line="1"] [data-agent-code-token]\')?.closest("[data-source-line]").textContent.includes("line1")','opening the large file from the tree highlights its first line')
+  const sourcePoint = await evaluate(`(() => {
+    const rect = shown('[data-file-source]').getBoundingClientRect()
+    return {x:rect.left + rect.width / 2, y:rect.top + rect.height / 2}
+  })()`)
+  for (const deltaY of [320, -320]) {
+    for (let step = 0; step < 20; step++) {
+      await send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...sourcePoint, deltaX: 0, deltaY })
+    }
+    const target = deltaY > 0 ? 321 : 1
+    await waitFor(`shown('[data-source-line="${target}"] [data-agent-code-token]')`, 'real wheel input reveals highlighted line ' + target)
+  }
+  await waitFor(`shown('[data-file-source]').scrollTop === 0`, 'reversing wheel input restores the top of the source pane')
   await click('[data-sidebar-tabs] [aria-label="Close large.ts"]')
   await click('a[href="large.ts:13000"]')
   await waitFor('shown("[data-source-line=\\"13000\\"]")','far line')
@@ -932,7 +987,9 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   console.log('PASS: source viewport survives tab and conversation switches, with independent state for the same path')
   await evaluate(`files.open(${JSON.stringify(outside)},{path:${JSON.stringify(join(outside,'plain.md'))}})`)
   await waitFor('shown("[data-file-markdown]")?.textContent.includes("Outside project")','outside document')
-  assert.ok(await evaluate('!Array.from(shownAll("[data-file-preview] [role=tab]")).some(t=>t.textContent==="Diff")'))
+  await click(viewButton)
+  assert.deepEqual(await evaluate(`shownAll('[role=menuitemradio]').map(item=>item.textContent)`),['Source','Preview'])
+  await press('Escape',27)
   await evaluate(`files.open(${JSON.stringify(project)},{path:${JSON.stringify(join(project,'README.md'))}})`)
   await waitFor('shown("[data-file-markdown]")','return markdown')
   await click('[data-file-markdown] a[href="docs/guide.md"]')
@@ -992,7 +1049,8 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   await evaluate(`window.searchFrames=[];window.searchLast=performance.now();window.searchSampling=true;function sampleSearch(now){searchFrames.push(now-searchLast);searchLast=now;if(searchSampling)requestAnimationFrame(sampleSearch)}requestAnimationFrame(sampleSearch)`)
   await setQuery('(a+)+$');await pause(180);await setQuery('SDK');await findCount('1 / 7')
   await setQuery('(a+)+$');await waitFor('shown("[data-file-find-count] [aria-label]")?.getAttribute("aria-label").includes("taking too long")','pathological regex times out outside renderer')
-  const searchFrameMax=await evaluate('searchSampling=false;Math.max(...searchFrames)');assert.ok(searchFrameMax<150,'pathological regex does not freeze typing or rendering')
+  const searchFrameMax=await evaluate('searchSampling=false;Math.max(...searchFrames)')
+  assert.ok(searchFrameMax<150,`pathological regex does not freeze typing or rendering (longest frame: ${searchFrameMax} ms)`)
   await setQuery('SDK');await findCount('1 / 7');await pause(150);assert.equal((await activeMatch()).text,'SDK','canceled worker cannot overwrite newer results')
   await click('[aria-label="Use regular expression"]');await findCount('1 / 7')
   if(process.env.PI_FILES_SCREENSHOT_DIR)for(const dark of [false,true]){await evaluate(`document.documentElement.classList.toggle('dark',${dark})`);await pause(150);const shot=await send('Page.captureScreenshot',{format:'png'});await writeFile(join(process.env.PI_FILES_SCREENSHOT_DIR,`files-find-${dark?'dark':'light'}.png`),Buffer.from(shot.data,'base64'))}
@@ -1102,7 +1160,6 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
     await evaluate(`document.documentElement.classList.toggle('dark',${theme==='dark'})`)
     await waitFor(`${gitMark('src/App.tsx')}?.dataset.iconFamily === ${JSON.stringify(uiFamily)}`, `Git glyph family`)
     assert.deepEqual(await evaluate(`[${gitMark('src/App.tsx')},${gitMark('untracked.py')},${gitMark('deleted.txt')}].map(mark=>mark.dataset.iconFamily)`), [uiFamily,uiFamily,uiFamily])
-    assert.ok(await evaluate(`parseFloat(getComputedStyle(shown(${JSON.stringify(gitToggle)})).borderTopLeftRadius)>0`), 'Git toggle has continuous corners')
     if (process.env.PI_FILES_SCREENSHOT_DIR) {
       const clip = await evaluate(`(() => {
         const tree = shown('[data-file-tree-column]').getBoundingClientRect()
@@ -1146,9 +1203,11 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   })()`), 'a narrow branch retains its icon and gives the filename the space from the counts')
   await evaluate(`shown('[data-file-tree-column]').style.setProperty('--file-tree-width',${JSON.stringify(treeWidth)})`)
   assert.equal((await evaluate('window.pi.appInfo()')).fileIo.gitTrees.length, readCount, 'theme and width changes do not request Git')
+  await click(moreButton)
   await click(gitToggle)
   await waitFor('!shown("[data-file-tree-git]")', 'hide Git changes')
   assert.equal(await evaluate(`!!${treeRow('deleted.txt')}`), false, 'hidden indicators also remove the Git-only rows')
+  await click(moreButton)
   await click(gitToggle)
   await waitFor(`${gitMark('vanished')}`, 'restore Git changes and missing folder')
   await evaluate(`${treeRow('vanished')}.click()`)
@@ -1192,7 +1251,9 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   await evaluate("setLocale('zh-CN')")
   await waitFor('shown("[data-file-preview]").textContent.includes("当前阶段仅支持预览文本文件")','live Chinese locale')
   assert.ok(await evaluate(`!!shown('[aria-label="收起文件树"]')`))
-  assert.ok(await evaluate(`!!shown('[aria-label="自动换行"]')`),'wrap label localized')
+  await click(moreButton)
+  assert.ok(await evaluate(`!!shown('[role=menuitemcheckbox][aria-label="自动换行"]')`),'wrap is localized in the narrow toolbar menu')
+  await press('Escape',27)
   await evaluate("setLocale('en')")
   await waitFor('shown("[aria-label=\\"Hide file tree\\"]")','restore locale')
   // AnimatePresence retains the final tab during rail exit; never click that

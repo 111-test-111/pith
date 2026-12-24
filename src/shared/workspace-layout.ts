@@ -27,6 +27,8 @@ export function windowResizeStop(panels: PanelLayout, edge: PanelSide): number {
 export interface WindowResizeDTO {
   width: number
   edge: PanelSide
+  /** Sent on initial subscription and native fullscreen transitions only. */
+  fullscreen?: boolean
 }
 
 /** Compare both edges, including the moving origin of a left/corner resize.

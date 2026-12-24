@@ -128,7 +128,7 @@ export function CustomProviderView({
           {error}
           {error === t('settings.providerSaveBeforeContinue') && saveError ? <p className="mt-1">{saveError}</p> : null}
         </ProviderNotice> : null}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t app-divider pt-4">
           <p className="text-xs text-muted-foreground">{t('settings.providerCreateNextHint')}</p>
           <div className="flex items-center gap-2">
             <Button variant="ghost" size="sm" disabled={creating} onClick={requestBack}>{t('common.cancel')}</Button>

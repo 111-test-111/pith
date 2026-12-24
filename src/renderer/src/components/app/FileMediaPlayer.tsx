@@ -181,7 +181,7 @@ export function FileMediaPlayer({ path, kind }: { path: string; kind: 'audio' | 
         />
         <div className="file-media-toolbar">
           <div className="file-media-playback flex min-w-0 flex-wrap items-center gap-2">
-            <Tooltip content={playLabel} disabled={fullscreen}><Button variant="ghost" size="icon" className="size-8 shrink-0 text-foreground hover:bg-muted hover:text-primary" disabled={!playback.ready} aria-label={playLabel} onClick={() => { void togglePlay() }}>
+            <Tooltip content={playLabel} disabled={fullscreen}><Button variant="ghost" size="icon" className="size-8 shrink-0 text-foreground hover:bg-interactive-hover hover:text-primary" disabled={!playback.ready} aria-label={playLabel} onClick={() => { void togglePlay() }}>
               {buffering ? <RunningLoader label={t('files.media.buffering')} size={16} /> : playback.playing ? <Pause aria-hidden className="size-4" /> : <Play aria-hidden className="size-4" />}
             </Button></Tooltip>
             <span data-media-time className="whitespace-nowrap text-xs tabular-nums"><span className="text-foreground">{mediaTime(playback.time)}</span><span className="text-muted-foreground"> / {playback.duration > 0 ? mediaTime(playback.duration) : '–:––'}</span></span>

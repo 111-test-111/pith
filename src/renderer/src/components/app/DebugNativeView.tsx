@@ -132,7 +132,7 @@ export function DebugNativeView({ session, frame, cwd, memorySelection }: {
       <Button variant="ghost" className="h-7 px-2 text-xs" onClick={next} disabled={loading || nextDisabled}>{t('debug.nextPage')}</Button>
     </div>
   )
-  return <section className="min-w-0 space-y-2 border-b border-border/60 px-3 py-2" aria-label={t('debug.nativeInspection')} data-debug-native>
+  return <section className="min-w-0 space-y-2 border-b app-divider px-3 py-2" aria-label={t('debug.nativeInspection')} data-debug-native>
     {pc ? <p className="break-all font-mono text-xs text-muted-foreground">{t('debug.pc', { address: pc })}</p> : null}
     {frame?.moduleId !== undefined ? <p className="break-all font-mono text-code-inline text-muted-foreground">{t('debug.moduleIdentity', { id: String(frame.moduleId) })}</p> : null}
     <Tabs value={tab} onValueChange={value => { setError(false); setLoading(false); setTab(value) }} variant="underline">

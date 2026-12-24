@@ -19,7 +19,7 @@ const QUESTION_FADE_MS = 90
 
 // Match the beUI selection frame to the first line of a wrapping label.
 const OPTION_CONTROL_CLASS = 'items-start gap-2 px-2 py-1 [&>button]:mt-[calc((var(--app-line-ui)-0.875rem)/2)] [&>span]:wrap-anywhere [&>span]:leading-ui'
-const OPTION_ROW_CLASS = 'rounded-control hover:bg-muted/60 data-[selected=true]:bg-primary/10 data-[selected=true]:hover:bg-primary/15'
+const OPTION_ROW_CLASS = 'rounded-control hover:bg-interactive-hover data-[selected=true]:bg-action-soft data-[selected=true]:hover:bg-surface-selected'
 // The free-text choice is a row like every other option, so its control keeps
 // the same inset and splits the option gap around the text column: the field
 // starts exactly where the option labels start.
@@ -271,7 +271,7 @@ export function AskUserPanel({
             data-ask-user-action="settled"
             className={
               sent
-                ? 'inline-flex items-center gap-1.5 rounded-control bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400'
+                ? 'inline-flex items-center gap-1.5 rounded-control bg-status-success/10 px-2.5 py-1.5 text-xs font-medium text-success-text'
                 : 'inline-flex items-center gap-1.5 rounded-control bg-muted px-2.5 py-1.5 text-xs font-medium text-muted-foreground'
             }
           >
@@ -377,7 +377,7 @@ export function AskUserPanel({
   return (
     <div className="chat-gutter pb-2" data-ask-user={request.requestId} data-ask-user-state={stateAttr}>
       <div className="chat-column">
-        <div className={cn('rounded-card border border-border bg-card px-3.5', collapsed ? 'py-1' : 'pt-1.5 pb-2.5')}>
+        <div className={cn('rounded-card border border-transparent bg-surface-layer-2 px-3.5 shadow-panel', collapsed ? 'py-1' : 'pt-1.5 pb-2.5')}>
           <div className="flex min-w-0 items-center gap-2">
             <CircleHelp aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
             <span
@@ -482,7 +482,7 @@ export function AskUserPanel({
                           >
                             <span className="shrink-0 tabular-nums">{index + 1}</span>
                             {active && item.header ? <span className="min-w-0 truncate">{item.header}</span> : null}
-                            {answered ? <Check aria-hidden="true" className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400" /> : null}
+                            {answered ? <Check aria-hidden="true" className="size-3 shrink-0 text-success-text" /> : null}
                           </TabsTrigger>
                         )
                       })}
@@ -496,7 +496,7 @@ export function AskUserPanel({
                   <Button
                     variant="primary"
                     size="sm"
-                    className="h-7 bg-primary/10 hover:bg-primary/15 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
+                    className="h-7"
                     data-ask-user-action="submit"
                     disabled={!hasAnswer}
                     onClick={advance}
@@ -639,7 +639,7 @@ export function AskUserAnswers({ details }: { details: AskUserToolDetails }) {
             </span>
             {text !== null ? (
               <span className="flex items-start gap-1.5 pl-1">
-                <Check aria-hidden="true" className="mt-1 size-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <Check aria-hidden="true" className="mt-1 size-3 shrink-0 text-success-text" />
                 <span className="text-sm leading-ui-loose text-muted-foreground">{text}</span>
               </span>
             ) : (

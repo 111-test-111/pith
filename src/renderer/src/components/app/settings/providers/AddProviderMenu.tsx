@@ -44,7 +44,7 @@ export function AddProviderMenu({
             </p>
           ) : null}
         </FadeScroll>
-        <div className="border-t border-border/60 pl-1 pr-2 pt-1">
+        <div className="border-t app-divider pl-1 pr-2 pt-1">
           <SelectItem value={CUSTOM_PROVIDER}>
             <span className="flex items-center gap-2"><Plus className="size-4" />{t('settings.addCustomProvider')}</span>
           </SelectItem>

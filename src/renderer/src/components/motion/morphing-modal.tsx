@@ -85,7 +85,7 @@ export function MorphingModal({
                 className={cn(
                   // local patch (pi-app): borderless dialogs keep their radius and themed elevation.
                   "pointer-events-auto relative w-full max-w-sm will-change-transform",
-                  !bare && "overflow-hidden rounded-window bg-background shadow-overlay",
+                  !bare && "overflow-hidden rounded-window bg-surface-layer-2 text-text-primary shadow-overlay",
                   className,
                 )}
               >

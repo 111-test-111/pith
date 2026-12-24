@@ -38,7 +38,7 @@ export function TimeGrid({
 
   return (
     <div className="flex flex-col gap-2" data-time-picker-phase={phase}>
-      <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2">
+      <div className="flex items-center justify-between gap-2 border-b app-divider pb-2">
         <Tabs value={phase} onValueChange={value => onPhaseChange(value as TimePart)} variant="underline">
           <TabsList className="h-7 border-b-0">
             <TabsTrigger value="hour" className="h-7 min-h-0 px-2 text-xs">{t('scheduledTasks.editor.hour')}</TabsTrigger>
@@ -68,7 +68,7 @@ export function TimeGrid({
             {/* The pressed fill is its own layer, so it mounts on the selected
                 number instead of cross-fading out of the other phase's cell. */}
             {selected === value_ ? (
-              <span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-inherit bg-primary/15 transition-colors group-hover:bg-primary/25" />
+              <span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-inherit bg-surface-selected transition-colors group-hover:bg-primary/25" />
             ) : null}
             <span className="relative">{padTimePart(value_)}</span>
           </Button>

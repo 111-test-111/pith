@@ -117,11 +117,11 @@
 }
 
 [data-room-mention] {
-  color: color-mix(in oklab, var(--primary) 75%, var(--foreground));
+  color: var(--action-selected);
   font-weight: var(--font-weight-medium);
 }
 
 ::highlight(pith-room-mention) {
-  color: color-mix(in oklab, var(--primary) 75%, var(--foreground));
-  background: color-mix(in oklab, var(--primary) 15%, transparent);
+  color: var(--action-selected);
+  background: var(--action-soft);
 }

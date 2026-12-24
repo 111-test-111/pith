@@ -153,7 +153,7 @@ export const SessionTasks = memo(function SessionTasks({ panelTarget, cwd, todos
       <div className={cn('absolute inset-x-0 top-full transition-opacity duration-150', open ? 'opacity-100' : 'pointer-events-none opacity-0')}>
         <AgentDisclosure id={`${baseId}-panel`} role="region" aria-label={hideStrip ? title : undefined} aria-labelledby={!hideStrip && selected ? `${baseId}-${selected}` : undefined}
           open={open} data-task-panel={selected ?? ''} className="border-b border-border bg-popover">
-          {selected ? <div data-task-panel-header className="flex min-h-12 items-center gap-3 border-b border-border/60 px-3 py-2">
+          {selected ? <div data-task-panel-header className="flex min-h-12 items-center gap-3 border-b app-divider px-3 py-2">
             <div className="min-w-0 flex-1">
               <div className="text-sm font-medium">{title}</div>
               {summary ? <div data-task-panel-summary className={cn('text-xs text-muted-foreground', selected === 'goal' && 'truncate tabular-nums')}>{summary}{selected === 'todo' && cancelled > 0 ? ` · ${t('todo.cancelledCount', { count: cancelled })}` : ''}</div> : null}

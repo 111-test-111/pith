@@ -123,7 +123,7 @@ export function AuthBridgeContent({
             <Button type="button" variant="ghost" size="sm" onClick={() => onReply(prompt.requestId, null)}>
               {t('common.cancel')}
             </Button>
-            <Button type="submit" size="sm" disabled={!value.trim()}>
+            <Button type="submit" variant="primary" size="sm" disabled={!value.trim()}>
               {t('common.continue')}
             </Button>
           </div>
@@ -157,7 +157,7 @@ export function AuthBridge(props: AuthBridgeProps) {
 
   return (
     <div className="fixed inset-0 z-[90] grid place-items-center bg-modal-scrim p-6">
-      <div className="w-full max-w-sm rounded-window bg-card p-5 shadow-overlay">
+      <div className="w-full max-w-sm rounded-window bg-surface-layer-2 p-5 shadow-overlay">
         <AuthBridgeContent {...props} />
       </div>
     </div>

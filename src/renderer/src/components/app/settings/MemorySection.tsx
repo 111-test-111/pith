@@ -135,7 +135,7 @@ export function MemorySection({ active, onOpenSource }: {
       <p>{t('memory.error.unavailable')}</p>
       <Button variant="ghost" size="sm" onClick={() => refresh(value => value + 1)}>{t('memory.retry')}</Button>
     </div> : null}
-    {data?.records.length ? <ul className="divide-y divide-border/70">
+    {data?.records.length ? <ul className="divide-y-(length:--app-frame-width) divide-border-l2">
       {data.records.map(item => <li key={item.id} data-memory-record={item.id} className="min-w-0 py-3.5">
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">

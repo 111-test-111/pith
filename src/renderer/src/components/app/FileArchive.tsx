@@ -46,11 +46,11 @@ function ArchiveBody({ tab, store, generation, index, entry }: { tab: FileTab; s
   const format = structuredFormatOf(entry.name)
   const json = fileExtension(entry.name) === '.json'
   return <div data-file-archive-content className="flex min-h-0 flex-1 flex-col">
-    <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-1 border-b border-border/40 px-2 py-1">
+    <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-1 border-b app-divider px-2 py-1">
       {format || json ? <Tabs value={view} onValueChange={setView} variant="underline"><TabsList className="h-7 gap-1 border-b-0 p-0"><TabsTrigger value="source" className="min-h-0 px-2 py-1 text-caption">{t('files.source')}</TabsTrigger><TabsTrigger value="preview" className="min-h-0 px-2 py-1 text-caption">{t('files.preview')}</TabsTrigger></TabsList></Tabs> : <span className="px-1 text-caption text-muted-foreground">{t('files.source')}</span>}
     </div>
     {content.value.binary ? <FilePreviewNotice error="unsupported" /> : view === 'preview' && format ? <FileStructured text={text} format={format} truncated={content.value.truncated} /> : view === 'preview' && json ? <FileJson text={text} truncated={content.value.truncated} /> : <FileSource text={text} tab={{ ...tab, path: `${tab.path}\0${entry.id}/${entry.name}`, line: undefined }} store={store} wrap />}
-    {content.value.truncated ? <p role="status" className="shrink-0 border-t border-border/40 px-3 py-2 text-xs text-muted-foreground">{t('files.archive.contentLimited')}</p> : null}
+    {content.value.truncated ? <p role="status" className="shrink-0 border-t app-divider px-3 py-2 text-xs text-muted-foreground">{t('files.archive.contentLimited')}</p> : null}
   </div>
 }
 
@@ -111,13 +111,13 @@ export function FileArchive({ tab, store, generation }: { tab: FileTab; store: F
   const restoreFocus = useRef(false)
   if (!index.value) return <FilePreviewNotice error={index.error} loading={!index.error} />
   return <div data-file-archive={index.value.format} className="flex min-h-0 flex-1 flex-col">
-    <div data-file-archive-toolbar className="flex h-9 shrink-0 items-center gap-2 border-b border-border/40 px-2">
+    <div data-file-archive-toolbar className="flex h-9 shrink-0 items-center gap-2 border-b app-divider px-2">
       {selected ? <Button variant="ghost" size="icon" className="size-7 shrink-0" aria-label={t('files.archive.back')} onClick={() => { restoreFocus.current = true; store.setPreviewState(tab.path, { archiveEntry: undefined }) }}><ArrowLeft aria-hidden className="size-3.5" /></Button> : null}
       <span data-file-archive-location className="min-w-0 flex-1 truncate text-caption text-muted-foreground">{selected?.name ?? t('files.archive.entries', { count: index.value.entries.length })}</span>
       {selected ? <span className="shrink-0 text-caption tabular-nums text-muted-foreground">{formatBytes(selected.size)}</span> : null}
     </div>
     {index.error ? <p role="status" className="shrink-0 px-3 py-1 text-xs text-destructive">{t(`files.previewError.${index.error}`)}</p> : null}
     {selected ? <ArchiveBody key={selected.id} tab={tab} store={store} generation={generation} index={index.value} entry={selected} /> : <ArchiveTree tab={tab} store={store} index={index.value} restoreFocus={restoreFocus.current} onFocusRestored={() => { restoreFocus.current = false }} />}
-    {index.value.truncated ? <p role="status" className="shrink-0 border-t border-border/40 px-3 py-2 text-xs text-muted-foreground">{t('files.archive.limited', { count: index.value.entries.length })}</p> : null}
+    {index.value.truncated ? <p role="status" className="shrink-0 border-t app-divider px-3 py-2 text-xs text-muted-foreground">{t('files.archive.limited', { count: index.value.entries.length })}</p> : null}
   </div>
 }

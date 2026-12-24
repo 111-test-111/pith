@@ -1,5 +1,6 @@
 import type { PithGlyphSet } from './icons'
-import { dot as solidDot, drawingTools, flip, ring, rotate, transform, type Mark, type Part } from './pith-glyph'
+import { dshPaperclip } from './dsh-icons'
+import { dot, drawingTools, flip, ring, rotate, solid, transform, type Mark, type Part } from './pith-glyph'
 
 // Flat terminals, round joins and a 1px outline on a 16px canvas.
 // Isolated arrows and short bars carry a little more ink than frames.
@@ -9,9 +10,7 @@ const { draw: bold } = /* @__PURE__ */ drawingTools(1.75)
 const bar = (d: string, strokeWidth = 1.875): Mark => ['path', { d, strokeWidth }]
 const rect = (x: number, y: number, width: number, height: number): Mark =>
   ['rect', { x, y, width, height, rx: 1.5 }]
-// Keep small details open at compact sizes.
-const dot = (cx: number, cy: number, r = 1.55): Mark =>
-  ['circle', { cx, cy, r, strokeWidth: Math.min(stroke, r) }]
+// Keep outlined tiles open at compact sizes.
 const tile = (x: number, y: number, width: number, height = width): Mark =>
   ['rect', { x, y, width, height, rx: Math.min(1, width / 4, height / 4), strokeWidth: Math.min(stroke, width / 2, height / 2) }]
 const diamondTile = (cx: number, cy: number, side: number): Mark => {
@@ -36,7 +35,7 @@ function navigation() {
     open ? 'M13 8.5l3.5 3.5-3.5 3.5' : 'M16.5 8.5 13 12l3.5 3.5')
   const open = rail(true)
   const close = rail(false)
-  const more = draw(solidDot(5, 12, 1.3), solidDot(12, 12, 1.3), solidDot(19, 12, 1.3))
+  const more = draw(dot(5, 12, 1.3), dot(12, 12, 1.3), dot(19, 12, 1.3))
   const fromLine = bold('M3 21h18M12 16.5V3m-6 6 6-6 6 6')
   const download = draw('M2.75 14v6.25h18.5V14', bar('M12 2v13M6.5 9.5 12 15l5.5-5.5', 1.75))
   const launch = draw('M10.5 4H5q-1.5 0-1.5 1.5V19q0 1.5 1.5 1.5h13.5Q20 20.5 20 19v-5.5M13 3.5h7.5V11', bar('M9 15 20.5 3.5', 1.75))
@@ -97,7 +96,7 @@ function navigation() {
     PinLocation: draw('M4.5 3h15M6.5 3l1.5 8-2.75 4.5h13.5L16 11l1.5-8M12 15.5V22'),
     PinOff: draw('M2.5 2.5l19 19M10.75 2.25l11 11M12.25 3.75 10.21 7.41M20.25 11.75 16.59 13.79M8.85 9.85 5 10.5l8.5 8.5.65-3.85M9.25 14.75 3.5 20.5'),
     Paperclip: clip,
-    AttachFile: clip,
+    AttachFile: dshPaperclip,
     Search: draw(...search),
     ZoomIn: draw(...search, 'M6.25 10.25h8m-4-4v8'),
     ZoomOut: draw(...search, 'M6.25 10.25h8'),
@@ -176,7 +175,11 @@ function documents() {
   const book = 'M9 21H6.5a2.5 2.5 0 0 1-2.5-2.5V3h15v5M4 18.5A2.5 2.5 0 0 1 6.5 16H9'
   const pen = 'M11.5 21l.75-4.25L18 11l3.5 3.5-5.75 5.75Z'
   const copy = 'M3 16V4.5Q3 3 4.5 3H16'
-  const pair = draw(rect(2.5, 4, 7.5, 16), rect(14, 4, 7.5, 16))
+  const pane = { y: 4, width: 7.5, height: 16, rx: 1.5 }
+  const pair = draw(
+    ['rect', { ...pane, x: 2.5, fill: 'var(--color-rose-400)' }],
+    ['rect', { ...pane, x: 14, fill: 'var(--color-emerald-400)' }]
+  )
   return {
     Folder: draw(folder, 'M2.5 10h19'),
     FolderOpen: open,
@@ -222,7 +225,7 @@ function states() {
   const done = draw(ring(), 'M7 12l3.5 3.5L17.25 8.75')
   const error = draw(ring(), 'M8.5 8.5l7 7m0-7-7 7')
   const loader = bold('M12 3a9 9 0 1 1-9 9')
-  const alert = draw(ring(12, 12, 9.5), bar('M12 6.5v7'), tile(10.75, 15.5, 2.5))
+  const alert = draw(ring(12, 12, 9.5), bar('M12 6.5v7'), dot(12, 16.75, 1.35))
   const hands = 'M12 6v6l4.5 3'
   const check = 'M7.5 11.75 11 15.25 17 9'
   const scan = 'M2.75 9V3h6.5M15 3h6.25v6m0 6v6H15M9.25 21h-6.5v-6'
@@ -265,7 +268,7 @@ function states() {
     ScanText: cut([scan, 'M7 9.5h10M7 14.5h7'], [scan, 'M7 12h10']),
     ScanSearch: draw(scan, ring(11, 11, 4), 'M14 14l3 3'),
     Square: draw(square),
-    SquareDot: draw(rect(4, 4, 16, 16), solidDot(12, 12, 2.6)),
+    SquareDot: draw(rect(4, 4, 16, 16), dot(12, 12, 2.6)),
     SquarePlus: draw(rect(4, 4, 16, 16), 'M7.5 12h9M12 7.5v9'),
     XSquare: draw(square, 'M8.5 8.5l7 7m0-7-7 7'),
     CheckSquareOffset: draw('M15 3H4.5Q3 3 3 4.5v15Q3 21 4.5 21h15q1.5 0 1.5-1.5V11', bar('M7.5 11.5 11 15 21.5 4.5', 1.75)),
@@ -396,7 +399,7 @@ function workspace() {
     KeyRound: draw(ring(15.5, 8.5, 6), 'M11.5 12.5 3 21M5.5 18.5 8.5 21.5M8.5 15.5l2.25 2.25', dot(17, 7, 1.5)),
     Providers: draw(square, ring(12, 10, 3), bar('M12 13v4')),
     Eye: draw('M1.75 12Q12-2.5 22.25 12 12 26.5 1.75 12Z', dot(12, 12, 3.75)),
-    EyeOff: draw('M2 2l20 20M8 5.5q8-3 14 6.5l-3 3.5M5 8.5 2 12q6 9.5 14 6.5', 'M9.5 9.5a3.5 3.5 0 0 0 5 5'),
+    EyeOff: draw('M2 2l20 20M8 5.5q8-3 14 6.5l-3 3.5M5 8.5 2 12q6 9.5 14 6.5', solid('M9.35 9.35a3.75 3.75 0 0 0 5.3 5.3Z')),
     User: draw(head, shoulder + 'h5a5 5 0 0 1 5 5v1.5'),
     UserEdit: draw(head, shoulder + 'M12 21l1-3.5 6-6 3 3-6 6Z'),
     UserRoundArrowLeft: draw(head, shoulder + 'M16 13.5l-4 4 4 4M12 17.5h10'),

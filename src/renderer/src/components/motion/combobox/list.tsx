@@ -71,8 +71,8 @@ export interface ComboboxLabelProps {
 export function ComboboxLabel({ children, className }: ComboboxLabelProps) {
   const groupId = useContext(ComboboxGroupContext);
   const labelClassName = cn(
-    // local patch (pi-app): use the shared compact-label step.
-    "w-full px-2 py-1.5 text-caption font-medium uppercase tracking-[0.12em] text-muted-foreground",
+    // local patch (pi-app): the menu material has its own group and active fills.
+    "app-menu-group-header w-full px-2 py-1.5 text-caption font-medium uppercase tracking-[0.12em]",
     className,
   );
   return groupId ? (
@@ -164,7 +164,7 @@ export function ComboboxItem({
       className={cn(
         "relative flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left outline-none transition-colors duration-150",
         SINGLE_LINE_INPUT_TEXT,
-        active ? "text-foreground" : "text-muted-foreground",
+        "text-text-primary",
         "disabled:pointer-events-none disabled:opacity-45",
         className,
       )}>
@@ -172,7 +172,7 @@ export function ComboboxItem({
         <motion.span
           aria-hidden
           layoutId={context.activeLayoutId}
-          className="absolute inset-0 -z-10 rounded-lg bg-muted"
+          className="absolute inset-0 -z-10 rounded-lg bg-interactive-hover"
           transition={context.reduce ? { duration: 0 } : SPRING_LAYOUT}
         />
       ) : null}
@@ -187,7 +187,7 @@ export function ComboboxItem({
         transition={
           context.reduce ? { duration: 0 } : { duration: 0.14, ease: EASE_OUT }
         }
-        className="grid size-5 shrink-0 place-items-center text-foreground">
+        className="grid size-5 shrink-0 place-items-center text-(--menu-icon)">
         <Check className="size-4" />
       </motion.span>
     </button>
@@ -224,6 +224,6 @@ export interface ComboboxSeparatorProps {
 
 export function ComboboxSeparator({ className }: ComboboxSeparatorProps) {
   return (
-    <div aria-hidden className={cn("-mx-1 my-1 h-px bg-border", className)} />
+    <div aria-hidden className={cn("-mx-1 my-1 h-px bg-border-l2", className)} />
   );
 }

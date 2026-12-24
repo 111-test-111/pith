@@ -28,16 +28,16 @@ const MODE_ICON: Record<SandboxMode, IconComponent> = {
 
 /** The one mode that runs unconfined, and so wears the warning colour. */
 const FULL_ACCESS: SandboxMode = 'danger-full-access'
-const WARNING_TONE = 'text-amber-600 dark:text-amber-400'
+const WARNING_TONE = 'text-warn-text'
 
 /**
  * Full access is the mode that runs on the host, so its glyph — in the trigger
  * and in the list — keeps the warning tone. A host with no runner refuses the
- * two confined modes instead, which is what their destructive tint says.
+ * two confined modes instead, which is what their error tint says.
  */
 function modeTone(mode: SandboxMode, unenforceable: boolean): string {
-  if (mode === FULL_ACCESS) return WARNING_TONE
-  return unenforceable ? 'text-destructive' : ''
+  if (mode === FULL_ACCESS) return 'text-status-warn'
+  return unenforceable ? 'text-status-error' : ''
 }
 
 /**
@@ -138,7 +138,7 @@ export function SandboxModePicker({
                   className={cn('mt-0.5 size-4 shrink-0', modeTone(option, unenforceable))}
                 />
                 <span className="flex min-w-0 flex-col">
-                  <span className={cn('truncate', option === FULL_ACCESS && WARNING_TONE)}>
+                  <span data-sandbox-mode-label className={cn('truncate', option === FULL_ACCESS && WARNING_TONE)}>
                     {t(MODE_LABEL[option])}
                   </span>
                   <span className="text-micro leading-ui-tight text-muted-foreground">

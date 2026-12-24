@@ -4,9 +4,9 @@ import type { GitChange } from '../../../../shared/git'
 import { escapeFileWildcards } from '../../../../shared/file-search'
 import { AgentCode } from '@/components/agents/agent-code'
 import { Button } from '@/components/motion/button'
-import { Tabs, TabsList, TabsTrigger } from '@/components/motion/tabs'
+import { PaneMenu, PaneViewPicker, useCompactToolbar, type PaneAction } from './PaneToolbar'
 import { Tooltip } from '@/components/motion/tooltip'
-import { AttachFile, Check, Copy, Download, ExternalLink, FileDiff, FileText, FolderOpen, FolderTree, Globe2, LoaderCircle, RefreshCw, Search, WrapText, type IconComponent } from '@/lib/icons'
+import { AttachFile, ChevronDown, ChevronUp, ChevronsUpDown, Copy, Download, ExternalLink, FileDiff, FileText, Folder, FolderOpen, Globe2, LoaderCircle, RefreshCw, Search, WrapText, type IconComponent } from '@/lib/icons'
 import { nextAttachmentId, readAttachmentTarget } from '@/lib/attachments'
 import { basename, formatBytes } from '@/lib/format'
 import { fileDirname, FileBaseDirectory, FileNavigationProvider } from '@/lib/file-navigation'
@@ -20,6 +20,7 @@ import { hasPreviewView, isInlineOnly, isMediaKind, previewKindOf, readsAsText, 
 import { FileDiffPreview } from './FileDiffPreview'
 import { DiffChangeButtons, DiffLayoutButton, useDiffControls } from './DiffControls'
 import type { DiffLayout } from '@/lib/diff-layout'
+import { useDiffLayout } from '@/lib/diff-style'
 import { FileFont } from './FileFont'
 import { FileHtml } from './FileHtml'
 import { FileMarkdown, type FileMarkdownFind } from './FileMarkdown'
@@ -58,7 +59,7 @@ function ToolButton({ label, icon: Icon, iconImage, onClick, active, disabled, b
   label: string; icon: IconComponent; iconImage?: string; onClick: () => void; active?: boolean; disabled?: boolean
   buttonRef?: RefObject<HTMLButtonElement | null>; expanded?: boolean; controls?: string
 }) {
-  return <Tooltip content={label}><Button ref={buttonRef} variant="ghost" size="icon" className={cn('size-7 shrink-0', (active || expanded) && 'bg-muted text-primary')} aria-label={label} aria-pressed={active} aria-expanded={expanded} aria-controls={controls} disabled={disabled} onClick={onClick}>{iconImage ? <img src={iconImage} alt="" aria-hidden draggable={false} className="size-4 object-contain" /> : <Icon aria-hidden className="size-3.5" />}</Button></Tooltip>
+  return <Tooltip content={label}><Button ref={buttonRef} variant="ghost" size="icon" className={cn('size-7 shrink-0', (active || expanded) && 'bg-action-soft text-action-selected')} aria-label={label} aria-pressed={active} aria-expanded={expanded} aria-controls={controls} disabled={disabled} onClick={onClick}>{iconImage ? <img src={iconImage} alt="" aria-hidden draggable={false} className="size-4 object-contain" /> : <Icon aria-hidden className="size-3.5" />}</Button></Tooltip>
 }
 
 function Notice({ children, loading = false }: { children: ReactNode; loading?: boolean }) {
@@ -256,7 +257,7 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
   const table = kind === 'table' ? 'delimited' as const : kind === 'spreadsheet' ? 'xlsx' as const : null
   const spreadsheet = kind === 'spreadsheet'
   // A medium, a PDF, a spreadsheet and a font take the pane whole: no
-  // source/preview/diff tabs, and never a document read (a 2 GiB video would
+  // source/preview/diff picker, and never a document read (a 2 GiB video would
   // come back as its first 512 KiB of "binary").
   const inlineOnly = !!tab && isInlineOnly(kind)
   const [document, setDocument] = useState<{ key: string; value: FileDocumentDTO } | null>(() => {
@@ -269,7 +270,7 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
   const [manualRefresh, setManualRefresh] = useState(0)
   const treeSearchQuery = treeSearch ? (treeSearch.options.regex ? treeSearch.query : treeSearch.query.trim()) : ''
   const treeSearchResult = useFileTreeSearch(root, treeSearchQuery, treeSearch?.options, refresh, active)
-  const [diffLayout, setDiffLayout] = useState<DiffLayout>('stacked')
+  const [diffLayout, setDiffLayout] = useDiffLayout()
   const diffControls = useDiffControls(tab ? `${tab.path}:${tab.visit}:${refresh}` : undefined)
   const [defaultApp, setDefaultApp] = useState<{ path: string; icon: string } | null>(null)
   const [find, setFind] = useState(false)
@@ -277,7 +278,7 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
   const [matchIndex, setMatchIndex] = useState(0)
   const [findOptions, setFindOptions] = useState(DEFAULT_SEARCH_OPTIONS)
   const [markdownSearch, setMarkdownSearch] = useState<Parameters<FileMarkdownFind['onResult']>[0] | null>(null)
-  const [copied, setCopied] = useState(false)
+  const toolbar = useCompactToolbar()
   const toast = useToast()
   // One action error at a time: retrying replaces the previous failure instead
   // of stacking stale ones, which is what the inline notice used to do by
@@ -294,7 +295,7 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
     actionError.current = toast.error({ title: t('files.actionError') })
   }
   const findRef = useRef<HTMLInputElement>(null)
-  const findButton = useRef<HTMLDivElement>(null)
+  const findButton = useRef<HTMLButtonElement>(null)
   const body = useRef<HTMLDivElement>(null), tree = useRef<HTMLDivElement>(null)
   useWheelScroll(body, tab?.path)
   const treeDrag = useRef({ start: 0, width: 0, maximum: 480 })
@@ -354,13 +355,12 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
     return () => { cancelled = true }
   }, [active, tab?.path, tab?.cwd, tab?.visit, tab?.encoding, kind, refresh, files])
   useEffect(() => { setMatchIndex(0) }, [tab?.path, tab?.visit, tab?.encoding, refresh, files])
-  useEffect(() => { if (!copied) return; const timer = setTimeout(() => setCopied(false), 1600); return () => clearTimeout(timer) }, [copied])
   const resetFind = () => { setFind(false); setQuery(''); setMatchIndex(0); setMarkdownSearch(null) }
-  useEffect(() => { resetFind(); setCopied(false) }, [tab?.path])
+  useEffect(resetFind, [tab?.path])
   const ready = document?.key === `${tab?.cwd}\0${tab?.path}\0${tab?.encoding ?? 'auto'}` ? document.value : tab ? files.cache.document(tab) ?? null : null
   // Deleted entries can show Diff even for a format with a dedicated reader.
   const canDiff = !!tab?.gitDeletion || (!!ready?.gitRoot && !inlineOnly && !spreadsheet)
-  const view = tab?.view === 'diff' && canDiff ? 'diff' : spreadsheet ? 'preview' : tab?.view === 'preview' ? 'preview' : 'source'
+  const view = tab?.view === 'diff' && canDiff ? 'diff' : spreadsheet || (tab?.view === 'preview' && hasPreviewView(kind)) ? 'preview' : 'source'
   const texPreview = kind === 'tex' && view === 'preview'
   const tex = useTexPreview(texPreview ? tab ?? undefined : undefined, active, refresh)
   const markdownPreview = kind === 'markdown' && view === 'preview'
@@ -395,10 +395,10 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
     setFind(true)
     requestAnimationFrame(() => { findRef.current?.focus({ preventScroll: true }); findRef.current?.select() })
   }
-  const closeFind = () => { resetFind(); findButton.current?.querySelector('button')?.focus({ preventScroll: true }) }
+  const closeFind = () => { resetFind(); findButton.current?.focus({ preventScroll: true }) }
   const copy = async () => {
     clearActionError()
-    try { await navigator.clipboard.writeText(ready?.text ?? ''); setCopied(true) } catch { reportActionError() }
+    try { await navigator.clipboard.writeText(ready?.text ?? ''); toast.success({ title: t('files.copied') }) } catch { reportActionError() }
   }
   // openPath resolves with the OS error message ('' on success); the other two
   // report only whether the action failed, never prose from the main process.
@@ -432,12 +432,45 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
   }
   const diffView = view === 'diff' || (view === 'preview' && kind === 'diff')
   const wrap = diffView ? state.diffWrapLines !== false : state.wrapLines
+  const textViews = !!tab && !inlineOnly && !spreadsheet
+  const views: { value: FileView; label: string }[] = [{ value: 'source', label: t('files.source') }]
+  if (hasPreviewView(kind)) views.push({ value: 'preview', label: t('files.preview') })
+  if (canDiff) views.push({ value: 'diff', label: t('files.diff') })
+
+  const shortcuts: PaneAction[] = []
+  const more: PaneAction[] = []
+  const fileActions = toolbar.compact && tab ? more : shortcuts
+  if (view === 'diff' && toolbar.compact) {
+    more.push(
+      { label: t('diff.previousChange'), icon: ChevronUp, disabled: !diffControls.available.hasChanges, onClick: () => diffControls.step(-1) },
+      { label: t('diff.nextChange'), icon: ChevronDown, disabled: !diffControls.available.hasChanges, onClick: () => diffControls.step(1) },
+      { label: t('diff.foldUnchanged'), icon: ChevronsUpDown, active: diffControls.folded && diffControls.available.canFold, disabled: !diffControls.available.canFold, onClick: diffControls.toggleFold }
+    )
+  }
+  if (textViews && (view === 'source' || diffView)) {
+    fileActions.push({ label: t('files.wrap'), icon: WrapText, active: wrap,
+      onClick: () => diffView ? files.setDiffWrapLines(!wrap) : files.setWrapLines(!wrap) })
+  }
+  fileActions.push({ label: t('files.refresh'), icon: RefreshCw, onClick: refreshFiles })
+  if (tab && !tab.gitDeletion) {
+    const openActions = view === 'diff' ? more : fileActions
+    openActions.push({ label: t('files.openDefault'), icon: ExternalLink, iconImage: defaultApp?.path === tab.path ? defaultApp.icon : undefined, onClick: openDefault })
+    if (kind === 'html') more.push({ label: t('files.html.openBrowser'), icon: Globe2, onClick: openInBrowser })
+    more.push(
+      { label: t('files.showInFolder'), icon: FolderOpen, onClick: showInFolder },
+      { label: saveCopyAction?.label ?? t('files.saveAs'), icon: Download, onClick: saveCopyAction?.onClick ?? saveCopy }
+    )
+    if (onReferenceFile) more.push({ label: t('files.referenceInDraft'), icon: AttachFile, onClick: () => onReferenceFile(tab.path) })
+    if (textViews && !texPreview) more.push({ label: t('files.copy'), icon: Copy, disabled: ready?.text === undefined, onClick: copy })
+  }
+  if (gitChanges) (tab ? more : shortcuts).push({ label: t('files.gitChanges'), icon: FileDiff, active: showGitChanges, onClick: () => files.toggleGitChanges() })
   // Base the breadcrumb on the tab so it stays the same as the preview loads.
   const shownPath = inWorkspace ? tabPath.slice(cwdPrefix.length) : tabPath
   const rootSlashes = shownPath.match(/^\/+/)?.[0] ?? ''
   const pathParts = shownPath.slice(rootSlashes.length).split('/')
   const shownDirectory = rootSlashes + pathParts.slice(0, -1).join(' / ')
-  return <div data-files-pane className="flex h-full min-w-0 flex-col bg-background" onKeyDown={event => {
+  const treeSearchControl = projectTree && treeOpen && root ? <ToolButton label={t('files.treeSearch')} icon={Search} expanded={!!treeSearch} controls={treeSearch ? treeSearchId : undefined} buttonRef={treeSearchButton} onClick={toggleTreeSearch} /> : null
+  return <div data-files-pane className="sidebar-pane-container flex h-full min-w-0 flex-col bg-background" onKeyDown={event => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' && canFind) { event.preventDefault(); event.stopPropagation(); showFind() }
     if (event.key === 'Escape' && (find || treeSearch)) {
@@ -446,27 +479,28 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
       else closeFind()
     }
   }}>
-    <div data-file-toolbar className="flex h-11 shrink-0 items-center gap-0.5 border-b border-border/40 px-2 @min-[280px]/sidebar-pane:gap-1">
-      <ToolButton label={t(treeOpen ? 'files.hideTree' : 'files.showTree')} icon={FolderTree} active={treeOpen} onClick={() => {
+    <div ref={toolbar.ref} data-file-toolbar className="flex h-10 shrink-0 items-center gap-0.5 border-b app-divider px-2">
+      <ToolButton label={t(treeOpen ? 'files.hideTree' : 'files.showTree')} icon={Folder} active={treeOpen} onClick={() => {
         if (treeSearch) files.setTreeSearch(undefined)
         files.toggleTree(tab?.path)
       }} />
+      {tab ? treeSearchControl : null}
       <LabelTooltip content={tab?.path ?? (projectless ? t('files.workspace') : root)} wrap wrapperClassName="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap px-1 text-xs" data-file-breadcrumb>
-          {tab ? displayName ? <MiddleEllipsis name={displayName} /> : <><span className="min-w-0 truncate text-muted-foreground">{shownDirectory}</span>{pathParts.length > 1 ? <span className="text-muted-foreground/40">/</span> : null}<MiddleEllipsis name={basename(tab.path)} className="shrink-[0.3]" /></> : <span className="truncate text-muted-foreground">{projectless ? t('files.workspace') : basename(root)}</span>}
+          {tab ? displayName ? <MiddleEllipsis name={displayName} /> : <>{pathParts.length > 1 ? <span className="flex min-w-0 items-center gap-1 text-muted-foreground @max-[23rem]/sidebar-pane:hidden"><span className="truncate">{shownDirectory}</span><span className="text-muted-foreground/40">/</span></span> : null}<MiddleEllipsis name={basename(tab.path)} className="shrink-[0.3]" /></> : <span className="truncate text-muted-foreground">{projectless ? t('files.workspace') : basename(root)}</span>}
         </div>
       </LabelTooltip>
-      {gitChanges ? <ToolButton label={t('files.gitChanges')} icon={FileDiff} active={showGitChanges} onClick={() => files.toggleGitChanges()} /> : null}
-      <ToolButton label={t('files.refresh')} icon={RefreshCw} onClick={refreshFiles} />
-      {tab && !tab.gitDeletion ? <>
-        {kind === 'html' ? <ToolButton label={t('files.html.openBrowser')} icon={Globe2} onClick={() => void openInBrowser()} /> : null}
-        <ToolButton label={t('files.openDefault')} icon={ExternalLink} iconImage={defaultApp?.path === tab.path ? defaultApp.icon : undefined} onClick={() => void openDefault()} />
-        <ToolButton label={t('files.showInFolder')} icon={FolderOpen} onClick={showInFolder} />
-        <ToolButton label={saveCopyAction?.label ?? t('files.saveAs')} icon={Download} onClick={saveCopyAction?.onClick ?? (() => void saveCopy())} />
-        {onReferenceFile ? <ToolButton label={t('files.referenceInDraft')} icon={AttachFile} onClick={() => onReferenceFile(tab.path)} /> : null}
+      {textViews ? <PaneViewPicker value={view} options={views} onChange={next => { files.setView(tab.path, next); resetFind() }} /> : null}
+      {view === 'diff' ? <>
+        {!toolbar.compact ? <DiffChangeButtons controls={diffControls} /> : null}
+        <DiffLayoutButton layout={diffLayout} onChange={setDiffLayout} />
       </> : null}
-      {projectTree && treeOpen && root ? <ToolButton label={t('files.treeSearch')} icon={Search} expanded={!!treeSearch} controls={treeSearch ? treeSearchId : undefined} buttonRef={treeSearchButton} onClick={toggleTreeSearch} /> : null}
+      {texPreview ? <ToolButton label={t('files.tex.recompile')} icon={RefreshCw} disabled={tex.preview.state === 'loading'} onClick={tex.recompile} />
+        : textViews && !tab.gitDeletion ? <ToolButton buttonRef={findButton} label={t('files.find')} icon={Search} active={find} disabled={!canFind} onClick={showFind} /> : null}
+      {shortcuts.map(action => <ToolButton key={action.label} {...action} />)}
+      {!tab ? treeSearchControl : null}
       {toolbarActions}
+      {more.length ? <PaneMenu actions={more} /> : null}
     </div>
     {treeSearch ? <FileSearchRow id={treeSearchId} data-file-tree-search inputRef={treeSearchInput} query={treeSearch.query} options={treeSearch.options}
       label={t('files.treeSearch')} placeholder={t('files.treeSearchPlaceholder')} error={!!treeSearchResult?.error}
@@ -477,26 +511,6 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
       </div><PanelResizeHandle grow="right" label={t('files.resizeTree')} className="-mx-[3px] block focus-visible:bg-primary/20" value={state.treeWidth} onStep={delta => { startTreeResize(); resizeTree(delta); endTreeResize() }} onResizeStart={startTreeResize} onResize={resizeTree} onResizeEnd={endTreeResize} onActiveChange={active => tree.current?.style.setProperty('border-right-color', active ? 'var(--color-primary)' : '')} /></> : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-file-preview>
         {tab ? <>
-          {inlineOnly || spreadsheet ? null : <div data-file-view-tabs className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border/40 px-2 py-1">
-            <Tabs value={view} variant="underline" onValueChange={value => { files.setView(tab.path, value as FileView); resetFind() }} className="min-w-0">
-              <TabsList className="h-7 gap-1 border-b-0 p-0">
-                <TabsTrigger value="source" className="min-h-0 px-2 py-1 text-caption">{t('files.source')}</TabsTrigger>
-                {hasPreviewView(kind) ? <TabsTrigger value="preview" className="min-h-0 px-2 py-1 text-caption">{t('files.preview')}</TabsTrigger> : null}
-                {canDiff ? <TabsTrigger value="diff" className="min-h-0 px-2 py-1 text-caption">{t('files.diff')}</TabsTrigger> : null}
-              </TabsList>
-            </Tabs>
-            <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-0.5">
-              {view === 'diff' ? <><DiffChangeButtons controls={diffControls} /><DiffLayoutButton layout={diffLayout} onChange={setDiffLayout} /></> : null}
-              {texPreview ? <ToolButton label={t('files.tex.recompile')} icon={RefreshCw} disabled={tex.preview.state === 'loading'} onClick={tex.recompile} /> : <>
-                <div ref={findButton}><ToolButton label={t('files.find')} icon={Search} active={find} disabled={!canFind} onClick={showFind} /></div>
-                <ToolButton label={t('files.wrap')} icon={WrapText} active={wrap} disabled={view === 'preview' && kind !== 'diff'} onClick={() => {
-                  if (diffView) files.setDiffWrapLines(!wrap)
-                  else files.setWrapLines(!wrap)
-                }} />
-                <ToolButton label={t(copied ? 'files.copied' : 'files.copy')} icon={copied ? Check : Copy} disabled={ready?.text === undefined} onClick={() => void copy()} />
-              </>}
-            </div>
-          </div>}
           {canFind && find ? <FileFindBar inputRef={findRef} query={query} options={findOptions} result={searchResult} current={selectedMatch} searching={searching} onQuery={changeQuery} onOptions={value => { setFindOptions(value); setMatchIndex(0); setMarkdownSearch(null) }} onMove={moveMatch} onClose={closeFind} /> : null}
           {view === 'diff' ? <WorkingFileDiff key={tab.path} tab={tab} store={files} refresh={refresh} wrap={wrap} layout={diffLayout} controls={diffControls.body} />
             : kind === 'archive' ? <FileArchive key={tab.path} tab={tab} store={files} generation={refresh} />
@@ -513,8 +527,8 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
             : <Notice loading>{t('files.loading')}</Notice>}
           {/* A table's preview is not the truncated source text, so the source
               notice belongs to the source view only. */}
-          {ready?.truncated && !texPreview && !((table || kind === 'html') && view === 'preview') ? <p role="status" className="shrink-0 border-t border-border/40 px-3 py-2 text-xs text-muted-foreground">{t('files.truncated', { size: formatBytes(textReadLimit(kind)) })}</p> : null}
-          {view === 'diff' ? <p className="shrink-0 border-t border-border/40 px-3 py-1.5 text-micro text-muted-foreground">{t('files.diffBase')}</p> : null}
+          {ready?.truncated && !texPreview && !((table || kind === 'html') && view === 'preview') ? <p role="status" className="shrink-0 border-t app-divider px-3 py-2 text-xs text-muted-foreground">{t('files.truncated', { size: formatBytes(textReadLimit(kind)) })}</p> : null}
+          {view === 'diff' ? <p className="shrink-0 border-t app-divider px-3 py-1.5 text-micro text-muted-foreground">{t('files.diffBase')}</p> : null}
         </> : <Notice>{t('files.chooseFile')}</Notice>}
       </div>
     </div>

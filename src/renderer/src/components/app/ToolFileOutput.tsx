@@ -45,7 +45,7 @@ function useOutputWindow(text: string) {
 function OutputContinuation({ hiddenLines, hardLimited, showMore }: Pick<ReturnType<typeof useOutputWindow>, 'hiddenLines' | 'hardLimited' | 'showMore'>) {
   const { t } = useI18n()
   return <>
-    {hiddenLines > 0 && <Button variant="ghost" size="sm" className="mt-1 h-auto min-h-[var(--app-line-code)] px-1 py-0 text-xs" onClick={showMore}>
+    {hiddenLines > 0 && <Button variant="ghost" size="sm" className="show-more mt-1 h-auto min-h-[var(--app-line-code)] px-1 py-0 text-xs" onClick={showMore}>
       {t('tool.outputShowMore', { count: hiddenLines })}
     </Button>}
     {hardLimited && <p className="mt-1 px-1 text-xs text-muted-foreground">{t('tool.outputPreviewLimit')}</p>}

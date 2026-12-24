@@ -64,6 +64,9 @@ const unfancyCategories = [...new Set([unfancyMap.default, ...Object.values(unfa
 const tablerTheme = JSON.parse(await readFile(join(repo, 'src/renderer/src/lib/tabler-file-icons.map.json'), 'utf8'))
 const tablerPalette = JSON.parse(await readFile(join(repo, 'resources/tabler-file-icons/palette.json'), 'utf8'))
 const tablerArtwork = Object.keys(tablerTheme.icons)
+const dshMap = JSON.parse(await readFile(join(repo, 'src/renderer/src/lib/dsh-file-icons.map.json'), 'utf8'))
+const dshArtwork = Object.keys(JSON.parse(await readFile(join(repo, 'resources/dsh-file-icons/artwork.json'), 'utf8')))
+assert.equal(dshArtwork.length, 59, 'DSH includes 48 code drawings and all 11 traditional glyphs')
 const pithMap = JSON.parse(await readFile(join(repo, 'src/renderer/src/lib/pith-file-icons.map.json'), 'utf8'))
 const pithArtwork = [...new Set([pithMap.default, ...Object.values(pithMap.names), ...Object.values(pithMap.extensions)])]
 const untitledMap = JSON.parse(await readFile(join(repo, 'src/renderer/src/lib/untitled-ui-file-icons.map.json'), 'utf8'))
@@ -119,6 +122,20 @@ const pithSamples = [
   ['photo.png', 'png'], ['drawing.svg', 'svg'], ['font.woff2', 'font'], ['recording.mp3', 'mp3'], ['clip.mp4', 'mp4'],
   ['graph.dot', 'mmd'], ['module.erl', 'code'], ['unknown.custom', 'file'], ['constructor', 'file'], ['file.__proto__', 'file']
 ]
+const dshSamples = [
+  ['index.ts', 'typescript'], ['App.tsx', 'react'], ['index.js', 'javascript'], ['src/index.d.ts', 'typescript'],
+  ['app.component.ts', 'angular'], ['view.component.html', 'angular'], ['page.html', 'html'],
+  ['.env.local.json', 'env'], ['Dockerfile.dev.ts', 'docker'], ['ci.Dockerfile', 'docker'], ['compose.yaml', 'docker'],
+  ['C:\\project\\PACKAGE.JSON', 'node'], ['settings.json', 'json'], ['CMakeLists.txt', 'cmake'], ['lib/main.dart', 'dart'],
+  ['style.scss', 'code'], ['script.py', 'python'], ['main.rs', 'rust'], ['config.yml', 'yaml'], ['main.kt', 'kotlin'],
+  ['README', 'markdown'], ['guide.mdx', 'markdown'], ['photo.png', 'image'], ['report.pdf', 'pdf'],
+  ['proposal.docx', 'word'], ['budget.xlsx', 'excel'], ['data.csv', 'excel'], ['slides.pptx', 'ppt'],
+  ['clip.mp4', 'video'], ['recording.mp3', 'other'], ['unknown.custom', 'other'], ['constructor', 'other'], ['file.__proto__', 'other']
+]
+const dshColorSamples = [
+  ['App.tsx', '#20232a'], ['guide.mdx', '#4176e6'], ['report.pdf', '#ec1313'],
+  ['photo.png', '#8b76f6'], ['unknown.custom', '#cfd3d6']
+].map(([path, color]) => [path, [color], [color]])
 const minimalColorSamples = [
   ['index.js', ['#a26b0b'], ['#ffd477']],
   ['release.zip', ['#a26b0b'], ['#ffd477']],
@@ -177,8 +194,8 @@ const pierreColorSamples = [
 const filePack = fileIconFamily()
 const usesSplitPacks = filePack === 'untitled-ui'
 const usesPithMap = filePack === 'pith' || filePack.startsWith('minimal')
-const compositedColors = filePack.startsWith('minimal') ? minimalColorSamples : filePack === 'pith' ? pithColorSamples : usesSplitPacks ? untitledColorSamples : null
-const activeFileSamples = usesPithMap ? pithSamples : usesSplitPacks ? [...materialSamples, ...untitledSamples] : fileSamples.map(([path, pierre, unfancy, tabler]) => [
+const compositedColors = filePack === 'dsh' ? dshColorSamples : filePack.startsWith('minimal') ? minimalColorSamples : filePack === 'pith' ? pithColorSamples : usesSplitPacks ? untitledColorSamples : null
+const activeFileSamples = filePack === 'dsh' ? dshSamples : usesPithMap ? pithSamples : usesSplitPacks ? [...materialSamples, ...untitledSamples] : fileSamples.map(([path, pierre, unfancy, tabler]) => [
   path, filePack === 'tabler' ? tabler : filePack === 'unfancy-lucide' ? unfancy : pierre
 ])
 if(filePack === 'tabler') activeFileSamples.push(...tablerSamples)
@@ -200,7 +217,7 @@ const uiFamily = familyFor()
 const cut = pithIconCut()
 const pithNames = { contour: 'Pith Contour', 'contour-ink': 'Pith Contour Ink', facet: 'Pith Facet', minimal: 'Pith Minimal' }
 const uiPackNames = { dsh: 'DSH Icon', pith: pithNames[cut], tabler: 'Tabler Outline', lucide: 'Lucide', remix: 'Remix', hugeicons: 'Hugeicons Stroke Rounded' }
-const filePackNames = { 'minimal-contour': 'Minimal for Contour', 'minimal-dsh': 'Minimal for Facet and DSH', minimal: 'Pith Minimal', pith: 'Pith Soft Geometry', 'untitled-ui': 'Untitled UI + Material File Icons', tabler: 'Tabler Outline', 'unfancy-lucide': 'Unfancy file icons (Lucide)', pierre: 'Pierre Icons' }
+const filePackNames = { dsh: 'DeepSeek Harness', 'minimal-contour': 'Minimal for Contour', 'minimal-dsh': 'Minimal for Facet', minimal: 'Pith Minimal', pith: 'Pith Soft Geometry', 'untitled-ui': 'Untitled UI + Material File Icons', tabler: 'Tabler Outline', 'unfancy-lucide': 'Unfancy file icons (Lucide)', pierre: 'Pierre Icons' }
 
 // Each pack keeps its optical scale on the 24-unit canvas.
 const ICON_VIEW_BOX = '0 0 24 24'
@@ -236,7 +253,9 @@ import {UI_ICON_SIZE,FILE_ICON_SIZE} from '/src/lib/icon-metrics.ts';
 import {I18nProvider,useI18n} from '/src/i18n/index.tsx';
 import {ThemeProvider,useTheme} from 'next-themes';
 import {AppearanceSection} from '/src/components/app/settings/AppearanceSection.tsx';
+import {initCornerStyle} from '/src/lib/corner-style.ts';
 import '/src/styles.css';
+initCornerStyle();
 const h=React.createElement;const providers=${JSON.stringify(providers)};const samplePaths=${JSON.stringify(samplePaths)};const additionSamples=${JSON.stringify(additionSamples)};
 window.fileIconName=fileIconName;
 function Fixture(){
@@ -269,8 +288,9 @@ function Fixture(){
    h('div',{id:'file-links'},h(Markdown,null,${JSON.stringify(markdownLinks)})),
    h('div',{id:'summary-file-links'},h(SummaryRow,{kind:'branch',status:'success',summary:${JSON.stringify(summaryText)}}))),
  h('h2',null,'Custom branding · Pi/Pith'),h('div',{id:'app-brands',className:'row'},h(PithIcon,{className:'size-10'}),h(PithIcon,{variant:'mark',className:'size-10 text-primary'})),
- h('h2',null,'Primary actions · send / stop'),h('div',{id:'primary-actions',className:'row'},
-   h('div',{style:{width:384,flexShrink:0}},h(PromptInput,{defaultValue:'Send example',onSubmit:()=>{}})),
+ h('h2',null,'Primary actions · send / queue / stop'),h('div',{id:'primary-actions',className:'row'},
+   h('div',{style:{width:384,flexShrink:0}},h(PromptInput,{defaultValue:'Send example',onSubmit:text=>{window.sent=text}})),
+   h('div',{style:{width:384,flexShrink:0}},h(PromptInput,{loading:true,defaultValue:'Queue example',onQueueSubmit:text=>{window.queued=text}})),
    h('div',{style:{width:384,flexShrink:0}},h(PromptInput,{loading:true,onStop:()=>{window.stopPressed=true}}))),
  h('div',{id:'keycaps',className:'row'},h(ShortcutKeys,{binding:'Control+Alt+Shift+Mod+Backspace',mac:true})),
  h('div',{id:'compact-keycaps',className:'row'},h(ShortcutKeys,{binding:'Control+Alt+Shift+Mod+Backspace',mac:true,compact:true})),
@@ -427,10 +447,24 @@ app.on('window-all-closed',()=>app.quit());`)
   for(const size of [16,18,20])assert.equal(await evaluate(`Array.from(document.querySelectorAll('#gallery svg[data-size="${size}"]')).every(svg=>svg.getBoundingClientRect().width===${size}&&svg.getBoundingClientRect().height===${size})`),true,size+'px gallery uses the actual canvas size')
   if(uiFamily === 'pith'){
     if (cut === 'facet') {
-      const filled = await evaluate(`Array.from(document.querySelectorAll('#gallery [data-icon-family="pith"] :is(path,rect,circle)'))
-        .filter(mark => getComputedStyle(mark).fill !== 'none').map(mark => mark.closest('svg').dataset.sample)`)
-      assert.deepEqual(filled.sort(), [...Array(9).fill('MoreHorizontal'), ...Array(9).fill('MoreVertical'), ...Array(3).fill('SquareDot')],
-        'only Facet ellipses and the modified-file dot are filled at all three sizes')
+      // Count only the visible cut. Compact artwork omits some decorative dots.
+      const filled = await evaluate(`Array.from(document.querySelectorAll('#gallery [data-icon-family="pith"]'), svg => {
+        const marks = [...svg.querySelectorAll('path,rect,circle,ellipse')].filter(mark =>
+          mark.getClientRects().length && getComputedStyle(mark).fill !== 'none')
+        return [svg.dataset.sample, Number(svg.dataset.size), marks.length]
+      })`)
+      const standard = {
+        AlertCircle: 1, AlertTriangle: 1, CircleAlert: 1, CircleHelp: 1, Columns3Cog: 1,
+        DiffSideBySide: 2, DiffStacked: 2, Eye: 1, EyeOff: 1, FlatList: 3, FullAccess: 1,
+        HourglassCog: 1, Image: 1, ImageIcon: 1,
+        ImagePlus: 1, Info: 1, KeyRound: 1, MoreHorizontal: 3, MoreVertical: 3, MusicNote: 2,
+        Notifications: 1, Palette: 3, PenNib: 1, Sparkles: 1, SquareDot: 1, Waypoints: 2
+      }
+      const compact = { ...standard, ImagePlus: 0, Palette: 2, Sparkles: 0 }
+      for (const [name, size, count] of filled) {
+        const expected = size === 16 ? compact : standard
+        assert.equal(count, expected[name] ?? 0, name + ' at ' + size + 'px: Facet dots are solid and rings stay open')
+      }
     }
     // Ink fills the entire house and Minimal
     // closes the base. Probe the painted areas to detect a fallback.
@@ -509,6 +543,13 @@ app.on('window-all-closed',()=>app.quit());`)
     return [image.dataset.fileIcon, image.dataset.fileIconFamily, image.getAttribute('src')];
   }))`)
   assert.deepEqual(await evaluate(`${JSON.stringify(samplePaths)}.map(path=>window.fileIconName(path))`),expectedFileNames,'file rows resolve names, compound extensions, Windows paths and unknown files')
+  if (filePack === 'dsh') {
+    const cases = [...Object.entries(dshMap.names), ...Object.entries(dshMap.extensions).map(([ext, icon]) => ['sample.' + ext, icon])]
+    const resolved = await evaluate(`${JSON.stringify(cases.map(([path]) => path))}.map(path=>window.fileIconName(path))`)
+    assert.deepEqual(resolved, cases.map(([, icon]) => icon), 'all DSH names and suffixes resolve through the renderer')
+    assert.deepEqual(await evaluate(`['name: demo', 'dependencies: { flutter: sdk }'].map(text =>
+      window.fileIconName('lib/main.dart', { files: { 'config/pubspec.yaml': text } }))`), ['dart', 'flutter'])
+  }
   if (usesPithMap) {
     const cases = [...Object.entries(pithMap.names), ...Object.entries(pithMap.extensions).map(([ext, icon]) => ['sample.' + ext, icon])]
     const resolved = await evaluate(`${JSON.stringify(cases.map(([path]) => path))}.map(path=>window.fileIconName(path))`)
@@ -617,8 +658,23 @@ app.on('window-all-closed',()=>app.quit());`)
   ]){
     assert.equal(new Set(names.map(name=>drawings.get(name))).size,names.length,names.join('/')+': each related action has a distinct drawing')
   }
-  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#primary-actions [data-app-icon="Send"],#primary-actions [data-app-icon="Stop"]')).map(svg=>[svg.dataset.appIcon,svg.getBoundingClientRect().width])`),[['Send',20],['Stop',20]],'real primary controls use 20px canvases')
-  assert.equal(await evaluate(`document.querySelector('#primary-actions [data-app-icon="Stop"]').closest('button').classList.contains('text-destructive')`),true,'stop retains its error red')
+  const actions = await evaluate(`['Send prompt', 'Queue message', 'Stop generating'].map(label => {
+    const button = document.querySelector('#primary-actions button[aria-label="' + label + '"]')
+    const svg = button.querySelector('svg')
+    const { width, height } = button.getBoundingClientRect()
+    const style = getComputedStyle(button)
+    return { icon: svg.dataset.appIcon, width: svg.getBoundingClientRect().width,
+      circular: width === height && width > 0 && style.cornerShape === 'superellipse(1)' && parseFloat(style.borderRadius) >= width / 2,
+      colors: [getComputedStyle(svg).color, style.backgroundColor] }
+  })`)
+  const up = uiFamily === 'dsh' ? 'Send' : 'ArrowUp'
+  assert.ok(actions.every(action => action.circular), 'send, queue and stop have circular backgrounds')
+  assert.deepEqual(actions.map(({ icon, width }) => [icon, width]), [[up, 20], [up, 20], ['Stop', 20]],
+    'send and queue use the family up arrow and stop retains its own 20px glyph')
+  const [sendColors, , stopColors] = actions.map(action => action.colors)
+  assert.deepEqual(stopColors, sendColors, 'stop and send share the same icon and button colours')
+  await evaluate(`document.querySelectorAll('#primary-actions button[type="submit"]').forEach(button => button.click())`)
+  assert.deepEqual(await evaluate('[window.sent, window.queued]'), ['Send example', 'Queue example'])
   await evaluate(`document.querySelector('#primary-actions [data-app-icon="Stop"]').closest('button').click()`)
   assert.equal(await evaluate('window.stopPressed'),true,'the migrated stop control still acts')
   const legends = selector => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector + ' kbd')}), key => key.textContent.trim())`)
@@ -761,15 +817,39 @@ app.on('window-all-closed',()=>app.quit());`)
   assert.deepEqual(exceptions,[],'No renderer exceptions')
   console.log('PASS: '+loaded.length+' provider aliases, SVG asset decoding, light/dark themes')
 
+  const buttonShape = 'getComputedStyle(document.querySelector("#props-button")).cornerShape'
+  const cornerRadios = label => `document.querySelectorAll('#appearance [role="radiogroup"][aria-label="${label}"] [role="radio"]')`
+  const radios = cornerRadios('Corner style')
+  assert.equal(await evaluate(buttonShape),'superellipse(2)','fresh profile defaults to squircle')
   await evaluate('window.controls.setAppearance(true)')
-  for(const [locale,labels] of Object.entries({en:['Square','Rounded','Squircle'],'zh-CN':['直角','圆角','超椭圆'],'zh-TW':['直角','圓角','超橢圓']})){
+  for(const [locale,group,squircle,round] of [['zh-CN','圆角风格','超椭圆','普通圆角'],['zh-TW','圓角樣式','超橢圓','一般圓角'],['en','Corner style','Squircle','Rounded']]){
     await evaluate(`window.setLocale(${JSON.stringify(locale)})`)
-    await waitFor(`document.documentElement.lang===${JSON.stringify(locale)} && document.querySelector('#appearance [role="radio"]')`)
-    const choices = await evaluate("Array.from(document.querySelectorAll('#appearance label'), label=>label.textContent.trim())")
-    assert.ok(labels.every(label=>!choices.includes(label)),locale+': Appearance omits obsolete corner choices')
+    await waitFor(`${cornerRadios(group)}.length === 2`)
+    const choices = await evaluate(`Array.from(${cornerRadios(group)}, radio=>[radio.closest('label').textContent.trim(),radio.ariaChecked])`)
+    assert.deepEqual(choices,[[squircle,'true'],[round,'false']],locale+': localized corner choices and default')
   }
-  await evaluate(`window.setLocale('en');window.controls.setAppearance(false)`)
-  await pause(100)
+  await evaluate(`${radios}[1].click()`)
+  await waitFor(`${radios}[1].ariaChecked === 'true' && ${buttonShape} === 'superellipse(1)'`)
+  await evaluate('window.fixtureReady=false')
+  await navigate('Page.reload')
+  await waitFor('window.fixtureReady')
+  assert.equal(await evaluate(buttonShape),'superellipse(1)','rounded corners persist before Appearance opens')
+  await evaluate('window.controls.setAppearance(true)')
+  await waitFor(`${radios}[1]?.ariaChecked === 'true'`)
+  await evaluate(`${radios}[0].click()`)
+  await waitFor(`${radios}[0].ariaChecked === 'true' && ${buttonShape} === 'superellipse(2)'`)
+  // A same-origin window changes the preference while this settings panel stays open.
+  for (const [value,index,shape] of [['round',1,'superellipse(1)'],['unknown',0,'superellipse(2)']]) {
+    await evaluate(`(() => {
+      const peer = document.createElement('iframe')
+      peer.hidden = true
+      document.body.append(peer)
+      peer.contentWindow.localStorage.setItem('pi-app:corner-style', ${JSON.stringify(value)})
+      peer.remove()
+    })()`)
+    await waitFor(`${radios}[${index}].ariaChecked === 'true' && ${buttonShape} === '${shape}'`)
+  }
+  await evaluate('localStorage.removeItem("pi-app:corner-style")')
   // A stale preference from an older installation cannot alter the first render.
   for(const oldStyle of ['square','rounded']){
     await evaluate(`localStorage.setItem("pi-app:ui-style",${JSON.stringify(oldStyle)});window.fixtureReady=false`)
@@ -780,7 +860,7 @@ app.on('window-all-closed',()=>app.quit());`)
     assert.deepEqual(await fileGallery(),files,'cold renderer keeps the same file artwork')
   }
   assert.deepEqual(exceptions,[],'Settings and cold renderer initialization have no exceptions')
-  console.log('PASS: Appearance omits corner choices and cold starts ignore obsolete settings')
+  console.log('PASS: localized corner choices switch live, persist across reload and ignore obsolete settings')
 
   // Load the production assets from a local HTML file just as the packaged
   // renderer does. Every reachable file drawing must decode via relative URLs;
@@ -792,6 +872,7 @@ app.on('window-all-closed',()=>app.quit());`)
   assert.equal(await readFile(join(repo,'out/renderer/licenses/phosphor-icons.txt'),'utf8'),await readFile(join(repo,'src/renderer/public/licenses/phosphor-icons.txt'),'utf8'),'production includes the license for the vendored pin artwork')
   const productionIcons=join(repo,'out/renderer/file-icons')
   const fileLicenses = [
+    ['dsh', join(repo,'src/renderer/public/licenses/deepseek-harness.txt')],
     ['untitled-ui', join(repo,'src/renderer/public/licenses/untitled-ui-file-icons.txt')],
     ['material-file-icons', join(repo,'node_modules/material-file-icons/LICENSE')]
   ]
@@ -827,6 +908,7 @@ app.on('window-all-closed',()=>app.quit());`)
   const pithPacks = ['pith', 'minimal', 'minimal-contour', 'minimal-dsh']
   const allArtwork=[
     ...fileArtwork,...pithArtwork.flatMap(name=>pithPacks.map(pack=>pack+'/'+name)),...untitledArtwork.map(name=>'untitled-ui/'+name),...materialArtwork.map(name=>'material-file-icons/'+name),
+    ...dshArtwork.map(name=>'dsh/'+name),
     ...tablerArtwork.map(name=>'tabler/'+name),
     ...unfancyCategories.map(name=>'unfancy-lucide/'+name),...pierreArtwork.map(name=>'pierre/'+name)
   ].map(name=>name+'.svg')

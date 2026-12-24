@@ -8,7 +8,7 @@ import { FileDiff } from '@/components/agents/file-diff'
 import { DiffChangeButtons, DiffLayoutButton, DiffWrapButton, useDiffControls } from './DiffControls'
 import { ToolResult, ToolResultOutput, type ToolResultStatus } from '@/components/agents/tool-result'
 import { parseUnifiedDiff, countDiffChanges, diffContentLines, synthesizeWritePatch } from '@/lib/diff'
-import type { DiffLayout } from '@/lib/diff-layout'
+import { useDiffLayout } from '@/lib/diff-style'
 import { basename } from '@/lib/format'
 import { displayToolDir, resolveFromCwd } from '@/lib/tool-path'
 import { useFileNavigation } from '@/lib/file-navigation'
@@ -253,7 +253,7 @@ interface LazyDiffProps {
  * collapsed. Historical sessions commonly contain many large edit results. */
 function LazyDiff({ file, diff, status, tool }: LazyDiffProps) {
   const [open, setOpen] = useState(false)
-  const [layout, setLayout] = useState<DiffLayout>('stacked')
+  const [layout, setLayout] = useDiffLayout()
   const [wrap, setWrap] = useState(true)
   const controls = useDiffControls(diff)
   // Counts for the collapsed header; parsing the full diff into rows stays

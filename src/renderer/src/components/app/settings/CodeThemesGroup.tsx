@@ -49,8 +49,8 @@ export function CodeThemesGroup() {
         </div>
         <div className="grid grid-cols-2 gap-3">
           {(['light', 'dark'] as const).map(mode => (
-            <figure key={mode} data-code-theme-preview={mode} className="min-w-0 rounded-xl border border-border bg-background p-3 text-foreground">
-              <figcaption className="mb-2 text-xs text-muted-foreground">{t(mode === 'light' ? 'settings.light' : 'settings.dark')}</figcaption>
+            <figure key={mode} data-code-theme-preview={mode} className="min-w-0 rounded-xl border border-border-l2 bg-code-bg p-3 text-text-primary">
+              <figcaption className="mb-2 text-xs text-text-secondary">{t(mode === 'light' ? 'settings.light' : 'settings.dark')}</figcaption>
               <AgentCode code={sample} language="typescript" />
             </figure>
           ))}

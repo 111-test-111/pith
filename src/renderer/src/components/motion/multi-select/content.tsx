@@ -13,6 +13,8 @@ import { createPortal } from "react-dom";
 import { usePopoverPortalPosition } from "@/components/motion/popover-position";
 // local patch (pi-app): shared overlay motion, with natural content geometry.
 import { useOverlayMotion } from "@/lib/overlay-motion";
+// local patch (pi-app): anchor the menu material over native vibrancy.
+import { useMenuBacking } from "@/lib/menu-backing";
 import { cn } from "@/lib/utils";
 import { useMultiSelectContext } from "./context";
 
@@ -76,6 +78,7 @@ export function MultiSelectContent({
     }
   }, [avoidCollisions, context.open, layout, side, sideOffset]);
 
+  useMenuBacking(context.contentRef, context.open && !!layout);
   if (!portalReady) return null;
 
   const triggerLeft = layout?.trigger.left ?? 0;
@@ -122,7 +125,7 @@ export function MultiSelectContent({
       }
       className={cn(
         // local patch (pi-app): match the other floating lists.
-        "fixed z-[9999] w-(--multi-select-trigger-width) overflow-hidden rounded-card bg-background text-popover-foreground shadow-overlay-menu outline-none",
+        "fixed z-[9999] w-(--multi-select-trigger-width) overflow-hidden rounded-card app-menu-surface shadow-overlay-menu outline-none",
         className,
       )}
     >

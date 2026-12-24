@@ -238,7 +238,11 @@ app.whenReady().then(()=>{
   const promptFacts = await evaluate(`(()=>{const p=document.querySelector('[data-scheduled-prompt]'),r=p.getBoundingClientRect();return{client:p.clientHeight,scroll:p.scrollHeight,tabIndex:p.tabIndex,label:p.getAttribute('aria-label'),heading:p.querySelector('h2')?.textContent,strong:p.querySelector('strong')?.textContent,items:p.querySelectorAll('li').length,runHistoryVisible:!!document.querySelector('[data-scheduled-run-detail]'),x:r.x+r.width/2,y:r.y+r.height/2}})()`)
   assert.ok(promptFacts.scroll > promptFacts.client + 300 && promptFacts.client < 800, `long prompt is independently scrollable: ${JSON.stringify(promptFacts)}`)
   assert.ok(promptFacts.tabIndex === 0 && promptFacts.label && promptFacts.heading === 'Overview' && promptFacts.strong === 'rendered' && promptFacts.items === 48 && !promptFacts.runHistoryVisible, `task detail contains rendered instructions without run history: ${JSON.stringify(promptFacts)}`)
-  const promptBorder = await evaluate(`getComputedStyle(document.querySelector('[data-scheduled-prompt]').parentElement).borderWidth`)
+  const { promptBorder, promptFill, darkPrompt } = await evaluate(`(() => {
+    const field = getComputedStyle(document.querySelector('[data-scheduled-prompt]').parentElement)
+    return { promptBorder: field.borderWidth, promptFill: field.backgroundColor, darkPrompt: document.documentElement.classList.contains('dark') }
+  })()`)
+  assert.equal(promptFill, darkPrompt ? 'rgb(35, 35, 36)' : 'rgb(255, 255, 255)', 'prompt preview uses the input surface')
   assert.match(promptBorder, /^(0\.5|1)px$/, 'the read-only prompt has a thin border on all four sides')
   const promptLink = href => `document.querySelector(${JSON.stringify(`[data-scheduled-prompt] a[href="${href}"]`)})`
   const siteLink = promptLink(website)
@@ -405,10 +409,11 @@ app.whenReady().then(()=>{
     const style = getComputedStyle(field);
     return {
       border: style.borderWidth,
-      transparent: [field, field.parentElement].every(node => getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)')
+      fill: style.backgroundColor,
+      wrapper: getComputedStyle(field.parentElement).backgroundColor
     };
   })()`)
-  assert.deepEqual(sourceStyle, { border: promptBorder, transparent: true }, 'the source editor shares the four-sided preview frame')
+  assert.deepEqual(sourceStyle, { border: promptBorder, fill: promptFill, wrapper: 'rgba(0, 0, 0, 0)' }, 'the source editor shares the four-sided preview frame')
   await screenshot('task-prompt-source')
   await replaceSource('  ')
   await click(saveContent)
@@ -469,8 +474,8 @@ app.whenReady().then(()=>{
   })()`)
   assert.ok(pickerFaces.length >= 6 && new Set(pickerFaces.map(face=>face.height)).size === 1,
     `the form's selects, model, permission and time pickers share one height: ${JSON.stringify(pickerFaces)}`)
-  assert.ok(pickerFaces.every(face => face.border === promptBorder && face.fill === 'rgba(0, 0, 0, 0)' && face.shadow !== 'none'),
-    'form pickers share the thin prompt frame and shadow, including the model and permission controls')
+  assert.ok(pickerFaces.every(face => face.border === promptBorder && face.fill === promptFill && face.shadow === 'none'),
+    `form pickers share the flat, single prompt frame: ${JSON.stringify(pickerFaces)}`)
   // The model trigger is elastic: it shows the whole label whenever the row has
   // room and only truncates inside the row's width.
   const modelFit = () => evaluate(`(()=>{const trigger=document.querySelector(${JSON.stringify(`${modal} button[aria-controls="scheduled-model-picker-panel"]`)}),field=trigger.closest('div.flex.flex-col'),box=trigger.getBoundingClientRect(),fieldBox=field.getBoundingClientRect(),labels=[...trigger.querySelectorAll('span.truncate')];return{button:+box.width.toFixed(1),field:+fieldBox.width.toFixed(1),inside:+(fieldBox.right-box.right).toFixed(1),labels:labels.map(label=>({client:label.clientWidth,scroll:label.scrollWidth}))}})()`)

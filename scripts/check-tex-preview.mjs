@@ -181,7 +181,10 @@ app.on('window-all-closed',()=>app.quit());
   await page.waitForFunction(() => window.changeLocale)
   const pane = page.locator('[data-sidebar-file-preview="active"]')
   const railTabs = page.locator('[data-sidebar-tabs] [data-sidebar-tab]')
-  const choose = name => pane.getByRole('tab', { name, exact: true }).click()
+  const choose = async name => {
+    await pane.locator('[data-pane-view]').click()
+    await page.getByRole('menuitemradio', { name, exact: true }).click()
+  }
   const open = name => page.evaluate(name => window.openFile(name), name)
   const close = name => page.evaluate(name => window.closeFile(name), name)
   const io = () => page.evaluate(() => window.pi.appInfo())

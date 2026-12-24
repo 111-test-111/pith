@@ -267,7 +267,7 @@ export const ScheduledTaskEditor = memo(function ScheduledTaskEditor({
                           <SelectItem key={option.value} value={option.value} className="text-sm">{option.label}</SelectItem>
                         ))}
                         {/* The browse row is a different kind of choice, so it is set apart from the folder list. */}
-                        <div role="separator" className="mx-1 my-1 border-t border-border/60" />
+                        <div role="separator" className="mx-1 my-1 border-t app-divider" />
                         <SelectItem value={BROWSE_PROJECT_DIRECTORY} className="text-sm">
                           <span className="flex min-w-0 items-center gap-2">
                             <FolderOpen aria-hidden="true" className="size-3.5 shrink-0" />
@@ -349,7 +349,7 @@ export const ScheduledTaskEditor = memo(function ScheduledTaskEditor({
                 ) : null}
 
                 {targetKind === 'new_session' ? (
-                  <div className="border-t border-border/60 pt-3">
+                  <div className="border-t app-divider pt-3">
                     {field(t('scheduledTasks.editor.model'), undefined, (
                       <div className="w-fit max-w-full">
                         <ModelPicker
@@ -401,7 +401,7 @@ export const ScheduledTaskEditor = memo(function ScheduledTaskEditor({
           </p>
         ) : null}
 
-        <div className="mt-auto flex items-center justify-between gap-3 border-t border-border/60 pt-3">
+        <div className="mt-auto flex items-center justify-between gap-3 border-t app-divider pt-3">
           <p className="text-caption leading-ui-tight text-muted-foreground">{t('scheduledTasks.editor.environmentNote')}</p>
           <div className="flex shrink-0 gap-2">
             <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>

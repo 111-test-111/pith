@@ -7,8 +7,7 @@ import { useI18n } from '@/i18n'
 import { useScrollFade } from '@/lib/hooks/use-scroll-fade'
 import { FileTypeIcon } from '../FileTypeIcon'
 import { LabelTooltip } from '../LabelTooltip'
-import { GitLineCounts, GitLineTotals } from './GitLineCounts'
-import { gitChangeTotals } from '../../../../../shared/git'
+import { GitLineCounts } from './GitLineCounts'
 import { GitStatus } from './GitStatus'
 import { cn } from '@/lib/utils'
 import type { GitChange } from '../../../../../shared/git'
@@ -34,13 +33,10 @@ export function GitFileList({ files, selection, disabled, onSelect, onStage, onU
   const { maskImage } = useScrollFade(scroll, { dependsOn: items.length })
   const action = (label: string, Icon: typeof Plus, onClick: () => void) => <Tooltip content={label}><Button size="icon" variant="ghost" className="size-6 shrink-0" aria-label={label} disabled={disabled} onClick={onClick}><Icon aria-hidden className="size-3.5" /></Button></Tooltip>
   const layerStats = (file: GitChange, group: Group) => group === 'staged' ? file.stagedStats : file.worktreeStats
-  const totals = useMemo(() => gitChangeTotals(files), [files])
   if (!files.length) return <div data-git-files className="grid min-h-0 flex-1 place-items-center p-3">
     <p className="text-center text-sm text-muted-foreground">{t('git.clean')}</p>
   </div>
-  return <div className="flex min-h-0 flex-1 flex-col">
-    <div data-git-summary className="flex h-8 shrink-0 items-center gap-2 border-b border-border/40 px-3"><span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{t('git.changedFiles', { count: totals.count })}</span><GitLineTotals totals={totals} /></div>
-    <div ref={scroll} data-git-files className="min-h-0 flex-1 overflow-y-auto px-1 py-1" style={{ maskImage, WebkitMaskImage: maskImage }}>
+  return <div ref={scroll} data-git-files className="min-h-0 flex-1 overflow-y-auto px-1 py-1" style={{ maskImage, WebkitMaskImage: maskImage }}>
     <div className="relative w-full" style={{ height: virtual.getTotalSize() }}>
       {virtual.getVirtualItems().map(row => {
         const item = items[row.index]
@@ -50,7 +46,7 @@ export function GitFileList({ files, selection, disabled, onSelect, onStage, onU
             <GitLineCounts stats={item.files.map(file => layerStats(file, item.group))} summary />
             {item.group === 'staged' ? action(t('git.unstageAll'), Minus, () => onUnstage(item.files.map(file => file.path))) : item.group !== 'conflicts' ? action(t('git.stageAll'), Plus, () => onStage(item.files.map(file => file.path))) : null}
           </> : <>
-            <Button variant="ghost" size="sm" className={cn('h-8 min-w-0 flex-1 justify-start gap-2 px-1.5 font-normal', selection?.path === item.file.path && selection.area === (item.group === 'staged' ? 'staged' : 'unstaged') && 'bg-primary/10')} aria-pressed={selection?.path === item.file.path && selection.area === (item.group === 'staged' ? 'staged' : 'unstaged')} data-git-path={item.file.path} data-git-area={item.group} onClick={() => onSelect({ path: item.file.path, area: item.group === 'staged' ? 'staged' : 'unstaged' })}>
+            <Button variant="ghost" size="sm" className={cn('h-8 min-w-0 flex-1 justify-start gap-2 px-1.5 font-normal', selection?.path === item.file.path && selection.area === (item.group === 'staged' ? 'staged' : 'unstaged') && 'bg-surface-selected')} aria-pressed={selection?.path === item.file.path && selection.area === (item.group === 'staged' ? 'staged' : 'unstaged')} data-git-path={item.file.path} data-git-area={item.group} onClick={() => onSelect({ path: item.file.path, area: item.group === 'staged' ? 'staged' : 'unstaged' })}>
               <FileTypeIcon path={item.file.path} variant="tree" className="size-4 shrink-0" />
               <LabelTooltip content={item.file.oldPath ? `${item.file.oldPath} → ${item.file.path}` : item.file.path} wrapperClassName="min-w-0"><span className="block truncate text-left text-xs">{item.file.path}</span></LabelTooltip>
               <GitLineCounts stats={[layerStats(item.file, item.group)]} />
@@ -61,7 +57,6 @@ export function GitFileList({ files, selection, disabled, onSelect, onStage, onU
           </>}
         </div>
       })}
-    </div>
     </div>
   </div>
 }

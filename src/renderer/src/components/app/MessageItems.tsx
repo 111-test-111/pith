@@ -152,7 +152,7 @@ function UserBubbleBody({ children }: { children: ReactNode }) {
           aria-expanded={open}
           aria-controls={bodyId}
           onClick={() => setOpen((value) => !value)}
-          className="mt-1 px-2"
+          className="show-more mt-1 px-2"
         >
           {open ? t('chat.messageCollapse') : t('chat.messageExpand')}
           <ChevronDown
@@ -224,12 +224,7 @@ export const UserItem = memo(function UserItem({
       className={cn(spaced && 'mt-4')}
     >
       <MessageContent data-transcript-rows>
-        {/* A pale wash of the theme's accent, not a gray: `tint` is
-            `bg-primary/14`, which blends the ACTIVE accent token over whatever
-            is behind it — and because `--primary` carries a light/dark pair
-            (plus the accent presets and the runtime custom slot), the wash
-            stays a light theme colour in both modes while `text-foreground`
-            keeps the text legible (unlike solid's fixed black/white). */}
+        {/* The user surface is lightly tinted in light mode and neutral in dark mode. */}
         <MessageBubble variant="tint">
           <MessageBubbleContent>
             <UserBubbleBody>
@@ -241,7 +236,7 @@ export const UserItem = memo(function UserItem({
                       <Button
                         variant="ghost" size="sm"
                         onClick={() => fileNavigation.openPath(path)}
-                        className="inline-flex max-w-64 items-center gap-1.5 rounded-lg bg-background/60 px-2 py-1 text-xs text-foreground transition-colors hover:bg-background"
+                        className="inline-flex max-w-64 items-center gap-1.5 rounded-lg bg-surface-layer-2 px-2 py-1 text-xs text-foreground transition-colors hover:bg-background"
                       >
                         <FileTypeIcon path={path} className="size-4 shrink-0" />
                         <span className="truncate">{basename(path)}</span>

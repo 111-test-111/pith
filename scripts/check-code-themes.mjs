@@ -9,11 +9,13 @@ import tailwindcss from '@tailwindcss/vite'
 import { _electron } from 'playwright-core'
 import electron from 'electron'
 import { bundledThemesInfo, createHighlighter } from 'shiki'
+import { createCssVariablesTheme } from 'shiki/core'
 
 const repo = resolve(import.meta.dirname, '..')
 const temporary = await mkdtemp(join(tmpdir(), 'pith-code-themes-'))
 const fixturePath = '/__code-themes.html'
-const defaults = { light: 'github-light-high-contrast', dark: 'github-dark-high-contrast' }
+const defaults = { light: 'pith-light', dark: 'pith-dark' }
+const previousDefaults = { light: 'github-light-high-contrast', dark: 'github-dark-high-contrast' }
 const code = 'const message: string = "Pith"\nexport function square(value: number) {\n  return value * value\n}'
 const source = Array.from({ length: 800 }, (_, i) => `const row${i}: string = "source ${i}"`).join('\n')
 const fence = ['`inline`', '', '```text', 'npm run typecheck', 'long-command '.repeat(30), '```'].join('\n')
@@ -29,6 +31,7 @@ import {MessageBubble,MessageBubbleContent} from '/src/components/agents/message
 import {StreamingResponse} from '/src/components/agents/streaming-response.tsx';
 import {FileDiff} from '/src/components/agents/file-diff.tsx';
 import {FileSource} from '/src/components/app/FileSource.tsx';
+import {FileJson} from '/src/components/app/FileJson.tsx';
 import {FileNotebook} from '/src/components/app/FileNotebook.tsx';
 import {ToolFileOutput} from '/src/components/app/ToolFileOutput.tsx';
 import {FileBrowserStore} from '/src/state/file-browser-store.ts';
@@ -54,6 +57,8 @@ return h('main',{style:{display:'grid',gridTemplateColumns:'560px minmax(0,1fr)'
  h('div',{id:'notebook'},h(FileNotebook,{text:notebook,truncated:false,tab,store})),
  h('div',{id:'read'},h(ToolFileOutput,{tool:'read',text:'const readFile: string = "read.ts"',args:{path:'/fixture/read.ts'},cwd:'/fixture'})),
  h('div',{id:'source',style:{height:180,minHeight:180,display:'flex'}},h(FileSource,{text:source,tab,store,wrap:false})),
+ h('div',{id:'json'},h(FileJson,{text:JSON.stringify({key:'value',count:4,enabled:true,other:null}),truncated:false})),
+ h('div',{id:'snippet'},h(CodeBlock,{code:'--- a/file.ts\\n+++ b/file.ts\\n-old\\n+new',language:'diff'})),
  h('div',{id:'plain'},h(AgentCode,{code,language:'typescript',highlight:false})),
  h('div',{id:'streaming'},h(CodeBlock,{code,language:'typescript',status:'streaming',copyable:false})),
  h('div',{id:'bubble'},h(MessageBubble,{variant:'tint'},h(MessageBubbleContent,null,h(Markdown,null,fence)))),
@@ -67,7 +72,8 @@ let server, app, highlighter
 const errors = []
 try {
   // Exercise every offered palette with real Shiki, rather than asserting a list of theme names.
-  highlighter = await createHighlighter({ themes: bundledThemesInfo.map(theme => theme.id), langs: ['typescript'] })
+  const pith = Object.values(defaults).map(name => createCssVariablesTheme({ name }))
+  highlighter = await createHighlighter({ themes: [...pith, ...bundledThemesInfo.map(theme => theme.id)], langs: ['typescript'] })
   for (const theme of bundledThemesInfo) {
     const result = highlighter.codeToTokens(code, { lang: 'typescript', theme: theme.id })
     assert.ok(result.tokens.flat().some(token => token.color), theme.id + ' supplies readable colors')
@@ -145,12 +151,17 @@ try {
       })
     }, preview)
     assert.ok(await target.evaluate(expected => {
-      const probe = document.createElement('span'); document.body.append(probe)
-      const painted = ['light', 'dark'].every(mode => [...document.querySelectorAll('[data-code-theme-preview="' + mode + '"] [data-agent-code-token]')].every((el, index) => {
-        probe.style.color = expected[index][mode]
-        return getComputedStyle(el).color === getComputedStyle(probe).color
-      }))
-      probe.remove(); return painted
+      return ['light', 'dark'].every(mode => {
+        const figure = document.querySelector('[data-code-theme-preview="' + mode + '"]')
+        const probe = document.createElement('span')
+        figure.append(probe) // CSS variable themes resolve in the sample, not at document root.
+        const painted = [...figure.querySelectorAll('[data-agent-code-token]')].every((el, index) => {
+          probe.style.color = expected[index][mode]
+          return getComputedStyle(el).color === getComputedStyle(probe).color
+        })
+        probe.remove()
+        return painted
+      })
     }, preview), 'each preview paints its own palette independently of the app theme')
   }
   const choose = async (mode, label) => {
@@ -162,6 +173,53 @@ try {
 
   await assertPaint(page, defaults)
   await assertPaint(mirror, defaults)
+  const assertContent = async dark => {
+    const result = await page.evaluate(() => {
+      const style = selector => getComputedStyle(document.querySelector(selector))
+      const background = selector => style(selector).backgroundColor
+      return {
+        keyword: style('#source [data-agent-code-token]').color,
+        comments: [...document.querySelectorAll('[data-code-theme-preview]')].map(figure => getComputedStyle(figure.querySelector('[data-agent-code-token]')).color),
+        frame: background('#block [data-code-block]'), banner: background('#block [data-code-block] > :first-child'),
+        inline: background('#bubble [data-inline-code]'),
+        row: background('#diff [data-diff-change]'), gutter: background('#diff [data-diff-number]'),
+        snippet: [...document.querySelectorAll('#snippet [data-code-diff]')].map(row => getComputedStyle(row).backgroundColor),
+        json: ['key', 'string', 'number', 'boolean', 'null'].map(kind => style(kind === 'key' ? '[data-json-key]' : '[data-json-value="' + kind + '"]').color),
+        selection: getComputedStyle(document.querySelector('#source [data-agent-code-token]'), '::selection').backgroundColor
+      }
+    })
+    const minContrast = await page.evaluate(() => {
+      const probe = document.createElement('span')
+      document.body.append(probe)
+      const luminance = name => {
+        probe.style.color = 'var(--' + name + ')'
+        const [r, g, b] = getComputedStyle(probe).color.match(/\d+/g).map(value => Number(value) / 255)
+          .map(n => n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+      }
+      const fills = ['code-bg', 'diff-add-bg', 'diff-delete-bg'].map(luminance)
+      const syntax = ['constant', 'string', 'comment', 'keyword', 'parameter', 'function', 'string-expression', 'punctuation', 'link']
+      const ratios = syntax.flatMap(name => {
+        const ink = luminance('shiki-token-' + name)
+        return fills.map(fill => (Math.max(ink, fill) + 0.05) / (Math.min(ink, fill) + 0.05))
+      })
+      probe.remove()
+      return Math.min(...ratios)
+    })
+    assert.ok(minContrast >= 4.5, `default syntax is readable on code and diff backgrounds: ${minContrast}`)
+    const keyword = dark ? 'rgb(153, 200, 255)' : 'rgb(28, 0, 207)'
+    assert.deepEqual(result, {
+      keyword: dark ? 'rgb(250, 162, 193)' : 'rgb(195, 46, 98)',
+      comments: ['rgb(100, 106, 112)', 'rgb(173, 181, 189)'],
+      frame: dark ? 'rgb(27, 27, 28)' : 'rgb(249, 250, 251)', banner: dark ? 'rgb(44, 44, 46)' : 'rgb(249, 250, 251)',
+      inline: dark ? 'rgb(41, 41, 41)' : 'rgb(250, 250, 250)',
+      row: dark ? 'rgb(31, 49, 36)' : 'rgb(230, 244, 231)', gutter: dark ? 'rgb(19, 32, 22)' : 'rgb(237, 247, 237)',
+      snippet: dark ? ['rgba(242, 90, 90, 0.12)', 'rgba(34, 197, 94, 0.12)'] : ['rgba(236, 19, 19, 0.08)', 'rgba(34, 197, 94, 0.08)'],
+      json: [dark ? 'rgb(93, 176, 215)' : 'rgb(136, 19, 145)', dark ? 'rgb(242, 139, 130)' : 'rgb(196, 26, 22)', keyword, keyword, keyword],
+      selection: 'rgba(59, 130, 246, 0.4)'
+    }, 'rendered defaults distinguish code, JSON, file gutters and diff fences in each mode')
+  }
+  await assertContent(false)
   assert.ok(await page.locator('[data-code-theme-reset]').isDisabled())
   assert.equal(await page.locator('[data-code-theme-mode] input').count(), 0, 'theme selectors are ordinary buttons without search inputs')
   assert.ok(await page.evaluate(() => {
@@ -187,6 +245,7 @@ try {
     window.sourceTop = sourceNode.scrollTop
   })
   await choose('light', 'Solarized Light')
+  await assertPaint(page, { ...defaults, light: 'solarized-light' })
   await choose('dark', 'Nord')
   const selected = { light: 'solarized-light', dark: 'nord' }
   await assertPaint(page, selected)
@@ -231,6 +290,12 @@ try {
   await page.locator('[data-code-theme-reset]').click()
   await assertPaint(page, defaults)
   await assertPaint(mirror, defaults)
+
+  await assertContent(true)
+  await page.evaluate(pair => localStorage.setItem('pi-app:code-themes', JSON.stringify(pair)), previousDefaults)
+  await page.reload(); await page.waitForFunction(() => window.ready)
+  assert.deepEqual(await page.evaluate(() => bootThemes), previousDefaults, 'explicitly saved former defaults are not migrated')
+  await assertPaint(page, previousDefaults)
 
   await page.evaluate(() => localStorage.setItem('pi-app:code-themes', JSON.stringify({ light: 'dracula', dark: 'solarized-dark' })))
   await page.reload(); await page.waitForFunction(() => window.ready)

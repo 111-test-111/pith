@@ -107,7 +107,7 @@ export function MemoryEditor({ record, from, pinned, returnFocus, onClose, onSav
         </div>}
         <div className="mt-5 flex justify-end gap-2">
           <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onClose}>{t('common.cancel')}</Button>
-          <Button type="submit" size="sm" disabled={!valid || busy || !!conflict}>{t('common.save')}</Button>
+          <Button type="submit" variant="primary" size="sm" disabled={!valid || busy || !!conflict}>{t('common.save')}</Button>
         </div>
       </form>
     </CenterMorphModalContent>

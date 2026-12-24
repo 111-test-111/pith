@@ -127,8 +127,9 @@ export function useWorkspacePanels(scope: WorkspacePaneSession, mode: PanelMode,
     // Native updates carry the origin and width from one bounds snapshot.
     // Embedded shells without native window wiring use their content box.
     let native = false
-    const unsubscribe = window.pi.observeWindowResize?.(({ width, edge }) => {
+    const unsubscribe = window.pi.observeWindowResize?.(({ width, edge, fullscreen }) => {
       native = true
+      if (fullscreen !== undefined) document.documentElement.toggleAttribute('data-window-fullscreen', fullscreen)
       onViewport(width, edge)
     })
     let bounds = { x: window.screenX, width: window.outerWidth }
@@ -143,6 +144,7 @@ export function useWorkspacePanels(scope: WorkspacePaneSession, mode: PanelMode,
     observer.observe(element)
     return () => {
       unsubscribe?.()
+      document.documentElement.removeAttribute('data-window-fullscreen')
       observer.disconnect()
       window.clearTimeout(resizeTimer.current)
       resizeTimer.current = 0

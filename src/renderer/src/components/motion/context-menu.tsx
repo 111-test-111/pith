@@ -37,6 +37,8 @@ import { Button } from "@/components/motion/button";
 import { MENU_ITEM_CLASS } from "@/lib/menu-item";
 // local patch (pi-app): invocation menus share picker and popover motion.
 import { useOverlayMotion } from "@/lib/overlay-motion";
+// local patch (pi-app): anchor the menu material over native vibrancy.
+import { useMenuBacking } from "@/lib/menu-backing";
 import { holdSelection, TOUCH_GESTURE_CONTENT_CLASS } from "@/lib/touch";
 import { cn } from "@/lib/utils";
 
@@ -453,9 +455,9 @@ export function ContextMenuContent({
     }
   };
 
-  if (!mounted) return null;
-
   const visualOpen = context.open && morphReady;
+  useMenuBacking(context.contentRef, mounted && visualOpen);
+  if (!mounted) return null;
 
   return createPortal(
     <div
@@ -483,7 +485,7 @@ export function ContextMenuContent({
         className={cn(
           // local patch (pi-app): the shared row menu's own box — the sessions
           // sidebar's "…" menu uses this same surface, card radius and pad.
-          "min-w-56 overflow-hidden rounded-card bg-background p-1.5 text-foreground shadow-overlay-menu outline-none",
+          "min-w-56 overflow-hidden rounded-card app-menu-surface p-1.5 shadow-overlay-menu outline-none",
           className,
         )}
       >
@@ -689,7 +691,7 @@ export function ContextMenuLabel({
   return (
     <div
       className={cn(
-        "px-2.5 pb-1 pt-1.5 text-micro font-medium uppercase tracking-[0.12em] text-muted-foreground",
+        "app-menu-group-header px-2.5 pb-1 pt-1.5 text-micro font-medium uppercase tracking-[0.12em]",
         inset && "pl-8",
         className,
       )}
@@ -709,7 +711,7 @@ export function ContextMenuSeparator({
   return (
     // local patch (pi-app): no horizontal margin — the box's own 6px pad is
     // the shared menus' separator inset.
-    <hr className={cn("my-1 h-px border-0 bg-border", className)} />
+    <hr className={cn("my-1 h-(--app-frame-width) border-0 bg-border-l2", className)} />
   );
 }
 
@@ -726,7 +728,7 @@ export function ContextMenuShortcut({
     <span
       aria-hidden="true"
       className={cn(
-        "ml-auto pl-4 text-micro font-normal tracking-wide text-muted-foreground",
+        "ml-auto pl-4 text-micro font-normal tracking-wide text-text-secondary",
         className,
       )}
     >

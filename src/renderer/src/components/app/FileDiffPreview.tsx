@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 import { ReviewDiffBody, ReviewFileHeader } from './ReviewDiff'
 import { DiffChangeButtons, DiffLayoutButton, useDiffControls } from './DiffControls'
 import type { DiffLayout } from '@/lib/diff-layout'
+import { useDiffLayout } from '@/lib/diff-style'
 
 /**
  * Preview for a patch file (`.diff` / `.patch`): the raw text of a unified diff
@@ -127,7 +128,7 @@ function FileDiffSection({ section, displayPath, collapsed, onToggle, scroll, co
   wrap: boolean; sharedLayout?: DiffLayout
 }) {
   const contentId = useId()
-  const [localLayout, setLayout] = useState<DiffLayout>('stacked')
+  const [localLayout, setLayout] = useDiffLayout()
   const layout = sharedLayout ?? localLayout
   const controls = useDiffControls(section.patch)
   const actions = !collapsed || !sharedLayout ? <div className="flex shrink-0 items-center gap-0.5">
@@ -137,7 +138,7 @@ function FileDiffSection({ section, displayPath, collapsed, onToggle, scroll, co
   return <section data-diff-file={section.path || undefined}>
     {section.path ? <ReviewFileHeader displayPath={section.path} collapsed={collapsed} onToggle={onToggle}
       added={section.added} removed={section.removed} contentId={contentId} action={actions} />
-      : <div className="sticky top-0 z-1 flex justify-end border-b border-border/60 bg-background px-1 py-0.5">{actions}</div>}
+      : <div className="sticky top-0 z-1 flex justify-end border-b app-divider bg-background px-1 py-0.5">{actions}</div>}
     {collapsed ? null : <div id={contentId}>
       <ReviewDiffBody patch={section.patch} displayPath={section.path || displayPath} scrollRootRef={scroll} scrollContentRef={content}
         layoutKey={layoutKey} wrap={wrap} layout={layout} {...controls.body} />

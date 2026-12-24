@@ -42,9 +42,9 @@ export const ASK_USER_KIND_STATUS: Record<AskUserRecordKind, ToolResultStatus> =
 }
 
 const KIND_TONE: Record<AskUserRecordKind, string> = {
-  answered: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+  answered: 'bg-status-success/10 text-success-text',
   dismissed: 'bg-muted text-muted-foreground',
-  timeout: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
+  timeout: 'bg-status-warn/10 text-warn-text',
   aborted: 'bg-muted text-muted-foreground',
   pending: 'bg-muted text-muted-foreground'
 }

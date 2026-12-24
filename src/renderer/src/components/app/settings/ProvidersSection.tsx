@@ -193,7 +193,7 @@ export function ProvidersSection() {
                         <span className="shrink-0 rounded-capsule bg-muted px-1.5 py-0.5 text-micro text-muted-foreground">{t('settings.providerCustomBadge')}</span>
                       ) : null}
                       <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">{t('settings.providerModelCount', { count: provider.modelCount })}</span>
-                      <span className={'flex shrink-0 items-center gap-1.5 text-xs font-normal ' + (provider.authenticated ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground')}>
+                      <span className={'flex shrink-0 items-center gap-1.5 text-xs font-normal ' + (provider.authenticated ? 'text-success-text' : 'text-muted-foreground')}>
                         {provider.authenticated ? <CheckCircle2 className="size-3.5" /> : <KeyRound className="size-3.5" />}
                         {t(provider.authenticated ? 'auth.connected' : 'settings.providerNeedsSetup')}
                       </span>

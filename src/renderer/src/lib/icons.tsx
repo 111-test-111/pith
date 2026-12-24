@@ -1106,6 +1106,8 @@ export const SearchCode = /* @__PURE__ */ createIcon('SearchCode', GLYPHS.Search
 export const SearchX = /* @__PURE__ */ createIcon('SearchX', GLYPHS.SearchX)
 export const Selection = /* @__PURE__ */ createIcon('Selection', GLYPHS.Selection)
 export const Send = /* @__PURE__ */ createIcon('Send', GLYPHS.Send)
+// DSH supplies a heavier up arrow specifically for the primary send action.
+export const ComposerSend = iconFamily === 'dsh' ? Send : ArrowUp
 export const Settings = /* @__PURE__ */ createIcon('Settings', GLYPHS.Settings)
 export const Smartphone = /* @__PURE__ */ createIcon('Smartphone', GLYPHS.Smartphone)
 export const Settings2 = /* @__PURE__ */ createIcon('Settings2', GLYPHS.Settings2)

@@ -99,7 +99,7 @@ export function ComposerInput({
         />
       </div>
       {dragging ? (
-        <div className="pointer-events-none absolute inset-0 grid place-items-center rounded-2xl bg-background/70 text-sm font-medium text-primary">
+        <div className="pointer-events-none absolute inset-0 grid place-items-center rounded-2xl bg-mask-drop text-sm font-medium text-action-text">
           {t('composer.dropImages')}
         </div>
       ) : null}

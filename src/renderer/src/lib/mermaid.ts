@@ -41,7 +41,7 @@ function readAppearance(): string {
   const mix = (amount: number) => hexColor(`color-mix(in srgb, ${foreground} ${amount}%, ${background})`)
   return JSON.stringify({
     dark: root.classList.contains('dark'), background, foreground,
-    primary: hexColor(css.getPropertyValue('--primary').trim()),
+    primary: hexColor(css.getPropertyValue('--action-text').trim()),
     muted: mix(5), border: mix(22), line: mix(55),
     fontFamily: css.getPropertyValue('--app-font-ui').trim() || css.fontFamily,
     fontSize: parseFloat(css.getPropertyValue('--app-text-ui-xs')) || 12,

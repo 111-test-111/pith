@@ -2,7 +2,7 @@
  * Accent color in isolated Electron; no model calls or user data.
  * Mount the real AppearanceSection and useAccent store. Only preset swatches
  * are offered; choices apply in both themes and survive a reload. Legacy
- * custom colors and unknown ids must boot with the default indigo preset.
+ * custom colors and unknown ids must boot with the default blue preset.
  * Check rendered contrast and Markdown link interaction across the palette.
  *
  * PI_ACCENT_SCREENSHOT_DIR retains the light/dark gallery.
@@ -26,18 +26,25 @@ import React from 'react';import {createRoot} from 'react-dom/client';import {fl
 import {ThemeProvider} from 'next-themes';
 import {I18nProvider} from '/src/i18n/index.tsx';
 import {AppearanceSection} from '/src/components/app/settings/AppearanceSection.tsx';
-import {useAccent,applyAccent,ACCENT_PRESETS} from '/src/lib/accent.ts';
+import {useAccent,initAccent,ACCENT_PRESETS} from '/src/lib/accent.ts';
+import {Button} from '/src/components/motion/button/base.tsx';
+import {MessageBubble,MessageBubbleContent} from '/src/components/agents/message-bubble.tsx';
 import {Markdown} from '/src/lib/markdown.tsx';
 import '/src/styles.css';
 window.pi={platform:'darwin'};
+initAccent();
+window.bootAccent=document.documentElement.dataset.accent;
 window.presetIds=ACCENT_PRESETS;
 function Shell(){
   const [accent,setAccent]=useAccent();
-  React.useLayoutEffect(()=>{applyAccent(accent)},[accent]);
   return React.createElement(I18nProvider,null,
     React.createElement(ThemeProvider,{attribute:'class',defaultTheme:'light'},
       React.createElement('div',{style:{maxWidth:720,padding:24}},
         React.createElement(Markdown,null,'[Read](#one) [\`More\`](#two)'),
+        React.createElement('div',{style:{display:'flex',alignItems:'center',gap:12}},
+          React.createElement(Button,{id:'confirm',variant:'primary'},'Confirm'),
+          React.createElement(Button,{id:'send',variant:'send',size:'icon'},'↑'),
+          React.createElement(MessageBubble,{variant:'tint'},React.createElement(MessageBubbleContent,null,'Message'))),
         React.createElement(AppearanceSection,{accent,onAccentChange:setAccent}))));
 }
 window.checkRoot=createRoot(document.getElementById('root'));flushSync(()=>window.checkRoot.render(React.createElement(Shell)));
@@ -51,6 +58,7 @@ window.read=()=>{
     storedAccent:localStorage.getItem('pi-app:accent'),
     customVars:Array.from(document.documentElement.style).filter((name)=>name.startsWith('--custom-primary')),
     primary:window.token('--primary'),
+    fill:window.token('--action-fill'),
     ring:window.token('--ring'),
     swatches:buttons.map(presetId),
     selected:buttons.filter((button)=>button.getAttribute('aria-pressed')==='true').map(presetId),
@@ -74,8 +82,17 @@ window.palette=()=>{
   const [plain,active]=document.querySelectorAll('[data-markdown-link]');
   const code=getComputedStyle(active.querySelector('code'));
   const chip=document.querySelector('button[aria-pressed=true]');
+  const send=getComputedStyle(document.querySelector('#send'));
+  const confirm=getComputedStyle(document.querySelector('#confirm'));
+  const bubble=getComputedStyle(document.querySelector('[data-slot=message-bubble-content] > span'));
   return {
-    primary:rgb(window.token('--primary')), selected:rgb(window.token('--accent')),
+    primary:rgb(window.token('--action-fill')), selected:rgb(window.token('--surface-selected')),
+    selectedInk:rgb(window.token('--action-selected')), soft:rgb(window.token('--action-soft')),
+    sendBg:rgb(send.backgroundColor), sendFg:rgb(send.color), hoverBg:rgb(window.token('--action-hover')),
+    confirmBg:rgb(confirm.backgroundColor), confirmFg:rgb(confirm.color), bubble:rgb(bubble.backgroundColor),
+    composer:rgb(window.token('--composer-background')), focus:rgb(window.token('--ring')),
+    underlined:getComputedStyle(active).textDecorationLine.includes('underline'),
+    stable:['--background','--surface-sidebar','--button-primary','--status-error','--code-bg','--status-success','--mask-modal','--tooltip-fill'].map(window.token),
     swatch:rgb(getComputedStyle(chip).backgroundColor), mark:rgb(getComputedStyle(chip.firstElementChild).backgroundColor),
     background:rgb(window.token('--background')), rest:rgb(getComputedStyle(plain).color),
     active:rgb(getComputedStyle(active).color), code:rgb(code.color), codeBackground:rgb(code.backgroundColor)
@@ -91,7 +108,6 @@ function contrast(a, b) {
   const first = luminance(a), second = luminance(b)
   return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05)
 }
-const chroma = rgb => Math.max(...rgb) - Math.min(...rgb)
 
 let child, ws, server
 try {
@@ -147,7 +163,7 @@ try {
     const state = await evaluate('window.read()')
     assert.equal(state.accent, id, 'the root uses the expected preset')
     assert.deepEqual(state.selected, [id], 'only the active preset is pressed')
-    assert.equal(state.ring, state.primary, 'the ring follows the primary')
+    assert.equal(state.ring, state.fill, 'the ring follows the action fill, not the adjusted link ink')
     assert.equal(state.hasCustomControl, false, 'no custom accent well or picker is available')
     assert.deepEqual(state.customVars, [], 'no custom accent tokens are applied')
     return state
@@ -162,10 +178,11 @@ try {
   }
   if (shotDir) await mkdir(shotDir, { recursive: true })
 
-  const initial = await checkAccent('indigo')
+  const initial = await checkAccent('blue')
+  assert.equal(await evaluate('window.bootAccent'), 'blue')
   assert.equal(initial.storedAccent, null, 'fresh profile has nothing stored yet')
   assert.equal(initial.swatches.length, 12, 'twelve preset wells render')
-  assert.equal(initial.swatches[0], 'indigo', 'the hue walk starts at the default')
+  assert.equal(initial.swatches[0], 'blue', 'the hue walk starts at the default')
   assert.deepEqual(initial.swatches, await evaluate('window.presetIds'), 'only the presets render in hue order')
   await shoot('light-default.png')
 
@@ -186,18 +203,36 @@ try {
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
     await waitFor(`${target}.matches(':hover')`)
     const colors = new Set()
+    let stable
     for (const id of initial.swatches) {
       await evaluate(`window.clickPreset('${id}')`)
       await waitFor(`window.read().selected.includes('${id}')`)
-      const { primary, selected, swatch, mark, background, rest, active, code, codeBackground } = await evaluate('window.palette()')
+      // A preset click can start a button color transition after React has
+      // updated the selected well. Sample the final styles, not a middle frame.
+      await evaluate(`Promise.all(['#send','#confirm'].flatMap(selector =>
+        document.querySelector(selector).getAnimations().map(animation => animation.finished)))`)
+      const sample = await evaluate('window.palette()')
+      const { primary, selected, swatch, mark, background, rest, active, code, codeBackground } = sample
       const label = `${theme} ${id}`
       colors.add(primary.join())
-      if (theme === 'dark') {
-        assert.deepEqual(swatch, primary, label + ' previews the active color')
-        assert.ok(contrast(mark, swatch) >= 3, label + ' selection mark remains visible')
-        assert.ok(contrast(primary, selected) >= 4.5, label + ' is readable on selected rows')
-      }
-      assert.ok(chroma(active) > chroma(rest) && luminance(active) > luminance(rest), label + ' hover is more vivid and brighter')
+      stable ??= sample.stable
+      assert.ok(sample.stable.every(Boolean), label + ' resolves every independent color')
+      assert.deepEqual(sample.stable, stable, label + ' does not recolor surfaces, status or code')
+      assert.deepEqual(swatch, primary, label + ' previews the actual fill')
+      assert.deepEqual(sample.sendBg, swatch, label + ' colors the send control')
+      assert.deepEqual(sample.confirmBg, theme === 'dark' ? [249,250,251] : [15,17,21], label + ' keeps confirmations neutral')
+      assert.ok(contrast(sample.confirmFg, sample.confirmBg) >= 7, label + ' neutral button contrast')
+      assert.ok(contrast(sample.sendFg, rest) >= 4.5, label + ' readable counts on the stronger badge fill')
+      assert.ok(contrast(mark, swatch) >= 3 && contrast(sample.sendFg, sample.sendBg) >= 3 &&
+        contrast(sample.sendFg, sample.hoverBg) >= 3 && contrast(sample.hoverBg, sample.composer) >= 3,
+        label + ' preserves glyph contrast at rest and on hover')
+      assert.ok(contrast(sample.selectedInk, selected) >= 4.5 && contrast(sample.selectedInk, sample.soft) >= 4.5,
+        label + ' readable on selected rows and action chips')
+      assert.ok(contrast(sample.focus, selected) >= 3 && contrast(sample.focus, sample.composer) >= 3, label + ' visible focus')
+      assert.ok(contrast(rest, sample.bubble) >= 4.5, label + ' link contrast inside the user bubble')
+      if (theme === 'dark') assert.deepEqual(sample.bubble, [44,44,46], label + ' dark bubbles remain neutral')
+      else if (id === 'blue') assert.deepEqual(sample.bubble, [237,243,254], 'default light user bubble')
+      assert.ok(sample.underlined, label + ' hover provides a non-color cue')
       assert.deepEqual(code, active, label + ' inline code follows its link')
       assert.ok(contrast(rest, background) >= 4.5 && contrast(active, background) >= 4.5 && contrast(code, codeBackground) >= 4.5,
         label + ' links remain readable at rest and on hover')
@@ -209,6 +244,7 @@ try {
     for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
     await waitFor(`${target}.matches(':focus-visible')`)
     assert.deepEqual(await evaluate('window.palette().active'), hover, theme + ' keyboard focus matches hover')
+    assert.ok(await evaluate('window.palette().underlined'), theme + ' keyboard focus shows the same cue')
     await evaluate('document.activeElement.blur()')
   }
 
@@ -218,15 +254,31 @@ try {
   assert.equal(rose.storedAccent, 'rose', 'switching replaces the saved preset')
   await reload()
   assert.equal((await checkAccent('rose')).primary, rose.primary)
+  assert.equal(await evaluate('window.bootAccent'), 'rose', 'boot uses the saved preset before mounting')
+  await evaluate(`localStorage.setItem('pi-app:accent','indigo')`)
+  await reload()
+  await checkAccent('indigo')
+
+  // A second same-origin document delivers a real storage event to the store.
+  await evaluate(`(() => {
+    const peer = document.createElement('iframe')
+    peer.hidden = true
+    document.body.append(peer)
+    peer.contentWindow.localStorage.setItem('pi-app:accent', 'violet')
+    peer.remove()
+  })()`)
+  await waitFor(`window.read().selected.includes('violet')`)
+  await checkAccent('violet')
 
   // Even a valid remembered hex must not reactivate the former custom slot.
   await evaluate(`localStorage.setItem('pi-app:accent','custom');localStorage.setItem('pi-app:accent-custom','#ff8800')`)
   await reload()
-  assert.equal((await checkAccent('indigo')).primary, initial.primary)
+  assert.equal((await checkAccent('blue')).primary, initial.primary)
+  assert.equal(await evaluate('window.bootAccent'), 'blue', 'legacy custom choice never paints')
 
   await evaluate(`localStorage.setItem('pi-app:accent','banana')`)
   await reload()
-  assert.equal((await checkAccent('indigo')).primary, initial.primary)
+  assert.equal((await checkAccent('blue')).primary, initial.primary)
 
   assert.deepEqual(exceptions, [], 'no renderer exceptions: ' + JSON.stringify(exceptions.map((entry) => entry.exceptionDetails?.exception?.description ?? entry)))
 

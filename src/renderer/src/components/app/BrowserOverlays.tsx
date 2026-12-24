@@ -445,7 +445,7 @@ function BrowserDevicePanel({
             <Button
               key={row.id}
               variant="ghost"
-              className={cn('h-7 justify-start px-2 text-xs', selected && 'bg-primary/15 text-foreground hover:bg-primary/25')}
+              className={cn('h-7 justify-start px-2 text-xs', selected && 'bg-surface-selected text-foreground hover:bg-surface-selected-hover')}
               role="radio"
               aria-checked={selected}
               onClick={() => {

@@ -314,7 +314,7 @@ export function CenterMorphModalContent({
                     {...overlay}
                     {...gate}
                     className={cn(
-                      "pointer-events-auto relative w-full max-w-[26rem] origin-center overflow-hidden rounded-window bg-background shadow-overlay",
+                      "pointer-events-auto relative w-full max-w-[26rem] origin-center overflow-hidden rounded-window bg-surface-layer-2 text-text-primary shadow-overlay",
                       className,
                     )}
                   >

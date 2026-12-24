@@ -2,6 +2,8 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { ThemeProvider } from 'next-themes'
 import App from './App'
+import { initAccent } from './lib/accent'
+import { initCornerStyle } from './lib/corner-style'
 import { initFonts } from './lib/fonts'
 import { initFontSizes } from './lib/typography'
 import { initReduceMotion } from './lib/reduce-motion'
@@ -13,9 +15,14 @@ import './styles.css'
 document.documentElement.dataset.platform = window.pi.platform
 initUsageStats()
 
-// Apply the persisted accent before first paint to avoid a flash.
-const accent = window.localStorage.getItem('pi-app:accent')
-if (accent) document.documentElement.dataset.accent = accent
+// Seed the same class next-themes manages before even the startup page paints.
+let mode: string | null = null
+try { mode = window.localStorage.getItem('theme') } catch { /* use the system preference */ }
+const dark = mode === 'dark' || (mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+document.documentElement.classList.add(dark ? 'dark' : 'light')
+document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+initAccent()
+initCornerStyle()
 
 // Same for the interface/monospace typefaces (Settings → Appearance).
 initFonts()
@@ -32,8 +39,10 @@ initReduceMotion()
 initCompactTools()
 
 // Same for the interface language on <html lang>.
-const locale = window.localStorage.getItem('pi-app:locale')
-if (isLocale(locale)) document.documentElement.lang = locale
+try {
+  const locale = window.localStorage.getItem('pi-app:locale')
+  if (isLocale(locale)) document.documentElement.lang = locale
+} catch { /* keep the document language */ }
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

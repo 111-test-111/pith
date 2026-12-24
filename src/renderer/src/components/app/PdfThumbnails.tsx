@@ -233,8 +233,8 @@ export function PdfThumbnails({ pdf, aspect, page, active, prewarm, panel, onSel
   return <motion.nav {...panel.panel} data-pdf-thumbnails={pinned ? 'pinned' : open ? 'floating' : 'closed'}
     aria-label={t('files.pdf.thumbnails')} inert={!open} aria-hidden={!open || undefined}
     variants={animation.variants} initial={false} animate={open ? 'open' : 'closed'}
-    className={cn('absolute z-10 flex min-h-0 flex-col rounded-card border border-border/60 bg-background shadow-overlay', !open && 'pointer-events-none')}>
-    <div className="flex min-h-9 shrink-0 items-center justify-between gap-1 border-b border-border/40 px-2">
+    className={cn('absolute z-10 flex min-h-0 flex-col rounded-card bg-surface-layer-2 shadow-floating', !open && 'pointer-events-none')}>
+    <div className="flex min-h-9 shrink-0 items-center justify-between gap-1 border-b app-divider px-2">
       <span className="truncate text-caption tabular-nums text-muted-foreground">{t(total === 1 ? 'files.pdf.singlePage' : 'files.pdf.pageCount', { count: total })}</span>
       <Tooltip content={t(pinned ? 'files.pdf.unpinThumbnails' : 'files.pdf.pinThumbnails')}>
         <Button variant="ghost" size="icon" className="size-7 shrink-0" aria-label={t(pinned ? 'files.pdf.unpinThumbnails' : 'files.pdf.pinThumbnails')} onClick={panel.togglePin}>
@@ -250,7 +250,7 @@ export function PdfThumbnails({ pdf, aspect, page, active, prewarm, panel, onSel
           const image = images.get(number)
           return <div key={key} className="absolute inset-x-0 top-0" style={{ transform: `translateY(${start}px)` }}>
             <Button variant="ghost" data-pdf-thumbnail={number} aria-label={t('files.pdf.goToPage', { page: number })} aria-current={number === page ? 'page' : undefined} tabIndex={-1} onClick={() => onSelect(number)}
-              className={cn('h-auto w-full items-start justify-start gap-1.5 rounded-item p-1.5', number === page && 'bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary')}>
+              className={cn('h-auto w-full items-start justify-start gap-1.5 rounded-item p-1.5', number === page && 'bg-action-soft text-action-selected hover:bg-primary/15 hover:text-primary')}>
               <span className="w-6 shrink-0 truncate pt-0.5 text-end text-caption tabular-nums">{number}</span>
               <span aria-hidden className="flex min-w-0 flex-1 items-center justify-center" style={{ height }}>
                 {image ? <span className="flex max-w-full items-center justify-center" ref={node => {

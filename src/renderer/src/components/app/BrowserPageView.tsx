@@ -697,7 +697,7 @@ export function BrowserPageView({ page, selected, displayUrl, onNavChange, onWeb
       style={backgroundAgent ? { opacity: 0, pointerEvents: 'none' } : undefined}
     >
       {selected ? (
-        <div inert={!active} className="flex min-h-11 shrink-0 items-center gap-1 border-b border-border/40 px-2 py-0.5" data-browser-toolbar>
+        <div inert={!active} className="flex min-h-11 shrink-0 items-center gap-1 border-b app-divider px-2 py-0.5" data-browser-toolbar>
           <ToolButton label={t('browser.back')} icon={ArrowLeft} onClick={() => navigate('back')} disabled={!navFlags.back} />
           <ToolButton label={t('browser.forward')} icon={ArrowRight} onClick={() => navigate('forward')} disabled={!navFlags.forward} />
           <ToolButton label={t('browser.reload')} icon={RefreshCw} onClick={() => navigate('reload')} />
@@ -855,7 +855,7 @@ export function BrowserPageView({ page, selected, displayUrl, onNavChange, onWeb
           <div
             inert={!active}
             data-browser-find
-            className="absolute right-2 top-2 z-10 flex min-h-9 items-center gap-0.5 rounded-card border border-border bg-background px-1 py-0.5 shadow-overlay"
+            className="absolute right-2 top-2 z-10 flex min-h-9 items-center gap-0.5 rounded-card border border-transparent bg-background px-1 py-0.5 shadow-floating"
             onKeyDown={(event) => {
               // Esc anywhere in the bar closes it; stopPropagation keeps the
               // window-level Esc handling (Esc-to-stop) out of the same

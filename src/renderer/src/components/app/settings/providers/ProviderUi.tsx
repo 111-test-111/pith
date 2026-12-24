@@ -66,8 +66,8 @@ export function ProviderNotice({
       role={tone === 'error' ? 'alert' : 'status'}
       className={cn(
         'flex items-start gap-2 rounded-control px-3 py-2.5 text-xs leading-ui',
-        tone === 'error' ? 'bg-destructive/10 text-destructive'
-          : tone === 'success' ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+        tone === 'error' ? 'bg-status-error/10 text-error-text'
+          : tone === 'success' ? 'bg-status-success/10 text-success-text'
             : 'bg-muted/60 text-muted-foreground'
       )}
     >
@@ -128,15 +128,15 @@ export function ProviderDialog({
         initialFocusRef={initialFocusRef}
         className={cn('flex max-h-[calc(100dvh-4rem)] max-w-xl flex-col text-sm', className)}
       >
-        <div className={cn('shrink-0 px-5 py-4 pr-16', headerDivider && 'border-b border-border/60')}>
+        <div className={cn('shrink-0 px-5 py-4 pr-16', headerDivider && 'border-b app-divider')}>
           <h2 className={FORM_PANEL_TITLE}>{title}</h2>
           {description ? <div id={descriptionId} className="mt-1.5 leading-ui text-muted-foreground">{description}</div> : null}
         </div>
-        {toolbar ? <div className="shrink-0 border-b border-border/60 px-5 py-3">{toolbar}</div> : null}
+        {toolbar ? <div className="shrink-0 border-b app-divider px-5 py-3">{toolbar}</div> : null}
         {/* Contain wheel overscroll here: the modal's centered portal layer is
             itself scrollable and otherwise drifts when the list hits an edge. */}
         <FadeScroll className="min-h-0 flex-1 overscroll-contain px-5 py-4">{children}</FadeScroll>
-        {footer ? <div className="shrink-0 border-t border-border/60 px-5 py-3">{footer}</div> : null}
+        {footer ? <div className="shrink-0 border-t app-divider px-5 py-3">{footer}</div> : null}
       </CenterMorphModalContent>
     </CenterMorphModal>
   )

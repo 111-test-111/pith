@@ -128,7 +128,7 @@ function RecordInspector({ path, record, revision, initial }: { path: string; re
       </div>
       <MorphPopover className="mt-2">
         <MorphPopoverTrigger><Button variant="ghost" size="sm" className="h-6 px-1 text-xs">{t('trajectory.metadata')}</Button></MorphPopoverTrigger>
-        <MorphPopoverContent align="start" radius="var(--app-radius-card)">
+        <MorphPopoverContent surface="panel" align="start" radius="var(--app-radius-card)">
           <FadeScroll className="max-h-[60vh] w-[min(26rem,calc(100vw-2rem))] p-3">
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-xs">
               {facts.map(([key, value]) => <div key={key} className="contents"><dt className="text-muted-foreground">{key}</dt><dd className="min-w-0 break-words tabular-nums">{value}</dd></div>)}
@@ -154,7 +154,7 @@ function RecordInspector({ path, record, revision, initial }: { path: string; re
       {busy && !view ? <p className="py-2 text-xs text-muted-foreground">{t('trajectory.loading')}</p> : null}
       {error ? <p role="alert" className="py-2 text-xs text-destructive">{t('trajectory.error')}</p> : null}
       {node && location ? <>
-        {node.text !== null ? <pre data-trajectory-value className="whitespace-pre-wrap break-all rounded-control bg-muted px-1 py-1.5 font-mono text-code">{node.text}</pre> :
+        {node.text !== null ? <pre data-trajectory-value className="whitespace-pre-wrap break-all rounded-control bg-interactive-hover px-1 py-1.5 font-mono text-code">{node.text}</pre> :
           <div className="space-y-0.5" data-trajectory-fields>
             {node.children.map((child, index) => <Button key={`${location.offset}:${index}`} variant="ghost" size="sm" className="h-auto w-full justify-start gap-2 px-1 py-1.5 text-xs"
               onClick={() => navigate({ trail: [...location.trail, child.node.id], keys: [...location.keys, child.key], offset: 0 })}>

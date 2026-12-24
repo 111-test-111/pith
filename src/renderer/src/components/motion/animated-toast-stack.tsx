@@ -115,12 +115,13 @@ const STATUS_ICON: Record<ToastStatus, IconComponent> = {
   error: AlertCircle,
 };
 
+// local patch (pi-app): status marks sit on the same inverse surface in both themes.
 const STATUS_CLASS: Record<ToastStatus, string> = {
-  neutral: "text-muted-foreground bg-primary/[0.05]",
-  info: "text-primary bg-primary/10",
-  loading: "text-primary bg-primary/10",
-  success: "text-emerald-600 bg-emerald-500/10 dark:text-emerald-400",
-  error: "text-destructive bg-destructive/10",
+  neutral: "text-muted-foreground",
+  info: "text-foreground",
+  loading: "text-foreground",
+  success: "text-status-success",
+  error: "text-destructive",
 };
 
 const POSITION_CLASS: Record<ToastPosition, string> = {

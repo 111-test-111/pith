@@ -129,7 +129,7 @@ function SummaryFileGroup({ label, paths }: { label: string; paths: string[] }) 
               type="button"
               data-file-link
               onClick={() => navigation.open(path)}
-              className="inline-flex max-w-full cursor-pointer items-start gap-1.5 rounded-control px-1 text-left font-medium text-primary transition-colors hover:bg-primary/10"
+              className="inline-flex max-w-full cursor-pointer items-start gap-1.5 rounded-control px-1 text-left font-medium text-action-text transition-colors hover:bg-interactive-hover"
             >
               <FileTypeIcon path={localFileTarget(path, navigation.cwd)?.path ?? path} className="mt-0.5 shrink-0" />
               <span className="min-w-0">{path}</span>

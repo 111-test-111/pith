@@ -1,4 +1,4 @@
-// local patch (pi-app): shared scalable typography for UI annotations.
+// local patch (pi-app): shared scalable typography and code surface colors.
 // local patch (pi-app): keep UI frames and focus rings in this component at 1px.
 "use client";
 // beui.dev/components/agents/chat-app
@@ -142,24 +142,25 @@ export function CodeBlock({
 
   return (
     <div
+      data-code-block=""
       data-state={status}
       aria-busy={streaming}
       className={cn(
-        "w-full overflow-hidden rounded-card bg-muted/80 text-sm",
+        "w-full overflow-hidden rounded-card bg-code-bg text-sm",
         className,
       )}
     >
-      {showHeader ? <div className="flex h-10 items-center gap-2.5 px-3">
+      {showHeader ? <div className="flex h-10 items-center gap-2.5 bg-code-banner px-3">
         <FileCode2
           aria-hidden="true"
-          className="size-3.5 shrink-0 text-muted-foreground/70"
+          className="size-3.5 shrink-0 text-text-secondary"
         />
         {filename ? (
-          <span className="min-w-0 truncate font-mono text-xs text-foreground/80">
+          <span className="min-w-0 truncate font-mono text-xs text-text-primary">
             {filename}
           </span>
         ) : null}
-        <span className="min-w-0 truncate text-micro font-medium uppercase tracking-wide text-muted-foreground/55">
+        <span className="min-w-0 truncate text-micro font-medium uppercase tracking-wide text-text-secondary">
           {languageLabel}
         </span>
         <motion.button
@@ -170,8 +171,8 @@ export function CodeBlock({
           onClick={() => onWrapChange ? onWrapChange(!wrapped) : setWrapped(!wrapped)}
           transition={SPRING_PRESS}
           className={cn(
-            "ml-auto grid size-7 shrink-0 place-items-center rounded-icon text-muted-foreground outline-none transition-colors hover:bg-background/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
-            wrapped && "bg-background/70 text-foreground",
+            "ml-auto grid size-7 shrink-0 place-items-center rounded-icon text-text-secondary outline-none transition-colors hover:bg-interactive-hover hover:text-text-primary focus-visible:ring-1 focus-visible:ring-ring",
+            wrapped && "bg-surface-selected text-text-primary",
           )}
         >
           <WrapText className="size-3.5" />
@@ -188,7 +189,7 @@ export function CodeBlock({
             transition={SPRING_PRESS}
             // local patch (pi-app): single-icon controls share the regular
             // control radius rather than a capsule (see rounded-icon).
-            className="grid size-7 shrink-0 place-items-center rounded-icon text-muted-foreground outline-none transition-colors hover:bg-background/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+            className="grid size-7 shrink-0 place-items-center rounded-icon text-text-secondary outline-none transition-colors hover:bg-interactive-hover hover:text-text-primary focus-visible:ring-1 focus-visible:ring-ring"
           >
             {copied ? (
               <Check className="size-3.5" />
@@ -203,7 +204,7 @@ export function CodeBlock({
         ref={viewportRef}
         role={streaming ? "log" : undefined}
         aria-live={streaming ? "polite" : undefined}
-        className="scrollbar-hide overflow-auto border-t border-foreground/[0.06] py-2"
+        className="scrollbar-hide overflow-auto border-t border-transparent py-2"
         style={{ maxHeight: viewportHeight }}
       >
         {/* local patch (pi-app): marked so StreamingResponse's raw-markdown
@@ -221,18 +222,23 @@ export function CodeBlock({
           <code>
             {lines.map((line, index) => {
               const lineNumber = index + 1;
+              // local patch (pi-app): tint diff snippets, not unified patch file headers.
+              const change = language === "diff" && !/^(?:\+{3}|-{3})(?:\s|$)/.test(line.content)
+                ? line.content[0] === "+" ? "added" : line.content[0] === "-" ? "removed" : undefined
+                : undefined;
               return (
                 <span
                   key={line.offset}
+                  data-code-diff={change}
                   className={cn(
                     "grid min-h-[var(--app-line-code)]",
                     !showLineNumbers && "grid-cols-1",
-                    highlighted.has(lineNumber) && "bg-blue-500/[0.07]",
+                    highlighted.has(lineNumber) && "bg-code-highlight",
                   )}
                   style={showLineNumbers ? { gridTemplateColumns: `${gutterWidth} minmax(0,1fr)` } : undefined}
                 >
                   {showLineNumbers ? (
-                    <span className="select-none pr-3 text-right tabular-nums text-muted-foreground/35">
+                    <span className="select-none pr-3 text-right tabular-nums text-text-secondary">
                       {lineNumber}
                     </span>
                   ) : null}

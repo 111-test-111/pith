@@ -73,15 +73,15 @@ function StopActivity({ title, stop }: { title: string; stop: () => Promise<unkn
 }
 
 const tones: Record<StatusRingStatus, string> = {
-  success: 'text-emerald-600 dark:text-emerald-400',
-  error: 'text-destructive',
-  cancelled: 'text-amber-600 dark:text-amber-400',
-  running: 'text-primary'
+  success: 'text-status-success',
+  error: 'text-status-error',
+  cancelled: 'text-status-warn',
+  running: 'text-status-info'
 }
 
 function ActivityMark({ status }: Pick<PanelActivity, 'status'>) {
   const systemReduced = useSystemReducedMotion()
-  return status === 'idle' ? <Circle className="size-4 shrink-0 text-muted-foreground/60" />
+  return status === 'idle' ? <Circle className="size-4 shrink-0 text-status-idle" />
     : <StatusRing status={status} reduce={systemReduced} className={cn('size-4', tones[status])} />
 }
 
@@ -104,7 +104,8 @@ export function ActivityRow({ row, background }: { row: PanelActivity; backgroun
     <span className="text-muted-foreground">{label}</span>
     {note && <span className="line-clamp-6 whitespace-pre-wrap">{note}</span>}
   </span>
-  const trigger = <Button size="sm" variant="secondary" className="h-7 min-w-0 flex-1 justify-start gap-2 px-1.5 text-sm hover:bg-transparent after:absolute after:inset-0"
+  const trigger = <Button data-activity-trigger="" size="sm" variant="secondary"
+    className="h-7 min-w-0 flex-1 justify-start gap-2 px-1.5 text-sm hover:bg-transparent active:bg-transparent after:absolute after:inset-0"
     data-subagent-open={row.agentSessionId} aria-expanded={content ? expanded : undefined}
     aria-label={[title, label, row.actionLabel].filter(Boolean).join(' · ')}
     onClick={onOpen ?? (() => setExpanded(!expanded))}>
@@ -113,7 +114,7 @@ export function ActivityRow({ row, background }: { row: PanelActivity; backgroun
     {!background && trailing && <span className="shrink-0 text-caption tabular-nums text-muted-foreground">{trailing}</span>}
   </Button>
   return <div data-session-panel-row={row.id}>
-    <div className="group/activity relative flex items-center rounded-control transition-colors hover:bg-muted has-focus-visible:bg-muted">
+    <div className="session-activity-row group/activity relative flex items-center rounded-control transition-colors hover:bg-interactive-hover has-focus-visible:bg-interactive-hover">
       {background ? trigger : <LabelTooltip side="left" delay={row.agentSessionId ? SESSION_ROW_TOOLTIP_DELAY : 500}
         content={details} className="max-h-[60vh] max-w-80 overflow-hidden whitespace-normal wrap-anywhere p-3"
         wrapperClassName="static min-w-0 flex-1">{trigger}</LabelTooltip>}

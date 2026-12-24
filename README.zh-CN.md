@@ -73,9 +73,9 @@ npm run clean        # 清理构建、打包、缓存及生成资源，保留依
 
 界面组件使用 beUI，应用组合放在 `components/app/`；所有新增用户可见文字同时加入英文与简体中文词典。主进程负责 SDK 和系统能力，renderer 仅通过 preload 的 IPC API 访问它们。完整约束见 [AGENTS.md](AGENTS.md)。
 
-界面使用超椭圆圆角，默认图标集为 Pith Facet（切面）。图标采用平切线端和微小圆角，文件和便签保留折角。画布宽度为 16 px 或更小时，细节较多的图标自动使用紧凑版。开发或构建时可用 `VITE_PITH_UI_ICON_FAMILY=facet` 指定 Pith Facet，设置 `dsh` 可使用 DSH Icon（DeepSeek Harness），设置 `contour` 可使用 Pith Contour，设置 `minimal` 可使用 Pith Minimal，设置 `tabler` 可使用 Tabler Outline，设置 `lucide` 可恢复 Lucide，设置 `remix` 可使用 Remix，设置 `legacy` 可使用 Hugeicons。UI 图标许可证随应用打包在 `src/renderer/public/licenses/`。macOS 快捷键使用 Unicode 字符，SVG 键帽资源位于 `src/renderer/public/lucide-keycaps/`。品牌与供应商标记各自使用专属 SVG。
+界面默认使用超椭圆圆角，可在「设置 → 外观 → 圆角风格」中切换为普通圆角。默认图标集为 Pith Facet（切面）。图标采用平切线端和微小圆角，文件和便签保留折角。画布宽度为 16 px 或更小时，细节较多的图标自动使用紧凑版。开发或构建时可用 `VITE_PITH_UI_ICON_FAMILY=facet` 指定 Pith Facet，设置 `dsh` 可使用 DSH Icon（DeepSeek Harness），设置 `contour` 可使用 Pith Contour，设置 `minimal` 可使用 Pith Minimal，设置 `tabler` 可使用 Tabler Outline，设置 `lucide` 可恢复 Lucide，设置 `remix` 可使用 Remix，设置 `legacy` 可使用 Hugeicons。UI 图标许可证随应用打包在 `src/renderer/public/licenses/`。macOS 快捷键使用 Unicode 字符，SVG 键帽资源位于 `src/renderer/public/lucide-keycaps/`。品牌与供应商标记各自使用专属 SVG。
 
-文件树、标签页、附件和文件链接共用图标映射。Facet 和 DSH Icon 默认搭配细线版 Minimal，在 16 px 文件树中使用 1 px 线宽。Minimal 界面使用标准版 Minimal 文件图标。Contour 和其余界面默认使用 Pith 柔和几何图标。所有图标都随应用切换深浅配色。构建或开发时可以通过 `VITE_PITH_FILE_ICON_FAMILY` 单独指定 `minimal`（标准版）、`minimal-contour`（Contour 版）、`minimal-dsh`（细线版）、`pith`（柔和几何）、`untitled-ui`（Material 和 Untitled UI 组合）、`tabler`、`unfancy` 或 `pierre`。安装、开发和构建会在 `src/renderer/public/file-icons/` 离线准备 SVG 和许可证。[文件图标资源与维护说明](docs/file-icons.md)
+文件树、标签页、附件和文件链接共用图标映射。DSH Icon 默认搭配 DeepSeek Harness 原版彩色文件图标。Facet 默认搭配细线版 Minimal，在 16 px 文件树中使用 1 px 线宽。Minimal 界面使用标准版 Minimal 文件图标。Contour 和其余界面默认使用 Pith 柔和几何图标。Pith 系列文件图标随应用切换深浅配色。构建或开发时可以通过 `VITE_PITH_FILE_ICON_FAMILY` 单独指定 `dsh`（DeepSeek Harness）、`minimal`（标准版）、`minimal-contour`（Contour 版）、`minimal-dsh`（细线版）、`pith`（柔和几何）、`untitled-ui`（Material 和 Untitled UI 组合）、`tabler`、`unfancy` 或 `pierre`。安装、开发和构建会在 `src/renderer/public/file-icons/` 离线准备 SVG 和许可证。[文件图标资源与维护说明](docs/file-icons.md)
 
 ## 打包
 

@@ -77,7 +77,7 @@ function TextOutput({ kind, text }: { kind: 'stream' | 'error' | 'text'; text: s
   const content = text.length > MAX_OUTPUT_CHARS ? `${text.slice(0, MAX_OUTPUT_CHARS)}\n…` : text
   return <pre data-notebook-output={kind} className={cn(
     'm-0 rounded-card px-4 py-2 font-mono text-code whitespace-pre-wrap [overflow-wrap:anywhere]',
-    kind === 'error' ? 'border border-destructive/30 bg-destructive/5 text-destructive' : 'bg-muted/80 text-foreground'
+    kind === 'error' ? 'border border-destructive/30 bg-destructive/5 text-destructive' : 'bg-code-bg text-foreground'
   )}>{content}</pre>
 }
 

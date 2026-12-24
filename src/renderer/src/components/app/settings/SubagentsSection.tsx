@@ -370,7 +370,7 @@ export function SubagentsSection() {
       </SettingsGroup>
 
       <section>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-4 mb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b app-divider pb-4 mb-4">
           <div className="min-w-0 flex-[1_1_12rem]">
             <h3 className="text-base font-medium text-foreground">{t('subagent.profilesGroup')}</h3>
             <p className="mt-1 text-sm leading-ui text-muted-foreground">
@@ -461,7 +461,7 @@ export function SubagentsSection() {
                       aria-hidden
                       className={cn(
                         'size-1.5 shrink-0 rounded-full',
-                        profile.enabled ? 'bg-primary' : 'bg-muted-foreground/40'
+                        profile.enabled ? 'bg-status-success' : 'bg-muted-foreground/40'
                       )}
                     />
                   </TabsTrigger>
@@ -557,7 +557,7 @@ function ProfileDetail({
             data-subagent-enabled={profile.enabled}
             className={cn(
               'shrink-0 rounded-control px-2 py-0.5 text-caption',
-              profile.enabled ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'
+              profile.enabled ? 'bg-status-success/10 text-success-text' : 'bg-muted text-muted-foreground'
             )}
           >
             {profile.enabled ? t('subagent.enabledOn') : t('subagent.enabledOff')}
@@ -581,7 +581,7 @@ function ProfileDetail({
         </Button>
       </div>
 
-      <div data-subagent-tools-editor className="space-y-3 rounded-xl border border-border/70 bg-card px-4 py-3">
+      <div data-subagent-tools-editor className="space-y-3 rounded-xl border border-border-l4 bg-card px-4 py-3">
         <p className="text-xs uppercase tracking-wide text-muted-foreground">
           {t('subagent.toolsTitle')}
         </p>
@@ -763,7 +763,7 @@ function CreateProfileForm({
   }
 
   return (
-    <div data-subagent-create-form className="grid gap-5 rounded-xl border border-border/70 bg-card px-4 py-3 md:grid-cols-2">
+    <div data-subagent-create-form className="grid gap-5 rounded-xl border border-border-l4 bg-card px-4 py-3 md:grid-cols-2">
       <p className={`${FORM_PANEL_TITLE} md:col-span-2`}>
         {t('subagent.createTitle')}
       </p>

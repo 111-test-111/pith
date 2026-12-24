@@ -11,7 +11,7 @@ import { installTexPreviewWiring } from './tex-preview-wiring'
 import { guardExternalNavigation } from './navigation'
 import { loadSettings, saveSettings, type WindowBounds } from './settings'
 import { registerQuitShortcut } from './shutdown'
-import { installWindowFocusWiring, installWindowResizeWiring, windowChromeOptions } from './window-chrome'
+import { installWindowAppearanceWiring, installWindowFocusWiring, installWindowResizeWiring, windowChromeOptions } from './window-chrome'
 import { WINDOW_MIN_WIDTH } from '../shared/workspace-layout'
 import { acquireRuntimeLock } from './runtime-lock'
 import { visualizationHost, visualizationScheme } from './visualization-host'
@@ -89,6 +89,7 @@ function createWindow(): BrowserWindow {
     }
   })
 
+  installWindowAppearanceWiring(win)
   installWindowFocusWiring(win)
   installWindowResizeWiring(win)
   registerQuitShortcut(win.webContents, () => app.quit())

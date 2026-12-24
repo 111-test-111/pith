@@ -183,7 +183,7 @@ function Ranking({ node, rows, format, labels }: ChartProps<'ranking'>) {
       </li>)}
     </ol>
     {canExpand
-      ? <Button size="sm" variant="ghost" data-ranking-expand aria-controls={id} aria-expanded={expanded}
+      ? <Button size="sm" variant="ghost" className="show-more" data-ranking-expand aria-controls={id} aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}>{expanded ? labels.chartShowLess : labels.chartShowMore}</Button>
       : null}
   </>

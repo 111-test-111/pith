@@ -1,0 +1,38 @@
+/* TUI ANSI values are content, not UI accents. Retain literal black and white
+ * for applications which also use those entries as background colors. */
+:root {
+  --terminal-black: #242936;
+  --terminal-red: #bf2240;
+  --terminal-green: #166534;
+  --terminal-yellow: #855900;
+  --terminal-blue: #175cd3;
+  --terminal-magenta: #753ac1;
+  --terminal-cyan: #006b73;
+  --terminal-white: #d5dbe5;
+  --terminal-bright-black: #596273;
+  --terminal-bright-red: #d1243c;
+  --terminal-bright-green: #197239;
+  --terminal-bright-yellow: #926100;
+  --terminal-bright-blue: #215fe5;
+  --terminal-bright-magenta: #8741c5;
+  --terminal-bright-cyan: #087780;
+  --terminal-bright-white: #ffffff;
+}
+.dark {
+  --terminal-black: #1a202b;
+  --terminal-red: #f07886;
+  --terminal-green: #83cf98;
+  --terminal-yellow: #e5bd68;
+  --terminal-blue: #82aaff;
+  --terminal-magenta: #c69aef;
+  --terminal-cyan: #6dcbd6;
+  --terminal-white: #b7c0cd;
+  --terminal-bright-black: #8e8e8e;
+  --terminal-bright-red: #ff9aa6;
+  --terminal-bright-green: #a3e5b5;
+  --terminal-bright-yellow: #f2d48e;
+  --terminal-bright-blue: #a6c3ff;
+  --terminal-bright-magenta: #dfb8ff;
+  --terminal-bright-cyan: #97e3eb;
+  --terminal-bright-white: #f0f3f9;
+}

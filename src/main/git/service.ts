@@ -156,11 +156,7 @@ export class GitWorkbench {
   }
   private async readCommitFiles(root: string, commit: string): Promise<GitCommitFile[]> {
     const parents = await this.commitParents(root, commit)
-    const args = parents[0] ? ['diff', '--name-status', '-z', '--no-renames', parents[0], commit, '--'] : ['diff-tree', '--root', '--no-commit-id', '-r', '--name-status', '-z', '--no-renames', commit, '--']
-    const fields = (await this.runner.run(root, args, { strictUtf8: true })).stdout.split('\0'); if (fields.at(-1) === '') fields.pop()
-    if (fields.length % 2 || fields.length / 2 > MAX_FILES) throw new GitFailure('output-limit')
-    const files: GitCommitFile[] = []; for (let i = 0; i < fields.length; i += 2) { await entryPath(root, fields[i + 1]); files.push({ status: fields[i], path: fields[i + 1] }) }
-    return files
+    return this.statistics.commitFiles(root, commit, parents[0])
   }
   prepareDiscard(request: GitWorkspaceRequest & { revision: string; paths: string[] }): Promise<GitResult<GitDiscardPreview>> {
     return gitResult(async () => {

@@ -1,4 +1,13 @@
 @import "tailwindcss";
+@import "./theme/palette.css";
+@import "./theme/semantic.css";
+@import "./theme/accents.css";
+@import "./theme/components.css";
+@import "./theme/terminal.css";
+@import "./theme/code.css";
+@import "./theme/sidebar.css";
+@import "./theme/edges.css";
+@import "./theme/overlays.css";
 @import "./sidebar-pane-layout.css";
 @import "./session-panel.css";
 
@@ -13,11 +22,15 @@
   --find-match: #d9a329;
   --find-current: #ffa46e;
 }
-::highlight(file-search-matches), ::highlight(file-markdown-search-matches) {
+/* Let native highlights inherit from each document, rather than matching
+ * every text node in the shell and in all retained, inactive panes. */
+[data-file-source]::highlight(file-search-matches),
+[data-file-markdown-content]::highlight(file-markdown-search-matches) {
   background-color: var(--find-match);
   color: var(--find-ink);
 }
-::highlight(file-search-active), ::highlight(file-markdown-search-active) {
+[data-file-source]::highlight(file-search-active),
+[data-file-markdown-content]::highlight(file-markdown-search-active) {
   background-color: var(--find-current);
   color: var(--find-ink);
 }
@@ -65,6 +78,7 @@ svg[data-optical-size="auto"] {
   /* Geometry is independent of color, font size and theme. Both beUI's
    * existing size classes and app-owned semantic classes use this scale.
    * Single-icon buttons and ordinary controls share the item radius. */
+  --app-corner-shape: squircle;
   --app-radius-detail: 4px;
   --app-radius-inner: 10px;
   --app-radius-item: 14px;
@@ -82,13 +96,7 @@ svg[data-optical-size="auto"] {
   --image-preview-header: 4rem;
   --image-preview-footer: 3.5rem;
 
-  /* Previews and dialogs keep their depth independent of menu outlines. */
-  --app-elevation-contact: oklch(0.15 0.015 264 / 0.10);
-  --app-elevation-ambient: oklch(0.15 0.015 264 / 0.12);
-  --app-shadow-overlay: 0 2px 6px -2px var(--app-elevation-contact),
-    0 12px 32px -8px var(--app-elevation-ambient);
   --app-frame-width: 1px;
-  --app-shadow-frame: 0 3px 8px rgb(0 0 0 / 3%), 0 0 16px rgb(0 0 0 / 2%);
 
   /* Typefaces. The defaults below are what the app ships with; Settings →
    * Appearance overwrites them at runtime (inline style on <html>) through
@@ -142,14 +150,6 @@ svg[data-optical-size="auto"] {
 
 @layer utilities {
   .border { border-width: var(--app-frame-width); }
-}
-
-/* Give framed cards a little separation. Explicit overlay shadows and
- * interactive rings in the utilities layer still take precedence. */
-@layer components {
-  .border:is(.rounded-card, .rounded-xl, .rounded-2xl):where(.bg-card, .bg-background) {
-    box-shadow: var(--app-shadow-frame);
-  }
 }
 
 /* Transcript, composer and requests share the conversation's own measure.
@@ -227,20 +227,16 @@ svg[data-optical-size="auto"] {
 }
 [data-appearance='scrubber'] [aria-current] [data-slot='preview-rail-tick'] {
   --tick-opacity: 0.7;
-  color: var(--primary);
+  color: var(--text-primary);
 }
 
-/* The editor has its own fill so muted hover fills remain visible inside it. */
+/* The editor owns an L2 outline; only the field itself takes keyboard focus. */
 .composer-surface {
   background: var(--composer-background);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 3%), 0 0 24px rgb(0 0 0 / 3%);
+  box-shadow: var(--app-shadow-composer);
   transition: none;
 }
-
-/* Give hover fills a visible step above the dark editor. */
-.dark .composer-surface {
-  --muted: #343434;
-}
+[data-prompt-editor] { caret-color: var(--action-fill); }
 
 .composer-attachment {
   --composer-attachment-size: 7.25rem;
@@ -273,120 +269,6 @@ svg[data-optical-size="auto"] {
   .stream-text-arrival { animation: none; }
 }
 
-/* Code theme samples share the app palette but pin their own color mode. */
-:root,
-[data-code-theme-preview='light'] {
-  --background: #ffffff;
-  --foreground: #000000;
-  --card: oklch(1 0 0);
-  --card-foreground: #000000;
-  --popover: oklch(1 0 0);
-  --menu-stroke: rgb(0 0 0 / 4%);
-  --popover-foreground: #000000;
-  --muted: oklch(0.955 0.006 264);
-  --composer-background: oklch(0.93 0.006 264);
-  /* Tiles inside the composer's own fill (file cards) need a surface of their
-   * own: one perceptual step toward the raised surface keeps them lighter than
-   * the input and follows any change to the fill. Dark names that step
-   * explicitly — its ramp is too narrow for the mix to stay visible. */
-  --composer-tile: color-mix(in oklab, var(--composer-background) 35%, var(--popover));
-  --muted-foreground: oklch(0.52 0.02 264);
-  --secondary: oklch(0.955 0.006 264);
-  --secondary-foreground: #000000;
-  --accent: oklch(0.945 0.01 264);
-  --accent-foreground: #000000;
-  --destructive: oklch(0.577 0.215 27);
-  --border: rgb(0 0 0 / 8%);
-  --input: rgb(0 0 0 / 10%);
-
-  /* Git colors carry the same meanings across accent presets. */
-  --git-tree-modified: #0064cf;
-  --git-tree-added: #007834;
-  --git-tree-removed: #c62824;
-  --git-tree-folder: #92c2ff;
-
-  /* Terminal content has its own semantic palette, independent of the UI
-   * accent. Chromatic ANSI text meets 4.5:1 against --background in each mode.
-   * Keep ANSI black/white literal: TUIs also use them as background colors. */
-  --terminal-black: #242936;
-  --terminal-red: #bf2240;
-  --terminal-green: #166534;
-  --terminal-yellow: #855900;
-  --terminal-blue: #175cd3;
-  --terminal-magenta: #753ac1;
-  --terminal-cyan: #006b73;
-  --terminal-white: #d5dbe5;
-  --terminal-bright-black: #596273;
-  --terminal-bright-red: #d1243c;
-  --terminal-bright-green: #197239;
-  --terminal-bright-yellow: #926100;
-  --terminal-bright-blue: #215fe5;
-  --terminal-bright-magenta: #8741c5;
-  --terminal-bright-cyan: #087780;
-  --terminal-bright-white: #ffffff;
-  /* Opaque selection + explicit text works over ANSI and truecolor fills.
-   * The inactive selection keeps its contrast but loses the blue emphasis. */
-  --terminal-selection-background: #2459b8;
-  --terminal-selection-foreground: #ffffff;
-  --terminal-selection-inactive-background: #59667e;
-}
-
-.dark,
-[data-code-theme-preview='dark'] {
-  --app-elevation-contact: oklch(0 0 0 / 0.30);
-  --app-elevation-ambient: oklch(0 0 0 / 0.40);
-  /* macOS Dark Aqua's window/control background (#1e1e1e) and under-page
-   * background (#282828) anchor neutral gray surfaces. Raised menus and
-   * interaction fills step up from them. Primary content and titles use
-   * bright white; secondary labels keep the muted hierarchy. */
-  --background: #1e1e1e;
-  --foreground: #ffffff;
-  --card: #282828;
-  --card-foreground: #ffffff;
-  --popover: #323232;
-  --menu-stroke: rgb(255 255 255 / 16%);
-  --popover-foreground: #ffffff;
-  --muted: #2c2c2c;
-  --composer-background: #2a2a2a;
-  /* The composer fill already sits near the raised surfaces, so the tile names
-   * its own step instead of deriving one: one raised tone above the fill and
-   * above the editor's own hover fills. */
-  --composer-tile: #343434;
-  --muted-foreground: #a6a6a6;
-  --secondary: #2c2c2c;
-  --secondary-foreground: #ffffff;
-  --accent: #3a3a3a;
-  --accent-foreground: #ffffff;
-  --destructive: oklch(0.65 0.19 25);
-  --border: rgb(255 255 255 / 10%);
-  --input: rgb(255 255 255 / 12%);
-
-  --git-tree-modified: #67b2ff;
-  --git-tree-added: #4fd57c;
-  --git-tree-removed: #ff7a73;
-  --git-tree-folder: #659bd5;
-
-  --terminal-black: #1a202b;
-  --terminal-red: #f07886;
-  --terminal-green: #83cf98;
-  --terminal-yellow: #e5bd68;
-  --terminal-blue: #82aaff;
-  --terminal-magenta: #c69aef;
-  --terminal-cyan: #6dcbd6;
-  --terminal-white: #b7c0cd;
-  --terminal-bright-black: #8e8e8e;
-  --terminal-bright-red: #ff9aa6;
-  --terminal-bright-green: #a3e5b5;
-  --terminal-bright-yellow: #f2d48e;
-  --terminal-bright-blue: #a6c3ff;
-  --terminal-bright-magenta: #dfb8ff;
-  --terminal-bright-cyan: #97e3eb;
-  --terminal-bright-white: #f0f3f9;
-  --terminal-selection-background: #9ebcff;
-  --terminal-selection-foreground: #121826;
-  --terminal-selection-inactive-background: #8793ac;
-}
-
 [data-code-theme-preview='light'] { color-scheme: light; }
 [data-code-theme-preview='dark'] { color-scheme: dark; }
 
@@ -402,7 +284,7 @@ svg[data-optical-size="auto"] {
   contain: inline-size;
   height: var(--app-line-code);
   overflow: clip;
-  background: color-mix(in oklab, var(--primary) 9%, var(--muted));
+  background: var(--code-banner);
   color: var(--muted-foreground);
 }
 
@@ -437,8 +319,8 @@ svg[data-optical-size="auto"] {
   font: inherit;
 }
 
-[data-diff-change='added'] { --diff-inline-color: var(--color-emerald-500); }
-[data-diff-change='removed'] { --diff-inline-color: var(--color-rose-500); }
+[data-diff-change='added'] { --diff-inline-color: var(--diff-add-marker); }
+[data-diff-change='removed'] { --diff-inline-color: var(--diff-delete-marker); }
 
 [data-diff-inline], [data-tool-match] {
   border-radius: calc(var(--app-radius-detail) * 1.5);
@@ -462,113 +344,17 @@ svg[data-optical-size="auto"] {
   color: oklch(from var(--agent-code-dark) max(l, 0.92) c h / 1);
 }
 
-/* The root and the settings swatches share each preset. Light chips are
- * slightly brighter than the ink. Dark chips show the primary directly. */
-:root, [data-accent='indigo'] {
-  --primary: oklch(0.52 0.185 275);
-  --primary-foreground: oklch(0.985 0.002 264);
-  --primary-dark: oklch(0.78 0.125 275);
-  --primary-foreground-dark: oklch(0.14 0.02 275);
-  --accent-swatch: oklch(0.59 0.18 275);
-}
-[data-accent='violet'] {
-  --primary: oklch(0.51 0.21 300);
-  --primary-foreground: oklch(0.985 0.002 300);
-  --primary-dark: oklch(0.79 0.135 300);
-  --primary-foreground-dark: oklch(0.15 0.03 300);
-  --accent-swatch: oklch(0.59 0.2 300);
-}
-[data-accent='pink'] {
-  --primary: oklch(0.56 0.18 345);
-  --primary-foreground: oklch(0.985 0.002 345);
-  --primary-dark: oklch(0.8 0.15 345);
-  --primary-foreground-dark: oklch(0.15 0.03 345);
-  --accent-swatch: oklch(0.62 0.17 345);
-}
-[data-accent='rose'] {
-  --primary: oklch(0.55 0.175 15);
-  --primary-foreground: oklch(0.985 0.002 15);
-  --primary-dark: oklch(0.795 0.13 15);
-  --primary-foreground-dark: oklch(0.15 0.03 15);
-  --accent-swatch: oklch(0.61 0.165 15);
-}
-[data-accent='orange'] {
-  --primary: oklch(0.57 0.16 50);
-  --primary-foreground: oklch(0.985 0.002 50);
-  --primary-dark: oklch(0.805 0.14 55);
-  --primary-foreground-dark: oklch(0.16 0.03 55);
-  --accent-swatch: oklch(0.64 0.15 50);
-}
-[data-accent='amber'] {
-  --primary: oklch(0.61 0.135 65);
-  --primary-foreground: oklch(0.18 0.03 65);
-  --primary-dark: oklch(0.85 0.14 75);
-  --primary-foreground-dark: oklch(0.19 0.04 75);
-  --accent-swatch: oklch(0.67 0.13 68);
-}
-[data-accent='green'] {
-  --primary: oklch(0.53 0.13 148);
-  --primary-foreground: oklch(0.985 0.002 148);
-  --primary-dark: oklch(0.795 0.155 148);
-  --primary-foreground-dark: oklch(0.14 0.03 148);
-  --accent-swatch: oklch(0.6 0.12 148);
-}
-[data-accent='emerald'] {
-  --primary: oklch(0.52 0.125 163);
-  --primary-foreground: oklch(0.985 0.002 163);
-  --primary-dark: oklch(0.795 0.15 163);
-  --primary-foreground-dark: oklch(0.14 0.03 163);
-  --accent-swatch: oklch(0.59 0.12 163);
-}
-[data-accent='teal'] {
-  --primary: oklch(0.53 0.105 190);
-  --primary-foreground: oklch(0.985 0.002 190);
-  --primary-dark: oklch(0.79 0.12 190);
-  --primary-foreground-dark: oklch(0.14 0.03 190);
-  --accent-swatch: oklch(0.6 0.1 190);
-}
-[data-accent='cyan'] {
-  --primary: oklch(0.54 0.115 215);
-  --primary-foreground: oklch(0.985 0.002 215);
-  --primary-dark: oklch(0.8 0.125 215);
-  --primary-foreground-dark: oklch(0.14 0.03 215);
-  --accent-swatch: oklch(0.61 0.105 215);
-}
-[data-accent='sky'] {
-  --primary: oklch(0.55 0.13 235);
-  --primary-foreground: oklch(0.985 0.002 235);
-  --primary-dark: oklch(0.79 0.13 235);
-  --primary-foreground-dark: oklch(0.14 0.03 235);
-  --accent-swatch: oklch(0.62 0.12 235);
-}
-[data-accent='blue'] {
-  --primary: oklch(0.53 0.17 255);
-  --primary-foreground: oklch(0.985 0.002 255);
-  --primary-dark: oklch(0.78 0.12 255);
-  --primary-foreground-dark: oklch(0.14 0.02 255);
-  --accent-swatch: oklch(0.59 0.16 255);
-}
-
-:root, [data-accent] {
-  --ring: var(--primary);
-}
-.dark, .dark [data-accent] {
-  --primary: var(--primary-dark);
-  --primary-foreground: var(--primary-foreground-dark);
-  --accent-swatch: var(--primary);
-}
-
 /* Keep the sentence legible between passes, including when motion stops. */
 .turn-status-label {
-  --edge: color-mix(in oklch, var(--primary) 40%, transparent);
-  background-image: linear-gradient(110deg, var(--edge) 25%, var(--primary) 50%, var(--edge) 75%);
+  --edge: color-mix(in oklch, var(--action-text) 40%, transparent);
+  background-image: linear-gradient(110deg, var(--edge) 25%, var(--action-text) 50%, var(--edge) 75%);
 }
 .dark .turn-status-label {
-  --edge: color-mix(in oklch, var(--primary) 76%, transparent);
+  --edge: color-mix(in oklch, var(--action-text) 76%, transparent);
 }
 
 @theme inline {
-  --color-modal-scrim: rgb(0 0 0 / 0.20);
+  --color-modal-scrim: var(--mask-modal);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -582,7 +368,7 @@ svg[data-optical-size="auto"] {
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-composer-tile: var(--composer-tile);
-  --color-composer-attachment-remove: color-mix(in oklab, var(--primary) 20%, var(--background));
+  --color-composer-attachment-remove: var(--surface-selected);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
@@ -617,11 +403,21 @@ svg[data-optical-size="auto"] {
   --radius-icon: var(--app-radius-icon);
   --radius-card: var(--app-radius-card);
   --radius-window: var(--app-radius-window);
+  --shadow-panel: var(--app-shadow-panel);
+  --shadow-floating: var(--app-shadow-floating);
   --shadow-overlay: var(--app-shadow-overlay);
   /* Paint the half-pixel outline outside the menu so it never rounds up
    * to a full layout pixel or doubles up with a solid border. */
-  --shadow-overlay-menu: 0 0 0 0.5px var(--menu-stroke),
-    0 3px 8px rgb(0 0 0 / 4%), 0 0 20px rgb(0 0 0 / 5%);
+  --shadow-overlay-menu: 0 0 0 0.5px var(--menu-stroke), var(--app-shadow-prominent);
+}
+
+/* Circular arcs cut further into a control at the same radius. Keep compact
+ * buttons distinct from circles and preserve the native window inset. */
+:root[data-corner-style="round"] {
+  --app-corner-shape: round;
+  --app-radius-inner: 6px;
+  --app-radius-item: 8px;
+  --app-radius-card: 12px;
 }
 
 /* corner-shape does not inherit. Cover portals and pseudo-elements as well as
@@ -632,7 +428,7 @@ svg[data-optical-size="auto"] {
     /* Pseudo-elements cannot be arguments of :where(); select them outside
      * it so their geometry does not silently fall back to ordinary round. */
     :where(*), :where(*)::before, :where(*)::after {
-      corner-shape: squircle;
+      corner-shape: var(--app-corner-shape);
     }
   }
 }
@@ -678,12 +474,8 @@ svg[data-optical-size="auto"] {
 
 .app-input-field,
 .app-picker-trigger:not(:where(.app-picker-hover-frame, .new-session-project-link, .composer-surface *)) {
-  border: var(--app-frame-width) solid var(--input);
-  background-color: transparent;
-  /* Keyboard focus rings in the utilities layer take precedence. */
-  @layer components {
-    box-shadow: var(--app-shadow-frame);
-  }
+  border: var(--app-frame-width) solid var(--border-l4);
+  background-color: var(--surface-layer-1);
 }
 
 /* Single-line inputs and value pickers use the same font-relative box.
@@ -703,11 +495,10 @@ svg[data-optical-size="auto"] {
   padding-block: 0.25em;
 }
 
-/* Only focus in the text editor should accent the frame, not its action buttons. */
+/* Do not mark an editor as focused when one of its actions has focus. */
 .app-input-field:where(:has(input:focus, textarea:focus)),
-.composer-surface:where(:has([data-prompt-editor]:focus)),
-.app-picker-trigger:not(:where(.app-picker-hover-frame, .new-session-project-link, .composer-surface *)):where(:hover, [aria-expanded='true'], [data-state='open'], :has(input:focus)) {
-  border-color: color-mix(in oklab, var(--input), var(--foreground) 10%);
+.app-picker-trigger:where(:has(input:focus)) {
+  border-color: var(--ring);
 }
 
 /* Inline links and the model and permission controls in the composer
@@ -720,7 +511,7 @@ svg[data-optical-size="auto"] {
 
 .app-picker-trigger.app-picker-hover-frame:hover,
 .composer-surface .app-picker-trigger:hover {
-  background-color: var(--muted);
+  background-color: var(--interactive-hover);
 }
 
 .app-picker-trigger.new-session-project-link {
@@ -754,13 +545,6 @@ svg[data-optical-size="auto"] {
 @utility leading-ui { line-height: var(--app-line-ui); }
 @utility leading-ui-loose { line-height: calc(var(--app-line-ui) * 1.2); }
 
-/* The JSON tree borrows the terminal's chromatic palette: those hues already
- * hold 4.5:1 on --background in both modes, and one source keeps them in step. */
-[data-file-json] [data-json-key] { color: var(--terminal-blue); }
-[data-file-json] [data-json-value='string'] { color: var(--terminal-green); }
-[data-file-json] [data-json-value='number'] { color: var(--terminal-cyan); }
-[data-file-json] [data-json-value='boolean'] { color: var(--terminal-magenta); }
-
 /* Keep frames on selection controls and attachment tiles. */
 :where(button:not([role='checkbox'], [role='radio'], [data-attachment-frame]), a[href], [role='button'], [role='tab'], [role='option'], [role='menuitem'], [role='treeitem']) {
   border-color: transparent;
@@ -779,11 +563,24 @@ body {
   overflow: hidden;
 }
 
+/* Keep macOS menu backings above native vibrancy but below page content. */
+html[data-platform='darwin'] body { isolation: isolate; }
+
 /* A covered title must also release its native drag regions. */
 .workspace-window:has(> .window-page:not([hidden])) > .workspace-columns :is(.window-titlebar, .workspace-sidebar-toggles),
 .workspace-columns [inert] .window-titlebar,
 .workspace-columns .window-titlebar[inert] {
   visibility: hidden;
+}
+
+/* Show more / less actions keep the underlying surface visible, including
+ * inside message bubbles. Chevrons inherit the label's colour. */
+.show-more {
+  color: var(--muted-foreground);
+  background-color: transparent;
+}
+.show-more:is(:hover, :active) {
+  color: var(--foreground);
 }
 
 /* The sidebar's "show more" row is a command, not content: a click must not
@@ -823,25 +620,8 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) .window-titlebar {
   -webkit-app-region: no-drag;
 }
 
-/* Selection follows the accent color. */
-::selection {
-  background: color-mix(in oklch, var(--primary) 25%, transparent);
-}
-
-/* Keep the center neutral for the session list. The same opaque surface
- * travels with the sidebar when it floats or opens as a narrow-window sheet. */
-.workspace-sidebar-tint {
-  --sidebar-base: color-mix(in oklab, var(--secondary) 70%, var(--background));
-  --muted: color-mix(in oklab, var(--foreground) 7%, transparent);
-  --accent: color-mix(in oklab, var(--foreground) 10%, transparent);
-  background: linear-gradient(
-    to bottom,
-    color-mix(in oklab, var(--primary) 9%, var(--sidebar-base)),
-    var(--sidebar-base) 35%,
-    var(--sidebar-base) 68%,
-    color-mix(in oklab, var(--primary) 5%, var(--sidebar-base))
-  );
-}
+/* UI selection follows the preset. Source/document previews use a fixed blue. */
+:root::selection { background: color-mix(in srgb, var(--action-fill) 25%, transparent); }
 
 /* Align the heading and standalone-task column with the leading edge of
  * a project's folder glyph. Tree depth doesn't affect those text insets. */
@@ -866,7 +646,7 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) .window-titlebar {
   color: var(--foreground);
 }
 .sessions-tree [role="treeitem"][aria-selected="true"] {
-  background: var(--accent);
+  background: var(--interactive-hover);
 }
 .sessions-tree [data-resource-label]:not(.session-row-title) {
   mask-image: none;
@@ -1080,7 +860,7 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) .window-titlebar {
 [data-markdown] [data-inline-code] {
   padding: 0.1em 0.35em;
   border-radius: var(--app-radius-inner);
-  background-color: color-mix(in oklab, var(--muted), var(--foreground) 4%);
+  background-color: var(--code-inline);
   color: var(--foreground);
   /* Scale with the surrounding prose (including headings), while the body
    * still uses the independent code preference. Align the two fonts' cap
@@ -1189,18 +969,12 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) .window-titlebar {
 [data-markdown-table] > table th {
   font-weight: var(--font-weight-medium);
 }
-[data-markdown] hr,
+[data-markdown] hr { border-block-start: 1px solid var(--border-l2); }
 [data-markdown-table] > table > tbody > tr:first-child > td {
-  border-block-start: 1px solid var(--border);
+  border-block-start: var(--app-frame-width) solid var(--border-l3);
 }
 [data-markdown-table] > table > tbody > tr + tr > td {
-  border-block-start: var(--app-frame-width) solid var(--border);
-}
-/* On displays that cannot resolve a half-pixel, reduce the ink instead. */
-@media (resolution < 2dppx) {
-  [data-markdown-table] > table > tbody > tr + tr > td {
-    border-block-start-color: color-mix(in oklab, var(--border) 50%, transparent);
-  }
+  border-block-start: var(--app-frame-width) solid var(--border-l2);
 }
 
 [data-markdown] .task-list-item {
@@ -1224,8 +998,8 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) .window-titlebar {
   corner-shape: round;
 }
 [data-markdown-task-checkbox] > input:checked {
-  border-color: var(--primary);
-  background-color: var(--primary);
+  border-color: var(--button-primary);
+  background-color: var(--button-primary);
 }
 [data-markdown-task-checkbox] > svg {
   position: absolute;
@@ -1234,7 +1008,7 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) .window-titlebar {
   /* Match the standalone checkbox's 9px mark in a 14px frame. */
   inline-size: calc(9em / 14);
   block-size: auto;
-  color: var(--primary-foreground);
+  color: var(--on-button);
   pointer-events: none;
 }
 [data-markdown-task-checkbox] > svg[data-icon-family='remix'] {
@@ -1253,24 +1027,19 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) .window-titlebar {
 }
 
 [data-markdown-link] {
-  color: color-mix(in oklab, var(--primary) 82%, var(--foreground));
+  color: var(--action-text);
   font-weight: inherit;
   text-decoration: none;
 }
-/* Raise chroma on interaction in both modes. Limit lightness on white
- * backgrounds and leave room for a brighter highlight on dark ones. */
-.dark [data-markdown-link] {
-  color: oklch(from var(--primary) calc(l - 0.02) calc(c * 0.8) h);
-}
-[data-markdown-link]:is(:hover, :focus-visible) {
-  color: oklch(from var(--primary) min(l, 0.52) calc(c * 1.12) h);
-}
-.dark [data-markdown-link]:is(:hover, :focus-visible) {
-  color: oklch(from var(--primary) calc(l + 0.03) calc(c * 1.2) h);
+/* Keep the cue under text, not inline file artwork or its selectable gap. */
+[data-markdown-link]:is(:hover, :focus-visible):not(:has(> [data-markdown-link-label])),
+[data-markdown-link]:is(:hover, :focus-visible) > [data-markdown-link-label] {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
 }
 [data-markdown-link] [data-inline-code] {
   color: inherit;
-  background-color: color-mix(in oklab, var(--primary) 6%, var(--background));
+  background-color: var(--code-inline);
 }
 [data-markdown-link]:focus-visible {
   outline: 1px solid var(--ring);
@@ -1311,7 +1080,7 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) .window-titlebar {
 }
 [data-markdown] mark {
   color: inherit;
-  background: color-mix(in oklch, var(--primary) 20%, transparent);
+  background: var(--action-soft);
 }
 [data-markdown] kbd {
   padding: 0.1em 0.35em;
@@ -1341,16 +1110,12 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) .window-titlebar {
   border-end-end-radius: var(--app-radius-item);
   background-color: color-mix(in oklab, var(--markdown-callout-color) 8%, transparent);
 }
-[data-markdown-alert='note'] { --markdown-callout-color: var(--color-sky-700); }
-[data-markdown-alert='tip'] { --markdown-callout-color: var(--color-emerald-700); }
-[data-markdown-alert='important'] { --markdown-callout-color: var(--color-violet-700); }
-[data-markdown-alert='warning'] { --markdown-callout-color: var(--color-amber-700); }
+[data-markdown-alert='note'] { --markdown-callout-color: var(--info-text); }
+[data-markdown-alert='tip'] { --markdown-callout-color: var(--success-text); }
+[data-markdown-alert='important'] { --markdown-callout-color: var(--done-text); }
+[data-markdown-alert='warning'] { --markdown-callout-color: var(--warn-text); }
 [data-markdown-alert='caution'],
-[data-markdown-alert='error'] { --markdown-callout-color: var(--destructive); }
-.dark [data-markdown-alert='note'] { --markdown-callout-color: var(--color-sky-400); }
-.dark [data-markdown-alert='tip'] { --markdown-callout-color: var(--color-emerald-400); }
-.dark [data-markdown-alert='important'] { --markdown-callout-color: var(--color-violet-400); }
-.dark [data-markdown-alert='warning'] { --markdown-callout-color: var(--color-amber-400); }
+[data-markdown-alert='error'] { --markdown-callout-color: var(--error-text); }
 [data-markdown-alert-title] {
   display: flex;
   align-items: center;

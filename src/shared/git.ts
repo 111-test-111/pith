@@ -68,7 +68,7 @@ export interface GitBranch { name: string; current: boolean; worktree: string | 
 export interface GitCommit { id: string; parents: string[]; author: string; date: string; subject: string; body: string }
 export interface GitHistoryRequest extends GitWorkspaceRequest { offset?: number; head?: string }
 export interface GitHistory { head: string | null; commits: GitCommit[]; next: number | null }
-export interface GitCommitFile { path: string; status: string }
+export interface GitCommitFile { path: string; status: string; stats: GitLineStats | null }
 export interface GitGraphRef { name: string; kind: 'branch' | 'remote' | 'tag' | 'head' }
 export interface GitGraphCommit extends GitCommit { refs: GitGraphRef[] }
 export interface GitGraphRequest extends GitWorkspaceRequest { offset?: number; revision?: string }

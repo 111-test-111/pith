@@ -1,6 +1,7 @@
 import { createContext, memo, useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from 'react'
 import { Button } from '@/components/motion/button'
 import { useI18n } from '@/i18n'
+import { getCornerStyle } from '@/lib/corner-style'
 import { wheelPixels } from '@/lib/wheel-gesture'
 import { VisualizationSelectMenu } from './VisualizationSelectMenu'
 import { observeVisualization } from './visualization-viewport'
@@ -21,6 +22,7 @@ function readTheme(locale: VisualizationTheme['locale'], labels: VisualizationTh
   const root = document.documentElement, styles = getComputedStyle(root)
   return {
     locale, labels, dark: root.classList.contains('dark'), reduceMotion: root.dataset.reduceMotion === 'true',
+    cornerStyle: getCornerStyle(),
     palette: Object.fromEntries(VISUALIZATION_PALETTE.map(key => [key, styles.getPropertyValue(key).trim()])),
     typography: Object.fromEntries(Object.keys(VISUALIZATION_TYPOGRAPHY).map(key => [key, styles.getPropertyValue(key).trim()]))
   }
@@ -165,7 +167,7 @@ function GuestAttempt({ request, title, height, viewport, onHeight, onFailure }:
     const update = () => sendTheme(lease.mountId)
     const observer = new MutationObserver(update)
     observer.observe(document.documentElement, {
-      attributes: true, attributeFilter: ['class', 'style', 'data-accent', 'data-reduce-motion']
+      attributes: true, attributeFilter: ['class', 'style', 'data-accent', 'data-corner-style', 'data-reduce-motion']
     })
     update()
     return () => observer.disconnect()

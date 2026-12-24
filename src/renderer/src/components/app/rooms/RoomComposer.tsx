@@ -113,12 +113,12 @@ export function RoomComposer({ draft, members, paused, sending, active, stopDisa
   return (
     <div ref={frameRef} className="relative" data-room-composer>
       {hasChoices && (
-        <div className="absolute inset-x-0 bottom-full z-10 mb-1.5 max-w-md rounded-card bg-popover p-1 shadow-overlay-menu"
+        <div className="absolute inset-x-0 bottom-full z-10 mb-1.5 max-w-md rounded-card app-menu-surface p-1 shadow-overlay-menu"
           id={listId} role="listbox" aria-label={t('rooms.mention')}>
           {choices.map((target, index) => (
             <Button key={target.handle} type="button" role="option" aria-selected={index === option} tabIndex={-1}
               id={`${listId}-${index}`} variant="ghost" onMouseDown={(event) => event.preventDefault()}
-              className={cn('flex w-full justify-start gap-3 rounded-item px-2.5', index === option && 'bg-muted')}
+              className={cn('flex w-full justify-start gap-3 rounded-item px-2.5', index === option && 'bg-interactive-hover')}
               onClick={() => choose(target.handle)}>
               <span className="shrink-0 font-medium text-primary">@{target.handle}</span>
               <span className="truncate text-muted-foreground">{target.name}</span>
@@ -154,7 +154,7 @@ export function RoomComposer({ draft, members, paused, sending, active, stopDisa
         ) : null}
         beforeSubmit={active && !paused ? (
           <Tooltip content={t('rooms.stopAll')}>
-            <Button type="button" variant="ghost" size="icon" className="size-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
+            <Button type="button" variant="ghost" size="icon" className="size-8 rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive"
               aria-label={t('rooms.stopAll')} disabled={stopDisabled}
               onClick={onStopAll} data-room-composer-stop>
               <Stop size={UI_ICON_SIZE.primary} aria-hidden="true" />

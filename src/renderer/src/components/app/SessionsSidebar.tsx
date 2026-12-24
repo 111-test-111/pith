@@ -354,7 +354,7 @@ export function SessionsSidebar(props: Props) {
   const renderActionsMenu = (id: string, close: () => void, context = false): ReactNode => actionsFor(id).map((action) => {
     const Icon = action.icon
     return <div key={action.key}>
-      {action.separator ? context ? <ContextMenuSeparator /> : <div className="my-1 h-px bg-border" /> : null}
+      {action.separator ? context ? <ContextMenuSeparator /> : <div className="my-1 h-(--app-frame-width) bg-border-l2" /> : null}
       {action.key === 'delete'
         ? <DeleteMenuAction key={id} open={context ? contextOpen : true} context={context} label={action.label} icon={Icon}
             onConfirm={() => { close(); action.run() }} />
@@ -406,7 +406,7 @@ export function SessionsSidebar(props: Props) {
         </Tooltip>
         <SessionSearchTrigger />
         <MorphPopover open={optionsOpen} onOpenChange={setOptionsOpen}>
-          <Tooltip content={t('sessionSidebar.options')}><MorphPopoverTrigger><Button ref={optionsTriggerRef} variant="ghost" size="icon" aria-label={t('sessionSidebar.options')} className={cn(preferences.filter !== 'all' && 'text-primary')}><ListFilter aria-hidden="true" className="size-4" /></Button></MorphPopoverTrigger></Tooltip>
+          <Tooltip content={t('sessionSidebar.options')}><MorphPopoverTrigger><Button ref={optionsTriggerRef} variant="ghost" size="icon" aria-label={t('sessionSidebar.options')} className={cn(preferences.filter !== 'all' && 'text-action-text')}><ListFilter aria-hidden="true" className="size-4" /></Button></MorphPopoverTrigger></Tooltip>
           {/* Match the row tooltip gap (8px) plus the header's pr-1 inset (4px). */}
           <MorphPopoverContent side="right" align="start" sideOffset={12} radius="var(--app-radius-card)" className="w-56 max-h-[calc(100dvh-24px)] overflow-y-auto p-3">
             <div className="space-y-4" data-session-options>
@@ -508,7 +508,13 @@ export function SessionsSidebar(props: Props) {
                 if (!group || !['projects', 'project', 'chats'].includes(group.kind)) return null
                 const label = group.kind === 'projects' ? t('workspace.openFolder') : group.kind === 'chats' ? t('workspace.newChat') : t('workspace.newChatInFolder', { label: labelFor(group) })
                 const Icon = group.kind === 'project' ? MessageSquarePlus : Plus
-                return <Tooltip content={label} wrapperClassName="absolute right-11 top-1/2 z-10 -translate-y-1/2"><Button variant="ghost" size="icon" aria-label={label} onClick={(event) => { event.stopPropagation(); if (group.kind === 'projects') props.onOpenFolder(); else props.onNewSession(group.cwd) }} className="session-group-action size-7 rounded-control hover:bg-transparent"><Icon aria-hidden="true" className="size-4" /></Button></Tooltip>
+                return <Tooltip content={label} wrapperClassName="absolute right-11 top-1/2 z-10 -translate-y-1/2">
+                  <Button variant="ghost" size="icon" aria-label={label}
+                    onClick={(event) => { event.stopPropagation(); if (group.kind === 'projects') props.onOpenFolder(); else props.onNewSession(group.cwd) }}
+                    className="session-group-action size-7 rounded-control hover:bg-transparent">
+                    <Icon aria-hidden="true" className="size-4" />
+                  </Button>
+                </Tooltip>
               }}
             />
             {!count && (!sessions.length || preferences.filter !== 'all' || preferences.view === 'timeline') ? <div className="flex grow flex-col items-center justify-center gap-2 px-4 py-4 text-center text-xs text-muted-foreground"><Chat01 className="size-5" aria-hidden="true" /><p>{t(preferences.filter !== 'all' ? 'sessionSidebar.noMatches' : 'sessionSidebar.noSessions')}</p></div> : null}

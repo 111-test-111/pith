@@ -195,7 +195,7 @@ try {
   await evaluate('localStorage.setItem("pi-app:locale","en");localStorage.setItem("pi-app:reduce-motion","true")')
   await send('Page.reload') // shell only, before any guest
   await wait(`document.documentElement?.lang === 'en' && document.querySelector('[aria-label="Toggle sidebar"]')`, 'English shell')
-  await evaluate(`window.shownAll = selector => Array.from(document.querySelectorAll(selector)).filter(node => !node.closest('[data-sidebar-file-preview=retained]')); window.shown = selector => shownAll(selector)[0] ?? null`)
+  await evaluate(`window.shownAll = selector => Array.from(document.querySelectorAll(selector)).filter(node => !node.closest('[data-sidebar-file-preview=retained], [data-morph-popover-portal][inert]')); window.shown = selector => shownAll(selector)[0] ?? null`)
   const openChat = async title => {
     const row = `Array.from(document.querySelectorAll('[data-session-row]')).find(row=>row.textContent.includes(${JSON.stringify(title)}))`
     await wait(row, `${title} session row`)
@@ -212,14 +212,21 @@ try {
   if (!await evaluate('!!document.querySelector("[data-session-row]")')) await click('[aria-label="Toggle sessions sidebar"]')
   await openChat(sessionTitles[0])
   await openFiles()
-  const view = name => evaluate(`shownAll('[data-file-view-tabs] [role=tab]').find(e=>e.textContent===${JSON.stringify(name)}).click()`)
+  const view = async name => {
+    await click('[data-file-toolbar] [data-pane-view]')
+    const id = await evaluate(`shown('[data-file-toolbar] [data-pane-view]').id`)
+    const option = `[role=menu][aria-labelledby="${id}"] [role=menuitemradio][aria-label="${name}"]`
+    await wait(`shown(${JSON.stringify(option)})`, name + ' option')
+    await click(option)
+    await wait(`shown('[data-file-toolbar] [data-pane-view]').textContent === '${name}'`, name + ' selected')
+  }
   const openTreeFile = async name => {
     await evaluate(`shownAll('[data-file-tree] [role=treeitem]').find(b=>b.getAttribute('aria-label')===${JSON.stringify(name)} || b.textContent.trim()===${JSON.stringify(name)}).click()`)
-    await wait(`shown('[data-sidebar-tabs] [aria-selected=true]')?.textContent === ${JSON.stringify(name)} && shown('[data-file-view-tabs]')`, `${name} file tab`)
+    await wait(`shown('[data-sidebar-tabs] [aria-selected=true]')?.textContent === ${JSON.stringify(name)} && shown('[data-file-toolbar] [data-pane-view]')`, `${name} file tab`)
     expectedGuestPath = '/' + name
   }
   await openTreeFile('index.html')
-  assert.equal(await evaluate('shown("[data-file-view-tabs] [aria-selected=true]").textContent'), 'Source')
+  assert.equal(await evaluate('shown("[data-file-toolbar] [data-pane-view]").textContent'), 'Source')
   await view('Preview')
   await wait('shown("[data-file-html] webview") && !shown("[data-file-html] [role=status]")', 'HTML preview')
   await until(() => guest('window.moduleValue === 7 && window.dataValue === 42 && document.querySelector("#picture").naturalWidth === 40'), 'modules, fetch and image')
@@ -229,7 +236,7 @@ try {
   assert.equal(await guest('getComputedStyle(document.body).scrollbarWidth'), 'none')
   await guest('document.querySelector("#counter").click()')
   assert.equal(await guest('document.querySelector("#counter").textContent'), '1')
-  assert.equal(await evaluate('shown("[data-file-view-tabs] [aria-selected=true]").textContent'), 'Preview')
+  assert.equal(await evaluate('shown("[data-file-toolbar] [data-pane-view]").textContent'), 'Preview')
   assert.equal(await evaluate('shown("[data-files-pane]").innerText.includes("Showing the first")'), false)
   const url = await guest('location.href')
   await guest('localStorage.setItem("preview-only","isolated")')
@@ -300,6 +307,8 @@ try {
   await openChat(sessionTitles[0])
   await assertRetained('switching back to the original conversation keeps the guest and its in-page state')
   console.log('PASS: HTML guest survives host focus, file-tab switches, rail folding and conversation switches')
+  await click('[data-file-toolbar] [data-pane-more]')
+  await wait(`shown('[aria-label="Open in embedded browser"]')`, 'HTML actions')
   await click('[aria-label="Open in embedded browser"]')
   await wait('document.querySelector("[data-browser-consent]")', 'browser consent preserves pending URL')
   // Consent remains the browser's existing one-time user action.

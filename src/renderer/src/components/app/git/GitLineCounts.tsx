@@ -20,8 +20,8 @@ export function GitLineTotals({ totals, summary = true, compact = false }: {
   const { added, removed, excluded } = totals
   const description = summary ? t('git.statsSummary', { added, removed, excluded }) : t('git.lineCounts', { added, removed })
   return <span data-git-file-stats data-git-added={added} data-git-removed={removed} className={`inline-flex shrink-0 items-center gap-1.5 font-mono tabular-nums ${compact ? 'text-caption' : 'text-xs'}`} aria-label={description} title={description}>
-    {!compact || added > 0 ? <span className={compact ? 'text-git-tree-added' : 'text-emerald-600 dark:text-emerald-400'}>+{added}</span> : null}
-    {!compact || removed > 0 ? <span className={compact ? 'text-git-tree-removed' : 'text-rose-600 dark:text-rose-400'}>−{removed}</span> : null}
+    {!compact || added > 0 ? <span className={compact ? 'text-git-tree-added' : 'text-success-text'}>+{added}</span> : null}
+    {!compact || removed > 0 ? <span className={compact ? 'text-git-tree-removed' : 'text-error-text'}>−{removed}</span> : null}
     {excluded ? <span className="text-muted-foreground">*</span> : null}
   </span>
 }

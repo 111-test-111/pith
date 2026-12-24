@@ -1,0 +1,44 @@
+/* Preserve the 1px border box shared by docked and fullscreen layouts. Paint
+ * only one hairline inside it: Chromium can round a fractional border-image
+ * width down to zero, so trim the gradient rather than shrinking the image. */
+.app-divider {
+  --edge-ink: var(--border-l2);
+  border-color: var(--edge-ink);
+}
+.app-divider.border-b { --edge-direction: to top; }
+.app-divider.border-t { --edge-direction: to bottom; }
+.app-title-rule {
+  --edge-direction: to top;
+  --edge-ink: var(--border-l3);
+  border-bottom: 1px solid var(--edge-ink);
+}
+.app-sidebar-rule {
+  --edge-ink: var(--border-l3);
+  border-right-color: var(--edge-ink);
+  /* Keep the hairline flush with the sidebar. Any unused part of the 1px
+   * slot must face the conversation, not separate the wash from the line. */
+  border-image: linear-gradient(to left,
+    transparent calc(1px - var(--app-frame-width)), var(--edge-ink) 0) 1;
+}
+.app-rail-rule {
+  --edge-direction: to right;
+  --edge-ink: var(--border-l4);
+  border-left-color: var(--edge-ink);
+}
+:is(.app-divider, .app-title-rule, .app-rail-rule) {
+  border-image: linear-gradient(var(--edge-direction),
+    var(--edge-ink) var(--app-frame-width), transparent var(--app-frame-width)) 1;
+}
+:is(.app-sidebar-rule, .app-rail-rule).app-edge-active {
+  --edge-ink: var(--text-caption);
+}
+
+/* Blend the Mac seam against the opaque conversation, never the desktop.
+ * Paint that backing only beneath the reserved divider, not the whole sidebar. */
+:root[data-platform='darwin'] .workspace-window[data-sidebar-material] .app-sidebar-rule {
+  background: linear-gradient(var(--surface-base) 0 0) right / 1px 100% no-repeat border-box;
+}
+:root[data-platform='win32'] .app-sidebar-rule:not(.app-edge-active) {
+  border-image: none;
+  border-right-color: transparent;
+}

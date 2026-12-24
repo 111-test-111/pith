@@ -32,7 +32,9 @@ Every explicit `session_info` entry, including an empty manual clear or a CLI/ex
 
 ## Appearance
 
-Settings → Appearance → Tint sidebar applies a soft gradient based on the interface accent to the docked sidebar, hover preview and narrow-window sheet. The background remains opaque in both states. The preference defaults to on. `lib/sidebar-tint.ts` keeps the former `pi-app:sidebar-glass` storage key to preserve existing choices. The tint extends to the top of the sidebar. The conversation title keeps the opaque conversation background.
+The docked sidebar uses the platform material by default: macOS vibrancy with a neutral wash, or an opaque sidebar on other platforms and in fullscreen. Reduced transparency thickens the macOS wash. The conversation always uses an opaque canvas.
+
+Settings → Appearance → Tint sidebar adds a gradient based on the interface accent. Explicitly turning tint off selects a solid background. The default and solid states both display an unchecked box. `lib/sidebar-tint.ts` reads the original `pi-app:sidebar-glass` key so existing on/off choices are retained.
 
 ## Archive and delete
 

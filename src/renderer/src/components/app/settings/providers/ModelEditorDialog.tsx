@@ -611,7 +611,7 @@ export function ModelEditorDialog({
                 placeholder={target.kind === 'override' ? placeholder(base?.maxTokens ?? 0, '—') : '16384'} classNames={FORM_INPUT_LABEL} />
           </div>
 
-          <div className="border-t border-border/60 pt-4">
+          <div className="border-t app-divider pt-4">
             <p className={FORM_FIELD_HEADING}>{t('settings.pricing')}</p>
             <div data-form-items className="grid grid-cols-2 gap-5">
               {COST_FIELDS.map(({ key, labelKey }) => (

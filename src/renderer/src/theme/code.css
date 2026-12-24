@@ -1,0 +1,133 @@
+/* Pith's default Shiki registrations emit the same CSS variable names in both
+ * modes. Resolve them on the nearest palette, including the Settings samples. */
+:root,
+[data-code-theme-preview='light'] {
+  --code-bg: var(--ink-50);
+  --code-banner: var(--ink-50);
+  --code-inline: var(--gray-50);
+  --code-highlight: rgb(59 130 246 / 8%);
+  /* Preserve the source hues but deepen light-mode syntax for small text on
+   * both the code canvas and tinted diff rows. User-selected themes opt out. */
+  --shiki-token-constant: #186cb8;
+  --shiki-token-string: #247934;
+  --shiki-token-comment: #646a70;
+  --shiki-token-keyword: #c32e62;
+  --shiki-token-parameter: #b64609;
+  --shiki-token-function: #6741d9;
+  --shiki-token-string-expression: #267937;
+  --shiki-token-punctuation: #495057;
+  --shiki-token-link: #1569b7;
+
+  --code-diff-add: rgb(34 197 94 / 8%);
+  --code-diff-delete: rgb(236 19 19 / 8%);
+  --diff-add-bg: #e6f4e7;
+  --diff-add-gutter: #edf7ed;
+  --diff-add-marker: #01a241;
+  --diff-delete-bg: #fce6e2;
+  --diff-delete-gutter: #fdece9;
+  --diff-delete-marker: #ba2723;
+
+  --json-hover: rgb(60 64 67 / 4%);
+  --json-icon: #5f6368;
+  --json-keyword: #1c00cf;
+  --json-number: #1c00cf;
+  --json-property: #881391;
+  --json-punctuation: #202124;
+  --json-string: #c41a16;
+}
+
+.dark,
+[data-code-theme-preview='dark'] {
+  --code-bg: var(--ink-900);
+  --code-banner: var(--ink-850);
+  --code-inline: var(--gray-800);
+  --code-highlight: rgb(59 130 246 / 14%);
+  --shiki-token-constant: #4dabf7;
+  --shiki-token-string: #69db7c;
+  --shiki-token-comment: #adb5bd;
+  --shiki-token-keyword: #faa2c1;
+  --shiki-token-parameter: #ffa94d;
+  --shiki-token-function: #b197fc;
+  --shiki-token-string-expression: #8ce99a;
+  --shiki-token-punctuation: #ced4da;
+  --shiki-token-link: #74c0fc;
+
+  --code-diff-add: rgb(34 197 94 / 12%);
+  --code-diff-delete: rgb(242 90 90 / 12%);
+  --diff-add-bg: #1f3124;
+  --diff-add-gutter: #132016;
+  --diff-add-marker: #41c977;
+  --diff-delete-bg: #3c1f1b;
+  --diff-delete-gutter: #28130e;
+  --diff-delete-marker: #fa423e;
+
+  --json-hover: rgb(232 234 237 / 5%);
+  --json-icon: #9aa0a6;
+  --json-keyword: #99c8ff;
+  --json-number: #99c8ff;
+  --json-property: #5db0d7;
+  --json-punctuation: #e8eaed;
+  --json-string: #f28b82;
+}
+
+:root, .dark, [data-code-theme-preview] {
+  --shiki-foreground: var(--text-primary);
+  --shiki-background: var(--code-bg);
+  --document-selection: rgb(59 130 246 / 40%);
+}
+
+@theme inline {
+  --color-code-bg: var(--code-bg);
+  --color-code-banner: var(--code-banner);
+  --color-code-highlight: var(--code-highlight);
+  --color-json-hover: var(--json-hover);
+  --color-json-icon: var(--json-icon);
+}
+
+/* Full file comparisons have opaque gutters and markers. Fenced snippets
+ * keep the code surface underneath a translucent change tint, also in split view. */
+[data-diff-change='added'] {
+  background-color: var(--diff-add-bg);
+  --diff-gutter-bg: var(--diff-add-gutter);
+  --diff-marker: var(--diff-add-marker);
+}
+[data-diff-change='removed'] {
+  background-color: var(--diff-delete-bg);
+  --diff-gutter-bg: var(--diff-delete-gutter);
+  --diff-marker: var(--diff-delete-marker);
+}
+[data-diff-change] > [data-diff-number] {
+  background-color: var(--diff-gutter-bg);
+  color: color-mix(in srgb, var(--diff-marker) 65%, var(--text-primary));
+}
+[data-diff-change] > [data-diff-number]:first-child {
+  box-shadow: inset 3px 0 0 var(--diff-marker);
+}
+[data-diff-change] > [data-diff-sign] { color: var(--diff-marker); }
+
+[data-code-block] {
+  --diff-add-bg: var(--code-diff-add);
+  --diff-delete-bg: var(--code-diff-delete);
+  --diff-add-gutter: transparent;
+  --diff-delete-gutter: transparent;
+}
+[data-code-diff='added'] { background-color: var(--code-diff-add); }
+[data-code-diff='removed'] { background-color: var(--code-diff-delete); }
+
+[data-file-json-tree] { color: var(--json-punctuation); }
+[data-file-json-tree] [data-json-key] { color: var(--json-property); }
+[data-file-json-tree] [data-json-value='string'] { color: var(--json-string); }
+[data-file-json-tree] [data-json-value='number'] { color: var(--json-number); }
+[data-file-json-tree] :is([data-json-value='boolean'], [data-json-value='null']) { color: var(--json-keyword); }
+
+/* Keep document selections independent of the configurable UI accent. PDF.js
+ * paints text on the canvas: only tint its transparent text overlay, never br. */
+:is([data-file-source], [data-file-markdown-content], [data-file-json-tree],
+    [data-file-notebook], [data-file-table-viewport], [data-file-subtitle],
+    [data-agent-code], [data-code-block-pre], [data-diff-body])::selection {
+  background-color: var(--document-selection);
+}
+[data-file-pdf] .textLayer span::selection {
+  background-color: var(--document-selection);
+  color: transparent;
+}

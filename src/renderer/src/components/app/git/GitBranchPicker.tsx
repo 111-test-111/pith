@@ -51,11 +51,11 @@ export function GitBranchPicker({ state, store, disabled }: { state: GitState; s
       }
     })
   }
-  return <MorphPopover open={open} onOpenChange={openChange} className="min-w-10 max-w-full flex-1">
+  return <MorphPopover open={open} onOpenChange={openChange} className="min-w-10 max-w-full">
     <MorphPopoverTrigger>
-      <Button variant="ghost" size="sm" className="app-picker-trigger app-picker-hover-frame w-full min-w-0 max-w-full justify-start gap-1 px-1.5 text-xs" aria-label={t('git.switchBranch')} title={repo.branch ?? t('git.detached')} disabled={disabled || !repo.head}><GitFork aria-hidden className="size-3.5 shrink-0" /><span className="min-w-0 truncate">{repo.branch ?? t('git.detached')}</span><ChevronDown aria-hidden className="size-3 shrink-0 text-muted-foreground" /></Button>
+      <Button variant="ghost" size="sm" className="app-picker-trigger app-picker-hover-frame w-full min-w-0 max-w-full justify-start gap-1 px-1.5 text-xs @max-[20rem]/sidebar-pane:px-1" aria-label={t('git.switchBranch')} title={open ? undefined : repo.branch ?? t('git.detached')} disabled={disabled || !repo.head}><GitFork aria-hidden className="size-3.5 shrink-0 @max-[20rem]/sidebar-pane:hidden" /><span className="min-w-0 truncate">{repo.branch ?? t('git.detached')}</span><ChevronDown aria-hidden className="size-3 shrink-0 text-muted-foreground" /></Button>
     </MorphPopoverTrigger>
-    <MorphPopoverContent side="bottom" align="start" matchTriggerWidth>
+    <MorphPopoverContent side="bottom" align="start" matchTriggerWidth className="min-w-60">
       <div data-git-branches className="@container/branches">
         <Combobox open value={repo.branch ?? ''} onValueChange={select}>
           <ComboboxInput
@@ -70,11 +70,11 @@ export function GitBranchPicker({ state, store, disabled }: { state: GitState; s
             </ComboboxItem>)}
             {state.branches.length || !state.branchesLoading ? <ComboboxEmpty className="py-4">{t('git.noMatchingBranches')}</ComboboxEmpty> : null}
           </ComboboxList>
-          <div role="group" aria-label={t('git.createBranch')} className="border-t border-border/60 p-1.5">
+          <div role="group" aria-label={t('git.createBranch')} className="border-t app-divider p-1.5">
             {creating ? <form data-git-create-branch className="space-y-2 p-1.5" onSubmit={event => { event.preventDefault(); void create() }}>
               <Input ref={branchInput} label={t('git.branchName')} aria-label={t('git.branchName')} classNames={{ ...FORM_INPUT_LABEL, label: `${FORM_INPUT_LABEL.label} text-xs` }} value={name} onChange={value => { setName(value); if (state.actionError) store.dismissError() }} disabled={pending} spellCheck={false} autoComplete="off" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelCreate() } }} />
               <p className="text-xs text-muted-foreground">{t('git.createBranchHint')}</p>
-              {state.actionError ? <p role="alert" className="text-xs text-destructive">{t(`git.error.${state.actionError.code}`)}</p> : null}
+              {state.actionError ? <p role="alert" className="text-xs text-error-text">{t(`git.error.${state.actionError.code}`)}</p> : null}
               <div className="flex flex-wrap justify-end gap-2 [&>button]:max-w-full [&>button]:px-1.5"><Button type="button" variant="ghost" size="sm" className="h-7 text-xs" disabled={pending} onClick={cancelCreate}>{t('common.cancel')}</Button><Button type="submit" data-git-create-confirm size="sm" className="h-7 text-xs" disabled={disabled || pending || !name.trim()}><span className="truncate">{t(pending ? 'git.working' : 'git.createBranch')}</span></Button></div>
             </form> : <Button variant="ghost" size="sm" className={`h-auto w-full justify-start gap-2 ${PANE_PICKER_ROW}`} disabled={disabled || !repo.head} onClick={() => { store.dismissError(); setCreating(true) }}><Plus aria-hidden className="size-3.5 shrink-0" /><span className="truncate">{t('git.createBranch')}</span></Button>}
           </div>

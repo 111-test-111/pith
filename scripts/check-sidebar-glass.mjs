@@ -19,17 +19,18 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const fixturePath = '/__sidebar-glass-check.html'
 const fixture = `<!doctype html><html><body><div id="root"></div><script type="module">
 import React from 'react';import {createRoot} from 'react-dom/client';import {flushSync} from 'react-dom';
-import {AnimatedSidebarProvider,AnimatedSidebar,AnimatedSidebarContent,AnimatedSidebarInset} from '/src/components/motion/animated-sidebar.tsx';
+import {AnimatedSidebarProvider,AnimatedSidebar,AnimatedSidebarContent,AnimatedSidebarInset,useIsSidebarMobile} from '/src/components/motion/animated-sidebar.tsx';
 import {WindowTitlebar} from '/src/components/app/WindowTitlebar.tsx';
-import {useSidebarTint} from '/src/lib/sidebar-tint.ts';
+import {useSidebarTint,useSidebarTintMode} from '/src/lib/sidebar-tint.ts';
 import '/src/styles.css';
 window.pi={platform:'darwin'};document.documentElement.dataset.platform='darwin';
 const sessions=['Refactor the rewind engine','Fix sidebar drag reorder','Write release notes','Investigate terminal flicker','Update beUI components'];
 function Shell(){
-  const [tint,setTint]=useSidebarTint();window.setTint=setTint;
-  return React.createElement(AnimatedSidebarProvider,{className:'h-full'},
-    React.createElement(AnimatedSidebar,{ariaLabel:'Sessions',collapsible:'offcanvas',panelClassName:'h-full'},
-      React.createElement(AnimatedSidebarContent,{className:tint?'workspace-sidebar-tint':''},
+  const [tint,setTint]=useSidebarTint();window.setTint=setTint;window.tint=tint;
+  const mode=useSidebarTintMode(),mobile=useIsSidebarMobile();
+  return React.createElement(AnimatedSidebarProvider,{className:'workspace-window h-full bg-background','data-sidebar-material':(!mobile&&mode!=='off')||undefined},
+    React.createElement(AnimatedSidebar,{ariaLabel:'Sessions',collapsible:'offcanvas',panelClassName:'h-full bg-transparent'},
+      React.createElement(AnimatedSidebarContent,{className:'workspace-sidebar','data-sidebar-tint':mode},
         sessions.map(label=>React.createElement('div',{key:label,style:{padding:'10px 8px',fontSize:13}},label)))),
     React.createElement(AnimatedSidebarInset,{className:'overflow-hidden bg-background'},
       React.createElement(WindowTitlebar),
@@ -39,10 +40,18 @@ window.checkRoot=createRoot(document.getElementById('root'));flushSync(()=>windo
 window.read=()=>{
   const content=document.querySelector('[data-slot="sidebar-content"]');
   const title=getComputedStyle(document.querySelector('[data-window-titlebar]'));
+  const alpha=el=>{
+    const ctx=document.createElement('canvas').getContext('2d');
+    ctx.fillStyle=getComputedStyle(el).backgroundColor;ctx.fillRect(0,0,1,1);
+    return ctx.getImageData(0,0,1,1).data[3];
+  };
   return {
+    tint:window.tint,
     gradient:getComputedStyle(content).backgroundImage,
-    base:getComputedStyle(content.parentElement).backgroundColor,
-    title:[title.backgroundColor,title.backgroundImage,title.backdropFilter,getComputedStyle(document.body).backgroundColor],
+    base:getComputedStyle(content).backgroundColor,
+    alpha:alpha(content),
+    backing:[content.parentElement,document.querySelector('.workspace-window'),document.body,document.documentElement].map(alpha),
+    title:[title.backgroundColor,title.backgroundImage,title.backdropFilter,getComputedStyle(document.querySelector('main')).backgroundColor],
     stored:localStorage.getItem('pi-app:sidebar-glass')
   };
 };
@@ -96,17 +105,45 @@ try {
   const read = () => evaluate('window.read()')
   const toggle = async value => {
     await evaluate(`window.setTint(${value})`)
-    await waitFor(`(window.read().gradient !== 'none') === ${value}`)
+    await waitFor(`window.read().tint === ${value}`)
     return read()
   }
-  const on = await read()
-  assert.equal(on.stored, null, 'fresh profile has no stored value')
-  assert.match(on.gradient, /linear-gradient/)
+  const transparency = value => send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value }] })
+  await transparency('no-preference')
+  const fresh = await read()
+  assert.equal(fresh.stored, null, 'fresh profile has no stored value')
+  assert.equal(fresh.tint, false)
+  assert.match(fresh.gradient, /linear-gradient/)
+  assert.ok(Math.abs(fresh.alpha - 255 * 0.4) <= 1)
+  assert.deepEqual(fresh.backing, [0, 0, 0, 0], 'nothing blocks native vibrancy')
+  assert.equal(fresh.title[0], fresh.title[3], 'the title stays on the conversation base')
+  await evaluate(`document.documentElement.dataset.accent='rose'`)
+  assert.deepEqual(await read(), fresh, 'default material is independent of the accent')
+  await evaluate(`delete document.documentElement.dataset.accent`)
+  await transparency('reduce')
+  const reduced = await read()
+  assert.equal(reduced.gradient, 'none')
+  assert.ok(Math.abs(reduced.alpha - 255 * 0.9) <= 1, 'reduced transparency thickens the material')
+  await transparency('no-preference')
+  await evaluate(`document.documentElement.setAttribute('data-window-fullscreen','')`)
+  assert.equal((await read()).alpha, 255, 'native fullscreen is opaque')
+  await evaluate(`document.documentElement.removeAttribute('data-window-fullscreen')`)
+  for (const platform of ['linux', 'win32']) {
+    await evaluate(`document.documentElement.dataset.platform='${platform}'`)
+    const fallback = await read()
+    assert.equal(fallback.alpha, 255)
+    assert.equal(fallback.gradient, 'none')
+    assert.equal(fallback.title[0], platform === 'win32' ? fallback.base : fallback.title[3])
+  }
+  await evaluate(`document.documentElement.dataset.platform='darwin'`)
+  const on = await toggle(true)
+  assert.notEqual(on.gradient, fresh.gradient, 'explicit on overlays the user accent')
   await shoot('light-on.png')
   await evaluate(`document.documentElement.classList.add('dark')`)
   const dark = await read()
   assert.notEqual(dark.gradient, on.gradient, 'dark mode retints the sidebar')
   assert.notEqual(dark.base, on.base)
+  assert.ok(Math.abs(dark.alpha - 255 * 0.5) <= 1)
   await shoot('dark-on.png')
   await evaluate(`document.documentElement.dataset.accent='rose'`)
   const rose = await read()
@@ -120,6 +157,7 @@ try {
   const off = await read()
   assert.equal(off.gradient, 'none')
   assert.equal(off.stored, 'off')
+  assert.equal(off.alpha, 255, 'explicit off restores the solid sidebar')
   assert.deepEqual(off.title, on.title, 'the light titlebar stays unchanged')
   await shoot('light-off.png')
   const restored = await toggle(true)
@@ -132,14 +170,20 @@ try {
     await pause(300)
     return read()
   }
+  assert.deepEqual(await reload(), on, 'a saved on preference survives a reload')
   await toggle(false)
   assert.deepEqual(await reload(), off, 'a saved off preference survives a reload')
   await evaluate(`localStorage.setItem('pi-app:sidebar-glass','banana')`)
-  assert.equal((await reload()).gradient, on.gradient, 'an invalid preference falls back to enabled')
+  assert.equal((await reload()).gradient, fresh.gradient, 'an invalid preference restores the platform material')
 
   await send('Emulation.setDeviceMetricsOverride', { width: 480, height: 860, deviceScaleFactor: 1, mobile: false })
   await waitFor(`!!document.querySelector('[data-mobile="true"] [data-slot="sidebar-content"]')`)
-  assert.equal((await read()).gradient, on.gradient, 'the sheet uses the same tint')
+  const sheet = await read()
+  assert.equal(sheet.alpha, 255, 'the sheet always has a solid base')
+  assert.equal(sheet.gradient, 'none')
+  const tintedSheet = await toggle(true)
+  assert.match(tintedSheet.gradient, /linear-gradient/, 'explicit tint also applies to the sheet')
+  assert.equal(tintedSheet.alpha, 255)
   assert.deepEqual((await toggle(false)).title, on.title)
   await send('Emulation.clearDeviceMetricsOverride')
   await waitFor(`!!document.querySelector('[data-slot="sidebar"]')`)

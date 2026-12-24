@@ -40,7 +40,7 @@
   position: absolute;
   grid-area: 2 / 1;
   /* The overlay covers live messages, including when the theme falls back. */
-  background-color: var(--popover, var(--background));
+  background-color: var(--surface-layer-1);
   inset: var(--session-inset-y) var(--panel-edge) var(--session-inset-y) auto;
   height: fit-content;
   max-height: calc(100% - 2 * var(--session-inset-y));
@@ -97,6 +97,17 @@
     overflow: hidden;
     transition-property: width, color, background-color;
   }
+}
+
+/* The trigger's hit area spans the trailing controls, but its box ends before
+ * them. Paint feedback on the whole row, except for the separate stop action. */
+.session-activity-row:has([data-activity-trigger]:active) {
+  background-color: var(--interactive-active);
+}
+[data-activity-trigger]:focus-visible { box-shadow: none; }
+.session-activity-row:has([data-activity-trigger]:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 @property --activity-angle {

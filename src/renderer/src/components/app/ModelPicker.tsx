@@ -128,7 +128,7 @@ export function ModelPicker({
   const { t } = useI18n()
   const rowClassName = cn(
     'flex h-auto w-full min-w-0 items-center justify-between gap-2 px-2.5 py-1.5 text-left font-normal leading-ui-tight focus-visible:ring-offset-0',
-    'aria-selected:bg-primary/10 aria-selected:text-foreground aria-checked:bg-primary/10 aria-checked:text-foreground',
+    'aria-selected:bg-interactive-hover aria-selected:text-foreground aria-checked:bg-interactive-hover aria-checked:text-foreground',
     textClassName
   )
   const rootRef = useRef<HTMLDivElement>(null)
@@ -401,7 +401,7 @@ export function ModelPicker({
       }}
       className={cn(
         portal ? 'fixed z-[110]' : 'absolute left-0 z-20',
-        'flex max-h-[min(22rem,var(--model-picker-available-height,100vh))] w-104 max-w-[calc(100vw-1rem)] flex-col rounded-card bg-background leading-ui-tight shadow-overlay-menu outline-none',
+        'flex max-h-[min(22rem,var(--model-picker-available-height,100vh))] w-104 max-w-[calc(100vw-1rem)] flex-col rounded-card app-menu-surface leading-ui-tight shadow-overlay-menu outline-none',
         grouped.length > 1 && 'h-88',
         !portal && (placement === 'top' ? 'bottom-full mb-2' : 'top-full mt-2'),
         textClassName
@@ -434,7 +434,7 @@ export function ModelPicker({
                       setSubmenu(null)
                       setBrowsedProvider(providerId)
                     }}
-                    className="size-9 shrink-0 aria-pressed:bg-primary/15 aria-pressed:text-primary focus-visible:ring-offset-0"
+                    className="size-9 shrink-0 aria-pressed:bg-surface-selected aria-pressed:text-foreground focus-visible:ring-offset-0"
                   >
                     <ProviderIcon providerId={providerId} name={providerName} size={20} inheritFontSize />
                   </Button>
@@ -486,14 +486,14 @@ export function ModelPicker({
                           <span data-model-meta className="min-w-0 truncate" title={description}>{description}</span>
                         </span>
                       </span>
-                      {selected ? <Check aria-hidden="true" className="size-4 shrink-0 text-primary" /> : null}
+                      {selected ? <Check aria-hidden="true" className="size-4 shrink-0 text-foreground" /> : null}
                     </Button>
                   )
                 })}
               </div>
             </div>
             {onInheritModel ? (
-              <div className="mt-auto shrink-0 border-t border-border/70 px-2 py-1.5">
+              <div className="mt-auto shrink-0 border-t app-divider px-2 py-1.5">
                 <Button variant="ghost"
                   role="option"
                   aria-selected={value === null}
@@ -501,7 +501,7 @@ export function ModelPicker({
                   className={rowClassName}
                 >
                   <span className="truncate">{inheritLabel ?? t('model.choose')}</span>
-                  {value === null ? <Check aria-hidden="true" className="size-4 shrink-0 text-primary" /> : null}
+                  {value === null ? <Check aria-hidden="true" className="size-4 shrink-0 text-foreground" /> : null}
                 </Button>
               </div>
             ) : null}
@@ -527,7 +527,7 @@ export function ModelPicker({
                   left: submenuPosition.left,
                   transformOrigin: submenuSide === 'right' ? 'center left' : 'center right'
                 }}
-                className="absolute z-10 max-h-[calc(100vh-1rem)] w-44 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-card bg-background p-1.5 shadow-overlay-menu"
+                className="absolute z-10 max-h-[calc(100vh-1rem)] w-44 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-card app-menu-surface p-1.5 shadow-overlay-menu"
               >
                 <div aria-hidden="true" className="px-2.5 pb-1 pt-1.5 font-medium text-foreground">
                   {t('model.thinkingTitle')}
@@ -540,7 +540,7 @@ export function ModelPicker({
                     className={rowClassName}
                   >
                     <span className="truncate">{inheritThinkingLabel ?? inheritLabel ?? t('model.choose')}</span>
-                    {thinkingLevel === null ? <Check aria-hidden="true" className="size-4 shrink-0 text-primary" /> : null}
+                    {thinkingLevel === null ? <Check aria-hidden="true" className="size-4 shrink-0 text-foreground" /> : null}
                   </Button>
                 ) : null}
                 {availableThinkingLevels.map((level) => (
@@ -553,7 +553,7 @@ export function ModelPicker({
                     className={rowClassName}
                   >
                     <span className="truncate">{levelLabel(t, level)}</span>
-                    {level === thinkingLevel ? <Check aria-hidden="true" className="size-4 shrink-0 text-primary" /> : null}
+                    {level === thinkingLevel ? <Check aria-hidden="true" className="size-4 shrink-0 text-foreground" /> : null}
                   </Button>
                 ))}
               </motion.div>

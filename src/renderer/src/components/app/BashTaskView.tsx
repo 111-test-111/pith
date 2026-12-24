@@ -7,6 +7,7 @@ import { bashTaskLive, bashTaskStatus, useBashTask, useBashTaskAvailable } from 
 import { useI18n } from '@/i18n'
 import { useCappedListFade } from '@/lib/hooks/use-capped-list-fade'
 import { TRANSCRIPT_ROW_WIDTH } from '@/lib/transcript-rhythm'
+import { cn } from '@/lib/utils'
 import type { BashTaskDTO } from '../../../../shared/types'
 
 /**
@@ -80,7 +81,9 @@ export function BashOutput({ task, compact = false }: { task: BashTaskDTO; compa
         </>}
         {task.exitCode != null ? <span>{t('bashTask.exitCode', { code: task.exitCode })}</span> : null}
         {!compact && bashTaskLive(task) ? <Button variant="destructive" size="sm" disabled={stopping || task.status === 'stopping'} onClick={() => void stop()}>{t('bashTask.stop')}</Button> : null}
-        <Button variant="ghost" size="sm" data-bash-open-log="" className={compact ? 'h-6 px-1.5' : 'hover:bg-transparent'} onClick={() => void window.pi.openPath(task.logPath).then((message) => { if (message) setError(true) }).catch(() => setError(true))}>{t('bashTask.openLog')}</Button>
+        <Button variant="ghost" size="sm" data-bash-open-log=""
+          className={cn('hover:bg-transparent active:bg-transparent active:text-foreground', compact && 'h-6 px-1.5')}
+          onClick={() => void window.pi.openPath(task.logPath).then((message) => { if (message) setError(true) }).catch(() => setError(true))}>{t('bashTask.openLog')}</Button>
       </div>
       {error ? <p className="text-xs text-destructive" role="status">{t('bashTask.operationFailed')}</p> : null}
       {truncated || task.logTruncated ? <p className="text-xs text-muted-foreground">{t(task.logTruncated ? 'bashTask.logCapped' : 'bashTask.outputTruncated')}</p> : null}

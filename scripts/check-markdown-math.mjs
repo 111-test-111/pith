@@ -519,13 +519,13 @@ $$x^2$$
         baselineVariation: Math.max(...baselines) - Math.min(...baselines),
         ruleWidth: rule.borderBlockStartWidth,
         shading: [...first.querySelectorAll('thead, tbody, tr, th, td')].map(node => getComputedStyle(node).backgroundColor),
-        headerMatchesRule: [...prose.cells].every(cell => getComputedStyle(cell).borderBlockStart === rule.borderBlockStart),
-        fineRows: [...code.cells].every(cell => {
+        hairlines: [...prose.cells, ...code.cells].every(cell => {
           const style = getComputedStyle(cell)
-          return style.borderBlockStartStyle === 'solid' && (window.devicePixelRatio >= 2
-            ? parseFloat(style.borderBlockStartWidth) < parseFloat(rule.borderBlockStartWidth)
-            : style.borderBlockStartColor !== rule.borderBlockStartColor)
+          return style.borderBlockStartStyle === 'solid' && style.borderBlockStartWidth === (window.devicePixelRatio >= 2 ? '0.5px' : '1px')
         }),
+        header: getComputedStyle(prose.cells[0]).borderBlockStartColor,
+        body: getComputedStyle(code.cells[0]).borderBlockStartColor,
+        dark: document.documentElement.classList.contains('dark'),
         frameWidths: [first, first.parentElement, ...first.querySelectorAll('th, td')].map(node => {
           const style = getComputedStyle(node)
           const widths = [style.borderInlineStartWidth, style.borderInlineEndWidth, style.borderBlockEndWidth]
@@ -544,8 +544,9 @@ $$x^2$$
     assert.ok(geometry.baselineVariation < 0.5, `${surface}: tall math and text share the first baseline`)
     assert.equal(geometry.ruleWidth, '1px', `${surface}: standalone Markdown rule stays visible`)
     assert.ok(geometry.shading.every(color => color === 'rgba(0, 0, 0, 0)'), `${surface}: no header or row shading`)
-    assert.ok(geometry.headerMatchesRule, `${surface}: header separator matches the Markdown rule`)
-    assert.ok(geometry.fineRows, `${surface}: body rows have finer separators`)
+    assert.ok(geometry.hairlines, `${surface}: all table dividers occupy one hairline`)
+    assert.equal(geometry.header, geometry.dark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(0, 0, 0, 0.12)', `${surface}: stronger header separator`)
+    assert.equal(geometry.body, geometry.dark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.1)', `${surface}: subtle body separators`)
     assert.ok(geometry.frameWidths.flat().every(width => width === '0px'), `${surface}: no outer frame or vertical separators`)
   }
   await render(tableSource, true, 320)

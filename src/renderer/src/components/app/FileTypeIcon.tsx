@@ -1,14 +1,15 @@
 import { memo } from 'react'
-import { fileIconArtwork } from '@/lib/file-icons'
+import { fileIconArtwork, type FileIconContext } from '@/lib/file-icons'
 import { FILE_ICON_SIZE } from '@/lib/icon-metrics'
 
 /** File trees, tabs and cards share the same offline artwork lookup. */
-export const FileTypeIcon = memo(function FileTypeIcon({ path, variant = 'tree', className }: {
+export const FileTypeIcon = memo(function FileTypeIcon({ path, context, variant = 'tree', className }: {
   path: string
+  context?: FileIconContext
   variant?: keyof typeof FILE_ICON_SIZE
   className?: string
 }) {
-  const { family, src } = fileIconArtwork(path)
+  const { family, src } = fileIconArtwork(path, context)
   return (
     <img
       src={src}

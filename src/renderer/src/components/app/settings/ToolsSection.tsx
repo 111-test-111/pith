@@ -194,7 +194,7 @@ function ToolTab({ tool }: { tool: ToolInfoDTO }) {
           aria-hidden
           className={cn(
             'size-1.5 shrink-0 rounded-full',
-            access.available ? 'bg-primary' : 'bg-muted-foreground/40'
+            access.available ? 'bg-status-success' : 'bg-muted-foreground/40'
           )}
         />
       </TabsTrigger>
@@ -228,7 +228,7 @@ function ToolDetail({ tool }: { tool: ToolInfoDTO }) {
           data-tool-access={access.state}
           className={cn(
             'rounded-control px-2 py-0.5 text-caption',
-            access.available ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'
+            access.available ? 'bg-status-success/10 text-success-text' : 'bg-muted text-muted-foreground'
           )}
         >
           {t(access.key)}
@@ -249,7 +249,7 @@ function ToolDetail({ tool }: { tool: ToolInfoDTO }) {
           </p>
           <div
             data-tool-description
-            className="rounded-xl border border-border/70 bg-card px-3 py-2.5"
+            className="rounded-xl border border-border-l4 bg-card px-3 py-2.5"
           >
             <FadeScroll className="max-h-44">
               <p className="text-sm leading-ui text-muted-foreground">{description}</p>
@@ -268,7 +268,7 @@ function ToolDetail({ tool }: { tool: ToolInfoDTO }) {
           </span>
         </div>
         {fields.length > 0 ? (
-          <div data-tool-parameters className="divide-y divide-border/60 rounded-xl border border-border/70 bg-card">
+          <div data-tool-parameters className="divide-y-(length:--app-frame-width) divide-border-l2 rounded-xl border border-border-l4 bg-card">
             {fields.map((field) => (
               <div
                 key={field.name}

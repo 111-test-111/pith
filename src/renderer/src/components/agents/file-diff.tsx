@@ -128,6 +128,7 @@ export interface FileDiffProps {
   className?: string;
 }
 
+// local patch (pi-app): file comparison fills and gutters use theme/code.css.
 function ChangeCount({ value, type }: { value: number; type: "added" | "removed" }) {
   if (!value) return null;
   return (
@@ -135,8 +136,8 @@ function ChangeCount({ value, type }: { value: number; type: "added" | "removed"
       className={cn(
         "transcript-label tabular-nums",
         type === "added"
-          ? "text-emerald-600 dark:text-emerald-400"
-          : "text-rose-600 dark:text-rose-400",
+          ? "text-success-text"
+          : "text-error-text",
       )}
     >
       {type === "added" ? "+" : "−"}
@@ -336,16 +337,12 @@ export function FileDiff({
       className={cn(
         "grid min-h-[var(--app-line-code)]",
         side ? "grid-cols-[var(--diff-gutter)_1rem_minmax(0,1fr)]" : "grid-cols-[var(--diff-gutter)_var(--diff-gutter)_1rem_minmax(0,1fr)]",
-        type === "added" && "bg-emerald-500/[0.14]",
-        type === "removed" && "bg-rose-500/[0.14]",
-        key === activeChange && "ring-1 ring-inset ring-primary/60",
+        // Paint above the opaque line-number gutters, which cover an inset shadow.
+        key === activeChange && "outline-1 -outline-offset-1 outline-action-fill",
       )}>
-      {side !== "after" ? <span className="select-none pr-2 text-right tabular-nums text-muted-foreground/40">{line.oldLine}</span> : null}
-      {side !== "before" ? <span className="select-none pr-2 text-right tabular-nums text-muted-foreground/40">{line.newLine}</span> : null}
-      <span className={cn("select-none text-center text-muted-foreground/45",
-        type === "added" && "text-emerald-600 dark:text-emerald-400",
-        type === "removed" && "text-rose-600 dark:text-rose-400",
-      )}>
+      {side !== "after" ? <span data-diff-number="" className="select-none pr-2 text-right tabular-nums text-text-secondary">{line.oldLine}</span> : null}
+      {side !== "before" ? <span data-diff-number="" className="select-none pr-2 text-right tabular-nums text-text-secondary">{line.newLine}</span> : null}
+      <span data-diff-sign="" className="select-none text-center">
         {!line.continuation && (type === "added" ? "+" : type === "removed" ? "−" : "")}
       </span>
       <DiffCode code={line.content} tokens={lineTokens} marks={inlineRanges?.get(line)}
@@ -425,7 +422,7 @@ export function FileDiff({
           <div
             data-diff-body=""
             className={cn(
-              "overflow-hidden rounded-xl bg-muted/80",
+              "overflow-hidden rounded-xl bg-code-bg text-text-primary",
               bodyClassName,
               // local patch (pi-app): a headerless body is the panel, not a row
               // indented under its own disclosure header.

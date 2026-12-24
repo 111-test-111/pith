@@ -332,13 +332,7 @@ app.on('window-all-closed',()=>app.quit());`)
       await assertCorners('#heat-case button.size-3', expected.detail, shape, 'chart legend')
       await evaluate('document.activeElement.blur();window.scrollTo(0,0)')
       await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 }); await pause(180)
-      const sendRadius = parseFloat(await style('[aria-label="Send prompt"]', 'border-top-left-radius'))
-      assert.equal(
-        sendRadius,
-        parseFloat(expected.item),
-        'the composer send control takes the shared icon step, never the capsule step (got ' + sendRadius + ', expected ' + parseFloat(expected.item) + ')'
-      )
-      assert.equal(await style('[aria-label="Send prompt"]', 'corner-shape'), shape, 'the send control follows the active corner shape')
+      await assertCorners('[aria-label="Send prompt"]', expected.capsule, 'superellipse(1)', 'circular composer send control')
       // Defect 1: the pill LIST takes the scale's card step, never the capsule.
       // A tall vertical pill list (the Settings nav, the Tools/Skills/
       // Subagents/Extensions section lists) is much taller than it is wide, so
@@ -430,6 +424,13 @@ app.on('window-all-closed',()=>app.quit());`)
       assert.ok(frames.length > 4, 'entry frame sampler ran')
       assert.ok(nativeFrames(frames), 'dialog corners stay native on every entry frame: ' + JSON.stringify(frames))
       await assertCorners(dialog, expected.window, shape, 'portal dialog')
+      await evaluate(`document.documentElement.dataset.cornerStyle = 'round'`)
+      await assertCorners(dialog, expected.window, 'superellipse(1)', 'open portal follows rounded style')
+      await assertCorners('#inherit-child', '8px', 'superellipse(1)', 'inherited rounded control')
+      await assertCorners('#pseudo', '8px', 'superellipse(1)', 'rounded pseudo-element', '::after')
+      await assertCorners('#status-dot', expected.capsule, 'superellipse(1)', 'status dots remain circles')
+      await evaluate(`document.documentElement.dataset.cornerStyle = 'squircle'`)
+      await assertCorners(dialog, expected.window, shape, 'open portal returns to squircle')
       if (reduced) assert.ok(frames.every(f => f.transform === 'none'), 'reduced motion has no scale')
       assert.notEqual(await style(dialog, 'box-shadow'), 'none')
       if (!dark && !reduced) {

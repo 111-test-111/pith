@@ -167,10 +167,12 @@ try {
     },dark)
     await afterPaint()
     const before=await surface()
-    assert.notEqual(before.fill,before.pageFill,'editor fill is distinct from the page')
+    assert.equal(before.pageFill,dark ? 'rgb(21, 21, 23)' : 'rgb(255, 255, 255)', 'the chat gutter stays on the canvas')
+    assert.equal(before.fill,dark ? 'rgb(44, 44, 46)' : 'rgb(255, 255, 255)', 'the composer uses layer two; its edge and soft shadow separate it in light mode')
     assert.deepEqual(before.borders,Array(4).fill(`${frameWidth}px`))
-    assert.notEqual(before.color, 'rgba(0, 0, 0, 0)')
-    assert.notEqual(before.shadow,'none', 'the outer frame casts a soft shadow')
+    assert.equal(before.color, dark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.1)', 'one level-two stroke encloses the composer')
+    assert.match(before.shadow, /0px 4px 16px 0px/, 'the outer frame casts a short soft shadow')
+    assert.match(before.shadow, /0px 0px 24px 0px/, 'the composer also has a broad ambient shadow')
     assert.equal(before.transition,'0s')
     assert.deepEqual(before.editorEdges, [], 'the editor and its wrappers carry no painted lines at rest')
     await page.locator('[data-prompt-viewport]').hover()
@@ -185,9 +187,7 @@ try {
       getSelection().removeAllRanges();getSelection().addRange(range)
     })
     await afterPaint()
-    const focused=await surface()
-    assert.notEqual(focused.color,before.color,'focus highlights the composer border')
-    assert.deepEqual(focused,{...before,color:focused.color},'only the outer border color changes')
+    assert.deepEqual(await surface(),before,'focus keeps the composer frame unchanged')
     assert.ok(await page.evaluate(() => document.activeElement===window.surfaceEditor && getSelection().anchorNode===window.surfaceEditor),'native focus and selection survive')
     await page.evaluate(() => window.surfaceEditor.blur())
     await afterPaint()
@@ -463,16 +463,29 @@ try {
     const viewBounds = await viewport.boundingBox()
     assert.ok(bounds && viewBounds && bounds.y >= viewBounds.y && bounds.y + bounds.height <= viewBounds.y + viewBounds.height,
       'the control is already visible: ' + JSON.stringify({ bounds, viewBounds }))
-    await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+    const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2
+    assert.ok(await control.evaluate((node, point) => node.contains(document.elementFromPoint(point.x, point.y)), { x, y }),
+      'the visible control must receive the click')
+    await page.mouse.click(x, y)
   }
   const wheelAwayFromBottom = async () => {
-    // Leave follow mode while keeping the block header available for a pointer click.
-    await page.mouse.wheel(0, -120)
-    await page.waitForFunction(() => {
-      const v = document.querySelector('[data-slot="message-scroller"] section')
-      return v.scrollHeight - v.scrollTop - v.clientHeight > 100
-    })
-    return state()
+    // A newly visible turn can replace a 400px placeholder with a much shorter
+    // row. Only establish the reading anchor after that layout, never at a
+    // transient wheel offset or after the scroll range has clamped to the end.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const before = await state()
+      await page.mouse.wheel(0, -120)
+      await page.waitForFunction(previousHeight => {
+        const v = document.querySelector('[data-slot="message-scroller"] section')
+        return v.scrollHeight !== previousHeight || v.scrollHeight - v.scrollTop - v.clientHeight > 100
+      }, before.height)
+      await afterPaint()
+      await afterPaint()
+      const away = await state()
+      if (away.distance > 100) return away
+      assert.ok(away.height < before.height && away.distance <= 1, 'only a shorter scroll range may require another wheel gesture')
+    }
+    assert.fail('the reader must be above the live edge before toggling')
   }
 
   await page.goto(url + '?mermaid')

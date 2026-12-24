@@ -49,9 +49,22 @@
 .git-graph-body[data-has-commit='true'] { grid-template-areas: 'master' 'detail'; grid-template-rows: minmax(7rem, 42%) minmax(0, 1fr); }
 .git-graph-hash { display: none; }
 @container sidebar-pane (min-width: 32rem) { .git-graph-hash { display: inline; } }
-/* The Git header is one row: the branch chip truncates first, and the upstream
- * status — the widest optional group — steps aside before any group may wrap.
- * Above this width there is room for the counts beside the remote buttons. */
+/* Keep the view and file/branch context on one line. The popover lives
+ * outside the container, so the toolbar passes the compact choice to it. */
+@container sidebar-pane (max-width: 23rem) {
+  [data-file-toolbar] { --compact-toolbar: 1; }
+}
+@container sidebar-pane (max-width: 25rem) {
+  [data-git-toolbar] { --compact-toolbar: 1; }
+}
+/* Never show a clipped number as a smaller total. Keep the full counts
+ * available on hover when unusually large values need ellipses. */
+[data-git-summary] [data-git-file-stats] { min-width: 0; flex-shrink: 1; }
+[data-git-summary] [data-git-file-stats] > span { overflow: hidden; text-overflow: ellipsis; }
+@container sidebar-pane (max-width: 20rem) {
+  [data-git-toolbar] [data-pane-view] { padding-inline: 0.25rem; }
+  [data-git-summary], [data-git-summary] [data-git-file-stats] { gap: 0.25rem; font-size: var(--app-text-ui-caption); }
+}
 @container sidebar-pane (max-width: 30rem) {
   [data-git-toolbar] [data-git-upstream] { display: none; }
 }
@@ -183,26 +196,41 @@
 :is(.trajectory-split-handle, .pane-split-handle)::before {
   content: '';
   position: absolute;
-  background: var(--border);
+  background: var(--border-l4);
   pointer-events: none;
 }
 
 :is(.trajectory-split-handle, .pane-split-handle)[aria-orientation='horizontal']::before {
   inset-inline: 0;
-  top: calc(50% - 0.5px);
-  height: 1px;
+  top: calc(50% - var(--app-frame-width) / 2);
+  height: var(--app-frame-width);
 }
 
 :is(.trajectory-split-handle, .pane-split-handle)[aria-orientation='vertical']::before {
   inset-block: 0;
-  left: calc(50% - 0.5px);
-  width: 1px;
+  left: calc(50% - var(--app-frame-width) / 2);
+  width: var(--app-frame-width);
 }
 
-:is(.trajectory-split-handle, .pane-split-handle):hover::before,
-:is(.trajectory-split-handle, .pane-split-handle):focus-visible::before,
-:is(.trajectory-split-handle, .pane-split-handle)[data-panel-handle-dragging='true']::before {
-  background: var(--primary);
+:is(.trajectory-split-handle, .pane-split-handle)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(to bottom, transparent, var(--text-caption), transparent) center / 1px 100% no-repeat;
+}
+:is(.trajectory-split-handle, .pane-split-handle)[aria-orientation='horizontal']::after {
+  background: linear-gradient(to right, transparent, var(--text-caption), transparent) center / 100% 1px no-repeat;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.trajectory-split-handle, .pane-split-handle)::after { transition: opacity 120ms ease-out; }
+}
+:is(.trajectory-split-handle, .pane-split-handle):is(:hover, [data-panel-handle-dragging='true'])::after {
+  opacity: 1;
+}
+:is(.trajectory-split-handle, .pane-split-handle):focus-visible::before {
+  background: var(--ring);
 }
 
 /* Keep the new-tab page readable across both docked and fullscreen widths. */
@@ -257,7 +285,7 @@
 /* beUI action variants have transparent resting fills in this app. Persist
  * selection on both record rows and document buttons, independent of hover. */
 .trajectory-choice[aria-pressed='true'] {
-  background-color: color-mix(in oklch, var(--primary) 12%, var(--background));
+  background-color: var(--surface-selected);
   color: var(--foreground);
 }
 

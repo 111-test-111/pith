@@ -1,49 +1,45 @@
 import { useSyncExternalStore } from 'react'
 
-// Preserve the existing Appearance choice for users of the former glass sidebar.
+// Missing is the platform material. An explicit legacy 'off' requests a
+// solid sidebar, while only 'on' opts into the user's accent on top.
 const STORAGE_KEY = 'pi-app:sidebar-glass'
-const DEFAULT = true
-
-function read(): boolean {
-  try {
-    return window.localStorage.getItem(STORAGE_KEY) !== 'off'
-  } catch {
-    return DEFAULT
-  }
-}
-
-let current = DEFAULT
-/** Lazily initialized on first read so module import never touches storage. */
-let initialized = false
-
+type SidebarTint = 'default' | 'on' | 'off'
+let current: SidebarTint | undefined
 const listeners = new Set<() => void>()
 
-function get(): boolean {
-  if (!initialized) {
-    current = read()
-    initialized = true
+function get(): SidebarTint {
+  if (current === undefined) {
+    try {
+      const value = window.localStorage.getItem(STORAGE_KEY)
+      current = value === 'on' || value === 'off' ? value : 'default'
+    } catch {
+      current = 'default'
+    }
   }
   return current
 }
 
-function set(next: boolean): void {
+function set(enabled: boolean): void {
+  const next = enabled ? 'on' : 'off'
   if (get() === next) return
   current = next
   try {
-    window.localStorage.setItem(STORAGE_KEY, next ? 'on' : 'off')
+    window.localStorage.setItem(STORAGE_KEY, next)
   } catch {
     /* persistence is best-effort; the in-memory value still applies */
   }
   for (const listener of listeners) listener()
 }
 
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+export function useSidebarTintMode(): SidebarTint {
+  return useSyncExternalStore(subscribe, get)
+}
+
 export function useSidebarTint(): [boolean, (next: boolean) => void] {
-  const enabled = useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener)
-      return () => listeners.delete(listener)
-    },
-    get
-  )
-  return [enabled, set]
+  return [useSidebarTintMode() === 'on', set]
 }

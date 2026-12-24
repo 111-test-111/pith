@@ -7,11 +7,36 @@ cards use 18px, and inline link icons follow the surrounding text. Tool titles
 cap their icon at the compact size and align it within the trimmed label.
 Folders and toolbar actions use the shared UI adapter, which defaults to Pith Facet.
 
+## DeepSeek Harness
+
+`VITE_PITH_UI_ICON_FAMILY=dsh npm run dev` pairs the DSH interface with its
+file icons. Use `VITE_PITH_FILE_ICON_FAMILY=dsh` to select the same file set
+independently, or `minimal-dsh` to restore the previous pairing.
+
+The snapshot in `resources/dsh-file-icons/artwork.json` contains 48 square
+code and configuration icons on a 20-unit grid and 11 traditional glyphs on a
+28-unit grid. Both keep their original colors in light and dark themes.
+The folder drawing ships in the snapshot and build. Tree folders still use
+the interface's open and closed glyphs.
+
+`lib/dsh-file-icons.map.json` records the upstream revision and case-insensitive
+associations. Exact names such as `package.json` take priority over prefixes
+like `.env.` and `Dockerfile.`, followed by compound suffixes such as
+`.component.ts` and plain extensions. Unknown files use `other`.
+Dart files use Flutter artwork only when a caller supplies a project snapshot
+whose `pubspec.yaml` contains `flutter:`. The lookup performs no file reads.
+
+To refresh with Node 24, run
+`node scripts/generate-dsh-file-icons.mjs /path/to/deepseek-harness` and
+`npm run prepare:file-icons`. The importer renders the upstream JSX with
+its static theme colors, checks the code artwork against the design manifest,
+and refreshes the shared DeepSeek Harness MIT license. Normal builds are offline.
+
 ## Pith Soft Geometry and Minimal
 
-Development and production builds pair Facet and DSH Icon with the light
+Development and production builds pair Facet with the light
 Minimal file icons (`minimal-dsh`). Their 1.5-unit outlines match the 1px
-stroke of both UI packs at 16px. Minimal UI uses the standard 2-unit
+stroke of Facet at 16px. Minimal UI uses the standard 2-unit
 weight (`minimal`). Contour, Contour Ink and all remaining UI packs
 default to Soft Geometry (`pith`).
 

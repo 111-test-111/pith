@@ -28,7 +28,7 @@ export function WorkspaceNavigation({ destination, onNavigate }: {
             key={id}
             variant="ghost"
             size="sm"
-            className="h-auto min-h-8 justify-start gap-2 rounded-item px-(--session-gutter-inset) py-1 text-sm text-foreground aria-[current=page]:bg-accent"
+            className="h-auto min-h-8 justify-start gap-2 rounded-item px-(--session-gutter-inset) py-1 text-sm text-text-primary hover:bg-interactive-hover aria-[current=page]:bg-interactive-hover"
             aria-label={name}
             aria-current={destination === id ? 'page' : undefined}
             aria-description={hasUnread ? t('scheduledTasks.unread', { count: unreadCount }) : undefined}
@@ -39,7 +39,7 @@ export function WorkspaceNavigation({ destination, onNavigate }: {
             </span>
             <span className="min-w-0 flex-1 truncate text-left">{name}</span>
             {hasUnread && (
-              <span aria-hidden="true" data-unread-count className="min-w-4 shrink-0 rounded-capsule bg-primary px-1 text-micro font-medium text-primary-foreground">
+              <span aria-hidden="true" data-unread-count className="min-w-4 shrink-0 rounded-capsule bg-action-text px-1 text-micro font-medium text-on-action">
                 {unreadCount}
               </span>
             )}

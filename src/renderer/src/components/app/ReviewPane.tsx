@@ -6,6 +6,7 @@ import { PANE_PICKER_ROW } from '@/lib/input-style'
 import { Tooltip } from '@/components/motion/tooltip'
 import { refreshViewportVisibility, useViewportVisibility } from '@/lib/hooks/use-viewport-visibility'
 import type { DiffLayout } from '@/lib/diff-layout'
+import { useDiffLayout } from '@/lib/diff-style'
 import {
   extractReviewTurns,
   sumWrittenFileStats,
@@ -64,7 +65,7 @@ export const ReviewPane = memo(function ReviewPane({ store, focusTurnId, onSelec
   const selectedId = onSelectTurn ? focusTurnId : localSelectedId
   const setSelectedId = onSelectTurn ?? setLocalSelectedId
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => savedCollapsed ?? {})
-  const [layout, setLayout] = useState<DiffLayout>('stacked')
+  const [layout, setLayout] = useDiffLayout()
   const [pickerOpened, setPickerOpened] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const turnOptions = useRef<HTMLUListElement>(null)
@@ -231,8 +232,8 @@ function navigateTurnOptions(event: KeyboardEvent<HTMLUListElement>) {
 function ReviewLineCounts({ stats }: { stats: ReturnType<typeof sumWrittenFileStats> }) {
   if (!stats || (!stats.added && !stats.removed)) return null
   return <span className="flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums">
-    {stats.added ? <span className="text-emerald-600 dark:text-emerald-400">+{stats.added}</span> : null}
-    {stats.removed ? <span className="text-rose-600 dark:text-rose-400">−{stats.removed}</span> : null}
+    {stats.added ? <span className="text-success-text">+{stats.added}</span> : null}
+    {stats.removed ? <span className="text-error-text">−{stats.removed}</span> : null}
   </span>
 }
 

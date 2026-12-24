@@ -118,7 +118,7 @@ export function TokenActivityPanel({ stats, today }: { stats: UsageStatsDTO; tod
     t('settings.tokenActivity.tooltip.used', { date, tokens })
 
   return (
-    <section className="rounded-card border border-border/70 bg-card p-4 sm:p-5" aria-labelledby="token-activity-title">
+    <section className="rounded-card border border-border-l4 bg-card p-4 sm:p-5" aria-labelledby="token-activity-title">
       <div className="grid grid-cols-3 gap-x-2 gap-y-4 pb-1 sm:grid-cols-5">
         {metrics.map((metric, index) => (
           <div
@@ -136,7 +136,7 @@ export function TokenActivityPanel({ stats, today }: { stats: UsageStatsDTO; tod
         ))}
       </div>
 
-      <div className="mt-4 border-t border-border/60 pt-4">
+      <div className="mt-4 border-t app-divider pt-4">
         <h3 id="token-activity-title" className="text-sm font-medium text-foreground">
           {t('settings.tokenActivity.title')}
         </h3>
