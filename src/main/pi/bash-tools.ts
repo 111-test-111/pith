@@ -6,6 +6,7 @@ import { escalationHintMarker, offersEscalation, PLAN_ESCALATION_REFUSED, PLAN_S
 import type { SandboxMode } from '../sandbox/types'
 import type { BashTaskDTO, SandboxEscalationOperationDTO } from '../../shared/types'
 import { appToolOutputSchema, appToolResult } from './tool-result'
+import { canPreviewCompletion, commandListItem, commandPreview, commandStatus, logHint, receiptTail } from './bash-output'
 import { bashWaitTargetSchema, pendingWaitHint } from './wait-target.ts'
 
 export const APP_BASH_TOOL_NAMES = ['bash', 'bash_task'] as const
@@ -81,12 +82,12 @@ export function createManagedBashTools(options: {
     signal?: AbortSignal
   }) => Promise<SandboxMode>
   canStart: () => boolean
-  isWaitDeclared: () => boolean
+  isToolDeclared: (name: 'wait' | 'bash_task') => boolean
 }): ToolDefinition[] {
   const { tasks, services, sessionId, sessionPath } = options
   const details = (task: BashTaskDTO) => ({ bashTask: task })
   const pendingHint = (task: BashTaskDTO) => task.background && taskIsLive(task)
-    ? pendingWaitHint({ kind: 'bash', taskId: task.id }, options.isWaitDeclared())
+    ? pendingWaitHint({ kind: 'bash', taskId: task.id }, options.isToolDeclared('wait'))
     : {}
   const sandboxAccess = { mode: options.sandboxMode, isPlanRestricted: options.isPlanRestricted, hasApproval: !!options.escalate }
   const sandboxNotice = (mode: SandboxMode, restricted: boolean) => bashSandboxNotice(mode, restricted, offersEscalation(sandboxAccess))
@@ -167,14 +168,16 @@ export function createManagedBashTools(options: {
         const hints = { ...pendingHint(current), ...(sandbox ? { sandbox } : {}) }
         // Keep the full typed tail for codemode. Direct successful receipts
         // point to retained logs without replaying a potentially costly command.
-        const visible = current.status === 'succeeded' && output.output.length > 4096
-          ? tasks.output(sessionPath, task.id, undefined, 4096) : output
-        const content = [{ type: 'text' as const, text: JSON.stringify({ ...current, output: visible.output,
+        const canReadLog = options.isToolDeclared('bash_task')
+        const visible = canReadLog && canPreviewCompletion(output) ? receiptTail(output, 4096) : output
+        const failed = !taskIsLive(current) && current.status !== 'succeeded'
+        // Keep a failing command next to its diagnostics, even after parallel calls.
+        const content = [{ type: 'text' as const, text: JSON.stringify({ ...commandStatus(current),
+          ...(failed ? commandPreview(current.command) : {}), output: visible.output,
           cursor: visible.cursor, truncated: visible.truncated, ...hints,
           ...(visible.truncated ? { startCursor: visible.startCursor,
-            earlierOutput: 'Use bash_task action=log with this taskId and byteOffset=0 for the retained prefix.' } : {}) }) }]
+            earlierOutput: canReadLog ? logHint : undefined } : {}) }) }]
         update()
-        const failed = !taskIsLive(current) && current.status !== 'succeeded'
         return appToolResult({ content, details: details(current) }, { ...output, ...hints },
           failed ? { code: current.denied ? 'SANDBOX_DENIED' : `COMMAND_${current.status.toUpperCase()}`,
             message: sandbox ?? current.error ?? `Command ${current.status} (exit code ${current.exitCode ?? 'unavailable'})` } : undefined)
@@ -188,20 +191,20 @@ export function createManagedBashTools(options: {
   } satisfies ToolDefinition<typeof bashParameters>, sandboxAccess), {
     name: 'bash_task', label: 'bash_task', parameters: taskParameters,
     outputSchema: appToolOutputSchema(Type.Union([Type.Object({ tasks: Type.Array(taskSchema) }), outputSchema, logSchema])),
-    description: 'Manage local tasks. output reads a bounded tail (UTF-16 cursor), log the retained prefix (8 MiB, UTF-8 byteOffset). truncated signals missing data. eof means task and retained page end. Reads never wait. stop kills the tree.',
+    description: 'Manage local tasks. list previews commands, status gives the command and recent progress. output reads a bounded tail (UTF-16 cursor), log the retained prefix (8 MiB, UTF-8 byteOffset). truncated signals missing data. eof means task and retained page end. Reads never wait. stop kills the tree.',
     promptSnippet: 'List, inspect output/progress, or terminate this session\'s background shell tasks.',
     executionMode: 'sequential',
     async execute(_id, args) {
       const restricted = options.isPlanRestricted?.() === true
       if (args.action === 'list') {
         const list = tasks.list(sessionPath)
-        return appToolResult({ content: [{ type: 'text', text: JSON.stringify(list) }], details: undefined }, { tasks: list })
+        return appToolResult({ content: [{ type: 'text', text: JSON.stringify(list.map(commandListItem)) }], details: undefined }, { tasks: list })
       }
       if (!args.taskId) throw new Error('taskId is required for this action')
       if (args.action === 'log') {
         if (args.cursor !== undefined || args.maxChars !== undefined) throw new Error('log uses byteOffset/maxBytes, not cursor/maxChars')
         const value = await tasks.logOutput(sessionPath, args.taskId, args.byteOffset, args.maxBytes)
-        return appToolResult({ content: [{ type: 'text', text: JSON.stringify(value) }], details: details(value.task) }, value)
+        return appToolResult({ content: [{ type: 'text', text: JSON.stringify({ ...value, task: commandStatus(value.task) }) }], details: details(value.task) }, value)
       }
       if (args.byteOffset !== undefined || args.maxBytes !== undefined) throw new Error('byteOffset/maxBytes require action=log')
       if (args.action === 'stop') await tasks.stop(sessionPath, args.taskId)
@@ -210,7 +213,15 @@ export function createManagedBashTools(options: {
         ...(output.task.denied && output.task.sandboxMode
           ? { sandbox: sandboxNotice(output.task.sandboxMode, restricted) }
           : {}) }
-      return appToolResult({ content: [{ type: 'text', text: JSON.stringify(value) }], details: details(output.task) }, value)
+      // Status checks should not replay a whole log. Preserve diagnostics,
+      // explicit page sizes and the complete typed result for codemode.
+      const status = args.action === 'status'
+      const task = commandStatus(output.task)
+      const tail = status && args.maxChars === undefined && (taskIsLive(output.task) || task.status === 'succeeded')
+        ? receiptTail(output, 768) : output
+      const visible = { ...value, ...tail, task: status ? { ...task, command: output.task.command, cwd: output.task.cwd } : task,
+        ...(tail !== output ? { earlierOutput: logHint } : {}) }
+      return appToolResult({ content: [{ type: 'text', text: JSON.stringify(visible) }], details: details(output.task) }, value)
     }
   } satisfies ToolDefinition<typeof taskParameters>]
 }

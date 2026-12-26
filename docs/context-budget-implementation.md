@@ -10,9 +10,19 @@ Small text, the disabled setting, projectless chats, child sessions, side questi
 
 The first-party `read` default is 240 lines or 12 KiB. Prefer a targeted search and explicit `offset` and `limit`. Explicit line limits retain Pi's 2,000-line and 50 KiB ceilings. Large first lines use UTF-8 byte pages. Scripts must follow typed cursors and `eof` as described in [codemode](native-mcp-codemode.md).
 
-A successful foreground `bash` receipt shows up to 4,096 UTF-16 units of recent output. A truncated receipt identifies its cursor and the `bash_task` log action. Retrieve retained output by task ID and byte cursor. Failed and pending receipts, typed tail data, log retention and `wait` semantics are unchanged.
+New model-facing [command receipts](../src/main/pi/bash-output.ts) keep task identity, status, exit and sandbox information. A successful foreground `bash` receipt shows up to 4,096 UTF-16 units of recent output when the model can call `bash_task` and the retained log is intact. Other cases, including failures and pending launches, keep the ordinary diagnostic tail. Failures and background completion messages identify the command with a preview. `bash_task list` previews commands up to 96 units. `status` returns the command and working directory with up to 768 recent units by default for successful or live commands. Use an explicit `maxChars` or request `output` for a larger tail. Use `log` with a UTF-8 byte offset starting at zero for the retained prefix. A UTF-16 tail cursor cannot serve as a log byte offset.
+
+This projection happens at issuance, even in an uncompressed conversation. Earlier receipts stay unchanged. Typed tool data, task details, log retention and explicit page contents remain available. [Background delivery](background-wait.md) also accounts for the declared tools and log availability.
 
 These choices affect new input only. [Plan revisions](plan-mode-implementation.md) reuse committed results. [Room history](rooms.md) separates the private dialogue limit from the model window.
+
+## Repeated inspection in an uncompressed request
+
+[Inspection pages](../src/main/pi/inspection-pages.ts) format the primary model's copy after the ordinary budget and evidence checks. They apply only within a known budget. Live first-party receipts must still match their original text and have a paired call. Reloaded history, filtered content, errors, images, byte pages and third-party results retain their ordinary form. The tool still executes and checks permissions on every call. No file contents are reused across requests from a disk cache.
+
+- For line pages of at least 512 UTF-16 units, an unchanged range can refer to earlier lines in this same request. Path, file version, line number and text must agree. New lines and continuation instructions remain. Pass `repeat: true` to read the entire page again. Removing an earlier page restores the missing text on the next request.
+- Built-in grep groups rows by file. A large search without explicit context keeps the first match in each file and the location of every hit, marking later long match texts after the preview allowance. A second identical search expands that preview. Further repetitions of a fully visible result can point to it. Supply `context: 0` for the original SDK page, subject to its normal match and byte limits. Positive context retains all returned rows.
+- The renderer, SDK history, scripts and codemode keep the unmodified tool result. Prompt guidance encourages small searches, batching independent lookups and consulting both the failing assertion and implementation.
 
 ## Policy
 

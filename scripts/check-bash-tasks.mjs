@@ -65,7 +65,7 @@ export { CheckoutCoordinator } from './src/main/rewind/coordinator';`, resolveDi
   // about task lifecycle, so it runs unconfined on purpose.
   let waitDeclared = true
   const tools = createManagedBashTools({ tasks, services, ...owner, maxWaitMs: () => 120, sandboxMode: () => 'danger-full-access',
-    isWaitDeclared: () => waitDeclared, canStart: () => true })
+    isToolDeclared: name => name === 'bash_task' || waitDeclared, canStart: () => true })
   const context = { cwd: temporary, thinkingLevel: 'off', model: { provider: 'fixture', id: 'fixture' } }
   const run = (id, args, signal) => tools[0].execute(id, args, signal, () => {}, context)
   const fast = await run('fast', { command: 'printf fast' })
@@ -73,6 +73,10 @@ export { CheckoutCoordinator } from './src/main/rewind/coordinator';`, resolveDi
   assert.equal(fast.details.bashTask.background, false)
   assert.equal(JSON.parse(fast.content[0].text).guidance, undefined, 'foreground output must not suggest waiting for a notification')
   assert.equal(JSON.parse(fast.content[0].text).waitTarget, undefined)
+  const brief = JSON.parse(fast.content[0].text)
+  assert.equal(brief.id, fast.details.bashTask.id)
+  assert(!('logPath' in brief || 'sessionPath' in brief || 'command' in brief))
+  assert.equal(fast.structuredContent.data.task.logPath, fast.details.bashTask.logPath)
   assert.equal(completions.length, 0)
 
   const once = join(temporary, 'once')
@@ -158,8 +162,18 @@ export { CheckoutCoordinator } from './src/main/rewind/coordinator';`, resolveDi
 
   const failure = await run('failure', { command: 'printf broken >&2; exit 7' })
   assert.equal(failure.isError, true)
+  const failedReceipt = JSON.parse(failure.content[0].text)
+  assert.equal(failedReceipt.command, failure.details.bashTask.command)
+  assert.equal(failedReceipt.output, 'broken')
   assert.equal(failure.structuredContent.error.code, 'COMMAND_FAILED')
   assert.equal(failure.structuredContent.data.task.exitCode, 7)
+  const diagnostic = await run('diagnostic', { command: 'printf HEAD; printf "%06000d" 0; exit 9' })
+  const detail = await tools[1].execute('diagnostic-status', { action: 'status', taskId: diagnostic.details.bashTask.id })
+  for (const result of [diagnostic, detail]) {
+    const page = JSON.parse(result.content[0].text)
+    assert.equal(page.output, 'HEAD' + '0'.repeat(6000), 'failures retain the ordinary diagnostic tail')
+    assert(!page.truncated)
+  }
   const timeout = await run('timeout', { command: nodeCommand('setInterval(()=>{},1000)'), timeout: 0.25 })
   await tasks.wait(owner.sessionPath, timeout.details.bashTask.id)
   assert.equal(tasks.get(owner.sessionPath, timeout.details.bashTask.id).status, 'timed_out')
@@ -195,7 +209,7 @@ export { CheckoutCoordinator } from './src/main/rewind/coordinator';`, resolveDi
   const failedSpawn = await tasks.start({ ...owner, toolCallId: 'spawn-error', command: 'x', cwd: temporary, shell: '/not-a-shell', args: ['-c'], env: {} })
   assert.equal(failedSpawn.status, 'failed')
   // Exercise the two non-argv launch paths on every host, even without Git Bash or WSL.
-  const longCommand = '中文\n' + 'x'.repeat(12000) + '\nlast line'
+  const longCommand = '中文\n' + 'x'.repeat(12000) + '😀' + 'y'.repeat(767)
   const env = { ...process.env, [SHELL_COMMAND_ENV_VAR]: 'original' }
   for (const commandTransport of ['env', 'stdin']) {
     const source = commandTransport === 'env' ? `process.env[${JSON.stringify(SHELL_COMMAND_ENV_VAR)}]` : 'require("fs").readFileSync(0, "utf8")'
@@ -205,6 +219,23 @@ export { CheckoutCoordinator } from './src/main/rewind/coordinator';`, resolveDi
     const output = tasks.output(owner.sessionPath, task.id, 0, 65536)
     assert.equal(output.task.status, 'succeeded')
     assert.equal(output.output, longCommand)
+    const page = async (action, args = {}) => {
+      const result = await tools[1].execute('inspect', { action, taskId: task.id, ...args })
+      return [JSON.parse(result.content[0].text), result.structuredContent.data]
+    }
+    const [status, typed] = await page('status')
+    assert(status.truncated && !status.complete && status.eof && status.output === 'y'.repeat(767))
+    assert.equal(status.startCursor, status.cursor - 767)
+    assert.equal(typed.output, longCommand)
+    assert.equal(status.task.command, longCommand)
+    assert.equal((await page('status', { maxChars: 16000 }))[0].output, longCommand)
+    assert.equal((await page('output'))[0].output, longCommand)
+    assert.equal((await page('log'))[0].output, longCommand)
+    const [list, full] = await page('list')
+    const item = list.find(t => t.id === task.id)
+    assert(item.commandTruncated && item.command.length <= 96)
+    assert(!('sessionPath' in item || 'logPath' in item))
+    assert.equal(full.tasks.find(t => t.id === task.id).command, longCommand)
     assert.equal(env[SHELL_COMMAND_ENV_VAR], 'original')
   }
   console.log('PASS: foreground, forced/explicit background, one process, output cursors/Unicode, failure/timeout, cancellation, process tree, bounded logs and completion-during-read EOF.')
@@ -337,12 +368,19 @@ export { CheckoutCoordinator } from './src/main/rewind/coordinator';`, resolveDi
   assert(immediate.events.findIndex((e) => e.type === 'message_end' && e.message.role === 'toolResult' && e.message.toolCallId === 'notify-1') < immediate.events.findIndex((e) => e.type === 'message_end' && e.message.role === 'custom'))
 
   const wake = await setup('idle', (n) => n === 1
-    ? stream(message([call('idle-task', nodeCommand('setTimeout(()=>console.log("WAKE"),250)'), 'background')]))
+    ? stream(message([call('idle-task', nodeCommand('setTimeout(()=>console.log("START"+"x".repeat(8000)+"WAKE"),250)'), 'background')]))
     : stream(message(text(n === 2 ? 'independent work finished' : 'received result'))))
   await wake.session.prompt('launch')
   assert.equal(wake.calls(), 2)
   await until(() => wake.calls() === 3 && !wake.session.isStreaming, 'completion wakes the owning idle session')
   assert.equal(wake.session.messages.filter((m) => m.role === 'custom').length, 1)
+  const completion = wake.session.messages.find(m => m.role === 'custom')
+  const receipt = JSON.parse(completion.content.split('\n').at(-1))
+  assert(receipt.truncated && receipt.output.length === 4096 && receipt.output.endsWith('WAKE\n'))
+  assert.equal(receipt.startCursor + receipt.output.length, receipt.cursor)
+  assert(!('sessionPath' in receipt.task))
+  assert.equal(receipt.task.command, tasks.get(wake.path, receipt.task.id).command.slice(0, 96))
+  assert.equal(tasks.output(wake.path, receipt.task.id).output.length, 8010)
 
   const preflight = await setup('preflight', (n) => n === 1
     ? stream(message([call('preflight-task', nodeCommand('setTimeout(()=>console.log("PREFLIGHT"),180)'), 'background')]))

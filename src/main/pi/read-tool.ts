@@ -6,7 +6,9 @@ import { createReadToolDefinition, detectSupportedImageMimeTypeFromFile, DEFAULT
 import { appToolError, appToolOutputSchema, appToolResult, ToolFailure } from './tool-result'
 import type { ReadRangeDTO } from '../../shared/types'
 import { fileVersion, matchesFileVersion } from './file-version'
+import { readEvidence } from './evidence/sources'
 import { utf8Page } from './utf8-page'
+import { inspectionReceipt } from './inspection-pages'
 
 const DEFAULT_PAGE_LINES = 240
 const DEFAULT_PAGE_BYTES = 12 * 1024
@@ -28,12 +30,13 @@ export function isAppReadTool(definition?: object): boolean {
 
 /** Keep SDK path resolution, image decoding and the ordinary text view. Derive
  * completeness from the bytes read, never from the SDK's English notices. */
-export function createAppReadTool(cwd: string): ToolDefinition<any, any, any> {
+export function createAppReadTool(cwd: string, scope?: () => string | undefined): ToolDefinition<any, any, any> {
   const base = createReadToolDefinition(cwd)
   const parameters = Type.Object({
     path: base.parameters.properties.path,
     offset: Type.Optional(Type.Integer({ minimum: 1, description: 'First line, 1-based.' })),
     limit: Type.Optional(Type.Integer({ minimum: 1, description: 'Line count.' })),
+    repeat: Type.Optional(Type.Boolean({ description: 'Show unchanged lines again even if already visible.' })),
     byteOffset: Type.Optional(Type.Integer({ minimum: 0, description: 'UTF-8 byte cursor for long lines. Excludes offset/limit.' })),
     maxBytes: Type.Optional(Type.Integer({ minimum: 4, maximum: DEFAULT_MAX_BYTES, description: 'Byte mode only, default 51200.' })),
     version: Type.Optional(Type.String({ description: 'Attachment or page version. Mismatch returns FILE_CHANGED.' }))
@@ -41,7 +44,11 @@ export function createAppReadTool(cwd: string): ToolDefinition<any, any, any> {
   const definition = {
     ...base, renderCall: undefined, renderResult: undefined,
     parameters, outputSchema: appToolOutputSchema(dataSchema),
-    description: `Read text or an image. Locate with narrow grep (limit 20), then offset/limit. Default ${DEFAULT_PAGE_LINES} lines or ${DEFAULT_PAGE_BYTES / 1024} KiB, explicit up to 2000 or 50 KiB. Scripts use data.text without notices, data.eof and nextOffset/nextByteOffset. Preserve version. Forward images via image(block).`,
+    description: `Read text or an image. Target offset/limit around matches. Default ${DEFAULT_PAGE_LINES} lines or ${DEFAULT_PAGE_BYTES / 1024} KiB, explicit up to 2000 or 50 KiB. Scripts use data.text without notices, data.eof and nextOffset/nextByteOffset. Preserve version. Forward images via image(block).`,
+    promptGuidelines: [
+      ...(base.promptGuidelines ?? []),
+      'Batch independent lookups in one response. Reuse visible code unless it may have changed. For failures, check the failing assertion and implementation together before editing and retesting.'
+    ],
     async execute(id, args, signal, onUpdate, context) {
       let file: FileHandle | undefined
       try {
@@ -159,7 +166,11 @@ export function createAppReadTool(cwd: string): ToolDefinition<any, any, any> {
         const range: ReadRangeDTO = { offset: start + 1, endLine: Math.min(next - 1, totalLines), totalLines: totalLines }
         const content = eof ? result.content : [{ type: 'text' as const, text: truncation.content +
           `\n\n[Lines ${range.offset}-${range.endLine} of ${totalLines}. Continue with offset=${next} and version="${version}".]` }]
-        return appToolResult({ ...result, content, details: { ...result.details, piAppRead: range } }, { kind: 'text', mode: 'lines', text: truncation.content, version,
+        const owner = scope?.()
+        const stamp = owner && await readEvidence(owner, cwd, path, version, range.offset, truncation.content).catch(() => undefined)
+        const piAppRead = inspectionReceipt({ ...range, version, length: truncation.content.length },
+          content[0]?.type === 'text' ? content[0].text : '')
+        return appToolResult({ ...result, content, details: { ...result.details, piAppRead, ...(stamp && { pithEvidence: stamp }) } }, { kind: 'text', mode: 'lines', text: truncation.content, version,
           offset: range.offset, totalLines: range.totalLines, totalBytes, nextOffset: eof ? null : next,
           nextByteOffset: null, eof, truncated: !eof })
       } catch (error) {

@@ -1,3 +1,4 @@
+import { DEFAULT_HISTORY_EVIDENCE, DEFAULT_HISTORY_MODE, isHistoryMode, type HistoryMode } from '../shared/history'
 import { isToolPreset, type ToolPreset } from '../shared/tool-preset'
 import { app } from 'electron'
 import { readFileSync, writeFileSync, mkdirSync, renameSync, unlinkSync } from 'node:fs'
@@ -73,6 +74,8 @@ export interface AppSettings {
    * (global agent dir + ancestor directories). Default true. */
   contextFiles: boolean
   referenceLargeFiles: boolean
+  historyEvidence: boolean
+  historyMode: HistoryMode
   newChatToolPreset: ToolPreset
   memoryEnabled: boolean
   /** What a boot opens: the session that was active at quit, or always a new
@@ -146,6 +149,8 @@ const defaults: AppSettings = {
   folders: [],
   contextFiles: true,
   referenceLargeFiles: true,
+  historyEvidence: DEFAULT_HISTORY_EVIDENCE,
+  historyMode: DEFAULT_HISTORY_MODE,
   newChatToolPreset: 'general',
   memoryEnabled: true,
   startup: 'resume',
@@ -215,6 +220,8 @@ export function loadSettings(): AppSettings {
       visionModel: availableSelection(normalizeVisionModel(raw.visionModel)),
       library: normalizeLibraryPreferences(raw.library), bashMaxWaitMs, startup, startupSession, subagentMaxConcurrent, askUserTimeoutSeconds,
       referenceLargeFiles: raw.referenceLargeFiles !== false,
+      historyEvidence: raw.historyEvidence === undefined ? DEFAULT_HISTORY_EVIDENCE : raw.historyEvidence === true,
+      historyMode: isHistoryMode(raw.historyMode) ? raw.historyMode : DEFAULT_HISTORY_MODE,
       newChatToolPreset: isToolPreset(raw.newChatToolPreset) ? raw.newChatToolPreset : 'general',
       composerPredictions: raw.composerPredictions === true,
       memoryEnabled: raw.memoryEnabled !== false,

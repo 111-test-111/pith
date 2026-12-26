@@ -45,7 +45,7 @@ const DETAIL={sessionId:'fixture',sessionPath:'/ui/session',title:'Context pane 
  {kind:'toolResults',tokens:20000,items:[{name:'read',tokens:15000},{name:'web_search',tokens:5000}],omittedItems:0},
  {kind:'summaries',tokens:1000,items:[],omittedItems:0},{kind:'requestOnly',tokens:646,items:[],omittedItems:0}],
  breakdown:{user:108,assistant:2000,toolResults:20000,other:31646,total:53754}};
-DETAIL.request={id:'request-fixture',startedAt:1781622245000,provider:'anthropic',model:'fixture-physical-model',payloadCaptured:true,inputTokens:53000,prefix:{status:'preserved',matched:17,previous:17},cache:{input:3000,read:49000,write:1000},breakdown:DETAIL.breakdown,categories:DETAIL.categories};
+DETAIL.request={shortenedEstimate:6200,evidence:{sources:3,autoLines:2,automatic:'timeout',reusedQueries:1,duplicateLines:5,searches:4,hits:3,lookupMs:41,insertedEstimate:350},id:'request-fixture',startedAt:1781622245000,provider:'anthropic',model:'fixture-physical-model',payloadCaptured:true,inputTokens:53000,prefix:{status:'preserved',matched:17,previous:17},cache:{input:3000,read:49000,write:1000},breakdown:DETAIL.breakdown,categories:DETAIL.categories};
 DETAIL.warming={live:{mode:'idle',state:'scheduled',nextWarmAt:Date.now()+600000,estimatedCost:0.0042,expectedSavings:0.078},calls:2,cost:0.0084,totalFromProvider:true};
 DETAIL.compaction={enabled:true,threshold:183616,keepRecentTokens:20000};
 window.DETAIL=DETAIL;
@@ -289,10 +289,16 @@ try {
   assert(scopes.current.includes('Context tokens') && !scopes.current.includes('Total tokens'), 'live context never sits among cumulative billing')
   assert.equal(scopes.composition.length, 2)
   assert(!scopes.composition.includes('Reported request input'), 'provider metadata has its own section')
-  assert.equal(scopes.request.length, 12)
+  assert(scopes.request.includes('Reported request input') && scopes.request.includes('Added tokens · est.'))
   assert.equal(stats['Request prefix'], 'Preserved')
   assert.equal(stats['Matched / previous items'], '17 / 17')
   assert.equal(stats['Request cache hit'], '92.45%')
+  assert.equal(stats['Omitted tokens · est.'], '6,200')
+  assert.equal(stats['Added tokens · est.'], '350')
+  assert.equal(stats['Automatic lookup'], 'Timed out')
+  assert.equal(stats['Reused lookups this turn'], '1')
+  assert.equal(stats['Duplicate lines omitted'], '5')
+  assert.equal(stats['Search hits / calls this turn'], '3 / 4')
   assert.equal(stats['Warming mode'], 'During runs and idle')
   assert.equal(stats['Warming status'], 'Scheduled')
   assert.equal(stats['Recorded refreshes'], '2')

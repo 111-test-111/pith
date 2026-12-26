@@ -1,3 +1,4 @@
+import type { HistoryMode } from '../shared/history'
 import type { ToolPreset } from '../shared/tool-preset'
 import type { TrajectoryQuery, TrajectoryPage, TrajectoryDetail, TrajectoryNodeRequest, TrajectoryNodePage } from '../shared/types'
 import type { PanelLayout, WindowResizeDTO } from '../shared/workspace-layout'
@@ -357,6 +358,8 @@ const api = {
   onOfficePreviewEnabledChanged: (listener: (enabled: boolean) => void) => subscribe('app:officePreviewEnabledChanged', listener),
   setNewChatToolPreset: (preset: ToolPreset): Promise<ToolPreset> =>
     ipcRenderer.invoke('app:setNewChatToolPreset', preset),
+  setHistoryMode: (mode: HistoryMode): Promise<HistoryMode> => ipcRenderer.invoke('app:setHistoryMode', mode),
+  setHistoryEvidence: (enabled: boolean): Promise<boolean> => ipcRenderer.invoke('app:setHistoryEvidence', enabled),
   setReferenceLargeFiles: (enabled: boolean): Promise<boolean> =>
     ipcRenderer.invoke('app:setReferenceLargeFiles', enabled),
   setContextFiles: (enabled: boolean): Promise<boolean> =>

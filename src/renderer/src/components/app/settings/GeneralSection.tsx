@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { BASH_DEFAULT_MAX_WAIT_MS, BASH_MIN_WAIT_MS, BASH_MAX_WAIT_MS, DEFAULT_SANDBOX_MODE, type SandboxMode, type StartupSessionMode } from '../../../../../shared/types'
+import { DEFAULT_HISTORY_EVIDENCE, DEFAULT_HISTORY_MODE, HISTORY_MODES, isHistoryMode } from '../../../../../shared/history'
 import { TOOL_PRESETS, isToolPreset } from '../../../../../shared/tool-preset'
 import { ASK_USER_DEFAULT_TIMEOUT_S, ASK_USER_MAX_TIMEOUT_S, ASK_USER_MIN_TIMEOUT_S, clampAskUserTimeoutSeconds } from '../../../../../shared/ask-user'
 import { RESPONSE_TIMEOUT_DEFAULT_S, RESPONSE_TIMEOUT_MAX_S, RESPONSE_TIMEOUT_MIN_S, clampResponseTimeoutSeconds } from '../../../../../shared/response-timeout'
@@ -36,7 +37,8 @@ export function GeneralSection() {
   const {
     agentStoragePaths, version, sandbox,
     startup = 'resume', autoNameSessions = true, composerPredictions = false,
-    newChatToolPreset: preset = 'general', referenceLargeFiles = true, allowMidRunChanges = false,
+    newChatToolPreset: preset = 'general', referenceLargeFiles = true, historyEvidence = DEFAULT_HISTORY_EVIDENCE,
+    historyMode = DEFAULT_HISTORY_MODE, allowMidRunChanges = false,
     bashMaxWaitMs: savedWait = BASH_DEFAULT_MAX_WAIT_MS,
     askUserTimeoutSeconds: savedAskTimeout = ASK_USER_DEFAULT_TIMEOUT_S,
     responseTimeoutSeconds: savedResponseTimeout = RESPONSE_TIMEOUT_DEFAULT_S,
@@ -153,6 +155,18 @@ export function GeneralSection() {
     } catch {
       setPresetState('failed')
     }
+  }
+
+  const [historyState, setHistoryState] = useState<'idle' | 'saving' | 'failed'>('idle')
+  const saveHistory = async (next: boolean | string) => {
+    if (typeof next !== 'boolean' && !isHistoryMode(next)) return
+    setHistoryState('saving')
+    try {
+      applyGeneralSettings(typeof next === 'boolean'
+        ? { historyEvidence: await window.pi.setHistoryEvidence(next) }
+        : { historyMode: await window.pi.setHistoryMode(next) })
+      setHistoryState('idle')
+    } catch { setHistoryState('failed') }
   }
 
   const toggleFileReferences = async (next: boolean) => {
@@ -284,6 +298,24 @@ export function GeneralSection() {
           />
         </SettingsRow>
         {referenceState === 'failed' && <p role="alert" className="pb-3 text-xs text-destructive">{t('settings.referenceLargeFilesFailed')}</p>}
+        <SettingsRow label={t('settings.historyEvidence')} description={t('settings.historyEvidenceDesc')}>
+          <Checkbox mark="square" checked={historyEvidence} onCheckedChange={next => void saveHistory(next)}
+            disabled={loadingChatSettings || historyState === 'saving'} aria-label={t('settings.historyEvidence')} />
+        </SettingsRow>
+        {historyEvidence && (
+          <SettingsRow label={t('settings.historyMode')} description={t(`settings.historyMode.${historyMode}Desc`)}>
+            <Select className="min-w-40" value={historyMode} onValueChange={saveHistory}
+              disabled={loadingChatSettings || historyState === 'saving'}>
+              <SelectTrigger aria-label={t('settings.historyMode')}>{t(`settings.historyMode.${historyMode}`)}</SelectTrigger>
+              <SelectContent portal>
+                {HISTORY_MODES.map(mode => (
+                  <SelectItem key={mode} value={mode}>{t(`settings.historyMode.${mode}`)}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </SettingsRow>
+        )}
+        {historyState === 'failed' && <p role="alert" className="pb-3 text-xs text-destructive">{t('settings.historyEvidenceFailed')}</p>}
         <SettingsRow label={t('settings.behavior')} description={t('settings.behaviorDesc')}>
           <RadioGroup
             orientation="horizontal"

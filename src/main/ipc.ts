@@ -414,6 +414,8 @@ export function registerIpc(pi: PiManager): () => boolean {
       folders: settings.folders.filter((f) => typeof f === 'string' && !isDefaultWorkspace(f)),
       contextFiles: settings.contextFiles !== false,
       referenceLargeFiles: settings.referenceLargeFiles,
+      historyEvidence: settings.historyEvidence,
+      historyMode: settings.historyMode,
       officePreviewEnabled: settings.officePreviewEnabled,
       newChatToolPreset: settings.newChatToolPreset,
       bashMaxWaitMs: settings.bashMaxWaitMs,
@@ -570,6 +572,8 @@ export function registerIpc(pi: PiManager): () => boolean {
     saveSettings({ ...loadSettings(), newChatToolPreset: preset })
     return preset
   })
+  ipcMain.handle('app:setHistoryMode', (_event, mode: unknown) => pi.setHistoryMode(mode))
+  ipcMain.handle('app:setHistoryEvidence', (_event, enabled: boolean) => pi.setHistoryEvidence(enabled === true))
   ipcMain.handle('app:setReferenceLargeFiles', (_event, enabled: boolean) => {
     saveSettings({ ...loadSettings(), referenceLargeFiles: enabled === true })
     return enabled === true

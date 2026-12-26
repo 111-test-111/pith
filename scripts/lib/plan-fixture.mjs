@@ -229,6 +229,7 @@ export async function createAgentSessionFromServices(options){
     temporary,
     requests,
     events,
+    setProviderStream(fn) { providerStream = fn },
     setRespond(fn) {
       respond = fn
     },

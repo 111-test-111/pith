@@ -698,7 +698,7 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
     const { session: drainSession } = await createAgentSessionFromServices({ services: bashServices, sessionManager: drainChild,
       tools: ['bash'], customTools: [...createManagedBashTools({ tasks, services: bashServices,
         sessionId: drainChild.getSessionId(), sessionPath: drainChild.getSessionFile(),
-        maxWaitMs: () => 0, sandboxMode: () => 'danger-full-access', isWaitDeclared: () => drainSession.isToolDeclared('wait'),
+        maxWaitMs: () => 0, sandboxMode: () => 'danger-full-access', isToolDeclared: name => drainSession.isToolDeclared(name),
         canStart: () => notifications?.canStart ?? false })] })
     sessions.push(drainSession)
     notifications = new TaskNotifications(drainSession, tasks)
@@ -754,7 +754,7 @@ export { extractTurnWrittenFiles, extractReviewTurns } from './src/renderer/src/
     const { session: stopSession } = await createAgentSessionFromServices({ services: bashServices, sessionManager: stopChild,
       tools: ['bash'], customTools: [...createManagedBashTools({ tasks: tasks2, services: bashServices,
         sessionId: stopChild.getSessionId(), sessionPath: stopChild.getSessionFile(),
-        maxWaitMs: () => 0, sandboxMode: () => 'danger-full-access', isWaitDeclared: () => stopSession.isToolDeclared('wait'),
+        maxWaitMs: () => 0, sandboxMode: () => 'danger-full-access', isToolDeclared: name => stopSession.isToolDeclared(name),
         canStart: () => notifications2?.canStart ?? false })] })
     sessions.push(stopSession)
     notifications2 = new TaskNotifications(stopSession, tasks2)

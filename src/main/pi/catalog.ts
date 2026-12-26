@@ -3,6 +3,7 @@ import { APP_BASH_TOOL_NAMES } from './bash-tools'
 import { SSH_TOOL_NAMES } from '../../shared/ssh'
 import { VISION_TOOL_NAME } from '../../shared/vision'
 import { MEMORY_SEARCH_TOOL, type MemoryToolUnavailableReason } from '../../shared/memory'
+import { HISTORY_SEARCH } from './evidence/runtime'
 import { memorySearchToolInfo } from './memory/runtime'
 import { APP_BROWSER_TOOL_NAMES } from '../browser/tools'
 import { TODO_TOOL_NAME } from './todo-protocol'
@@ -29,7 +30,7 @@ import type {
   ToolInfoDTO
 } from '../../shared/types'
 
-const APP_TOOL_NAMES: readonly string[] = [...APP_BASH_TOOL_NAMES, WAIT_TOOL, ...SSH_TOOL_NAMES, 'debug', 'present', VISUALIZE_TOOL, IMAGE_TOOL_NAME, VISION_TOOL_NAME, MEMORY_SEARCH_TOOL, TODO_TOOL_NAME, 'get_goal', 'update_goal', ...APP_BROWSER_TOOL_NAMES]
+const APP_TOOL_NAMES: readonly string[] = [...APP_BASH_TOOL_NAMES, WAIT_TOOL, ...SSH_TOOL_NAMES, 'debug', 'present', VISUALIZE_TOOL, IMAGE_TOOL_NAME, VISION_TOOL_NAME, MEMORY_SEARCH_TOOL, HISTORY_SEARCH, TODO_TOOL_NAME, 'get_goal', 'update_goal', ...APP_BROWSER_TOOL_NAMES]
 /** Hidden SDK factories are not listed as user-managed extensions, but their
  * tools still need a useful source name in Settings → Tools. Match their exact
  * factory identity so third-party inline extensions keep their own source. */

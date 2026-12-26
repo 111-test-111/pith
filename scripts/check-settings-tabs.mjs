@@ -70,7 +70,7 @@ const count = (name, value) => { window.calls.push(name); return Promise.resolve
 window.promptFixture = { builtIn: 'Fixture base role, built-in rules and documentation.', append: 'Fixture global instructions.' };
 const appInfo = {
   version: '9.9.9', startup: 'new', autoNameSessions: false, composerPredictions: true,
-  contextFiles: true, newChatToolPreset: 'remote', referenceLargeFiles: false, allowMidRunChanges: true,
+  contextFiles: true, newChatToolPreset: 'remote', referenceLargeFiles: false, historyEvidence: false, historyMode: 'both', allowMidRunChanges: true,
   bashMaxWaitMs: 8500, askUserTimeoutSeconds: 75, responseTimeoutSeconds: 135,
   sandboxMode: 'read-only', sandbox: { mode: 'read-only', support: 'ready', backend: 'seatbelt', enforcement: 'full', unsandboxed: false },
   debugEnabled: true, officePreviewEnabled: true, checkpointsEnabled: false,
@@ -123,6 +123,8 @@ window.pi = {
   },
   setNewChatToolPreset: value => window.presetFailure ? Promise.reject(new Error('fixture failure'))
     : count('setNewChatToolPreset', appInfo.newChatToolPreset = value),
+  setHistoryMode: value => count('setHistoryMode', appInfo.historyMode = value),
+  setHistoryEvidence: value => count('setHistoryEvidence', appInfo.historyEvidence = value),
   setReferenceLargeFiles: value => window.referenceFailure ? Promise.reject(new Error('fixture failure'))
     : count('setReferenceLargeFiles', appInfo.referenceLargeFiles = value),
   setStartup: (v) => count('setStartup', v),
@@ -610,6 +612,20 @@ app.on('window-all-closed',()=>app.quit());`
     !document.body.innerText.includes(window.en['settings.toolPresetFailed'])`, 'new chat selection persists after retry')
   await checkGeneralRows('coding')
 
+  const historyToggle = `${activePanel}.querySelector('[role="checkbox"][aria-label="' + window.en['settings.historyEvidence'] + '"]')`
+  assert.equal(await evaluate(`${historyToggle}.getAttribute('aria-checked')`), 'false')
+  await evaluate(`${historyToggle}.click()`)
+  await waitFor(`${historyToggle}.getAttribute('aria-checked') === 'true' && window.callsOf('setHistoryEvidence') === 1`, 'history recovery opts in')
+  const historyMode = `${activePanel}.querySelector('[aria-label="' + window.en['settings.historyMode'] + '"]')`
+  const modes = `document.getElementById(${historyMode}.getAttribute('aria-controls'))`
+  await evaluate(`${historyMode}.click()`)
+  await waitFor(`${modes}?.querySelectorAll('[role=option]').length === 3`, 'three recovery modes')
+  await evaluate(`[...${modes}.querySelectorAll('[role=option]')].find(el => el.innerText === window.en['settings.historyMode.auto']).click()`)
+  await waitFor(`${historyMode}.innerText === window.en['settings.historyMode.auto'] && window.callsOf('setHistoryMode') === 1`, 'switch to automatic only')
+  await evaluate(`${historyToggle}.click()`)
+  await waitFor(`!${historyMode}`, 'hide mode when disabled')
+  await evaluate(`${historyToggle}.click()`)
+  await waitFor(`${historyMode}?.innerText === window.en['settings.historyMode.auto']`, 'remember choice across toggles')
   await waitFor(`${fileToggle}?.getAttribute("aria-checked") === 'false'`, 'large file references start disabled')
   await evaluate(`window.referenceFailure=true; ${fileToggle}.click()`)
   await waitFor(`document.body.innerText.includes(window.en['settings.referenceLargeFilesFailed'])`, 'attachment errors appear next to the setting')

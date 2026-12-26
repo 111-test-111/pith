@@ -35,7 +35,8 @@ Start with [README](../README.md) for the product, setup and development command
 
 | Document | Contract |
 | --- | --- |
-| [Context budget](context-budget-implementation.md) | Versioned text attachments, default tool pages, request budgets and image safety |
+| [Context budget](context-budget-implementation.md) | Versioned text attachments, repeated reads, grep previews, request budgets and image safety |
+| [Conversation history recovery](context-evidence.md) | History settings, query reuse, cache measurement and autonomous Pith repairs with command checks |
 | [Vision bridge](vision-bridge.md) | Image evidence for text-only models, historical references and auxiliary usage |
 | [Context compaction](context-compaction.md) | Model-aware Pi thresholds, queued manual summaries, completed tool boundaries and cancellation |
 | [Context statistics](context-statistics-implementation.md) | Billing, branch projections, provider prefix comparisons, cache warming and recorded charges |

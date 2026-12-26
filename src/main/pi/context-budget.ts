@@ -1,5 +1,8 @@
+import type { ContextEvidenceDTO } from '../../shared/types'
+import type { SessionEvidence } from './evidence/runtime'
 import { estimateTokens, type AgentSession } from '@earendil-works/pi-coding-agent'
 import { currentSystemPrompt, currentTools } from './transcript-context'
+import { inspectionPages } from './inspection-pages'
 import { WAIT_TOOL } from '../../shared/wait'
 
 type StreamFunction = AgentSession['agent']['streamFunction']
@@ -24,6 +27,7 @@ export interface ContextBudgetSettings {
 }
 
 export interface ContextBudgetReport {
+  evidence?: ContextEvidenceDTO
   version: 1
   estimation: 'heuristic'
   estimator: 'sdk-chars/4+framing'
@@ -205,11 +209,25 @@ export function budgetRequestContext(
 }
 
 /** Install outside the recorder and inside Plan's system-prompt overlay. */
-export function installContextBudgetOverlay(session: AgentSession, settings: (model: RequestModel) => ContextBudgetSettings): () => void {
+export function installContextBudgetOverlay(session: AgentSession, settings: (model: RequestModel) => ContextBudgetSettings, evidence?: SessionEvidence): () => void {
   const previous = session.agent.streamFunction
-  const overlay: StreamFunction = (model, context, options) => previous(model, budgetRequestContext(model, context, options, {
-    ...settings(model), latestUserTimestamp: session.messages.findLast(message => message.role === 'user')?.timestamp
-  }), options)
+  const overlay: StreamFunction = async (model, context, options) => {
+    const policy = { ...settings(model), latestUserTimestamp: session.messages.findLast(message => message.role === 'user')?.timestamp }
+    const budget = (input: RequestContext) => budgetRequestContext(model, input, options, policy)
+    const primary = options?.sessionId === session.sessionId
+    const request = evidence ? await evidence.apply(context, budget, primary, options?.signal) : budget(context)
+    // Do not use a shortened page as an anchor or change evidence selection.
+    // Recount the actual provider copy, preserving the independent evidence report.
+    if (primary && request.contextBudget.status === 'within-budget') {
+      const compact = inspectionPages(request, session.messages)
+      if (compact !== request) {
+        const projected = budget(compact)
+        if (request.contextBudget.evidence) projected.contextBudget.evidence = request.contextBudget.evidence
+        return previous(model, projected, options)
+      }
+    }
+    return previous(model, request, options)
+  }
   session.agent.streamFunction = overlay
   return () => { if (session.agent.streamFunction === overlay) session.agent.streamFunction = previous }
 }

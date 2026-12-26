@@ -27,6 +27,10 @@ export function compactPromptOptions(options: NormalizedBuildSystemPromptOptions
   if (!Object.hasOwn(options.sections, 'docs')) {
     options.sections.docs = compactDocs()
   }
+  if (['grep', 'read'].every(name => options.selectedTools.includes(name) && activeTools.includes(name))) {
+    const hint = 'Use a narrow grep with a small limit and a few context lines. Paths in built-in directory results are relative to the searched directory. Read only missing ranges.'
+    if (!options.promptGuidelines.includes(hint)) options.promptGuidelines.push(hint)
+  }
   // Earlier extensions may change the live loadout without editing options.
   // Let the SDK's default skill gate handle mismatched reader selections.
   if (Object.hasOwn(options.sections, 'skills') || !options.selectedTools.some(name => (name === 'read' || name === 'bash') && activeTools.includes(name))) return

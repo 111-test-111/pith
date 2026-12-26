@@ -650,7 +650,22 @@ export interface RequestPrefixDTO {
   previous: number
 }
 
+export interface ContextEvidenceDTO {
+  sources: number
+  autoLines: number
+  automatic?: 'hit' | 'miss' | 'partial' | 'busy' | 'timeout' | 'unavailable'
+  reusedQueries: number
+  duplicateLines: number
+  searches: number
+  hits: number
+  lookupMs: number
+  insertedEstimate: number
+}
+
 export interface ContextRequestDTO {
+  /** Estimated text removed by the budget, independent of reported usage. */
+  shortenedEstimate?: number
+  evidence?: ContextEvidenceDTO
   id: string
   startedAt: number
   provider: string
@@ -1290,6 +1305,8 @@ export interface AppInfoDTO {
   /** Whether AGENTS.md/CLAUDE.md context files are injected into the prompt. */
   contextFiles: boolean
   referenceLargeFiles: boolean
+  historyEvidence: boolean
+  historyMode: import('./history').HistoryMode
   officePreviewEnabled: boolean
   newChatToolPreset: ToolPreset
   /** What the next launch opens. */

@@ -43,6 +43,7 @@ try {
   f = await createPlanFixture({ temporaryRoot: root, withRewind: true, extensionFactories: [pi => {
     pi.on('before_agent_start', event => {
       if (event.prompt === 'Use the bash-only loadout.') event.systemPromptOptions.selectedTools = ['bash']
+      if (event.prompt === 'Wait without log access.') event.systemPromptOptions.selectedTools = ['bash', 'wait']
     })
     pi.registerTool({ name: 'nested_check', label: 'Nested check', description: 'Launch a nested background command.',
       prepareLoadout: () => hideWait ? { hiddenDeclarations: ['wait'] } : undefined,
@@ -167,16 +168,50 @@ try {
   const any = session.prompt('Get the next result and then collect the remaining command.')
   await until(() => first && held(managed.notifications, first), 'default any should wait for a fresh target')
   assert.equal(tool('bad-target').isError, true, 'a child session ID is not a run ID')
-  await writeFile(join(project, 'first-gate'), 'FIRST')
+  const largeResult = 'COMPLETE' + 'x'.repeat(8000) + 'FIRST'
+  await writeFile(join(project, 'first-gate'), largeResult)
   await until(() => tool('wait-any') && held(managed.notifications, other), 'the other task must remain waitable')
-  assert.deepEqual(tool('wait-any').details.results.map(r => r.output.output), ['FIRST'])
+  assert.deepEqual(tool('wait-any').details.results.map(r => r.output.output), [largeResult])
+  assert.equal(tool('wait-any').details.results[0].preview, 'tail-v1')
+  const preview = payload(tool('wait-any')).results[0]
+  assert.equal(preview.output, largeResult.slice(-4096))
+  assert(preview.truncated && preview.earlierOutput && preview.startCursor === largeResult.length - 4096)
   assert.deepEqual(tool('wait-any').details.delivered, targets.map(target => ({ target, via: 'history' })))
   assert.deepEqual(tool('wait-any').details.pending, [bash(other)])
   await writeFile(join(project, 'other-gate'), 'OTHER')
   await any
   assert.equal(tool('wait-other').details.results[0].output.output, 'OTHER')
+  assert.deepEqual(payload(tool('wait-other')).delivered, [{ target: bash(first), via: 'history' }])
   assert.equal(notices().length, 0)
   console.log('PASS: any, repeat IDs, durable references and invalid mixed targets preserve single delivery.')
+
+  // A large unversioned receipt and a preview both retain their delivery
+  // identity after the set of declared tools changes.
+  {
+    let restrictedId, phase = 0
+    f.setRespond((_n, context) => {
+      if (++phase === 1) return [call('plain-shell', 'bash', command('plain-gate'))]
+      if (phase === 2) {
+        assert(!getCurrentTools(context.messages).some(t => t.name === 'bash_task'))
+        restrictedId = payload(context.messages.find(m => m.toolCallId === 'plain-shell')).id
+        return [call('plain-wait', 'wait', { mode: 'all', targets: [bash(first), bash(restrictedId)] })]
+      }
+      return text('Collected')
+    })
+    const collecting = session.prompt('Wait without log access.')
+    await until(() => restrictedId && held(managed.notifications, restrictedId), 'waiting with no log reader')
+    await writeFile(join(project, 'plain-gate'), largeResult)
+    await collecting
+    const plain = tool('plain-wait')
+    assert.equal(plain.details.results[0].preview, undefined)
+    assert.equal(payload(plain).results[0].output, largeResult)
+    assert.deepEqual(payload(plain).delivered, [{ target: bash(first), via: 'history' }])
+    phase = 0
+    f.setRespond(() => ++phase === 1 ? [call('plain-again', 'wait', { targets: [bash(restrictedId)] })] : text('Checked'))
+    await session.prompt('Check the prior delivery with the regular tools.')
+    assert.deepEqual(payload(tool('plain-again')).delivered, [{ target: bash(restrictedId), via: 'history' }])
+    assert.equal(notices().length, 0)
+  }
 
   const selectedLeaf = manager.getLeafId()
   step = 0
@@ -471,9 +506,13 @@ try {
     const receipt = payload(f.requests.at(-1).messages.find(m => m.toolCallId === id))
     assert.equal(receipt.waitTarget, undefined)
     assert.match(receipt.guidance, /automatically/)
-    await writeFile(join(project, id), 'DELIVERED')
+    const expected = hideWait ? 'DELIVERED' : 'HEAD' + 'q'.repeat(6000) + 'DELIVERED'
+    await writeFile(join(project, id), expected)
     await until(() => notices().some(m => m.details.taskId === receipt.id) && session.isIdle, 'omitting wait must preserve automatic delivery')
-    assert.equal(notices().filter(m => m.details.taskId === receipt.id).length, 1)
+    const delivered = notices().filter(m => m.details.taskId === receipt.id)
+    assert.equal(delivered.length, 1)
+    assert.equal(JSON.parse(delivered[0].content.split('\n').at(-1)).output, expected,
+      'a restricted model without log access must get the ordinary tail')
   }
   hideWait = false
   console.log('PASS: provider guidance and pending receipts follow both per-run selection and hidden declarations. Fallback delivers once.')

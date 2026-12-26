@@ -506,6 +506,16 @@ export const ToolCallView = memo(function ToolCallView({ call, result, run, cwd 
           : status === 'running' ? t('tool.runningPlaceholder') : output || placeholder(t('tool.noOutput')))}
       </ToolResult>
     }
+    case 'history_search': {
+      const count = result?.details?.historyMatches
+      const query = typeof args.query === 'string' ? args.query : ''
+      return <ToolResult animateChanges={false} lazyContent open={open} onOpenChange={setOpen}
+        title={t('tool.historySearch')} status={status} icon={<ToolIcon name={call.name} />}
+        meta={[query, meta].filter(Boolean).join(' · ') || undefined} collapseOnComplete={false} contentClassName={WRAP_OUTPUT}>
+        {renderOutput(status === 'success' && typeof count === 'number' ? t('tool.historyLines', { count })
+          : status === 'running' ? t('tool.runningPlaceholder') : output || placeholder(t('tool.noOutput')))}
+      </ToolResult>
+    }
     case MEMORY_SEARCH_TOOL: {
       const listing = args.query === undefined
       const query = typeof args.query === 'string' ? args.query.trim() : ''

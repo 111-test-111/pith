@@ -2,6 +2,7 @@ import { stat } from 'node:fs/promises'
 import type { InlineExtension } from '@earendil-works/pi-coding-agent'
 import { resolveFilePath } from '../file-path'
 import type { ToolSearchRootDTO } from '../../shared/types'
+import { inspectionReceipt } from './inspection-pages'
 
 /** Add navigation metadata without replacing SDK definitions, content,
  * structured results or extension overrides. No per-result file reads. */
@@ -19,6 +20,9 @@ export function createSearchResultExtension(): InlineExtension {
         if (!info.isDirectory() && !info.isFile()) return
         const root: ToolSearchRootDTO = { path, kind: info.isDirectory() ? 'directory' : 'file' }
         if (event.details !== undefined && (!event.details || typeof event.details !== 'object' || Array.isArray(event.details))) return
+        if (event.toolName === 'grep' && event.content.length === 1 && event.content[0].type === 'text') {
+          inspectionReceipt(root, event.content[0].text)
+        }
         return { details: { ...(event.details as Record<string, unknown> | undefined), piAppSearchRoot: root } }
       } catch { /* Navigation metadata must never turn a successful search into a failure. */ }
     })

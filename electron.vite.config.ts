@@ -21,6 +21,7 @@ export default defineConfig({
           'file-tree-search-worker': resolve('src/main/file-tree-search-worker.ts'),
           'session-search-worker': resolve('src/main/pi/session-search-worker.ts'),
           'memory-worker': resolve('src/main/pi/memory/worker.ts'),
+          'evidence-worker': resolve('src/main/pi/evidence/worker.ts'),
           'trajectory-worker': resolve('src/main/pi/trajectory-worker.ts'),
           'usage-worker': resolve('src/main/pi/usage-worker.ts'),
           'rewind-worker': resolve('src/main/rewind/worker.ts'),

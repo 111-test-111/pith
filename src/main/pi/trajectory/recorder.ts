@@ -1,3 +1,4 @@
+import type { BudgetedContext } from '../context-budget'
 import { addReportedOutput } from '../../../shared/output-usage'
 import { randomUUID } from 'node:crypto'
 import type { AgentSession, AgentSessionEvent } from '@earendil-works/pi-coding-agent'
@@ -135,8 +136,13 @@ export class TrajectoryRecorder {
       memoryMessages = options?.sessionId === this.session.sessionId && !options.signal?.aborted
         ? this.onPrimaryRequest?.(context) ?? [] : []
       this.promptSnapshot = { anchor: record.anchor, text: currentSystemPrompt(context) }
+      const budget = (context as Partial<BudgetedContext>).contextBudget
       record.record.contextStats = { id: record.record.id, startedAt: record.record.startedAt,
         provider: model.provider, model: model.id, payloadCaptured: false, inputTokens: null,
+        ...(budget && {
+          shortenedEstimate: budget.originalInputTokensEstimate - budget.requestInputTokensEstimate,
+          evidence: budget.evidence
+        }),
         ...contextComposition(capturedContext.messages, this.session.sessionManager.buildSessionProjection().messages) }
       this.updateContext(record, {})
     }

@@ -4,7 +4,7 @@ export const WAIT_TOOL = 'wait'
 export type WaitTarget = { kind: 'bash'; taskId: string } | { kind: 'subagent'; runId: string }
 export type WaitMode = 'any' | 'all'
 export type WaitResult =
-  | { kind: 'bash'; output: BashTaskOutputDTO; sandbox?: string }
+  | { kind: 'bash'; output: BashTaskOutputDTO; sandbox?: string; preview?: 'tail-v1' }
   | { kind: 'subagent'; subagent: SubagentRunDTO }
 
 /** Collected work and durable evidence. Delivery is confirmed against the final tool content. */

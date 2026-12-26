@@ -10,6 +10,7 @@ import { nestedBashReceipts } from './tool-call-boundary.ts'
 import type { AskUserAnswerNotice } from './ask-user-notifications'
 import { SUBAGENT_COMPLETION_TYPE, SUBAGENT_DISPATCH_TYPE, SUBAGENT_MESSAGE_TYPE, SUBAGENT_TOOL_NAME } from './subagents/protocol.ts'
 import { readOwnedSubagentResult, type SubagentParentState } from './subagents/runtime'
+import { canPreviewCompletion, receiptTail, logHint } from './bash-output'
 import { waitTargetSchema } from './wait-target.ts'
 
 const parameters = Type.Object({
@@ -19,9 +20,13 @@ const parameters = Type.Object({
 
 function modelWaitResult(result: WaitResult, limit: number) {
   if (result.kind === 'bash') {
-    const { task, output, cursor, truncated } = result.output
+    // Delivery confirmation replays this projection on reopen. The version
+    // belongs to the receipt, independent of today's tool declarations.
+    const page = result.preview === 'tail-v1' ? receiptTail(result.output, 4096) : result.output
+    const { task, output, cursor, truncated } = page
     return { kind: 'bash', taskId: task.id, status: task.status, exitCode: task.exitCode, error: task.error,
-      output, cursor, truncated, sandbox: result.sandbox }
+      output, cursor, truncated, sandbox: result.sandbox,
+      ...(page !== result.output ? { startCursor: page.startCursor, earlierOutput: logHint } : {}) }
   }
   const run = result.subagent
   return { kind: 'subagent', runId: run.runId, status: run.status, description: run.description,
@@ -229,8 +234,11 @@ export class SessionWait {
       }
       if (this.bash.isEnqueued(task.id)) return { target, via: 'notification' }
       return { target, done: taskIsLive(task) ? this.tasks.wait(this.path, task.id) : undefined,
-        read: () => { const output = this.tasks.output(this.path, task.id, undefined, limit)
-          return { kind: 'bash', output, sandbox: this.sandboxNotice(output.task) } } }
+        read: () => {
+          const output = this.tasks.output(this.path, task.id, undefined, limit)
+          const preview = canPreviewCompletion(output) && this.session.isToolDeclared('bash_task') ? 'tail-v1' : undefined
+          return { kind: 'bash', output, sandbox: this.sandboxNotice(output.task), preview }
+        } }
     }
     const child = branch.children.get(target.runId)
     if (!child || !branch.agentCalls.has(child.parentToolCallId) || !this.children) throw new Error('Unknown subagent run on this branch')

@@ -60,7 +60,7 @@ export const TOOL_CATEGORIES: readonly ToolCategory[] = [
     icon: Columns3Cog,
     prefix: 'ctx_',
     tools: [
-      'ctx_execute', 'ctx_execute_file', 'ctx_batch_execute', 'ctx_index',
+      'history_search', 'ctx_execute', 'ctx_execute_file', 'ctx_batch_execute', 'ctx_index',
       'ctx_fetch_and_index', 'ctx_search', 'ctx_stats', 'ctx_doctor',
       'ctx_purge', 'ctx_insight', 'ctx_upgrade'
     ]

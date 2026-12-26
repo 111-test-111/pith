@@ -63,6 +63,7 @@ import { VISUALIZE_TOOL } from '../../../shared/visualization'
  * promise cheap to hold.
  */
 const TOOL_ICONS: Record<string, IconComponent> = {
+  history_search: ScanSearch,
   pith_memory_search: Brain,
   vision_analyze: ScanSearch,
   // Built-in file + shell tools. The shell rows use the plain `Terminal` glyph;

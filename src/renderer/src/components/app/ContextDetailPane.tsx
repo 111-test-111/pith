@@ -380,6 +380,27 @@ function ContextStatistics({ detail }: { detail: ContextDetailDTO }) {
               </>
             )}
           </div>
+          {(detail.request.evidence || !!detail.request.shortenedEstimate) && (
+            <div className="mt-3" data-context-evidence>
+              <h3 className="text-xs font-medium text-foreground">{t('contextDetail.evidence')}</h3>
+              <div className="pane-stat-grid context-request-grid mt-2">
+                <Stat label={t('contextDetail.shortened')} value={formatCount(detail.request.shortenedEstimate ?? 0, locale)} />
+                {detail.request.evidence && <>
+                  <Stat label={t('contextDetail.inserted')} value={formatCount(detail.request.evidence.insertedEstimate, locale)} />
+                  <Stat label={t('contextDetail.sources')} value={formatCount(detail.request.evidence.sources, locale)} />
+                  <Stat label={t('contextDetail.recalled')} value={formatCount(detail.request.evidence.autoLines, locale)} />
+                  <Stat label={t('contextDetail.historyHits')} value={`${detail.request.evidence.hits} / ${detail.request.evidence.searches}`} />
+                  {detail.request.evidence.automatic && (
+                    <Stat label={t('contextDetail.automatic')} value={t(`contextDetail.automatic.${detail.request.evidence.automatic}`)} />
+                  )}
+                  <Stat label={t('contextDetail.reusedQueries')} value={formatCount(detail.request.evidence.reusedQueries ?? 0, locale)} />
+                  <Stat label={t('contextDetail.duplicateLines')} value={formatCount(detail.request.evidence.duplicateLines ?? 0, locale)} />
+                  <Stat label={t('contextDetail.lookupTime')} value={`${formatCount(detail.request.evidence.lookupMs, locale)} ms`} />
+                </>}
+              </div>
+              <p className="mt-2 text-xs leading-ui text-muted-foreground">{t('contextDetail.evidenceNote')}</p>
+            </div>
+          )}
           {detail.request.prefix && <p className="mt-2 text-xs leading-ui text-muted-foreground">{t('contextDetail.prefixNote')}</p>}
         </section>
       ) : null}

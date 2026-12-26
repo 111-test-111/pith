@@ -277,9 +277,9 @@ export class SessionMemoryRuntime {
   }
 }
 
-export function memoryCacheExtension(runtime: () => SessionMemoryRuntime | undefined): InlineExtension {
+export function memoryCacheExtension(runtime: () => SessionMemoryRuntime | undefined, evidenceBlocked?: () => boolean): InlineExtension {
   return { name: 'pith-memory-cache', hidden: true, factory(pi) {
-    pi.on('cache_warming_decision', () => runtime()?.stopWarming() ? { action: 'stop' } : undefined)
+    pi.on('cache_warming_decision', () => runtime()?.stopWarming() || evidenceBlocked?.() ? { action: 'stop' } : undefined)
   } }
 }
 

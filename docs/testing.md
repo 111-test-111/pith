@@ -54,6 +54,9 @@ Native suites use this existing virtual environment when present. The runner nev
 ```sh
 npm run test:live                    # All real-provider checks, including image generation and editing
 npm test -- --suite context-accuracy-live  # Raw history, Pi default and tuned summary comparison
+npm test -- --suite context-evidence-live  # Recovery modes, real summaries, isolated JavaScript fixes and cache hits
+PI_EVIDENCE_REPO=1 npm test -- --suite context-evidence-live  # Four rounds of Pith TypeScript mutations
+npm test -- --suite context-workspace-live # Paid autonomous Pith repairs and command log checks on POSIX
 npm test -- --suite context-retrieval-live # Paired attachment questions with model-selected tools
 npm test -- --suite context-tools-live  # DeepSeek Flash, tool presets and a pinned QuickJS filter
 npm test -- --suite context-live     # DeepSeek Flash, synthetic text attachment comparison
@@ -61,6 +64,10 @@ npm test -- --suite image-live       # OpenRouter only, two billed image request
 ```
 
 The live group borrows the configured Pi provider and can incur model charges. It is never selected by standard/all tests or CI. Optional extension and Claude experiments remain direct script invocations with their documented environment variables; they are not prerequisites for a repository regression pass.
+
+The [conversation history recovery check](context-evidence.md) pairs the offline `context-evidence` check with `context-evidence-live`. The live run uses randomized synthetic identifiers with a fixed answer key per run. Compare exact answers and executable patch tests, actual input and output, elapsed time, follow-up prefix reuse and token-weighted cache hit rates with recovery off, automatic only, search only and combined. Completion of the experiment alone makes no claim of improvement.
+
+The [autonomous workspace comparison](context-evidence.md#autonomous-pith-workflow) uses the real PiManager tool loop and an opt-in direct DeepSeek key. It sends the model selected Pith source files with seeded defects in a temporary project. The model chooses its searches, edits and test calls. Only the bundled test driver can run through the shell. The driver evaluates edits in a bounded QuickJS guest. For a paired run, `PI_EVIDENCE_BASELINE` must point to a trusted compatible local snapshot. Run timing experiments separately from other checks.
 
 The offline `context-policy` suite uses Pi's threshold checks and cache warmer with synthetic usage and local transport. The opt-in `context-accuracy-live` suite uses one synthetic release history, three matching questions and twelve exact fields, including corrected decisions, missing information and authorization. It compares the full transcript with Pi's default and tuned recent tails at a fixed manual boundary. The input totals include both history and split-turn summary calls. The follow-up prefix comparisons start after each boundary. The 32K window is a controlled fixture limit.
 

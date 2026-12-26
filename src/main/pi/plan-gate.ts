@@ -37,6 +37,7 @@ import { PRESENT_TOOL_NAME } from '../../shared/present'
 import { VISUALIZE_TOOL } from '../../shared/visualization'
 import { IMAGE_TOOL_NAME } from '../../shared/image'
 import { VISION_TOOL_NAME } from '../../shared/vision'
+import { HISTORY_SEARCH } from './evidence/runtime'
 import { MEMORY_SEARCH_TOOL } from '../../shared/memory'
 import { SCHEDULED_TASK_TOOL_NAME } from './scheduled-tasks/tool'
 import { hasPlanOpening, cancelledPlanOpening } from './plan-approval-access'
@@ -135,6 +136,7 @@ const PLAN_APP_TOOLS: ReadonlySet<string> = new Set([
 
 /** A child may investigate and report, never re-dispatch or submit a parent plan. */
 const CHILD_FORBIDDEN_TOOLS: ReadonlySet<string> = new Set([
+  HISTORY_SEARCH,
   MEMORY_SEARCH_TOOL,
   VISUALIZE_TOOL,
   'get_goal', 'update_goal',
@@ -151,6 +153,7 @@ const CHILD_FORBIDDEN_TOOLS: ReadonlySet<string> = new Set([
  * deliverable is the returned preview, which a nested call would flatten into a
  * script result. */
 const MODEL_ONLY_APP_TOOLS: ReadonlySet<string> = new Set([
+  HISTORY_SEARCH,
   MEMORY_SEARCH_TOOL,
   'update_goal', WAIT_TOOL,
   PRESENT_TOOL_NAME,

@@ -1,3 +1,4 @@
+import { isHistoryMode, type HistoryMode } from '../../shared/history'
 import { isToolPreset, type ToolPreset } from '../../shared/tool-preset'
 import { clampThinkingLevel, getSupportedThinkingLevels } from '@earendil-works/pi-ai/models'
 import type { Usage } from '@earendil-works/pi-ai'
@@ -139,6 +140,7 @@ import { createPlanContextExtension, installPlanStreamOverlay } from './plan-con
 import { installContextBudgetOverlay } from './context-budget'
 import { MemoryClient } from './memory/client'
 import { MemoryOrganizationFailure, MemoryOrganizer } from './memory/organizer'
+import { SessionEvidence, createHistorySearch, HISTORY_SEARCH } from './evidence/runtime'
 import { SessionMemoryRuntime, createMemorySearch, memoryCacheExtension } from './memory/runtime'
 import { MEMORY_SEARCH_TOOL, type MemoryFileLocation, type MemoryList, type MemoryListRequest, type MemoryRecord, type MemoryRef, type MemoryResult,
   type MemoryOrganizationFolder, type MemoryOrganizationState, type MemorySaveRequest, type MemorySourceLocation,
@@ -477,6 +479,7 @@ interface ManagedSession {
   composerPredictionUsage?: ComposerPredictionReceipt[]
   /** Set only by interactive prompt admission, resend or Continue. */
   predictionUserRun?: boolean
+  evidence?: SessionEvidence
   memory?: SessionMemoryRuntime
   disposeMemory?: () => void
   vision?: VisionBridge
@@ -824,6 +827,7 @@ export class PiManager {
     if (managed.sandboxMode !== mode) {
       managed.session.sessionManager.appendCustomEntry(SANDBOX_MODE_ENTRY_TYPE, { mode })
       managed.sandboxMode = mode
+      managed.evidence?.reset()
       // The composer picker reads the stored choice from the plan DTO's
       // configuredSandboxMode. A same-seq rebuild loses the renderer's
       // seq-guarded merge, so republish: the picker must reflect the switch
@@ -1117,7 +1121,7 @@ export class PiManager {
   private refreshMemoryTools(managed: ManagedSession): void {
     if (!managed.memory || managed.initializing || managed.disposing) return
     const active = managed.gate?.activeToolNames() ?? managed.session.getActiveToolNames()
-    if (active.includes(MEMORY_SEARCH_TOOL) === managed.memory.available) return
+    if (active.includes(MEMORY_SEARCH_TOOL) === managed.memory.available && active.includes(HISTORY_SEARCH) === this.historySearchEnabled) return
     this.applyActiveTools(managed, managed.resourceLoader)
     this.catalogCache = null
   }
@@ -1143,6 +1147,47 @@ export class PiManager {
       if (result.ok) this.memoryChanged()
       return result
     } catch { return { ok: false, error: 'unavailable' } }
+  }
+
+  setHistoryEvidence(enabled: boolean): boolean {
+    if (this.closing || typeof enabled !== 'boolean') return this.historyEvidence
+    saveSettings({ ...loadSettings(), historyEvidence: enabled })
+    this.historyEvidence = enabled
+    this.resetHistory()
+    return enabled
+  }
+
+  setHistoryMode(mode: unknown): HistoryMode {
+    if (this.closing || !isHistoryMode(mode)) return this.historyMode
+    saveSettings({ ...loadSettings(), historyMode: mode })
+    this.historyMode = mode
+    this.resetHistory()
+    return mode
+  }
+
+  private get historySearchEnabled(): boolean {
+    return this.historyEvidence && this.historyMode !== 'auto'
+  }
+
+  private resetHistory(): void {
+    for (const managed of this.sessions.values()) {
+      if (!managed.evidence || managed.disposing) continue
+      managed.evidence.reset()
+      if (!managed.initializing && managed.session.isIdle) this.applyActiveTools(managed, managed.resourceLoader)
+    }
+    this.catalogCache = null
+  }
+
+  private evidenceScope(managed?: ManagedSession): string | undefined {
+    if (!this.historyEvidence || this.closing || !managed?.evidence || !managed.predictionUserRun ||
+        managed.disposing || managed.subagentChild || managed.scheduledTask || managed.scheduledRunning ||
+        managed.recoveryOnly || managed.imageReplay || managed.plan.restricted || managed.goals?.live ||
+        !managed.session.settingsManager.isProjectTrusted() || this.checkoutCoordinator.isRestoring(managed.cwd) ||
+        this.checkoutCoordinator.needsRecovery(managed.cwd)) return
+    const tools = managed.gate?.tools()
+    if (!isAppReadTool(tools?.find(t => t.name === 'read')?.definition) ||
+        (this.historySearchEnabled && !tools?.some(t => t.name === HISTORY_SEARCH && t.provenance === 'app'))) return
+    return managed.session.sessionId + '/' + managed.sandboxMode
   }
 
   setMemoryEnabled(enabled: boolean): boolean {
@@ -1399,6 +1444,8 @@ export class PiManager {
     accountUsage: session => this.accountMemoryOrganizationUsage(session),
     changed: state => this.emit('memory:organizationChanged', state), libraryChanged: () => this.memoryChanged()
   })
+  private historyEvidence = loadSettings().historyEvidence
+  private historyMode = loadSettings().historyMode
   private memoryEnabled = loadSettings().memoryEnabled
   /** Sidebar listing index — stat-keyed row cache so refreshes skip unchanged files (see session-list.ts). */
   private sessionIndex = new SessionListIndex(join(app.getPath('userData'), 'session-list-cache.json'))
@@ -1698,7 +1745,8 @@ export class PiManager {
     compactionProcess?: ReturnType<typeof createCompactionProcessExtension>,
     goalContext?: ReturnType<typeof createGoalContextExtension>,
     visionContext?: ReturnType<typeof createVisionModelExtension>,
-    memoryContext?: ReturnType<typeof memoryCacheExtension>
+    memoryContext?: ReturnType<typeof memoryCacheExtension>,
+    readScope?: () => string | undefined
   ): Promise<AgentSessionServices> {
     // A loader owns mutable extension closures and an ExtensionRuntime whose
     // actions bind to ONE session. Sharing it by cwd lets another session's
@@ -1735,7 +1783,7 @@ export class PiManager {
           ...(memoryContext ? [memoryContext] : []),
           // Ordered last below: enhance the default without masking a read
           // override, including one registered lazily by another inline factory.
-          { name: 'native-read', factory: api => api.registerTool(createAppReadTool(cwd)), hidden: true },
+          { name: 'native-read', factory: api => api.registerTool(createAppReadTool(cwd, readScope)), hidden: true },
           ...(loadNativeTools ? [
             { name: 'native-codemode', factory: createAppCodemodeExtension(planRestricted), hidden: true },
             { name: 'native-tool-search', factory: createToolSearchExtension(), hidden: true },
@@ -1841,6 +1889,7 @@ export class PiManager {
     managed.disposeVision?.()
     managed.disposeTextOnlyImages?.()
     managed.disposeImageReplayContext?.()
+    managed.evidence?.reset()
     managed.disposeMemory?.()
     managed.disposeContextBudget?.()
     managed.disposeGoalBillingStream?.()
@@ -2340,7 +2389,8 @@ export class PiManager {
         this.applyActiveTools(managed, managed.resourceLoader)
         this.catalogCache = null
       }),
-      !isChild && !isScheduled && !recoveryOnly ? memoryCacheExtension(() => managed?.memory) : undefined
+      !isChild && !isScheduled && !recoveryOnly ? memoryCacheExtension(() => managed?.memory, () => !!managed?.evidence?.stopWarming()) : undefined,
+      () => this.evidenceScope(managed)
     )
     const services = { ...fullServices, resourceLoader: this.filterExtensions(fullServices.resourceLoader) }
     let waits: SessionWait
@@ -2399,7 +2449,7 @@ export class PiManager {
     // against this array; it never re-looks-up a same-name definition, so a
     // foreign implementation cannot be laundered into the app ceiling.
     const customTools = [
-      ...(!isChild && !isScheduled && !recoveryOnly ? [createMemorySearch(() => managed?.memory)] : []),
+      ...(!isChild && !isScheduled && !recoveryOnly ? [createMemorySearch(() => managed?.memory), createHistorySearch(() => managed?.evidence)] : []),
       ...(isScheduled ? [] : createSshTools({ manager: this.sshManager,
         sessionPath: sessionManager.getSessionFile()!, cwd: services.cwd,
         canStart: () => !this.closing && !managed.disposing && !managed.plan.restricted &&
@@ -2410,7 +2460,7 @@ export class PiManager {
       ...createManagedBashTools({ tasks: this.commandTasks, services,
         sessionId: sessionManager.getSessionId(), sessionPath: sessionManager.getSessionFile()!,
         maxWaitMs: () => this.bashMaxWaitMs, sandboxMode: liveSandboxMode,
-        isWaitDeclared: () => managed.session.isToolDeclared(WAIT_TOOL),
+        isToolDeclared: name => managed.session.isToolDeclared(name),
         // Live Plan reads: the shell capability and the denial wording both
         // come from the session's own Plan state, per call.
         isPlanRestricted: toolPlanRestricted,
@@ -2651,6 +2701,7 @@ export class PiManager {
       eligible: () => !this.closing && !managed.disposing && (isDefaultWorkspace(managed.cwd) || session.settingsManager.isProjectTrusted()),
       interactive: () => managed.predictionUserRun === true
     })
+    if (managed.memory) managed.evidence = new SessionEvidence(session, () => this.evidenceScope(managed), () => this.historyMode)
     managed.disposeImageSafety = new ImageSafety().install(session)
     // Publish ownership before awaiting extension startup, so quitting also
     // finds sessions with a slow session_start handler.
@@ -2790,6 +2841,8 @@ export class PiManager {
         managed.memory?.clearRun()
         this.refreshMemoryTools(managed)
       }
+      if (event.type === 'compaction_start' || (event.type === 'entry_appended' && event.entry.type === 'compaction')) managed.evidence?.reselect()
+      else if (event.type === 'entry_appended' && changesPredictionContext(event.entry)) managed.evidence?.reset()
       if (event.type !== 'message_end') managed.trajectory?.observe(event)
       managed.compactionProcess?.observe(event)
       managed.rewind?.observe(event)
@@ -2872,7 +2925,7 @@ export class PiManager {
     // must not create an uncertain primary-response billing ticket.
     if (isChild) managed.disposeGoalBillingStream = this.installChildBillingStream(managed)
     else managed.disposeGoalBillingStream = managed.goals?.installPrimaryBilling()
-    managed.disposeContextBudget = installContextBudgetOverlay(session, model => services.settingsManager.getCompactionSettings(model))
+    managed.disposeContextBudget = installContextBudgetOverlay(session, model => services.settingsManager.getCompactionSettings(model), managed.evidence)
     managed.disposeMemory = managed.memory?.install()
     managed.disposeImageReplayContext = installImageReplayContextGuard(session)
     managed.disposeTextOnlyImages = installTextOnlyImageOverlay(session)
@@ -2921,6 +2974,7 @@ export class PiManager {
       appDefinitions: customTools,
       roleCeiling: () => managed.subagentChild?.toolCeiling,
       toolAvailable: name => presetIncludes(managed.toolPreset, name) &&
+        (name !== HISTORY_SEARCH || (!!managed.evidence && this.historySearchEnabled && !managed.scheduledRunning)) &&
         (name === MEMORY_SEARCH_TOOL ? managed.memory?.available === true : name !== VISION_TOOL_NAME || this.visionToolAvailable(managed))
     })
     managed.disposeToolCallBoundary = bindToolCallBoundary(session, managed.gate, managed.rewind)
@@ -3298,7 +3352,7 @@ export class PiManager {
     const selected = new Set(managed.gate?.activeToolNames() ?? managed.session.getActiveToolNames())
     const extensionTools = managed.session.getAllTools().filter(tool => {
       if (tool.sourceInfo?.source === 'builtin' || tool.sourceInfo?.source === 'sdk') return false
-      if (tool.name === MEMORY_SEARCH_TOOL && managed.memory) return false
+      if ((tool.name === MEMORY_SEARCH_TOOL || tool.name === HISTORY_SEARCH) && managed.memory) return false
       if (tool.name === VISUALIZE_TOOL) return false
       return selected.has(tool.name) && declarable(tool.name)
     }).map(tool => tool.name)
@@ -3308,6 +3362,7 @@ export class PiManager {
       ...(managed.scheduledTask ? [] : SSH_TOOL_NAMES),
       ...(this.visionToolAvailable(managed) ? [VISION_TOOL_NAME] : []),
       ...(managed.memory?.available ? [MEMORY_SEARCH_TOOL] : []),
+      ...(managed.evidence && this.historySearchEnabled && !managed.scheduledRunning ? [HISTORY_SEARCH] : []),
       ...(managed.subagentChild || managed.scheduledTask ? [] : [GOAL_GET, GOAL_UPDATE]),
       // A scheduled-run session has no human surface: ask_user is disabled at
       // registration AND left out of the active set.
@@ -3928,6 +3983,7 @@ export class PiManager {
         prepare: () => goals.quiesce(),
         committed: () => goals.pause('plan', false)
       } : undefined)
+      managed.evidence?.reset()
       return { ok: true, value }
     } catch (error) {
       if (error instanceof PlanAdmissionError) {
@@ -5269,6 +5325,7 @@ export class PiManager {
           // one it already rendered.
           managed.eventSequence += 1
           this.clearComposerPrediction(managed)
+          managed.evidence?.reset()
           managed.memory?.restoreBranch()
           managed.todos.restore()
           managed.askRecords.restore()
@@ -6172,6 +6229,7 @@ export class PiManager {
         // extensions' tools are not re-activated here either.
         this.applyActiveTools(managed, this.filterExtensions(managed.resourceLoader))
         managed.trajectory?.resetSystemPrompt()
+        managed.evidence?.reselect()
         managed.memory?.restoreBranch()
         // A reload re-derives the session from disk; re-fold the Plan branch so
         // a mode/plan entry written outside this process is adopted (and an
@@ -6513,6 +6571,7 @@ export class PiManager {
     const file = await openFile(managed.path, 'r')
     try { await file.sync() } finally { await file.close() }
     managed.todos.restore(); managed.askRecords.restore(); managed.changeScopes.restore(); managed.eventSequence += 1
+    managed.evidence?.reset()
     managed.memory?.restoreBranch()
     // Same rule as the todos above: the selected branch moved, so re-fold the
     // sandbox mode and the Plan state instead of keeping the abandoned
