@@ -131,7 +131,7 @@ function StackTrace({ node, format }: { node: DiagnosticStackTrace; format: Form
         {currentLocation && <code className="min-w-0 break-all font-mono text-muted-foreground" dir="ltr">{currentLocation}</code>}
       </p>
       {current.source.length > 0 && <Horizontal label={currentLocation ?? current.label}>
-        <pre className="inline-grid w-full min-w-max grid-cols-[auto_1fr] pb-1 text-caption" dir="ltr">
+        <pre className="inline-grid w-full min-w-max grid-cols-[auto_1fr] pb-1 font-mono text-code" dir="ltr">
           {current.source.map(line => <code key={line.line} aria-current={line.line === current.line ? 'location' : undefined}
             className="visualization-diagnostics-source-row">
             <span aria-hidden="true" className="px-2 text-right text-muted-foreground tabular-nums">{format(line.line)}</span>

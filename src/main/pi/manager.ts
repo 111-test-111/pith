@@ -29,6 +29,7 @@ import {
   createMcpExtension,
   type McpSignInHandler,
   createToolSearchExtension,
+  CredentialSynchronizationError,
   DefaultPackageManager,
   estimateTokens,
   getAgentDir,
@@ -117,7 +118,7 @@ import {
 import { signInMcpPreset } from './mcp-preset-oauth'
 import { checkoutRoot, CheckoutCoordinator } from '../rewind/coordinator'
 import { classifyUncoveredWrites, uncoveredWrites } from '../rewind/coverage'
-import { RewindRecorder } from '../rewind/recorder'
+import { RewindRecorder, RewindToolGuard } from '../rewind/recorder'
 import { RewindFailure, failure as rewindFailure } from '../rewind/types'
 import { ChangeScopes } from './change-scopes'
 import { TodoState, createTodoTool } from './todo'
@@ -186,6 +187,7 @@ import {
   builtinProviderBaseUrls,
   builtinProviderIds,
   configuredModels,
+  deleteProviderConfig,
   discoverModels,
   refreshOpenRouterModels,
   hiddenModelKeys,
@@ -267,6 +269,7 @@ import type {
   SideChatAskPayload,
   SideChatAskResult,
   SideChatHistoryEntry,
+  TestModelMode,
   TestModelResultDTO,
   UsageStatsDTO,
   ThinkingLevel,
@@ -494,6 +497,7 @@ interface ManagedSession {
   recoveryOnly?: boolean
   /** This session's DSH mode, folded from its branch; read live by the tools. */
   sandboxMode: SandboxMode
+  rewindTools?: RewindToolGuard
   rewind?: RewindRecorder
   todos: TodoState
   /** Every ask_user_question this session asked, folded from its branch. */
@@ -584,7 +588,14 @@ interface McpSignInAttempt {
 }
 
 export class PiManager {
-  readonly checkoutCoordinator = new CheckoutCoordinator()
+  readonly checkoutCoordinator = new CheckoutCoordinator(path => {
+    const owner = this.sessions.get(path)
+    if (!owner) return undefined
+    const parent = owner.subagentChild && this.sessions.get(owner.subagentChild.parentPath)
+    const child = parent?.subagents?.roster.get(owner.session.sessionId)
+    const name = child?.description || owner.session.sessionName || owner.session.sessionId.slice(-8)
+    return { name: name.slice(0, 80), child: !!owner.subagentChild }
+  })
   private readonly composerPredictions = new ComposerPredictions(join(app.getPath('userData'), 'composer-predictions.json'))
   private readonly composerDrafts = new ComposerDrafts(join(app.getPath('userData'), 'composer-prediction-drafts'))
   private pendingNewChatPaths?: Map<string, string>
@@ -1543,10 +1554,15 @@ export class PiManager {
       planRestricted: path => this.sessions.get(path)?.plan.restricted ?? false,
       frozenToolCeiling: path => this.sessions.get(path)?.subagentChild?.toolCeiling ?? null,
       commandTasks: () => this.commandTasks,
-      acquireRunLease: (cwd, sessionPath) => {
+      acquireRunLease: async (cwd, sessionPath, phase, signal) => {
         const managed = this.sessions.get(sessionPath)
         if (managed && !this.planToolAdmitted(managed)) throw new Error('plan-subagent-admission-blocked')
-        return this.checkoutCoordinator.acquire(cwd, 'subagent', sessionPath)
+        const release = await this.checkoutCoordinator.enter(cwd, phase === 'creation' ? 'subagent-start' : 'subagent', sessionPath, signal)
+        if (this.closing || signal?.aborted || (managed && (managed.disposing || !this.planToolAdmitted(managed)))) {
+          release()
+          throw new Error('plan-subagent-admission-blocked')
+        }
+        return release
       },
       readFileBlocks: (files, cwd) => this.readFileBlocks(files, cwd),
       createChildSession: (options) => this.createSubagentChildSession(options),
@@ -1879,6 +1895,7 @@ export class PiManager {
     managed.imageReplay?.controller.abort()
     managed.planApproval?.dispose()
     managed.rewind?.dispose()
+    managed.rewindTools?.dispose()
     // Put the session's own tool setter and hook chain back before disposal,
     // so an SDK path that reaches the session during teardown sees its own
     // methods rather than a gate whose effective view is being discarded.
@@ -2615,8 +2632,22 @@ export class PiManager {
       ASK_USER_TOOL_NAME, SUBAGENT_TOOL_NAME,
       AGENT_STEER_TOOL_NAME, MESSAGE_PARENT_TOOL_NAME
     ])
-    for (const definition of customTools) {
+    // Only these exact implementations can hand off their writer lease.
+    // Children and processes have independent ownership. Same-name extension
+    // replacements still hold their lease throughout execution.
+    // BashTaskManager acquires its own checkout lease before spawn, even
+    // while a blocking call waits to hand off a long command to background.
+    const coordinationTools = new Set([SUBAGENT_TOOL_NAME, WAIT_TOOL, ASK_USER_TOOL_NAME, ...APP_BASH_TOOL_NAMES])
+    for (const tool of customTools) {
+      const definition: ToolDefinition = tool
       if (modelOnlyAppTools.has(definition.name)) definition.exposure = 'model-only'
+      if (coordinationTools.has(definition.name)) {
+        const execute = definition.execute.bind(definition)
+        definition.execute = (...args) => {
+          const guard = managed.rewindTools
+          return guard ? guard.coordinate(args[0], definition.name, () => execute(...args)) : execute(...args)
+        }
+      }
     }
     // Resolve the task's frozen model against the live registry; a model that
     // is no longer configured fails the run with a precise error.
@@ -2784,6 +2815,7 @@ export class PiManager {
     // turn's settled scope instead of opening a separate one.
     askUserNotifications.onWake = () => managed.changeScopes.continue()
     managed.changeScopes.bindAgent(session.agent)
+    managed.rewindTools = new RewindToolGuard({ session, sessionPath: managed.path, cwd: managed.cwd, coordinator: this.checkoutCoordinator })
     // Subagent children own no rewind recorder: they must never record
     // checkpoints (rewind points exist only before user turns), and their
     // writes reach coverage diagnostics through the parent's consent flow.
@@ -2845,7 +2877,7 @@ export class PiManager {
       else if (event.type === 'entry_appended' && changesPredictionContext(event.entry)) managed.evidence?.reset()
       if (event.type !== 'message_end') managed.trajectory?.observe(event)
       managed.compactionProcess?.observe(event)
-      managed.rewind?.observe(event)
+      managed.rewindTools?.observe(event)
       const previousTodos = managed.todos.snapshot
       managed.todos.observe(event)
       const previousRecords = managed.askRecords.snapshot
@@ -2977,7 +3009,7 @@ export class PiManager {
         (name !== HISTORY_SEARCH || (!!managed.evidence && this.historySearchEnabled && !managed.scheduledRunning)) &&
         (name === MEMORY_SEARCH_TOOL ? managed.memory?.available === true : name !== VISION_TOOL_NAME || this.visionToolAvailable(managed))
     })
-    managed.disposeToolCallBoundary = bindToolCallBoundary(session, managed.gate, managed.rewind)
+    managed.disposeToolCallBoundary = bindToolCallBoundary(session, managed.gate, managed.rewindTools)
     managed.planApproval = new PlanApprovalController({ session, controller: plan, storage: planStorage,
       read: request => { const result = this.readPlanDocument(request); if (!result.ok) throw new PlanAdmissionError(result.code, result.blockers); return result.value },
       applyTools: () => managed.gate?.refresh(), changed: () => plan.refresh(),
@@ -5522,6 +5554,7 @@ export class PiManager {
         name: provider.name,
         authTypes,
         authenticated: Boolean(check),
+        authType: check?.type,
         authSource: check?.source,
         canLogin: Boolean(auth?.apiKey?.login) || Boolean(auth?.oauth?.login),
         builtin: builtinIds.has(provider.id),
@@ -5586,8 +5619,11 @@ export class PiManager {
     return discoverModels(providerId, await this.runtime())
   }
 
-  async testProviderModel(providerId: string, model: CustomModelDTO): Promise<TestModelResultDTO> {
-    return testModel(providerId, model)
+  async testProviderModel(
+    providerId: string, model: CustomModelDTO, mode: TestModelMode = 'draft'
+  ): Promise<TestModelResultDTO> {
+    this.ensurePiProfile()
+    return testModel(providerId, model, mode === 'draft' ? undefined : { mode, runtime: await this.runtime() })
   }
 
   /** models.dev parameter preset for a model id, matched to this provider. */
@@ -6426,6 +6462,34 @@ export class PiManager {
     if (providerId === 'openrouter') {
       if (runtime.hasConfiguredAuth(providerId)) await refreshOpenRouterModels(runtime).catch(() => {})
     }
+  }
+
+  async deleteProvider(providerId: string): Promise<void> {
+    if (typeof providerId !== 'string' || !providerId.trim()) throw new Error('Invalid provider ID')
+    this.ensurePiProfile()
+    const runtime = await this.runtime()
+    this.cancelLogin(providerId)
+    try {
+      // SDK logout queues behind any login and deletes even uncomposed providers.
+      await runtime.logout(providerId)
+    } catch (error) {
+      // Invalid overlays can break synchronization *after* auth.json committed.
+      // Remove the overlay and retry synchronization below, not the auth write.
+      if (!(error instanceof CredentialSynchronizationError)) throw error
+    }
+    if (this.visionModel()?.providerId === providerId) await this.setVisionModel(null)
+    if (this.sessionNamingModel()?.providerId === providerId) await this.setSessionNamingModel(null)
+    await this.settingsManagerInstance?.flush()
+    try {
+      deleteProviderConfig(providerId)
+    } finally {
+      await this.settingsManagerInstance?.reload()
+    }
+    // A retry may find no config left after an earlier refresh failure.
+    const result = await runtime.refresh({ providers: [providerId], allowNetwork: false })
+    const error = result.errors.get(providerId)
+    if (error) throw error
+    if (result.aborted) throw new Error('Provider refresh cancelled')
   }
 
   async searchFiles(query: string) {

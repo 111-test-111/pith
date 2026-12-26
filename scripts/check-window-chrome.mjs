@@ -383,6 +383,55 @@ app.whenReady().then(()=>{
   await evaluate(`fixture.event({type:'queue_update',sessionPath:'/fixture/chat-0',steering:[{text:'Check the current tool result',originalText:'Check the current tool result',imageCount:0,filePaths:[]}],followUp:[{text:'Review after finishing',originalText:'Review after finishing',imageCount:0,filePaths:[]}]})`)
   await waitFor(`document.querySelectorAll('[data-queue-row]').length===2`)
   assert.match(await evaluate(`document.querySelector('[data-queue-panel]').textContent`), /已排队 · 3/)
+  // Queue styling: header preview matches the composer font size; expanded
+  // rows are plain labels without a fill; Send now uses normal icon colours;
+  // the header chevron and recall align with the row's Send now and Remove.
+  await click('[data-queue-toggle]')
+  await pause(450)
+  const { root: queueDoc } = await send('DOM.getDocument', { depth: 1 })
+  await send('CSS.enable')
+  const readQueueStyle = () => evaluate(`(() => {
+    const panel = document.querySelector('[data-queue-panel]');
+    const toggle = panel.querySelector('[data-queue-toggle]');
+    const chevron = toggle.querySelector('svg').getBoundingClientRect();
+    const recallBtn = [...panel.querySelectorAll('button')].find(b => b !== toggle && !b.closest('[data-queue-row]'));
+    const recallIcon = recallBtn.querySelector('svg').getBoundingClientRect();
+    const rows = [...panel.querySelectorAll('[data-queue-row]')];
+    const followRow = rows.find(r => [...r.querySelectorAll('button')].length === 2) ?? rows[0];
+    const rowButtons = followRow.querySelectorAll('button');
+    const sendBtn = rowButtons.length === 2 ? rowButtons[0] : null;
+    const removeBtn = rowButtons[rowButtons.length - 1];
+    const preview = panel.querySelector('[data-queue-preview]');
+    const editor = document.querySelector('[data-prompt-editor]');
+    const ri = removeBtn.querySelector('svg').getBoundingClientRect();
+    return {
+      previewFs: getComputedStyle(preview).fontSize,
+      editorFs: getComputedStyle(editor).fontSize,
+      rowBg: getComputedStyle(followRow).backgroundColor,
+      rowBorder: getComputedStyle(followRow).borderWidth,
+      sendColor: sendBtn ? getComputedStyle(sendBtn).color : null,
+      removeColor: getComputedStyle(removeBtn).color,
+      recallColor: getComputedStyle(recallBtn).color,
+      chevronVsSend: sendBtn ? { left: +(chevron.left - sendBtn.querySelector('svg').getBoundingClientRect().left).toFixed(2), right: +(chevron.right - sendBtn.querySelector('svg').getBoundingClientRect().right).toFixed(2) } : null,
+      recallVsRemove: { left: +(recallIcon.left - ri.left).toFixed(2), right: +(recallIcon.right - ri.right).toFixed(2) },
+      headerIconGap: +(recallIcon.left - chevron.right).toFixed(2),
+      rowIconGap: sendBtn ? +(ri.left - sendBtn.querySelector('svg').getBoundingClientRect().right).toFixed(2) : null
+    };
+  })()`)
+  assert.deepEqual(await (async () => { const q = await readQueueStyle(); return q.previewFs === q.editorFs })(), true, 'queue preview font size matches the composer input')
+  const qRest = await readQueueStyle()
+  assert.equal(qRest.rowBg, 'rgba(0, 0, 0, 0)', 'queue row has no resting background box')
+  assert.equal(qRest.sendColor, qRest.removeColor, 'Send now uses the normal icon colour')
+  assert.equal(qRest.sendColor, qRest.recallColor, 'Send now matches the header recall icon colour')
+  const firstRowNode = (await send('DOM.querySelector', { nodeId: queueDoc.nodeId, selector: '[data-queue-panel] [data-queue-row]' })).nodeId
+  await send('CSS.forcePseudoState', { nodeId: firstRowNode, forcedPseudoClasses: ['hover', 'focus-within'] })
+  await pause(120)
+  const qHover = await readQueueStyle()
+  await send('CSS.forcePseudoState', { nodeId: firstRowNode, forcedPseudoClasses: [] })
+  assert.equal(qHover.rowBg, 'rgba(0, 0, 0, 0)', 'queue row keeps no background fill on hover or focus-within')
+  assert.ok(qRest.chevronVsSend && Math.abs(qRest.chevronVsSend.left) <= 0.5 && Math.abs(qRest.chevronVsSend.right) <= 0.5, 'header chevron aligns vertically with row Send now icon: ' + JSON.stringify(qRest))
+  assert.ok(Math.abs(qRest.recallVsRemove.left) <= 0.5 && Math.abs(qRest.recallVsRemove.right) <= 0.5, 'header recall aligns vertically with row Remove icon: ' + JSON.stringify(qRest))
+  assert.ok(qRest.rowIconGap !== null && Math.abs(qRest.headerIconGap - qRest.rowIconGap) <= 0.5, 'header icon gap matches the row button icon gap: ' + JSON.stringify(qRest))
   await screenshot('dark-compaction-queue')
   await evaluate(`fixture.event({type:'compaction_queue_update',sessionPath:'/fixture/chat-0',compactionQueue:{queued:false,revision:2}})`)
   await evaluate(`fixture.event({type:'compaction_start',sessionPath:'/fixture/chat-0',reason:'manual'})`)
@@ -1006,6 +1055,41 @@ app.whenReady().then(()=>{
   await waitFor(`${sidebarPreviewOpen} && ${sidebarOpacity} === 1`)
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('${sidebarPanel}')).transform`), 'none', 'the hover preview respects the reduced-motion preference')
   await click('[data-slot="sidebar-trigger"]')
+
+  // In a narrow bar the folder icon, directory name, arrow and both 8px gaps
+  // stay whole while the session title alone is clipped.
+  await evaluate(`fixture.resize(560,600)`)
+  await pause(400)
+  const breadcrumbFit = await evaluate(`(() => {
+    const bar = [...document.querySelectorAll('[data-window-titlebar]')].find(el => el.getBoundingClientRect().height > 0 && el.querySelector('[data-window-interactive]'));
+    if (!bar) return null;
+    const row = bar.querySelector('.flex-1');
+    const wrapper = row.querySelector('span.relative.inline-flex');
+    const crumb = bar.querySelector('[data-window-interactive]');
+    const folder = crumb.querySelector('svg');
+    const dir = crumb.querySelector('.truncate');
+    const chevron = wrapper.nextElementSibling;
+    const title = chevron.nextElementSibling;
+    const wr = wrapper.getBoundingClientRect(), fr = folder.getBoundingClientRect(), dr = dir.getBoundingClientRect(), cr = chevron.getBoundingClientRect(), tr = title.getBoundingClientRect();
+    return {
+      folderW: fr.width,
+      chevronW: cr.width,
+      dirText: dir.textContent,
+      dirClipped: dir.scrollWidth > dir.clientWidth + 1,
+      gap1: +(cr.left - wr.right).toFixed(2),
+      gap2: +(tr.left - cr.right).toFixed(2),
+      titleClipped: title.hasAttribute('data-overflow') && title.querySelector('span').getBoundingClientRect().width > tr.width + 1,
+      noWindowOverflow: document.documentElement.scrollWidth <= innerWidth
+    };
+  })()`)
+  assert.ok(breadcrumbFit, 'narrow titlebar renders the project breadcrumb')
+  assert.equal(breadcrumbFit.dirText, 'pi-app')
+  assert.ok(breadcrumbFit.folderW >= 13.5 && breadcrumbFit.chevronW >= 11.5, 'folder and arrow icons keep full size: ' + JSON.stringify(breadcrumbFit))
+  assert.equal(breadcrumbFit.dirClipped, false, 'directory name stays complete: ' + JSON.stringify(breadcrumbFit))
+  assert.ok(Math.abs(breadcrumbFit.gap1 - 8) <= 0.5 && Math.abs(breadcrumbFit.gap2 - 8) <= 0.5, 'both breadcrumb gaps stay intact: ' + JSON.stringify(breadcrumbFit))
+  assert.ok(breadcrumbFit.titleClipped && breadcrumbFit.noWindowOverflow, 'the session title gives up space first: ' + JSON.stringify(breadcrumbFit))
+  await evaluate(`fixture.resize(800,600)`)
+  await pause(400)
 
   await send('Emulation.setEmulatedMedia', { features: [] })
   await evaluate(`fixture.scenario('projectless')`)

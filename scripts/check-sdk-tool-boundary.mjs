@@ -53,9 +53,9 @@ try {
     if (args[0].toolCall.name === 'fixture_effect') appHookCalls++
     return previous?.(...args)
   }
-  const originalLease = f.managed.rewind.beginNestedToolCall.bind(f.managed.rewind)
-  f.managed.rewind.beginNestedToolCall = async (...args) => {
-    nestedLeases++
+  const originalLease = f.managed.rewindTools.beginToolCall.bind(f.managed.rewindTools)
+  f.managed.rewindTools.beginToolCall = async (...args) => {
+    if (args[1] === 'fixture_effect') nestedLeases++
     return originalLease(...args)
   }
   const run = async (name, args = {}) => {

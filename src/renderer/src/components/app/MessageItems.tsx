@@ -67,6 +67,7 @@ import { useI18n } from '@/i18n'
 import type { MessageKey } from '@/i18n/locales/en'
 import { useShowFileChanges } from '@/lib/show-file-changes'
 import { useShowReasoning } from '@/lib/show-reasoning'
+import { reasoningPreview } from '@/lib/reasoning-preview'
 import { useToolGrouping } from '@/lib/tool-grouping'
 import { frontierStepContext, frontierWaitingOnUser } from '@/lib/spinner-verbs'
 import { ToolCallView } from './ToolCallView'
@@ -490,21 +491,30 @@ const AssistantParts = memo(function AssistantParts({
           // Hidden from Settings → General: the round keeps its tool/text rows,
           // and `buildToolPlan` treats the block as painting nothing.
           if (!showReasoning) return null
+          const preview = reasoningPreview(block.parts)
           // Render from the first delta. The old guard hid the block until the
           // round completed, so a round whose reasoning led into a tool call
           // only revealed its Reasoning row AFTER the tool call appeared. The
           // disclosure stays collapsed by default, so the growing text is cheap
           // and the user can expand it live.
           return (
-            <RowReveal key={`thinking-${index}`} animate={streaming} rowKind="process" className="w-full">
+            <RowReveal key={`thinking-${index}`} animate={streaming} rowKind="process" className={TRANSCRIPT_ROW_WIDTH}>
               <AgentActivity
                 status="complete"
+                className="[&>[data-agent-trigger]]:max-w-full"
                 summary={
                   // Same leading-icon shape as a tool row, so the Reasoning row
                   // scans like the tool calls under it.
-                  <span className="inline-flex items-center gap-2">
+                  <span className="inline-flex min-w-0 items-center gap-2">
                     <Lightbulb aria-hidden="true" className="-mx-px size-[18px] shrink-0 text-muted-foreground" />
-                    <span className="transcript-label font-normal text-foreground">{t('chat.reasoning')}</span>
+                    <span className="inline-flex min-w-0 items-baseline gap-2">
+                      <span className="transcript-label shrink-0 font-normal text-foreground">{t('chat.reasoning')}</span>
+                      {preview && (
+                        <span className="transcript-label min-w-0 truncate font-normal text-muted-foreground/60">
+                          {preview}
+                        </span>
+                      )}
+                    </span>
                   </span>
                 }
                 defaultOpen={false}

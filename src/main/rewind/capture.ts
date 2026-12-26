@@ -165,7 +165,7 @@ export async function capture(cwd: string, store: BlobStore, stateDir: string, f
   }
   let gitState: GitState | null = null
   if (location.gitDir && location.indexPath) {
-    if ((await names(dirname(location.indexPath))).includes('index.lock')) throw new RewindFailure('busy')
+    if ((await names(dirname(location.indexPath))).includes('index.lock')) throw new RewindFailure('busy', [], undefined, { kind: 'index-lock' })
     const initialHead = await head(root)
     const index = await store.capture(location.indexPath, fresh)
     if (index && index.kind !== 'file') throw new RewindFailure('unsupported', ['.git/index'])

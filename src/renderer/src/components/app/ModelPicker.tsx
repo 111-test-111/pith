@@ -380,6 +380,8 @@ export function ModelPicker({
 
   const pickerId = panelId ?? 'model-picker-panel'
   const listId = `${pickerId}-models`
+  const modelLabel = current ? [current.name, current.label].filter(Boolean).join(' · ')
+    : (value ? unknownModelLabel : undefined) ?? inheritLabel ?? t('model.choose')
 
   const panel = (
     <motion.div
@@ -565,7 +567,7 @@ export function ModelPicker({
   )
 
   return (
-    <div ref={rootRef} className={cn('relative w-auto', className)}>
+    <div ref={rootRef} className={cn('relative min-w-0', fluidLabels ? 'w-full' : 'w-auto', className)}>
       <Button variant="ghost"
         type="button"
         ref={triggerRef}
@@ -581,15 +583,13 @@ export function ModelPicker({
             setOpen(true)
           }
         }}
-        className={cn("app-picker-trigger relative z-10 flex w-auto items-center justify-between gap-2 px-2.5 font-normal text-foreground", fluidLabels && 'max-w-full', textClassName, triggerClassName)}
+        className={cn("app-picker-trigger relative z-10 flex w-full items-center justify-between gap-2 px-2.5 font-normal text-foreground", textClassName, triggerClassName)}
       >
         <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
           {current ? (
             <ProviderIcon providerId={current.providerId} name={current.providerName} size={14} />
           ) : null}
-          <span className={cn('truncate', fluidLabels ? 'min-w-0 max-w-full' : 'max-w-36')}>
-            {current ? [current.name, current.label].filter(Boolean).join(' · ') : (value ? unknownModelLabel : undefined) ?? inheritLabel ?? t('model.choose')}
-          </span>
+          <span className={cn('min-w-0 truncate', !fluidLabels && 'max-w-36')} title={modelLabel}>{modelLabel}</span>
           {showLevel ? (
             <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
               <span aria-hidden="true">·</span>

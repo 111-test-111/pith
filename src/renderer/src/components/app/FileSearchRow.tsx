@@ -49,16 +49,26 @@ export function FileSearchRow({ inputRef, query, options, supportedModes = modes
       onCompositionStart={() => { composition.current = true; setComposingText(query) }}
       onCompositionEnd={event => { composition.current = false; setComposingText(undefined); onQuery(event.currentTarget.value) }}
       aria-label={label} placeholder={placeholder} error={error} spellCheck={false} autoComplete="off" className="min-w-0 flex-1"
-      classNames={{ input: supportedModes.length === 2 ? '@min-[360px]/find:pr-12' : '@min-[360px]/find:pr-[4.25rem]', rightIcon: 'right-1 [&_button]:size-5' }}
-      rightIcon={<div className="hidden items-center gap-0.5 @min-[360px]/find:flex">{controls}</div>} />
-    <div className="shrink-0 @min-[360px]/find:hidden">
-      <MorphPopover open={settings} onOpenChange={setSettings}>
-        <MorphPopoverTrigger><Button ref={settingsRef} size="icon" variant="ghost" className={cn('size-5', supportedModes.some(mode => options[mode]) && 'text-primary')} aria-label={t('files.findOptions')}><Settings2 aria-hidden className="size-3" /></Button></MorphPopoverTrigger>
-        <MorphPopoverContent align="end" radius="var(--app-radius-card)" className="w-44 p-1">
-          {supportedModes.map(mode => <Button key={mode} variant="ghost" size="sm" className={cn('h-8 w-full justify-start gap-2 text-xs font-normal', options[mode] && 'bg-action-soft text-action-selected')} aria-pressed={options[mode]} onClick={() => toggle(mode)}><span className="w-5 text-center">{symbol(mode)}</span>{t(`files.${mode}`)}</Button>)}
-        </MorphPopoverContent>
-      </MorphPopover>
-    </div>
+      classNames={{
+        input: cn('pr-7 @max-[240px]/find:pl-2', supportedModes.length === 2 ? '@min-[360px]/find:pr-12' : '@min-[360px]/find:pr-[4.25rem]'),
+        rightIcon: 'right-1 [&_button]:size-5 [&_svg]:size-3'
+      }}
+      rightIcon={<>
+        <div className="hidden items-center gap-0.5 @min-[360px]/find:flex">{controls}</div>
+        <MorphPopover open={settings} onOpenChange={setSettings} className="@min-[360px]/find:hidden">
+          <MorphPopoverTrigger>
+            <Button ref={settingsRef} size="icon" variant="ghost" className={cn('size-5 rounded-detail', supportedModes.some(mode => options[mode]) && 'text-primary')} aria-label={t('files.findOptions')}>
+              <Settings2 aria-hidden />
+            </Button>
+          </MorphPopoverTrigger>
+          <MorphPopoverContent align="end" radius="var(--app-radius-card)" className="flex w-max flex-col p-1">
+            {supportedModes.map(mode => <Button key={mode} variant="ghost" size="sm" className={cn('h-8 justify-start gap-1.5 whitespace-nowrap px-2 text-left text-xs font-normal', options[mode] && 'bg-action-soft text-action-selected')} aria-pressed={options[mode]} onClick={() => toggle(mode)}>
+              <span className="w-5 shrink-0 text-center">{symbol(mode)}</span>
+              {t(`files.${mode}`)}
+            </Button>)}
+          </MorphPopoverContent>
+        </MorphPopover>
+      </>} />
     {children}
   </div>
 }

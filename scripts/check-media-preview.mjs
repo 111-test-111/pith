@@ -311,7 +311,7 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   const squircleImage = await imageCorners()
   assert.equal(squircleImage.step, '28px', 'image previews cover native window corners')
   assert.equal(squircleImage.radius, '28px', `the squircle style rounds the picture: ${squircleImage.radius}`)
-  assert.equal(squircleImage.shape, 'superellipse(2)', 'the rounded corner is a superellipse, not a circular arc')
+  assert.equal(squircleImage.shape, 'superellipse(1.5)', 'the rounded corner is a superellipse, not a circular arc')
   await shot('image-squircle')
   console.log('PASS: image decodes over the scheme, mounts no view tabs, zoom in/reset/shrink-to-50% drive the transform, corners use the window radius')
 

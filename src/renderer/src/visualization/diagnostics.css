@@ -7,9 +7,9 @@
 }
 
 .visualization-diagnostics-bar {
-  fill: color-mix(in oklab, currentColor 24%, var(--background));
-  stroke: color-mix(in oklab, currentColor 62%, var(--border));
-  stroke-width: 1px;
+  fill: color-mix(in oklab, currentColor 20%, var(--background));
+  stroke: color-mix(in oklab, currentColor 18%, var(--border-l3));
+  stroke-width: var(--app-frame-width);
   rx: var(--app-radius-detail);
 }
 
@@ -27,7 +27,6 @@
   grid-column: 1 / -1;
   display: grid;
   grid-template-columns: subgrid;
-  line-height: 1.55;
 }
 
 .visualization-diagnostics-source-row[aria-current='location'] {

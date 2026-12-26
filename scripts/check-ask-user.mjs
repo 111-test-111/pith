@@ -165,7 +165,9 @@ const sampleQuestions = [
   assert.ok(isAskUserToolDetails({ kind: ASK_USER_KIND, status: 'answered', questions: [], answers: [] }))
   assert.ok(isAskUserToolDetails({ kind: ASK_USER_KIND, status: 'cancelled', questions: [], answers: null }))
   assert.equal(isAskUserToolDetails({ kind: 'pi-web-ask-user', status: 'answered' }), false)
-  assert.equal(isAskUserToolDetails({ kind: ASK_USER_KIND, status: 'timeout' }), false)
+  for (const status of ['timeout', 'dismissed', 'aborted', 'CANCELLED', null, undefined]) {
+    assert.equal(isAskUserToolDetails({ kind: ASK_USER_KIND, status }), false, `invalid question status ${status}`)
+  }
 
   assert.equal(askUserAnswerText({ question: 'q', selected: ['a', 'b'], custom: 'c' }), 'a、b；c')
   assert.equal(askUserAnswerText({ question: 'q', selected: [], custom: undefined }), null)
@@ -742,6 +744,21 @@ const recordAnswered = {
 }
 const recordTimeout = { kind: ASK_USER_KIND, status: 'cancelled', questions: questionsForRecords, answers: null, reason: 'timeout' }
 const recordReceipt = { kind: ASK_USER_KIND, status: 'pending', questions: questionsForRecords, answers: null, mode: 'async' }
+
+// A cancellation reason cannot settle a pending question as a status.
+for (const notice of [recordNoticeEntry, recordNoticeMessage]) {
+  const wrongType = { ...notice('c1', recordAnswered, 2), customType: 'ask_user_question' }
+  const wrongStatus = notice('c1', { ...recordTimeout, status: 'dismissed' }, 3)
+  const branch = [recordToolResult('c1', recordReceipt, 1)]
+  const projection = new AskUserRecords({ getBranch: () => branch })
+  projection.restore()
+  for (const message of [wrongType, wrongStatus, notice('c1', recordTimeout, 4)]) {
+    if (message.role === 'custom') projection.observe({ type: 'message_end', message })
+    else { branch.push(message); projection.restore() }
+    assert.deepEqual(projection.snapshot.map(r => [r.status, r.at]),
+      message.timestamp === 4 ? [['cancelled', 4]] : [['pending', 1]])
+  }
+}
 
 {
   const branch = [

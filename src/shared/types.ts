@@ -279,6 +279,8 @@ export interface ProviderDTO {
   name: string
   authTypes: ('api_key' | 'oauth')[]
   authenticated: boolean
+  /** Credential selected by Pi, independent of the available login methods. */
+  authType?: 'api_key' | 'oauth'
   authSource?: string
   canLogin: boolean
   /** True when the provider exists in the built-in registry (sign-in
@@ -440,6 +442,9 @@ export interface ModelConfigSourceDTO extends ModelListMetadata {
   thinkingLevelMap?: Record<string, string | null>
   compat?: Record<string, unknown>
 }
+
+/** Saved models use the active SDK catalog. Editor drafts are isolated from it. */
+export type TestModelMode = 'saved' | 'override' | 'draft'
 
 export interface TestModelResultDTO {
   ok: boolean
@@ -1731,7 +1736,16 @@ export type TerminalHostEvent = TerminalEvent | { type: 'ready'; terminal: Termi
 /** Rewind IPC carries data/error codes only; the renderer owns all prose. */
 export type RewindMode = 'files' | 'conversation' | 'all'
 export type RewindErrorCode = 'busy' | 'changed' | 'missing' | 'corrupt' | 'unsupported' | 'storage' | 'recovery' | 'branch' | 'expired' | 'cancelled' | 'terminal' | 'uncovered'
-export interface RewindErrorDTO { code: RewindErrorCode; paths?: string[]; operationId?: string }
+/** Past checkpoint contention, independent of the live restore blocker. */
+export interface RewindCaptureBlocker {
+  kind: 'tool' | 'process' | 'subagent-start' | 'snapshot' | 'git' | 'restore' | 'closing' | 'uncertain' | 'index-lock' | 'restore-lock' | 'unstable'
+  messageEntryId?: string
+  waitMs?: number
+  owner?: { name: string; child: boolean }
+  tool?: string
+  taskId?: string
+}
+export interface RewindErrorDTO { code: RewindErrorCode; paths?: string[]; operationId?: string; capture?: RewindCaptureBlocker }
 export type RewindResult<T> = { value: T } | { error: RewindErrorDTO }
 export interface RewindCheckpointDTO {
   messageEntryId?: string

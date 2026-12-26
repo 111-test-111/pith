@@ -73,7 +73,7 @@ export function VisualizationSelectMenu({ requestId, menu, guest, viewport, onRe
   return <Select open value={value} onOpenChange={open => { if (!open) reply(false) }} onValueChange={choice => reply(true, choice)}>
     <SelectContent portal portalAnchor={anchorInApp} ariaLabel={label} className="min-w-0">
       <ul className="max-h-[min(16rem,45vh)] overflow-y-auto overscroll-contain" onKeyDown={onKeyDown}>
-        {options.map(option => <SelectItem key={option.value} value={option.value} className="[overflow-wrap:anywhere]">{option.label}</SelectItem>)}
+        {options.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
       </ul>
     </SelectContent>
   </Select>

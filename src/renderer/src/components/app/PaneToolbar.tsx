@@ -11,19 +11,23 @@ import { cn } from '@/lib/utils'
 
 // The menu portals out of the pane. Let the named container decide which
 // actions move there, publishing only breakpoint crossings to React.
-export function useCompactToolbar() {
+export function useCompactToolbar(splitMinWidth = 0) {
   const ref = useRef<HTMLDivElement>(null)
   const [compact, setCompact] = useState(false)
+  const [singleColumn, setSingleColumn] = useState(false)
   useLayoutEffect(() => {
     const node = ref.current
     if (!node) return
-    const update = () => setCompact(getComputedStyle(node).getPropertyValue('--compact-toolbar') === '1')
+    const update = () => {
+      setCompact(getComputedStyle(node).getPropertyValue('--compact-toolbar') === '1')
+      if (splitMinWidth && node.offsetWidth) setSingleColumn(node.offsetWidth < splitMinWidth)
+    }
     update()
     const observer = new ResizeObserver(update)
     observer.observe(node)
     return () => observer.disconnect()
-  }, [])
-  return { ref, compact }
+  }, [splitMinWidth])
+  return { ref, compact, singleColumn }
 }
 
 interface MenuItem {
@@ -82,7 +86,7 @@ export function PaneMenu({ current, actions }: { current?: string; actions: Menu
         <MoreHorizontal aria-hidden className="size-4" />
       </Button>
     </Tooltip>}
-    <MorphPopoverContent align={current ? 'center' : 'end'} sideOffset={6} className={cn('p-1.5', current ? 'w-32' : 'w-max min-w-48')}>
+    <MorphPopoverContent align={current ? 'center' : 'end'} sideOffset={6} className={cn('p-1.5', current ? 'w-32 min-w-max' : 'w-max min-w-48')}>
       <div ref={menu} style={{ maskImage }} role="menu" aria-labelledby={id} className="flex max-h-[70vh] flex-col overflow-y-auto" onKeyDown={event => {
         if (event.key === 'Tab') { close(); return }
         if (!['Escape', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
@@ -96,7 +100,7 @@ export function PaneMenu({ current, actions }: { current?: string; actions: Menu
         items[(next + items.length) % items.length]?.focus()
       }}>
         {actions.map(({ label, icon: Icon, iconImage, active, disabled, onClick }) =>
-          <Button key={label} variant="ghost" size="sm" className={cn(MENU_ITEM_CLASS, 'shrink-0 text-foreground focus-visible:ring-inset')}
+          <Button key={label} variant="ghost" size="sm" className={cn(MENU_ITEM_CLASS, 'shrink-0 whitespace-nowrap text-foreground focus-visible:ring-inset')}
             role={current ? 'menuitemradio' : active === undefined ? 'menuitem' : 'menuitemcheckbox'} tabIndex={-1}
             aria-label={label} aria-checked={active} disabled={disabled} onClick={() => { close(); onClick() }}>
             {iconImage ? <img alt="" src={iconImage} className="size-4 object-contain" /> : Icon ? <Icon aria-hidden className="size-4 text-muted-foreground" /> : null}

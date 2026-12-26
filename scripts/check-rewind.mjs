@@ -45,6 +45,23 @@ try {
     for (let i = 0; i < 2000; i++) { assert(many.overlaps(`dependencies/package-${i}`)); assert(!many.overlaps(`src/file-${i}`)) }
     assert(performance.now() - start < 10000, 'bounded segment lookup must not regress to a Cartesian scan')
   })
+  await check('verified capture rejects a staging-only change between scans without publishing a checkpoint', async () => {
+    const root = await repo('verified')
+    await writeFile(join(root, 'a.txt'), 'EDIT\n')
+    const owner = new RewindEngine(join(temporary, 'verified-data'))
+    const verified = () => owner.checkpoint(root, { sessionId: 'fixture', trigger: 'before-turn', entryId: null }, true)
+    const original = owner.blobs.capture.bind(owner.blobs)
+    let scans = 0
+    owner.blobs.capture = async (path, ...args) => {
+      if (path.endsWith(join('.git', 'index')) && ++scans === 3) git(root, 'add', 'a.txt')
+      return original(path, ...args)
+    }
+    try { await assert.rejects(verified(), e => e.capture?.kind === 'unstable') }
+    finally { owner.blobs.capture = original }
+    assert.equal((await owner.list(root, 'fixture')).checkpoints.length, 0)
+    const saved = await verified()
+    assert.equal((await owner.list(root, 'fixture')).checkpoints[0].id, saved.id)
+  })
   await check('raw CRLF, independent staging, HEAD, persistent Undo and Redo', async () => {
     const root = await repo('raw', '*.txt text eol=lf\n'); const cp = await checkpoint(root)
     await writeFile(join(root, 'a.txt'), 'STAGED\n'); git(root, 'add', 'a.txt')

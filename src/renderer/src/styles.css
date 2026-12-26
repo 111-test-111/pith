@@ -76,15 +76,18 @@ svg[data-optical-size="auto"] {
   --transcript-divider-gap: 1.5rem;
   --transcript-actions-gap: 0.75rem;
   /* Geometry is independent of color, font size and theme. Both beUI's
-   * existing size classes and app-owned semantic classes use this scale.
-   * Single-icon buttons and ordinary controls share the item radius. */
-  --app-corner-shape: squircle;
+   * existing size classes and app-owned semantic classes use the radius scale
+   * migrated from deepseek-harness: 4 / 8 / 12 / 16 / 20 / 28px, with its
+   * global superellipse(1.5) corner curve instead of a circular arc or
+   * squircle. Single-icon buttons and ordinary controls share the item radius. */
+  --app-corner-shape: superellipse(1.5);
   --app-radius-detail: 4px;
-  --app-radius-inner: 10px;
-  --app-radius-item: 14px;
+  --app-radius-inner: 8px;
+  --app-radius-item: 12px;
   --app-radius-control: var(--app-radius-item);
   --app-radius-icon: var(--app-radius-item);
-  --app-radius-card: 20px;
+  --app-radius-card: 16px;
+  --app-radius-content: 20px;
   --app-radius-window: 28px;
   --app-radius-full: 9999px;
   --app-radius-capsule: var(--app-radius-full);
@@ -306,6 +309,25 @@ svg[data-optical-size="auto"] {
 [data-diff-side] > * { min-inline-size: var(--diff-side-width, 0); }
 [data-diff-blank] { background: color-mix(in oklab, var(--background) 35%, transparent); }
 
+/* Change navigation frame: one continuous box around every wrapped visual
+ * segment of a logical row, painted above opaque gutters with no internal lines. */
+[data-diff-current] { position: relative; }
+[data-diff-current]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  border: 0 solid var(--action-fill);
+  border-inline-width: 1px;
+}
+[data-diff-current]:is([data-diff-current-pos='single'], [data-diff-current-pos='start'])::after {
+  border-block-start-width: 1px;
+}
+[data-diff-current]:is([data-diff-current-pos='single'], [data-diff-current-pos='end'])::after {
+  border-block-end-width: 1px;
+}
+
 [data-diff-hunk] code {
   position: sticky;
   inset-inline-start: 0;
@@ -393,7 +415,7 @@ svg[data-optical-size="auto"] {
   --radius-md: var(--app-radius-inner);
   --radius-lg: var(--app-radius-item);
   --radius-xl: var(--app-radius-control);
-  --radius-2xl: var(--app-radius-card);
+  --radius-2xl: var(--app-radius-content);
   --radius-3xl: var(--app-radius-window);
   --radius-4xl: var(--app-radius-window);
   --radius-detail: var(--app-radius-detail);
@@ -402,6 +424,7 @@ svg[data-optical-size="auto"] {
   --radius-control: var(--app-radius-control);
   --radius-icon: var(--app-radius-icon);
   --radius-card: var(--app-radius-card);
+  --radius-content: var(--app-radius-content);
   --radius-window: var(--app-radius-window);
   --shadow-panel: var(--app-shadow-panel);
   --shadow-floating: var(--app-shadow-floating);
@@ -411,20 +434,17 @@ svg[data-optical-size="auto"] {
   --shadow-overlay-menu: 0 0 0 0.5px var(--menu-stroke), var(--app-shadow-prominent);
 }
 
-/* Circular arcs cut further into a control at the same radius. Keep compact
- * buttons distinct from circles and preserve the native window inset. */
+/* The Appearance choice switches only the curve; full-round utilities below
+ * still keep circles and capsules exempt from the global superellipse. */
 :root[data-corner-style="round"] {
   --app-corner-shape: round;
-  --app-radius-inner: 6px;
-  --app-radius-item: 8px;
-  --app-radius-card: 12px;
 }
 
 /* corner-shape does not inherit. Cover portals and pseudo-elements as well as
  * the app root; unsupported engines retain the normal border-radius fallback.
  * Keep this in base so explicit geometry utilities always win. */
 @layer base {
-  @supports (corner-shape: squircle) {
+  @supports (corner-shape: superellipse(1.5)) {
     /* Pseudo-elements cannot be arguments of :where(); select them outside
      * it so their geometry does not silently fall back to ordinary round. */
     :where(*), :where(*)::before, :where(*)::after {
@@ -440,7 +460,7 @@ svg[data-optical-size="auto"] {
  * `!important` keeps the circle authoritative: Tailwind emits custom @utility
  * rules *before* its own sorted radius scale, so a control that also carries a
  * semantic radius (`size="icon"` adds rounded-icon) would otherwise come back
- * a rounded square at the 14px token instead of a circle. */
+ * a rounded square at the 12px token instead of a circle. */
 @utility rounded-full {
   border-radius: var(--app-radius-full) !important;
   corner-shape: round !important;
@@ -495,9 +515,10 @@ svg[data-optical-size="auto"] {
   padding-block: 0.25em;
 }
 
-/* Do not mark an editor as focused when one of its actions has focus. */
-.app-input-field:where(:has(input:focus, textarea:focus)),
-.app-picker-trigger:where(:has(input:focus)) {
+/* Do not mark an editor as focused when one of its actions has focus, and
+ * keep read-only previews from painting a focus highlight. */
+.app-input-field:where(:has(input:focus:not(:read-only), textarea:focus:not(:read-only))),
+.app-picker-trigger:where(:has(input:focus:not(:read-only))) {
   border-color: var(--ring);
 }
 
@@ -557,7 +578,7 @@ body,
 }
 
 body {
-  @apply bg-background text-foreground antialiased;
+  @apply bg-background text-foreground;
   font-family: var(--app-font-ui);
   font-size: var(--app-text-ui-base);
   overflow: hidden;
@@ -1031,11 +1052,10 @@ body:has([aria-modal="true"]:not([aria-hidden="true"])) .window-titlebar {
   font-weight: inherit;
   text-decoration: none;
 }
-/* Keep the cue under text, not inline file artwork or its selectable gap. */
-[data-markdown-link]:is(:hover, :focus-visible):not(:has(> [data-markdown-link-label])),
-[data-markdown-link]:is(:hover, :focus-visible) > [data-markdown-link-label] {
-  text-decoration: underline dotted;
-  text-underline-offset: 3px;
+/* Hover and keyboard focus cue links with the same 0.8 opacity as tool-row
+ * file links, lightening text and its leading icon together without a line. */
+[data-markdown-link]:is(:hover, :focus-visible) {
+  opacity: 0.8;
 }
 [data-markdown-link] [data-inline-code] {
   color: inherit;

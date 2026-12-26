@@ -165,22 +165,33 @@ function wrapSegment(line: FileDiffLine | undefined, wrap: WrappedCode, index: n
   }
 }
 
+type DiffWindowRow = DiffRow & { logicalId?: string }
+
+/** Logical row a display item belongs to. Windowed wrapped segments carry their
+ * source row's `logicalId` while keeping distinct per-segment `id`s. */
+export function diffRowLogicalId(row: DiffRow): string {
+  return 'logicalId' in row && typeof row.logicalId === 'string' ? row.logicalId : row.id
+}
+
 export function diffRowsInWindow(rows: readonly DiffRow[], wrapped: WrappedDiff | null, start: number, end: number): readonly DiffRow[] {
   if (!wrapped) return rows.slice(start, end)
-  const visible: DiffRow[] = []
+  const visible: DiffWindowRow[] = []
   let index = lineAtRow(wrapped.prefix, start)
   for (let display = start; display < end; display++) {
     if (display === wrapped.prefix[index + 1]) index++
     const row = rows[index], part = display - wrapped.prefix[index]
     if ('hidden' in row) {
-      visible.push(row)
+      visible.push({ ...row, logicalId: row.id })
     } else if ('content' in row) {
-      visible.push(row.type === 'hunk' ? row : wrapSegment(row, wrapped.before, index, part)!)
+      visible.push(row.type === 'hunk'
+        ? { ...row, logicalId: row.id }
+        : { ...wrapSegment(row, wrapped.before, index, part)!, logicalId: row.id })
     } else {
       visible.push({
         id: part === 0 ? row.id : `${row.id}:${part}`,
         before: wrapSegment(row.before, wrapped.before, index, part),
-        after: wrapSegment(row.after, wrapped.after!, index, part)
+        after: wrapSegment(row.after, wrapped.after!, index, part),
+        logicalId: row.id
       })
     }
   }

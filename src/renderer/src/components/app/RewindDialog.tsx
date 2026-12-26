@@ -13,7 +13,19 @@ import { RewindActions } from './RewindActions'
 import { useI18n } from '@/i18n'
 import { codeLineHeight, useCodeFontSize } from '@/lib/typography'
 import { cn } from '@/lib/utils'
-import type { RewindChangeDTO, RewindCommitDTO, RewindErrorDTO, RewindListDTO, RewindMode, RewindOperationDTO, RewindPreviewDTO, RewindResult, RewindStatsDTO, RewindUncoveredPathDTO } from '../../../../shared/types'
+import type { RewindCaptureBlocker, RewindChangeDTO, RewindCommitDTO, RewindErrorDTO, RewindListDTO, RewindMode, RewindOperationDTO, RewindPreviewDTO, RewindResult, RewindStatsDTO, RewindUncoveredPathDTO } from '../../../../shared/types'
+
+function CaptureNotice({ blocker }: { blocker: RewindCaptureBlocker }) {
+  const { t } = useI18n()
+  const { kind, owner, tool, taskId, waitMs } = blocker
+  const reason = taskId ? t(kind === 'unstable' ? 'rewind.captureUnstableTask' : 'rewind.captureTask', { id: taskId.slice(0, 8) })
+    : tool ? t('rewind.captureTool', { name: tool }) : t(`rewind.capture.${kind}`)
+  return <div role="alert" data-rewind-error="busy" className="space-y-1 rounded-card bg-destructive/5 p-3 text-sm break-words text-destructive">
+    <p>{waitMs ? t(kind === 'unstable' ? 'rewind.captureUnstableTimeout' : 'rewind.captureTimeout', { seconds: Math.ceil(waitMs / 1000) }) : t('rewind.captureSkipped')}</p>
+    <p>{owner && <>{t(owner.child ? 'rewind.captureChild' : 'rewind.captureOwner', { name: owner.name })} · </>}{reason}</p>
+    {kind !== 'closing' && kind !== 'uncertain' && kind !== 'restore-lock' && <p>{t(kind === 'unstable' ? 'rewind.captureStableNext' : 'rewind.captureNext')}</p>}
+  </div>
+}
 
 function ErrorMessage({ error, message }: { error: RewindErrorDTO; message?: string }) {
   const { t } = useI18n()
@@ -379,7 +391,11 @@ export function RewindDialog({ sessionPath, messageTimestamp, messageEntryId, in
   // The banner names the one fact that refuses the restore. No reason (an older
   // payload) keeps the generic busy sentence rather than guessing at one.
   const busyReason = list?.busy ? list.busyReason : undefined
-  const captureBusy = list?.error?.code === 'busy'
+  // An anchored dialog describes one turn. A later timeout belongs only
+  // on that later turn and in the session-wide overview.
+  const captureError = messageTimestamp !== undefined && list?.error?.capture?.messageEntryId !== undefined &&
+    list.error.capture.messageEntryId !== messageEntryId ? undefined : list?.error
+  const captureBusy = captureError?.code === 'busy'
   const blocked = list?.busy ? { code: 'busy' as const } : !preview?.action || mode !== 'conversation' ? preview?.blocked : undefined
   const emptyPartialFiles = !!preview?.uncovered?.length && !preview.changes.length
   const needsRefresh = error?.code === 'changed' || error?.code === 'expired'
@@ -460,10 +476,12 @@ export function RewindDialog({ sessionPath, messageTimestamp, messageEntryId, in
                 its top edge; the controls above never participate in scrolling. */}
             <div ref={bodyRef} data-rewind-scroll className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
               <div ref={contentRef}>
-                {error || success || list?.error || list?.pending.length || !preview || loading ? <div className="space-y-4 p-5">
+                {error || success || captureError || list?.pending.length || !preview || loading ? <div className="space-y-4 p-5">
                   {error ? <ErrorMessage error={error} /> : null}
                   {needsRefresh && preview ? <Button variant="outline" size="sm" onClick={() => void select(preview.checkpointId, preview.action, mode)}>{t('rewind.refreshPreview')}</Button> : null}
-                  {list?.error && !error ? <ErrorMessage error={list.error} message={captureBusy ? t('rewind.captureBusy') : undefined} /> : null}
+                  {captureError && !error ? captureBusy && captureError.capture
+                    ? <CaptureNotice blocker={captureError.capture} />
+                    : <ErrorMessage error={captureError} message={captureBusy ? t('rewind.captureBusy') : undefined} /> : null}
                   {success ? <p role="status" className="flex items-center gap-2 text-sm"><Check className="size-4 shrink-0 text-primary" />{success.status === 'committed' && success.skipped?.length ? t('rewind.partialSuccess', { count: success.skipped.length }) : t('rewind.success')}</p> : null}
                   {list?.pending.map(op => <div key={op.id} className="space-y-3 rounded-card border border-destructive/30 p-4">
                     <p className="text-sm font-medium">{t('rewind.recovery')}</p><p className="text-xs leading-ui text-muted-foreground">{t('rewind.recoveryDescription')}</p>
@@ -481,7 +499,7 @@ export function RewindDialog({ sessionPath, messageTimestamp, messageEntryId, in
                       <p className="text-xs leading-ui text-muted-foreground">{t('rewind.uncoveredDescription')}</p>
                       <UncoveredFiles paths={preview.uncovered} />
                     </div> : null}
-                    {blocked && blocked.code !== 'uncovered' && blocked.code !== error?.code && (captureBusy || blocked.code !== list?.error?.code) ? <ErrorMessage error={blocked} message={busyReason ? t(`rewind.busy.${busyReason}`) : undefined} /> : null}
+                    {blocked && blocked.code !== 'uncovered' && blocked.code !== error?.code && (captureBusy || blocked.code !== captureError?.code) ? <ErrorMessage error={blocked} message={busyReason ? t(`rewind.busy.${busyReason}`) : undefined} /> : null}
                   </div>
                   <>
                     {!preview.changes.length ? <p className="px-4 py-3 text-xs text-muted-foreground">{t(preview.uncovered?.length ? 'rewind.noCoveredChanges' : 'rewind.noChanges')}</p> : preview.changes.slice(0, visibleRows).map((change, index) => <DiffRow key={patchKey(preview, change)} path={sessionPath!} preview={preview} change={change} layout={layout} wrap={wrap} index={index} rowHeight={rowHeight} collapsed={!!collapsed[changeKey(change)]} layoutKey={collapsed} onToggle={toggleChange} scrollRootRef={bodyRef} scrollContentRef={contentRef} cache={cache}

@@ -26,7 +26,6 @@ import { FORM_FIELD_HEADING, FORM_INPUT_LABEL } from '@/lib/form-standard'
 import type {
   AuthNotifyDTO,
   AuthPromptDTO,
-  CustomModelDTO,
   CustomProviderDTO,
   ModelsConfigDTO,
   ProviderDTO,
@@ -38,7 +37,7 @@ import { AuthBridgeContent } from '../../AuthBridge'
 import { claimInlineAuth, releaseInlineAuth } from '@/lib/inline-auth'
 import { FadeScroll } from '../../FadeScroll'
 import { ModelInputBadges } from '../../ModelInputBadges'
-import { ProviderApiField, ProviderDialog, ProviderNotice } from './ProviderUi'
+import { ProviderApiField, ProviderNotice } from './ProviderUi'
 import { SettingsHeader } from '../SettingsHeader'
 import { SettingsList, SettingsGroup, SettingsRow } from '../SettingsRow'
 import type { ModelsConfigMutate } from './use-models-config'
@@ -54,6 +53,7 @@ interface ProviderDetailProps {
   savedAt: number
   saving: boolean
   onBack: () => void
+  onDelete: (provider: ProviderDTO) => void
   /** Refresh provider rows (auth state, custom flags) after edits. */
   onRefresh: () => Promise<void>
 }
@@ -90,6 +90,7 @@ export function ProviderDetail({
   savedAt,
   saving,
   onBack,
+  onDelete,
   onRefresh
 }: ProviderDetailProps) {
   const { t } = useI18n()
@@ -97,6 +98,7 @@ export function ProviderDetail({
   const configLoaded = config !== null
   const hasKey = provider.authTypes.includes('api_key')
   const hasOauth = provider.authTypes.includes('oauth') && provider.canLogin
+  const oauthConnected = provider.authType === 'oauth'
   // Credentials share one card. Preserve an existing stray key on an OAuth
   // provider so the user can still edit or remove it.
   const showApiKey = hasKey || !provider.builtin || entry?.apiKey !== undefined
@@ -111,13 +113,10 @@ export function ProviderDetail({
   const [filter, setFilter] = useState('all')
   const [inventoryError, setInventoryError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [deleting, setDeleting] = useState(false)
-  const cancelDeleteRef = useRef<HTMLButtonElement>(null)
   const [inventory, setInventory] = useState<ProviderModelDTO[] | null>(null)
   const inventoryEpoch = useRef(0)
   const [editing, setEditing] = useState<EditingTarget | null>(null)
   const [discoverOpen, setDiscoverOpen] = useState(false)
-  const [confirmDelete, setConfirmDelete] = useState(false)
   const [busyAuth, setBusyAuth] = useState(false)
   const [showKey, setShowKey] = useState(false)
   const [testing, setTesting] = useState(false)
@@ -125,9 +124,7 @@ export function ProviderDetail({
   // Access pane: an explicit choice sticks; otherwise the mode follows where
   // the credential already lives (key entry → key, oauth sign-in → oauth).
   const [chosenMode, setChosenMode] = useState<'key' | 'oauth' | null>(null)
-  const authMode: 'key' | 'oauth' =
-    chosenMode ??
-    (entry?.apiKey ? 'key' : provider.authenticated && hasOauth ? 'oauth' : hasKey ? 'key' : 'oauth')
+  const authMode = chosenMode ?? (hasOauth && (oauthConnected || !hasKey) ? 'oauth' : 'key')
   const [flowActive, setFlowActive] = useState(false)
   const [flowPrompt, setFlowPrompt] = useState<AuthPromptDTO | null>(null)
   const [flowNotify, setFlowNotify] = useState<AuthNotifyDTO[]>([])
@@ -324,32 +321,12 @@ export function ProviderDetail({
     )
   }
 
-  const deleteProvider = async () => {
-    if (deleting) return
-    setDeleting(true)
-    setActionError(null)
-    try {
-      mutate((draft) => {
-        const providers = { ...draft.providers }
-        delete providers[provider.id]
-        return { ...draft, providers }
-      })
-      if (!await flush()) { setActionError(t('settings.providerSaveBeforeContinue')); return }
-      if (provider.authenticated) await window.pi.logout(provider.id)
-      setConfirmDelete(false)
-      onBack()
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : String(error))
-    } finally {
-      setDeleting(false)
-    }
-  }
-
   // Starts the SDK OAuth flow and renders its interaction (method choice,
   // auth link, device code, manual code) inline below; the inline-auth claim
   // keeps the global overlay out of the way for the same events.
   const startOauth = async () => {
     if (flowActive) return
+    setTestResult(null)
     setActionError(null)
     setFlowPrompt(null)
     setFlowNotify([])
@@ -369,6 +346,7 @@ export function ProviderDetail({
   }
 
   const logout = async () => {
+    setTestResult(null)
     setBusyAuth(true)
     setActionError(null)
     try {
@@ -381,32 +359,23 @@ export function ProviderDetail({
     }
   }
 
-  // The connectivity test pings the provider through its first visible
-  // composed model: carriers keep their full definition, registry models
-  // compose from the id. It resolves an API key, so it is only offered where
-  // key auth exists (builtin api_key providers and custom providers).
-  const testTarget = useMemo<CustomModelDTO | null>(() => {
+  // Pi selects the credential. Changing the visible tab alone cannot switch
+  // a stored OAuth session to an API key.
+  const testTarget = useMemo(() => {
     const candidates = rows.filter((row) => row.source !== 'draft' && !row.hidden)
     const row = candidates.find((candidate) => candidate.available) ?? candidates[0]
-    if (!row) return null
-    if (row.carrierIndex != null) {
-      const carrier = entry?.models?.[row.carrierIndex]
-      if (carrier) return { ...carrier }
-    }
-    return { id: row.id, name: row.name }
-  }, [rows, entry])
-  const canTest = testTarget !== null && (hasKey || !provider.builtin)
+    return row?.id
+  }, [rows])
+  const canTest = testTarget && (authMode === 'oauth' ? oauthConnected : !oauthConnected)
 
   const runTest = async () => {
-    const model = testTarget
-    if (!model || testing) return
+    if (!testTarget || testing) return
     setTesting(true)
     setTestResult(null)
     try {
-      // Test what is on disk: land pending edits first so a freshly typed key
-      // is the credential under test.
+      // Flush pending edits before asking the shared runtime for this model.
       if (!await flush()) { setActionError(t('settings.providerSaveBeforeContinue')); return }
-      setTestResult(await window.pi.testModel(provider.id, model))
+      setTestResult(await window.pi.testModel(provider.id, { id: testTarget }, 'saved'))
     } catch (error) {
       setTestResult({ ok: false, error: error instanceof Error ? error.message : String(error) })
     } finally {
@@ -414,7 +383,6 @@ export function ProviderDetail({
     }
   }
 
-  const modelCount = entry?.models?.length ?? 0
   const visibleModelIds = rows.filter(row => row.source !== 'draft' && !row.hidden).map(row => row.id)
   const hiddenModelIds = rows.filter(row => row.source !== 'draft' && row.hidden).map(row => row.id)
   const keyword = query.trim().toLocaleLowerCase()
@@ -450,7 +418,7 @@ export function ProviderDetail({
         }
       />
 
-      {actionError && !confirmDelete ? <ProviderNotice tone="error">{actionError}</ProviderNotice> : null}
+      {actionError ? <ProviderNotice tone="error">{actionError}</ProviderNotice> : null}
 
       <SettingsGroup title={t('settings.providerBasicInfo')} description={t('settings.providerBasicInfoHint')}>
         {config ? (
@@ -479,8 +447,8 @@ export function ProviderDetail({
         <SettingsGroup
           title={t('settings.providerCredentials')}
           description={provider.authenticated ? t('auth.connected') + (provider.authSource ? ' · ' + provider.authSource : '') : t('settings.providerCredentialsHint')}
-          actions={canTest && (!hasOauth || authMode === 'key') ? (
-            <Button variant="outline" size="sm" disabled={testing || !config} onClick={() => void runTest()}>
+          actions={canTest ? (
+            <Button variant="outline" size="sm" disabled={testing || !config || flowActive || busyAuth} onClick={() => void runTest()}>
               {testing ? <Loader2 className="size-3.5 animate-spin" /> : <PlugZap className="size-3.5" />}
               {t(testing ? 'settings.testing' : 'settings.testConnection')}
             </Button>
@@ -491,8 +459,8 @@ export function ProviderDetail({
               <div role="group" aria-label={t('settings.signInMethod')}>
                 <p className={FORM_FIELD_HEADING}>{t('settings.signInMethod')}</p>
                 <RadioGroup value={authMode} onValueChange={mode => setChosenMode(mode as 'key' | 'oauth')} orientation="horizontal" className="gap-x-5">
-                  <RadioGroupItem value="key" label={t('settings.apiKey')} disabled={flowActive} />
-                  <RadioGroupItem value="oauth" label={t('settings.oauth')} disabled={flowActive} />
+                  <RadioGroupItem value="key" label={t('settings.apiKey')} disabled={flowActive || testing} />
+                  <RadioGroupItem value="oauth" label={t('settings.oauth')} disabled={flowActive || testing} />
                 </RadioGroup>
               </div>
             ) : null}
@@ -523,14 +491,14 @@ export function ProviderDetail({
                   />
                 ) : (
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <p className="min-w-0 text-sm leading-ui text-muted-foreground">{t(provider.authenticated ? 'settings.providerOAuthConnected' : provider.id === 'google-ai-ultra' ? 'settings.googleUltraHint' : 'settings.oauthSignInDesc')}</p>
+                    <p className="min-w-0 text-sm leading-ui text-muted-foreground">{t(oauthConnected ? 'settings.providerOAuthConnected' : provider.id === 'google-ai-ultra' ? 'settings.googleUltraHint' : 'settings.oauthSignInDesc')}</p>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <Button variant="outline" size="sm" disabled={busyAuth} onClick={() => void startOauth()}>
+                      <Button variant="outline" size="sm" disabled={busyAuth || testing} onClick={() => void startOauth()}>
                         <Globe2 className="size-3.5" />
-                        {t(provider.authenticated ? 'settings.relogin' : provider.id === 'openai' ? 'settings.signInWithChatGPT' : provider.id === 'google-ai-ultra' ? 'settings.signInWithGoogle' : 'settings.oauthSignIn')}
+                        {t(oauthConnected ? 'settings.relogin' : provider.id === 'openai' ? 'settings.signInWithChatGPT' : provider.id === 'google-ai-ultra' ? 'settings.signInWithGoogle' : 'settings.oauthSignIn')}
                       </Button>
-                      {provider.authenticated ? (
-                        <Button variant="destructive" size="sm" disabled={busyAuth} onClick={() => void logout()}>
+                      {oauthConnected ? (
+                        <Button variant="destructive" size="sm" disabled={busyAuth || testing} onClick={() => void logout()}>
                           {busyAuth ? <Loader2 className="size-3.5 animate-spin" /> : <LogOut className="size-3.5" />}
                           {t('settings.signOutAction')}
                         </Button>
@@ -540,7 +508,7 @@ export function ProviderDetail({
                 )}
               </div>
             ) : null}
-            {testResult ? (
+            {canTest && testResult ? (
               <ProviderNotice tone={testResult.ok ? 'success' : 'error'}>
                 {testResult.ok ? t('settings.testOk', { ms: testResult.latencyMs ?? 0 }) : testResult.error ?? t('settings.testFailed')}
               </ProviderNotice>
@@ -645,7 +613,7 @@ export function ProviderDetail({
       {config ? (
         <SettingsList leadingDivider>
           <SettingsRow label={t('settings.deleteProvider')} description={t('settings.providerRemoveHint')}>
-            <Button variant="destructive" size="sm" onClick={() => { setActionError(null); setConfirmDelete(true) }}>
+            <Button variant="destructive" size="sm" disabled={busyAuth || testing} onClick={() => onDelete(provider)}>
               <Trash2 className="size-3.5" />{t('common.delete')}
             </Button>
           </SettingsRow>
@@ -654,21 +622,6 @@ export function ProviderDetail({
 
       <ModelEditorDialog target={editing} providerId={provider.id} entry={entry} mutate={mutate} flush={flush} onClose={() => setEditing(null)} />
       <DiscoverDialog open={discoverOpen} providerId={provider.id} providerName={provider.name} entry={entry} flush={flush} mutate={mutate} onClose={() => setDiscoverOpen(false)} />
-      <ProviderDialog open={confirmDelete} onClose={() => setConfirmDelete(false)}
-        busy={deleting}
-        title={t('settings.confirmDeleteProviderTitle')} initialFocusRef={cancelDeleteRef} className="max-w-md"
-        footer={<div className="flex justify-end gap-2">
-          <Button ref={cancelDeleteRef} variant="ghost" size="sm" disabled={deleting} onClick={() => setConfirmDelete(false)}>{t('common.cancel')}</Button>
-          <Button variant="destructive" size="sm" disabled={deleting} onClick={() => void deleteProvider()}>
-            {deleting ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}{t('common.delete')}
-          </Button>
-        </div>}
-      >
-        <p className="leading-ui text-muted-foreground">
-          {t(provider.authenticated ? 'settings.confirmDeleteProviderAuthMessage' : 'settings.confirmDeleteProviderMessage', { name: provider.name, count: modelCount, modelsWord: t(modelCount === 1 ? 'settings.modelOne' : 'settings.modelMany') })}
-        </p>
-        {actionError ? <div className="mt-3"><ProviderNotice tone="error">{actionError}</ProviderNotice></div> : null}
-      </ProviderDialog>
     </div>
   )
 }

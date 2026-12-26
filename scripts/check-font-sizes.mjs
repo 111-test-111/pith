@@ -23,7 +23,7 @@ import {I18nProvider} from '/src/i18n/index.tsx';
 import {FontSizesGroup} from '/src/components/app/settings/FontSizesGroup.tsx';
 import {Button} from '/src/components/motion/button';
 import {Input} from '/src/components/motion/input';
-import {Select,SelectTrigger} from '/src/components/motion/select';
+import {Select,SelectContent,SelectItem,SelectTrigger,SelectValue} from '/src/components/motion/select';
 import {ScheduledSearchSelect} from '/src/components/app/scheduled-tasks/ScheduledSearchSelect';
 import {PromptInput} from '/src/components/agents/prompt-input';
 import {FileSource} from '/src/components/app/FileSource';
@@ -53,8 +53,10 @@ function Shell(){const [wrap,setWrap]=React.useState(false);window.wrapSource=se
    h('div',{key:role,style:{display:'flex',gap:8,alignItems:'center'}},
      h(Input,{value:'Sample 中文',onChange:()=>{},classNames:{input:role}}),
      h(Input,{inputMode:'numeric',value:'123',onChange:()=>{},classNames:{input:role+' font-mono'}}),
-     h(Select,{textClassName:role},h(SelectTrigger,null,'Value')),
-     role==='text-xs'?h(ScheduledSearchSelect,{label:'Search',options:[],value:'',onChange:()=>{}}):null))),
+     h(Select,{textClassName:role,fitOptions:true,defaultValue:'short'},
+       h(SelectTrigger,null,h(SelectValue)),
+       h(SelectContent,null,h(SelectItem,{value:'short'},'All'),h(SelectItem,{value:'long'},'Last 30 days'))),
+     role==='text-xs'?h('div',{style:{width:200}},h(ScheduledSearchSelect,{label:'Search',options:[],value:'',onChange:()=>{}})):null))),
  h('div',{id:'markdown'},h(Markdown,null,${JSON.stringify(markdown)})),
  h('div',{id:'composer',style:{width:500}},h(PromptInput,{defaultValue:'draft 中文',minRows:2,maxRows:8})),
  h('div',{id:'source-host',style:{width:500,height:200,display:'flex'}},h(FileSource,{text:source,tab:{cwd:'/fixture',path:'/fixture/example.txt',view:'source',visit:0,treeOpen:false},store,wrap})),
@@ -66,6 +68,7 @@ function Shell(){const [wrap,setWrap]=React.useState(false);window.wrapSource=se
 flushSync(()=>createRoot(document.getElementById('root')).render(h(Shell)));
 if(!mirror){window.runtime=new TerminalRuntime('fixture',()=>{});runtime.attach(document.getElementById('terminal'));runtime.write('typography scrollback\\r\\n');}
 window.ready=true;
+window.chooseOption=option=>flushSync(()=>option.click());
 window.read=()=>{
  const font=selector=>{const el=document.querySelector(selector);return el?parseFloat(getComputedStyle(el).fontSize):null};
  const line=selector=>parseFloat(getComputedStyle(document.querySelector(selector)).lineHeight);
@@ -169,17 +172,39 @@ try {
           const style=getComputedStyle(frame)
           return {font:getComputedStyle(el).fontSize,height:frame.getBoundingClientRect().height,border:style.border,fill:style.backgroundColor,shadow:style.boxShadow}
         })
-        samples.push({ui,values})
+        const trigger=row.querySelector('button[aria-haspopup="listbox"]')
+        const list=document.getElementById(trigger.getAttribute('aria-controls'))
+        const [short,long]=list.querySelectorAll('[role=option]')
+        const width=trigger.offsetWidth
+        chooseOption(trigger)
+        chooseOption(long)
+        const picker={width,after:trigger.offsetWidth,menu:list.offsetWidth,selected:long.ariaSelected,
+          fits:[trigger,long].every(el=>el.firstElementChild.scrollWidth<=el.firstElementChild.clientWidth+1)}
+        // Simulate a tight toolbar without changing the selected item.
+        trigger.parentElement.style.maxWidth='84px'
+        picker.truncates=[trigger,long].every(el=>{
+          const label=el.firstElementChild, icon=el.querySelector('svg')
+          return label.scrollWidth>label.clientWidth && getComputedStyle(label).textOverflow==='ellipsis' &&
+            label.title===long.textContent && label.getBoundingClientRect().right<=icon.getBoundingClientRect().left
+        })
+        trigger.parentElement.style.maxWidth=''
+        chooseOption(trigger)
+        chooseOption(short)
+        samples.push({ui,values,picker})
       }
     }
     setSizes({ui:14})
     return samples
   })()`)
-  for(const {ui,values} of fieldSamples){
+  for(const {ui,values,picker} of fieldSamples){
+    assert.ok(picker.width===picker.after && picker.menu===picker.width && picker.selected==='true' && picker.fits,
+      'the longest selected value fits beside both icons without resizing at '+ui+': '+JSON.stringify(picker))
+    assert.ok(picker.truncates,'narrow fields preserve full titles and leave room for the arrow and check at '+ui)
     assert.ok(values.length>=3 && values[0].height>0 && values.every(v=>v.font===values[0].font && v.height===values[0].height),
       'same-size text, numeric and picker controls align at '+ui+': '+JSON.stringify(values))
     const field=values[0]
-    assert.ok(parseFloat(field.border)>0 && field.shadow!=='none' && field.fill==='rgba(0, 0, 0, 0)')
+    assert.ok(parseFloat(field.border)>0 && field.shadow==='none' && field.fill.startsWith('rgb('),
+      'form fields have a flat opaque frame at '+ui+': '+JSON.stringify(field))
     assert.ok(values.every(v=>v.border===field.border && v.shadow===field.shadow && v.fill===field.fill),
       'text, numeric, plain and searchable pickers share the field frame at '+ui+': '+JSON.stringify(values))
   }

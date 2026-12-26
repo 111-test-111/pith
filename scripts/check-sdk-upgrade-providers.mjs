@@ -1,15 +1,221 @@
-/** Offline SDK provider catalog and complete OAuth login bridge check. */
+/** Offline SDK provider catalog, login bridge and authenticated model requests. */
 import assert from 'node:assert/strict'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ModelRuntime, ProjectTrustStore, SessionManager } from '@earendil-works/pi-coding-agent'
 import { createPlanFixture } from './lib/plan-fixture.mjs'
 
+async function checkConnections(app, dir) {
+  const priorFetch = globalThis.fetch
+  const priorAgentDir = process.env.PI_CODING_AGENT_DIR
+  const priorRuntime = app.runtime
+  const authFile = join(dir, 'auth.json')
+  const modelsFile = join(dir, 'models.json')
+  const originalAuth = await readFile(authFile, 'utf8')
+  const originalModels = await readFile(modelsFile, 'utf8')
+  const oauth = access => ({ type: 'oauth', access, refresh: 'fixture-refresh', expires: Date.now() + 3_600_000 })
+  const kimi = 'kimi-coding'
+  const draft = {
+    id: 'k3.2-flash', reasoning: true, input: ['text', 'image'], headers: { 'X-Draft': 'yes' },
+    compat: { thinkingFormat: 'deepseek', maxTokensField: 'max_tokens' },
+    thinkingLevelMap: { minimal: null, low: 'low', medium: null, high: 'high', max: 'max' }
+  }
+  const requests = []
+  let rejectRefresh = false
+  // Exercise the real SDK and its streaming adapters. Only intercept the network.
+  process.env.PI_CODING_AGENT_DIR = dir
+  globalThis.fetch = async (input, init) => {
+    const request = new Request(input, init)
+    requests.push(request)
+    if (request.url.endsWith('/api/oauth/token')) {
+      return rejectRefresh
+        ? Response.json({ error: 'invalid_grant' }, { status: 401 })
+        : Response.json({ access_token: 'fixture-rotated', refresh_token: 'fixture-next', expires_in: 3600 })
+    }
+    if (request.method === 'GET') return Response.json({ data: [{ id: draft.id }] })
+    const events = request.url.endsWith('/interactions:createPerUserQuota')
+      ? [{ event_type: 'interaction.completed', interaction: { status: 'completed' } }]
+      : [{ choices: [{ index: 0, delta: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }] }]
+    return new Response(events.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join('') + 'data: [DONE]\n\n',
+      { headers: { 'Content-Type': 'text/event-stream' } })
+  }
+  try {
+    const saveAuth = async credentials => writeFile(authFile, JSON.stringify(credentials), { mode: 0o600 })
+    const credentials = {
+      [kimi]: oauth('fixture-kimi'), 'google-ai-ultra': oauth('fixture-google'),
+      'github-copilot': oauth('fixture;proxy-ep=proxy.business.example;'),
+      gateway: { type: 'api_key', key: 'fixture-gateway-key', env: { GATEWAY_AUTH: 'resolved-header' } }
+    }
+    await saveAuth(credentials)
+    const runtime = await ModelRuntime.create({ refreshOnCreate: false })
+    app.runtime = async () => runtime
+    assert.equal((await app.providers()).find(row => row.id === kimi)?.authType, 'oauth')
+    const result = await app.testProviderModel(kimi, draft)
+    assert.equal(result.ok, true, result.error)
+    assert.equal(result.status, 200)
+    assert.equal(result.responseText, 'OK')
+    assert(!JSON.stringify(result).includes('fixture-kimi'))
+    assert.equal(requests.length, 1)
+    const chat = requests.shift()
+    assert.equal(chat.url, 'https://kimi.example/custom/coding/v1/chat/completions')
+    assert.equal(chat.headers.get('authorization'), 'Bearer fixture-kimi')
+    assert.equal(chat.headers.get('x-draft'), 'yes')
+    const body = await chat.json()
+    assert.equal(body.model, draft.id)
+    assert.equal(body.thinking.type, 'enabled', 'K3.2 rejects disabled thinking')
+    assert.equal(body.reasoning_effort, 'low')
+    assert.equal(body.max_tokens, 16)
+    assert.equal(await readFile(modelsFile, 'utf8'), originalModels, 'testing never saves the draft')
+
+    const saved = await app.testProviderModel(kimi, { id: 'k3' }, 'saved')
+    assert.equal(saved.ok, true, saved.error)
+    const catalogChat = requests.shift()
+    assert.equal(catalogChat.headers.get('authorization'), 'Bearer fixture-kimi')
+    assert.equal((await catalogChat.json()).reasoning_effort, 'low', 'the saved catalog model retains its thinking levels')
+    const override = await app.testProviderModel(kimi, { id: 'k3', maxTokens: 8 }, 'override')
+    assert.equal(override.ok, true, override.error)
+    const overridden = await requests.shift().json()
+    assert.equal(overridden.max_tokens, 8, 'a partial override retains the protocol and respects the draft limit')
+    assert.equal(overridden.reasoning_effort, 'low')
+    assert.notEqual(runtime.getModel(kimi, 'k3').maxTokens, 8)
+
+    const ultra = await app.testProviderModel('google-ai-ultra', { id: 'gemini-3.5-flash-lite' }, 'saved')
+    assert.equal(ultra.ok, true, ultra.error)
+    const google = requests.shift()
+    assert.match(google.url, /\/interactions:createPerUserQuota$/)
+    assert.equal(google.headers.get('authorization'), 'Bearer fixture-google')
+    assert.equal(google.headers.has('x-goog-api-key'), false)
+
+    await app.discoverProviderModels('github-copilot')
+    const discovery = requests.shift()
+    assert.equal(discovery.url, 'https://api.business.example/models', 'use the OAuth account endpoint for discovery')
+    assert.equal(discovery.headers.get('authorization'), 'Bearer ' + credentials['github-copilot'].access)
+    assert.equal(discovery.headers.has('x-api-key'), false)
+    await app.discoverProviderModels('gateway')
+    assert.equal(requests.shift().headers.get('authorization'), 'Bearer resolved-header',
+      'header templates are resolved once without adding a second authorization value')
+
+    const expired = { ...credentials[kimi], expires: 1 }
+    await saveAuth({ [kimi]: expired })
+    const refreshed = await app.testProviderModel(kimi, draft)
+    assert.equal(refreshed.ok, true, refreshed.error)
+    assert.equal(requests.length, 2, 'one token refresh followed by one completion')
+    assert.match(requests.shift().url, /\/api\/oauth\/token$/)
+    assert.equal(requests.shift().headers.get('authorization'), 'Bearer fixture-rotated')
+    assert.equal(JSON.parse(await readFile(authFile, 'utf8'))[kimi].refresh, 'fixture-next')
+    assert.deepEqual(await app.discoverProviderModels(kimi), [{ id: draft.id }])
+    assert.equal(requests.shift().headers.get('authorization'), 'Bearer fixture-rotated')
+
+    await saveAuth({ [kimi]: expired })
+    rejectRefresh = true
+    const failed = await app.testProviderModel(kimi, draft)
+    assert.equal(failed.ok, false)
+    assert.match(failed.error, /OAuth refresh failed/i)
+    assert.match(requests.shift().url, /\/api\/oauth\/token$/)
+    await saveAuth({})
+    const missing = await app.testProviderModel('google-ai-ultra', { id: 'gemini-3.5-flash-lite' })
+    assert.equal(missing.ok, false)
+    assert.match(missing.error, /not configured/i)
+    assert.equal(requests.length, 0, 'no completion on absent credentials or failed refresh')
+
+    await saveAuth({ [kimi]: { type: 'api_key', key: 'fixture-key' } })
+    assert.equal((await app.providers()).find(row => row.id === kimi)?.authType, 'api_key')
+    const keyed = await app.testProviderModel(kimi, {
+      ...draft, id: 'optional-thinking', thinkingLevelMap: { xhigh: 'xhigh', max: 'max' }
+    })
+    assert.equal(keyed.ok, true, keyed.error)
+    const keyRequest = requests.shift()
+    assert.equal(keyRequest.headers.get('authorization'), 'Bearer fixture-key')
+    assert.equal((await keyRequest.json()).reasoning_effort, undefined, 'high-effort aliases alone never escalate a test')
+  } finally {
+    app.runtime = priorRuntime
+    globalThis.fetch = priorFetch
+    if (priorAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR
+    else process.env.PI_CODING_AGENT_DIR = priorAgentDir
+    await writeFile(authFile, originalAuth, { mode: 0o600 })
+  }
+}
+
+async function checkProviderDeletion({ app, userData }, dir) {
+  const authPath = join(dir, 'auth.json'), modelsPath = join(dir, 'models.json')
+  const settingsPath = join(dir, 'settings.json'), appPath = join(userData, 'app-settings.json')
+  const json = async path => JSON.parse(await readFile(path, 'utf8'))
+  const files = await Promise.all([authPath, modelsPath, settingsPath, appPath].map(async path => [path, await readFile(path)]))
+  const priorRuntime = app.runtime, priorKey = process.env.OPENAI_API_KEY
+  const selection = { providerId: 'openai', modelId: 'gpt-6.1-sol' }
+  const custom = { providerId: 'custom', modelId: 'custom-chat' }
+  const other = { type: 'api_key', key: 'fixture-other' }
+  const auth = { openai: { type: 'oauth', access: 'fixture', refresh: 'fixture', expires: Date.now() + 3600000 },
+    custom: { type: 'api_key', key: 'fixture-key' }, broken: { type: 'api_key', key: 'fixture-broken' }, other }
+  const config = { $schema: 'fixture-schema', providers: {
+    openai: { baseUrl: 'https://override.example/v1', modelOverrides: { [selection.modelId]: { hidden: true } } },
+    custom: { api: 'openai-completions', apiKey: 'inline', baseUrl: 'https://custom.example/v1', models: [{ id: custom.modelId }] },
+    broken: { name: 'Not composable' }, other: { name: 'Keep even incomplete entries' }
+  } }
+  try {
+    process.env.OPENAI_API_KEY = 'fixture-environment'
+    await writeFile(authPath, JSON.stringify(auth))
+    await writeFile(modelsPath, JSON.stringify(config))
+    await writeFile(appPath, JSON.stringify({ ...await json(appPath), sessionNamingModel: custom, visionModel: selection }))
+    const runtime = await ModelRuntime.create({ authPath, modelsPath, modelsStorePath: join(dir, 'delete-store'), refreshOnCreate: false })
+    app.runtime = async () => runtime
+    await app.setDefaultModel(selection.providerId, selection.modelId)
+    const { defaultModel, defaultProvider, ...unrelated } = await json(settingsPath)
+    assert.deepEqual({ providerId: defaultProvider, modelId: defaultModel }, selection)
+    assert.deepEqual(app.defaultModel(), selection)
+    assert(runtime.getProvider('custom'))
+    assert(!runtime.getProvider('broken'))
+    await app.deleteProvider('broken')
+    assert.deepEqual(app.defaultModel(), selection)
+    assert.deepEqual(app.visionModel(), selection)
+    assert(!Object.hasOwn(await json(authPath), 'broken'))
+    await app.logout('openai')
+    assert.deepEqual((await json(modelsPath)).providers.openai, config.providers.openai, 'sign out preserves overrides')
+    assert.deepEqual(app.defaultModel(), selection)
+    await writeFile(authPath, '{')
+    await assert.rejects(app.deleteProvider('openai'), /Credential store delete failed/)
+    assert.deepEqual((await json(modelsPath)).providers.openai, config.providers.openai, 'failed auth writes leave config for retry')
+    await writeFile(authPath, JSON.stringify({ openai: auth.openai, custom: auth.custom, other }))
+    let interaction
+    runtime.login = async (_id, _kind, login) => {
+      interaction = login
+      await login.prompt({ type: 'secret', message: 'Pending API key' })
+    }
+    const cancelled = assert.rejects(app.login('openai', 'api_key'), /Login cancelled/)
+    await app.deleteProvider('openai')
+    assert(interaction.signal.aborted)
+    await cancelled
+    assert.deepEqual(await json(authPath), { custom: auth.custom, other })
+    assert.deepEqual(await json(settingsPath), unrelated)
+    assert.equal(app.defaultModel(), null)
+    assert.equal(app.visionModel(), null)
+    assert.deepEqual(app.sessionNamingModel(), custom)
+    assert.equal(process.env.OPENAI_API_KEY, 'fixture-environment')
+    assert.notEqual(runtime.getModel('openai', selection.modelId).baseUrl, config.providers.openai.baseUrl)
+
+    const refresh = runtime.refresh.bind(runtime)
+    runtime.refresh = async () => ({ aborted: false, errors: new Map([['custom', new Error('refresh failed')]]) })
+    await assert.rejects(app.deleteProvider('custom'), /refresh failed/)
+    assert.deepEqual(await json(authPath), { other })
+    assert.deepEqual(await json(modelsPath), { $schema: config.$schema, providers: { other: config.providers.other } })
+    assert.equal(app.sessionNamingModel(), null)
+    runtime.refresh = refresh
+    await app.deleteProvider('custom')
+    assert(!runtime.getProvider('custom'), 'retry refreshes the runtime even after the entry was removed')
+  } finally {
+    app.runtime = priorRuntime
+    if (priorKey === undefined) delete process.env.OPENAI_API_KEY
+    else process.env.OPENAI_API_KEY = priorKey
+    for (const [path, data] of files) await writeFile(path, data)
+  }
+}
+
 const old = 'azure-openai-responses'
 const f = await createPlanFixture({ prepareAgentDir: async dir => {
   await writeFile(join(dir, 'auth.json'), JSON.stringify({ [old]: { type: 'api_key', key: 'old-test-key' }, azure: { type: 'api_key', key: 'selected-test-key' } }), { mode: 0o600 })
   await writeFile(join(dir, 'models.json'), JSON.stringify({ providers: {
     [old]: { api: old, models: [{ id: 'legacy', name: 'legacy' }] },
+    gateway: { api: 'openai-completions', baseUrl: 'https://gateway.example/v1', headers: { authorization: 'Bearer $GATEWAY_AUTH' } },
     azure: { modelOverrides: { current: { name: 'Current' } } }, 'kimi-coding': { baseUrl: 'https://kimi.example/custom/coding/' }
   } }))
   await writeFile(join(dir, 'settings.json'), JSON.stringify({ defaultProvider: old, defaultModel: 'gpt-6.2-sol',
@@ -35,6 +241,8 @@ try {
   f.app.migratedAgentDir = undefined
   f.app.modelsConfig()
   assert.equal((await stat(join(dir, 'models.json'))).mtimeMs, firstWrite, 'a second migration makes no write')
+  await checkConnections(f.app, dir)
+  await checkProviderDeletion(f, dir)
   const projectDir = join(f.project, '.pi')
   const projectSettings = join(projectDir, 'settings.json')
   await mkdir(projectDir, { recursive: true })
@@ -226,7 +434,7 @@ try {
     if (previousOffline === undefined) delete process.env.PI_OFFLINE
     else process.env.PI_OFFLINE = previousOffline
   }
-  console.log('PASS: profile migration, account catalogs, cache isolation, model pricing, OpenAI ChatGPT auth, Anthropic browser/copy-code selection and complete login IPC callbacks')
+  console.log('PASS: profile migration, provider deletion, account catalogs, OAuth and API key model tests, token refresh and login IPC callbacks')
 } finally {
   await f.close()
 }

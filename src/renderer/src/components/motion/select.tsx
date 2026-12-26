@@ -77,6 +77,8 @@ export interface SelectProps {
   disabled?: boolean;
   /** local patch (pi-app): one text role for the trigger and option labels, including portals. */
   textClassName?: string;
+  /** local patch (pi-app): size inline fields from all labels, including an optional leading glyph. */
+  fitOptions?: boolean | "icon";
   className?: string;
   children: ReactNode;
 }
@@ -90,6 +92,7 @@ export function Select({
   onOpenChange,
   disabled = false,
   textClassName = "text-sm",
+  fitOptions = false,
   className,
   children,
 }: SelectProps) {
@@ -192,8 +195,22 @@ export function Select({
 
   return (
     <SelectContext.Provider value={ctx}>
-      <div ref={rootRef} className={cn("relative", className)}>
+      <div ref={rootRef} className={cn("relative min-w-0 max-w-full", fitOptions && "w-fit", className)}>
         {children}
+        {/* local patch (pi-app): one invisible line per registered label sizes
+            the field even with a closed, portalled menu. Allow for row + menu
+            insets (4 per side) and a 4-unit icon + 2-unit gap at either end.
+            Generated text stays out of the value and accessible name. */}
+        {fitOptions && (
+          <span
+            aria-hidden="true"
+            data-labels={Array.from(labels.values(), label => label.replace(/[\t\r\n ]+/g, " ")).join("\n")}
+            className={cn(
+              "invisible block h-0 overflow-hidden whitespace-pre before:content-[attr(data-labels)]",
+              textClassName, "pr-10", fitOptions === "icon" ? "pl-10" : "pl-4",
+            )}
+          />
+        )}
       </div>
     </SelectContext.Provider>
   );
@@ -241,7 +258,7 @@ export function SelectTrigger({ className, "aria-label": ariaLabel, "aria-invali
         className,
       )}
     >
-      {children}
+      {typeof children === "string" ? <span className="min-w-0 truncate" title={children}>{children}</span> : children}
       <motion.span
         aria-hidden
         animate={{ rotate: ctx.open ? 180 : 0 }}
@@ -266,6 +283,7 @@ export function SelectValue({ placeholder, className }: SelectValueProps) {
     <span
       // local patch (pi-app): long values leave room for the disclosure arrow.
       className={cn("min-w-0 truncate", label ? "text-foreground" : "text-muted-foreground", className)}
+      title={label}
     >
       {label ?? placeholder ?? "Select"}
     </span>
@@ -431,6 +449,8 @@ export function SelectContent({ className, children, portal = false, portalAlign
 
 export interface SelectItemProps {
   value: string;
+  /** local patch (pi-app): the display name of an item with a swatch or description. */
+  textValue?: string;
   disabled?: boolean;
   className?: string;
   children: ReactNode;
@@ -438,13 +458,14 @@ export interface SelectItemProps {
 
 export function SelectItem({
   value,
+  textValue,
   disabled = false,
   className,
   children,
 }: SelectItemProps) {
   const ctx = useSelectContext("SelectItem");
   const selected = ctx.value === value;
-  const label = typeof children === "string" ? children : value;
+  const label = textValue ?? (typeof children === "string" ? children : value);
 
   useLayoutEffect(() => {
     ctx.register(value, label);
@@ -469,7 +490,9 @@ export function SelectItem({
           className,
         )}
       >
-        {children}
+        {/* local patch (pi-app): a long name ellipsizes before the check. Rich
+            rows own their secondary text and can still show full descriptions. */}
+        {typeof children === "string" ? <span className="min-w-0 truncate" title={children}>{children}</span> : children}
         {selected ? <Check className="h-3.5 w-3.5 shrink-0" /> : null}
       </button>
     </li>

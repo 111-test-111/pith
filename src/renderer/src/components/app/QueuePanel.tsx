@@ -56,12 +56,12 @@ function QueuedMessages({ steering, followUp, compactionQueued = false, onPromot
           aria-expanded={open}
           aria-controls={bodyId}
           onClick={() => setOpen(!open)}
-          className="h-8 min-w-0 flex-1 justify-start gap-2.5 rounded-inner px-2.5 hover:bg-transparent active:bg-transparent group-hover/queue:text-foreground group-active/queue:text-foreground"
+          className="h-8 min-w-0 flex-1 justify-start gap-2.5 rounded-inner pl-2.5 pr-1 hover:bg-transparent active:bg-transparent group-hover/queue:text-foreground group-active/queue:text-foreground"
         >
           <span className="shrink-0 font-medium tabular-nums text-foreground/85">
             {t('composer.queuedTitle', { count: rows.length + Number(compactionQueued) })}
           </span>
-          <span data-queue-preview className="min-w-0 flex-1 truncate text-left font-normal text-muted-foreground" title={preview}>
+          <span data-queue-preview className="min-w-0 flex-1 truncate text-left text-content font-normal text-muted-foreground" title={preview}>
             {preview}
           </span>
           <ChevronDown aria-hidden="true" className={cn('size-4 shrink-0 transition-transform motion-reduce:transition-none', open && 'rotate-180')} />
@@ -82,7 +82,7 @@ function QueuedMessages({ steering, followUp, compactionQueued = false, onPromot
               body's own inset is tuned (2px + FadeScroll's inner 4px) to match the
               header's 6px, and a row keeps no right padding of its own. */}
           {rows.map(row => (
-            <div key={row.key} data-queue-row className="flex min-w-0 items-center gap-2 rounded-inner py-1 pl-2.5 pr-0 transition-colors hover:bg-interactive-hover focus-within:bg-interactive-hover">
+            <div key={row.key} data-queue-row className="flex min-w-0 items-center gap-2 py-1 pl-2.5 pr-0">
               <Tooltip content={t(row.kind === 'steering' ? 'composer.kindSteer' : 'composer.kindFollowUp')} side="bottom">
                 <span className="grid size-4 shrink-0 place-items-center">
                   {row.kind === 'steering' ? <Zap aria-hidden="true" className="size-4 text-primary" />
@@ -103,7 +103,7 @@ function QueuedMessages({ steering, followUp, compactionQueued = false, onPromot
               <div className="flex shrink-0 items-center gap-0.5">
                 {row.kind === 'followUp' ? (
                   <Tooltip content={t('composer.steerNow')} side="top">
-                    <Button type="button" variant="ghost" size="icon" className="size-7 text-primary hover:text-primary"
+                    <Button type="button" variant="ghost" size="icon" className="size-7"
                       aria-label={t('composer.steerNow')} onClick={() => onPromote(row.index)}>
                       <ArrowBigRightDash aria-hidden="true" className="size-4" />
                     </Button>

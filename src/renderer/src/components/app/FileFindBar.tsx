@@ -20,7 +20,7 @@ export function FileFindBar({ inputRef, query, options, result, matchCount, curr
   const count = t('files.matches', { current: total ? Math.min(current + 1, total) : 0, total: `${total}${result?.limited ? '+' : ''}` })
   return <FileSearchRow data-file-find inputRef={inputRef} query={query} options={options} supportedModes={supportedModes}
     label={t('files.find')} placeholder={t('files.findPlaceholder')} error={!!error} onQuery={onQuery} onOptions={onOptions} onEnter={onMove} onClose={onClose}>
-    <Tooltip content={error ?? count}><span data-file-find-count role="status" aria-live="polite" className={cn('block w-16 shrink-0 truncate whitespace-nowrap px-1 text-center text-micro tabular-nums text-muted-foreground', error && 'text-destructive')}>
+    <Tooltip content={error ?? count}><span data-file-find-count role="status" aria-live="polite" className={cn('block shrink-0 whitespace-nowrap pl-2 pr-1 text-micro tabular-nums text-muted-foreground', error && 'text-destructive')}>
       {error ? <span aria-label={error}>!</span> : count}
     </span></Tooltip>
     {([{ key: 'previousMatch', icon: ArrowUp, move: -1 }, { key: 'nextMatch', icon: ArrowDown, move: 1 }] as const).map(({ key, icon: Icon, move }) => <Tooltip key={key} content={t(`files.${key}`)}><Button variant="ghost" size="icon" className="size-5" disabled={searching || !total} aria-label={t(`files.${key}`)} onClick={() => onMove(move)}><Icon aria-hidden className="size-3" /></Button></Tooltip>)}

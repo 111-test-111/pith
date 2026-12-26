@@ -1,6 +1,6 @@
 import { AgentCode } from '@/components/agents/agent-code'
 import { Button } from '@/components/motion/button'
-import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/motion/select'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/motion/select'
 import { useI18n } from '@/i18n'
 import { useCodeThemes } from '@/lib/code-theme-settings'
 import { CODE_THEME_OPTIONS, DEFAULT_CODE_THEMES } from '@/lib/code-themes'
@@ -19,13 +19,13 @@ export function CodeThemesGroup() {
         const label = t(mode === 'light' ? 'settings.codeThemeLight' : 'settings.codeThemeDark')
         return (
           <SettingsRow key={mode} label={label}>
-            <div data-code-theme-mode={mode} className="w-72 max-w-full">
-              <Select value={themes[mode]} onValueChange={value => setThemes({ [mode]: value })}>
+            <div data-code-theme-mode={mode} className="min-w-0 max-w-full">
+              <Select fitOptions className="min-w-72" value={themes[mode]} onValueChange={value => setThemes({ [mode]: value })}>
                 <SelectTrigger aria-label={label}>
-                  <span className="min-w-0 truncate">{CODE_THEME_OPTIONS.find(theme => theme.id === themes[mode])?.displayName}</span>
+                  <SelectValue />
                 </SelectTrigger>
                 <SelectContent portal portalAlign="end">
-                  <FadeScroll className="max-h-64 px-0.5">
+                  <FadeScroll className="max-h-64 px-0.5" contentClassName="pr-0">
                     <ul>
                       {CODE_THEME_OPTIONS.filter(theme => theme.type === mode).map(theme => (
                         <SelectItem key={theme.id} value={theme.id} className="text-sm">

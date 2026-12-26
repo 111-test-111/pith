@@ -106,11 +106,10 @@ export function SandboxModePicker({
       onValueChange={switchMode}
       disabled={disabled || planRestricted || (!sessionPath && !onModeChange)}
       textClassName={textClassName}
-      className="w-auto"
     >
       <SelectTrigger
         aria-label={t('sandbox.modeLabel')}
-        className="w-auto gap-1.5 px-2.5"
+        className="gap-1.5 px-2.5"
       >
         <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
           {mode && CurrentIcon ? <CurrentIcon
@@ -123,7 +122,7 @@ export function SandboxModePicker({
           </span>
         </span>
       </SelectTrigger>
-      <SelectContent className="right-0 left-auto w-72" portal={portal} portalAlign="end" portalWidth={288}>
+      <SelectContent className={onModeChange ? undefined : 'right-0 left-auto w-72'} portal={portal} portalAlign="end">
         {onModeChange && inheritLabel ? <SelectItem value="__inherit__" className="py-1.5">{inheritLabel}</SelectItem> : null}
         {SANDBOX_MODES.map((option) => {
           const OptionIcon = MODE_ICON[option]

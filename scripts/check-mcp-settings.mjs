@@ -798,6 +798,64 @@ app.on('window-all-closed',()=>app.quit());`
   await pause(300)
   assert.equal(await evaluate(`!!document.querySelector('[aria-modal="true"]')`), false, 'Escape closes tool details')
 
+  // Cold-cache opens never paint a loading line or a previous server's tools,
+  // both with UI animations and with reduced motion.
+  const escapeDialog = async () => {
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    await pause(300)
+  }
+  for (const reduced of [false, true]) {
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }] })
+    const coldRun = await evaluate(`(async () => {
+      const localRow = ${JSON.stringify(rowSelector('local-server'))};
+      const prevLocal = Number((document.querySelector(localRow)?.textContent || '').match(/(\\d+) tools/)?.[1] ?? 7);
+      const original = window.pi.mcpServerDetail;
+      window.pi.mcpServerDetail = (name) => new Promise((resolve, reject) => {
+        setTimeout(() => original(name).then((detail) => resolve({
+          ...detail,
+          tools: [...detail.tools, { name: 'marker_' + name, description: 'server ' + name }]
+        }), reject), 60);
+      });
+      const record = (duration) => new Promise((resolve) => {
+        const frames = [];
+        const started = performance.now();
+        const tick = () => {
+          const panel = document.querySelector('[role=dialog][aria-modal="true"]');
+          if (panel) frames.push(panel.textContent || '');
+          if (performance.now() - started < duration) requestAnimationFrame(tick);
+          else resolve(frames);
+        };
+        requestAnimationFrame(tick);
+      });
+      // 1. Cold open of beui while its detail read takes 60ms.
+      window.emitMcpStatus({ localTools: prevLocal + 1 });
+      document.querySelector(${JSON.stringify(rowSelector('beui'))} + ' button[aria-label="Browse tools"]').click();
+      const firstFrames = await record(300);
+      document.querySelector('[role=dialog] button[aria-label="Close"]').click();
+      await new Promise(r => setTimeout(r, 50));
+      // 2. Immediately open another cold server: no beui tools may leak into it.
+      window.emitMcpStatus({ localTools: prevLocal + 2 });
+      document.querySelector(localRow + ' button[aria-label="Browse tools"]').click();
+      const secondFrames = await record(300);
+      window.pi.mcpServerDetail = original;
+      window.emitMcpStatus({ localTools: prevLocal });
+      return { firstFrames, secondFrames };
+    })()`)
+    assert.ok(coldRun.firstFrames.length > 0, `cold open renders the dialog (${reduced ? 'reduced' : 'normal'} motion)`)
+    for (const text of coldRun.firstFrames) {
+      assert.ok(text.includes('marker_beui'), `every painted frame has the tools on cold open (${reduced}): ${text.slice(0, 120)}`)
+      assert.ok(!text.includes('Loading MCP configuration'), 'no loading placeholder frame on cold open')
+    }
+    assert.ok(coldRun.secondFrames.length > 0, `second cold open renders the dialog (${reduced ? 'reduced' : 'normal'} motion)`)
+    for (const text of coldRun.secondFrames) {
+      assert.ok(text.includes('marker_local-server'), `every painted frame has the second server's tools (${reduced}): ${text.slice(0, 120)}`)
+      assert.ok(!text.includes('marker_beui') && !text.includes('Loading MCP configuration'), 'never paints the previous server or loading line')
+    }
+    await escapeDialog()
+  }
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
+
   // The search covers configured servers and localized catalog metadata and tool names.
   const search = 'input[aria-label="Search MCP servers"]'
   await typeInto(search, ' list_console_messages ')

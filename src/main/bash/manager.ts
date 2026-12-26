@@ -172,7 +172,7 @@ export class BashTaskManager {
       throw new Error('Invalid command timeout')
     }
     const id = randomUUID()
-    const releaseCheckout = await this.coordinator?.enter(options.cwd, 'process', options.sessionPath, options.signal)
+    const releaseCheckout = await this.coordinator?.enter(options.cwd, 'command', options.sessionPath, options.signal, { taskId: id })
     if (this.closing || options.signal?.aborted || options.canStart?.() === false) {
       releaseCheckout?.()
       throw new Error('Command cancelled before launch')
@@ -181,7 +181,7 @@ export class BashTaskManager {
     // Fail closed before a task record exists: a confined mode with no usable
     // runner must not become a "running" task whose command actually ran on the
     // host. The same argv the shell would have received is what gets wrapped.
-    // The lease is released on that refusal too: a leaked 'process' lease
+    // The lease is released on that refusal too: a leaked command lease
     // would fence every future restore and checkpoint snapshot for this cwd.
     let confined: ReturnType<typeof confineShellArgv> = null
     let argv: string[]

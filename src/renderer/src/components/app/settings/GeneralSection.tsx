@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { BASH_DEFAULT_MAX_WAIT_MS, BASH_MIN_WAIT_MS, BASH_MAX_WAIT_MS, DEFAULT_SANDBOX_MODE, type SandboxMode, type StartupSessionMode } from '../../../../../shared/types'
 import { DEFAULT_HISTORY_EVIDENCE, DEFAULT_HISTORY_MODE, HISTORY_MODES, isHistoryMode } from '../../../../../shared/history'
 import { TOOL_PRESETS, isToolPreset } from '../../../../../shared/tool-preset'
-import { ASK_USER_DEFAULT_TIMEOUT_S, ASK_USER_MAX_TIMEOUT_S, ASK_USER_MIN_TIMEOUT_S, clampAskUserTimeoutSeconds } from '../../../../../shared/ask-user'
-import { RESPONSE_TIMEOUT_DEFAULT_S, RESPONSE_TIMEOUT_MAX_S, RESPONSE_TIMEOUT_MIN_S, clampResponseTimeoutSeconds } from '../../../../../shared/response-timeout'
+import { ASK_USER_DEFAULT_TIMEOUT_S, clampAskUserTimeoutSeconds } from '../../../../../shared/ask-user'
+import { RESPONSE_TIMEOUT_DEFAULT_S, clampResponseTimeoutSeconds } from '../../../../../shared/response-timeout'
 import { Button } from '@/components/motion/button'
 import { Input } from '@/components/motion/input'
 import { Checkbox } from '@/components/motion/checkbox'
@@ -55,8 +55,6 @@ export function GeneralSection() {
   const waitSeconds = waitSecondsDraft ?? formatSeconds(savedWait)
   const [savingWait, setSavingWait] = useState(false)
   const [waitError, setWaitError] = useState(false)
-  const waitMs = Math.round(Number(waitSeconds) * 1000)
-  const validWait = waitSeconds.trim() !== '' && Number.isFinite(waitMs) && waitMs >= BASH_MIN_WAIT_MS && waitMs <= BASH_MAX_WAIT_MS
   // The field is free text while it has focus; leaving it clamps into range, so
   // a typed 999 or an empty box can never reach the setter.
   const clampWaitSeconds = (raw: string) => {
@@ -68,16 +66,20 @@ export function GeneralSection() {
     const ms = Math.min(BASH_MAX_WAIT_MS, Math.max(BASH_MIN_WAIT_MS, Math.round(parsed * 1000)))
     return formatSeconds(ms)
   }
-  const saveWait = async () => {
-    if (!validWait) return
+  const saveWait = async (ms: number) => {
     setSavingWait(true)
+    setWaitError(false)
     try {
-      const value = await window.pi.setBashMaxWaitMs(waitMs)
+      const value = await window.pi.setBashMaxWaitMs(ms)
       applyGeneralSettings({ bashMaxWaitMs: value })
-      setWaitSeconds(null)
-      setWaitError(false)
     } catch { setWaitError(true) }
     finally { setSavingWait(false) }
+  }
+  // Auto-save on blur (Enter blurs the field); unchanged entries never write.
+  const commitWait = () => {
+    const nextMs = Math.round(Number(clampWaitSeconds(waitSeconds)) * 1000)
+    setWaitSeconds(null)
+    if (nextMs !== savedWait) void saveWait(nextMs)
   }
   // ask_user_question auto-settle deadline: whole seconds (the field caps its
   // own digits, the setter enforces the documented range).
@@ -85,27 +87,25 @@ export function GeneralSection() {
   const askTimeout = askTimeoutDraft ?? String(savedAskTimeout)
   const [savingAskTimeout, setSavingAskTimeout] = useState(false)
   const [askTimeoutError, setAskTimeoutError] = useState(false)
-  const askTimeoutValue = Number(askTimeout)
-  const validAskTimeout = askTimeout.trim() !== ''
-    && Number.isInteger(askTimeoutValue)
-    && askTimeoutValue >= ASK_USER_MIN_TIMEOUT_S
-    && askTimeoutValue <= ASK_USER_MAX_TIMEOUT_S
   // Digits only while typing; leaving the field clamps into range, so an empty
   // box or a typed 99999 can never reach the setter.
   const clampAskTimeout = (raw: string) => {
     const parsed = raw.trim() === '' ? Number.NaN : Number(raw)
-    return String(clampAskUserTimeoutSeconds(parsed))
+    return Number.isFinite(parsed) ? String(clampAskUserTimeoutSeconds(parsed)) : String(savedAskTimeout)
   }
-  const saveAskTimeout = async () => {
-    if (!validAskTimeout) return
+  const saveAskTimeout = async (seconds: number) => {
     setSavingAskTimeout(true)
+    setAskTimeoutError(false)
     try {
-      const value = await window.pi.setAskUserTimeoutSeconds(askTimeoutValue)
+      const value = await window.pi.setAskUserTimeoutSeconds(seconds)
       applyGeneralSettings({ askUserTimeoutSeconds: value })
-      setAskTimeout(null)
-      setAskTimeoutError(false)
     } catch { setAskTimeoutError(true) }
     finally { setSavingAskTimeout(false) }
+  }
+  const commitAskTimeout = () => {
+    const next = Number(clampAskTimeout(askTimeout))
+    setAskTimeout(null)
+    if (next !== savedAskTimeout) void saveAskTimeout(next)
   }
   // Provider request timeout: how long a model request may go unanswered
   // before the SDK fails it as a timeout and retries.
@@ -113,25 +113,23 @@ export function GeneralSection() {
   const responseTimeout = responseTimeoutDraft ?? String(savedResponseTimeout)
   const [savingResponseTimeout, setSavingResponseTimeout] = useState(false)
   const [responseTimeoutError, setResponseTimeoutError] = useState(false)
-  const responseTimeoutValue = Number(responseTimeout)
-  const validResponseTimeout = responseTimeout.trim() !== ''
-    && Number.isInteger(responseTimeoutValue)
-    && responseTimeoutValue >= RESPONSE_TIMEOUT_MIN_S
-    && responseTimeoutValue <= RESPONSE_TIMEOUT_MAX_S
   const clampResponseTimeout = (raw: string) => {
     const parsed = raw.trim() === '' ? Number.NaN : Number(raw)
-    return String(clampResponseTimeoutSeconds(parsed))
+    return Number.isFinite(parsed) ? String(clampResponseTimeoutSeconds(parsed)) : String(savedResponseTimeout)
   }
-  const saveResponseTimeout = async () => {
-    if (!validResponseTimeout) return
+  const saveResponseTimeout = async (seconds: number) => {
     setSavingResponseTimeout(true)
+    setResponseTimeoutError(false)
     try {
-      const value = await window.pi.setResponseTimeoutSeconds(responseTimeoutValue)
+      const value = await window.pi.setResponseTimeoutSeconds(seconds)
       applyGeneralSettings({ responseTimeoutSeconds: value })
-      setResponseTimeout(null)
-      setResponseTimeoutError(false)
     } catch { setResponseTimeoutError(true) }
     finally { setSavingResponseTimeout(false) }
+  }
+  const commitResponseTimeout = () => {
+    const next = Number(clampResponseTimeout(responseTimeout))
+    setResponseTimeout(null)
+    if (next !== savedResponseTimeout) void saveResponseTimeout(next)
   }
   const [checkpointError, setCheckpointError] = useState(false)
   const [savingCheckpoints, setSavingCheckpoints] = useState(false)
@@ -276,11 +274,11 @@ export function GeneralSection() {
           label={t('settings.toolPreset')}
           description={<>{t(`settings.toolPreset.${preset}Desc`)} {t('settings.toolPresetDesc')}</>}
         >
-          <Select value={preset} onValueChange={savePreset} disabled={loadingChatSettings || presetState === 'saving'}>
-            <SelectTrigger aria-label={t('settings.toolPreset')} className="w-40">
+          <Select fitOptions className="min-w-40" value={preset} onValueChange={savePreset} disabled={loadingChatSettings || presetState === 'saving'}>
+            <SelectTrigger aria-label={t('settings.toolPreset')}>
               {t(`settings.toolPreset.${preset}`)}
             </SelectTrigger>
-            <SelectContent portal className="w-40">
+            <SelectContent portal>
               {TOOL_PRESETS.map(name => (
                 <SelectItem key={name} value={name}>{t(`settings.toolPreset.${name}`)}</SelectItem>
               ))}
@@ -304,7 +302,7 @@ export function GeneralSection() {
         </SettingsRow>
         {historyEvidence && (
           <SettingsRow label={t('settings.historyMode')} description={t(`settings.historyMode.${historyMode}Desc`)}>
-            <Select className="min-w-40" value={historyMode} onValueChange={saveHistory}
+            <Select fitOptions className="min-w-40" value={historyMode} onValueChange={saveHistory}
               disabled={loadingChatSettings || historyState === 'saving'}>
               <SelectTrigger aria-label={t('settings.historyMode')}>{t(`settings.historyMode.${historyMode}`)}</SelectTrigger>
               <SelectContent portal>
@@ -357,7 +355,7 @@ export function GeneralSection() {
           <Input
             value={waitSeconds}
             onChange={(value) => setWaitSeconds(sanitizeSeconds(value))}
-            onBlur={() => setWaitSeconds(clampWaitSeconds(waitSeconds))}
+            onBlur={commitWait}
             onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }}
             inputMode="decimal"
             disabled={savingWait}
@@ -366,14 +364,13 @@ export function GeneralSection() {
             classNames={{ input: 'text-center' }}
           />
           <span className="text-xs text-muted-foreground">{t('bashTask.secondsUnit')}</span>
-          <Button variant="ghost" size="sm" disabled={!validWait || waitMs === savedWait || savingWait} onClick={() => void saveWait()}>{t('bashTask.save')}</Button>
         </SettingsRow>
         {waitError ? <p className="pb-3 text-xs text-destructive" role="status">{t('bashTask.saveFailed')}</p> : null}
         <SettingsRow label={t('askUser.timeoutLabel')} description={t('askUser.timeoutDesc')}>
           <Input
             value={askTimeout}
             onChange={(value) => setAskTimeout(value.replace(/[^0-9]/g, '').slice(0, 4))}
-            onBlur={() => setAskTimeout(clampAskTimeout(askTimeout))}
+            onBlur={commitAskTimeout}
             onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }}
             inputMode="numeric"
             disabled={savingAskTimeout}
@@ -382,7 +379,6 @@ export function GeneralSection() {
             classNames={{ input: 'text-center' }}
           />
           <span className="text-xs text-muted-foreground">{t('askUser.secondsUnit')}</span>
-          <Button variant="ghost" size="sm" disabled={!validAskTimeout || askTimeoutValue === savedAskTimeout || savingAskTimeout} onClick={() => void saveAskTimeout()}>{t('askUser.save')}</Button>
         </SettingsRow>
         {askTimeoutError ? <p className="pb-3 text-xs text-destructive" role="status">{t('askUser.saveFailed')}</p> : null}
         <SettingsRow
@@ -392,7 +388,7 @@ export function GeneralSection() {
           <Input
             value={responseTimeout}
             onChange={(value) => setResponseTimeout(value.replace(/[^0-9]/g, '').slice(0, 4))}
-            onBlur={() => setResponseTimeout(clampResponseTimeout(responseTimeout))}
+            onBlur={commitResponseTimeout}
             onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }}
             inputMode="numeric"
             disabled={savingResponseTimeout}
@@ -401,7 +397,6 @@ export function GeneralSection() {
             classNames={{ input: 'text-center' }}
           />
           <span className="text-xs text-muted-foreground">{t('settings.timeoutSecondsUnit')}</span>
-          <Button variant="ghost" size="sm" disabled={!validResponseTimeout || responseTimeoutValue === savedResponseTimeout || savingResponseTimeout} onClick={() => void saveResponseTimeout()}>{t('settings.timeoutSave')}</Button>
         </SettingsRow>
         {responseTimeoutError ? <p className="pb-3 text-xs text-destructive" role="status">{t('settings.timeoutSaveFailed')}</p> : null}
       </SettingsGroup>

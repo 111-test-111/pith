@@ -126,6 +126,7 @@ import type {
   SubagentProfileDefaultsPayload,
   SubagentProfilesDTO,
   SubagentRunDTO,
+  TestModelMode,
   TestModelResultDTO,
   ThinkingLevel,
   SandboxEscalationDecision,
@@ -444,6 +445,7 @@ const api = {
   cancelLogin: (providerId: string): Promise<void> =>
     ipcRenderer.invoke('pi:loginCancel', providerId),
   logout: (providerId: string): Promise<void> => ipcRenderer.invoke('pi:logout', providerId),
+  deleteProvider: (providerId: string): Promise<void> => ipcRenderer.invoke('pi:deleteProvider', providerId),
 
   modelsConfig: (): Promise<ModelsConfigDTO> => ipcRenderer.invoke('pi:modelsConfig'),
   saveModelsConfig: (config: ModelsConfigDTO): Promise<ModelsConfigDTO> =>
@@ -452,8 +454,8 @@ const api = {
     ipcRenderer.invoke('pi:providerModels', providerId),
   discoverModels: (providerId: string): Promise<DiscoveredModelDTO[]> =>
     ipcRenderer.invoke('pi:discoverModels', providerId),
-  testModel: (providerId: string, model: CustomModelDTO): Promise<TestModelResultDTO> =>
-    ipcRenderer.invoke('pi:testModel', providerId, model),
+  testModel: (providerId: string, model: CustomModelDTO, mode?: TestModelMode): Promise<TestModelResultDTO> =>
+    ipcRenderer.invoke('pi:testModel', providerId, model, mode),
   defaultModel: (): Promise<DefaultModelDTO | null> => ipcRenderer.invoke('pi:defaultModel'),
   setDefaultModel: (providerId: string, modelId: string): Promise<void> =>
     ipcRenderer.invoke('pi:setDefaultModel', providerId, modelId),

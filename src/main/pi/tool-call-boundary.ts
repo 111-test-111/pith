@@ -1,5 +1,5 @@
 import type { AgentSession, InlineExtension } from '@earendil-works/pi-coding-agent'
-import type { RewindRecorder } from '../rewind/recorder'
+import type { RewindToolGuard } from '../rewind/recorder'
 import type { PlanGate } from './plan-gate'
 
 /**
@@ -12,7 +12,7 @@ import type { PlanGate } from './plan-gate'
 interface Boundary {
   session: AgentSession
   gate: PlanGate
-  rewind?: RewindRecorder
+  rewind?: RewindToolGuard
   roots: Map<string, string>
   leased: Set<string>
   successfulWrites: Map<string, Set<string>>
@@ -47,14 +47,14 @@ function recordWrite(boundary: Boundary, toolCallId: string, name: string, input
 }
 
 /** Called once after PlanGate is installed, before extension startup. */
-export function bindToolCallBoundary(session: AgentSession, gate: PlanGate, rewind?: RewindRecorder): () => void {
+export function bindToolCallBoundary(session: AgentSession, gate: PlanGate, rewind?: RewindToolGuard): () => void {
   const key = session.sessionManager as object
   boundaries.get(key)?.dispose()
   const boundary: Boundary = {
     session, gate, rewind,
     roots: new Map(), leased: new Set(), successfulWrites: new Map(), nestedBashCalls: new Map(),
     dispose: () => {
-      for (const id of boundary.leased) rewind?.endNestedToolCall(id)
+      for (const id of boundary.leased) rewind?.endToolCall(id)
       boundary.leased.clear()
       boundary.roots.clear()
       boundary.successfulWrites.clear()
@@ -110,18 +110,18 @@ export function createToolCallBoundaryExtension(): InlineExtension {
       const first = boundary.gate.admitNested(event.toolName, event.input, definition)
       if (first) return { block: true, reason: first }
       try {
-        await boundary.rewind?.beginNestedToolCall(event.toolCallId, ctx.signal)
+        await boundary.rewind?.beginToolCall(event.toolCallId, event.toolName, ctx.signal)
         if (boundary.rewind) boundary.leased.add(event.toolCallId)
         // Snapshot acquisition can await another checkout's in-flight capture.
         // Recheck the live Plan state and exact definition after that await.
         const changed = boundary.gate.admitNested(event.toolName, event.input, definition)
         if (changed) {
-          boundary.rewind?.endNestedToolCall(event.toolCallId)
+          boundary.rewind?.endToolCall(event.toolCallId)
           boundary.leased.delete(event.toolCallId)
           return { block: true, reason: changed }
         }
       } catch (error) {
-        boundary.rewind?.endNestedToolCall(event.toolCallId)
+        boundary.rewind?.endToolCall(event.toolCallId)
         boundary.leased.delete(event.toolCallId)
         return { block: true, reason: error instanceof Error ? error.message : String(error) }
       }
@@ -140,14 +140,14 @@ export function createToolCallBoundaryExtension(): InlineExtension {
       if (root && event.toolName === 'bash' && task?.toolCallId === event.toolCallId && typeof task.id === 'string') {
         boundary.nestedBashCalls.get(root)?.set(event.toolCallId, task.id)
       }
-      boundary.rewind?.endNestedToolCall(event.toolCallId)
+      boundary.rewind?.endToolCall(event.toolCallId)
       boundary.leased.delete(event.toolCallId)
       boundary.roots.delete(event.toolCallId)
     })
     pi.on('agent_settled', (_event, ctx) => {
       const boundary = boundaries.get(ctx.sessionManager as object)
       if (!boundary) return
-      for (const id of boundary.leased) boundary.rewind?.endNestedToolCall(id)
+      for (const id of boundary.leased) boundary.rewind?.endToolCall(id)
       boundary.leased.clear()
       boundary.roots.clear()
       boundary.successfulWrites.clear()

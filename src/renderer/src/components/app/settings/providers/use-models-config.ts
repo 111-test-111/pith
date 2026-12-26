@@ -99,7 +99,12 @@ export function useModelsConfig() {
         configRef.current = fresh
         setConfig(fresh)
       })
-      .catch(error => setLoadError(error instanceof Error ? error.message : String(error)))
+      .catch(error => {
+        // A failed reload after deletion must not leave a writable stale draft.
+        configRef.current = null
+        setConfig(null)
+        setLoadError(error instanceof Error ? error.message : String(error))
+      })
   }, [])
 
   useEffect(() => {

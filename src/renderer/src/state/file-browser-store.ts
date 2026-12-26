@@ -11,7 +11,7 @@ export interface FileOpenOptions {
    * its tree column and the opened file's ancestors enter `expanded`. Browsing
    * surfaces (a tree row) pass true; conversation links and
    * document navigation from a folded preview pass false, so a fresh tab opens
-   * preview-first. A tab the user expanded by hand keeps it either way.
+   * preview-first. A manual tree preference takes priority either way.
    * Defaults to true. */
   expandTree?: boolean
   /** Git-only row for a file that has been removed from disk. */
@@ -22,6 +22,8 @@ export interface FileTab extends FileTarget {
   view: FileView
   visit: number
   treeOpen: boolean
+  /** Unlike a preview-first link, a manual fold survives later browsing opens. */
+  treeCollapsedByUser?: true
   gitDeletion?: true
   encoding?: TextEncoding
   previewState?: {
@@ -89,7 +91,7 @@ export class FileBrowserStore {
     // A conversation link opens the preview on its own: a fresh tab keeps the
     // tree column folded, and only a manual toggle or a browsing open shows it.
     const expandTree = options?.expandTree ?? true
-    const tab: FileTab = { ...target, cwd: previous?.cwd ?? cwd, view: target.line ? 'source' : view ?? previous?.view ?? defaultViewFor(target.path), visit: (previous?.visit ?? 0) + 1, treeOpen: expandTree || (previous?.treeOpen ?? false), gitDeletion: options?.gitDeletion ? true : undefined, encoding: previous?.encoding, previewState: previous?.previewState }
+    const tab: FileTab = { ...target, cwd: previous?.cwd ?? cwd, view: target.line ? 'source' : view ?? previous?.view ?? defaultViewFor(target.path), visit: (previous?.visit ?? 0) + 1, treeOpen: !previous?.treeCollapsedByUser && (expandTree || (previous?.treeOpen ?? false)), treeCollapsedByUser: previous?.treeCollapsedByUser, gitDeletion: options?.gitDeletion ? true : undefined, encoding: previous?.encoding, previewState: previous?.previewState }
     let expanded = this.state.expanded
     if (expandTree) {
       const ancestors = new Set(expanded)
@@ -126,7 +128,7 @@ export class FileBrowserStore {
   setView(path: string, view: FileView) { this.set({ tabs: this.state.tabs.map(tab => tab.path === path ? { ...tab, view, line: undefined, endLine: undefined } : tab) }) }
   setPreviewState(path: string, patch: NonNullable<FileTab['previewState']>) { this.set({ tabs: this.state.tabs.map(tab => tab.path === path ? { ...tab, previewState: { ...tab.previewState, ...patch } } : tab) }) }
   toggleTree(path?: string | null) {
-    if (path) this.set({ tabs: this.state.tabs.map(tab => tab.path === path ? { ...tab, treeOpen: !tab.treeOpen } : tab) })
+    if (path) this.set({ tabs: this.state.tabs.map(tab => tab.path === path ? { ...tab, treeOpen: !tab.treeOpen, treeCollapsedByUser: tab.treeOpen || undefined } : tab) })
     else this.set({ treeOpen: !this.state.treeOpen })
   }
   setExpanded(expanded: string[]) { this.set({ expanded }) }

@@ -19,6 +19,7 @@ import { FunctionPlot } from './function-plot'
 import { SpatialGrid } from './graphics'
 import { LocationMap } from './location-map'
 import { formatVisualizationCaption } from './visualization-caption'
+import { VISUALIZATION_TYPOGRAPHY } from '../../../shared/visualization'
 import type {
   VisualizationDocument, VisualizationFilter, VisualizationFrameData, VisualizationNode, VisualizationState,
   VisualizationSelect, VisualizationSelectReply, VisualizationTheme, VisualizationValue
@@ -35,7 +36,9 @@ function applyTheme(theme: VisualizationTheme) {
   // otherwise transparent iframe canvas. Theme the contents through tokens.
   root.classList.toggle('dark', theme.dark)
   for (const [key, color] of Object.entries(theme.palette)) root.style.setProperty(key, color)
-  for (const [key, value] of Object.entries(theme.typography ?? {})) root.style.setProperty(key, value)
+  for (const key of Object.keys(VISUALIZATION_TYPOGRAPHY) as (keyof typeof VISUALIZATION_TYPOGRAPHY)[]) {
+    root.style.setProperty(key, theme.typography?.[key] ?? '')
+  }
   setReduceMotion(theme.reduceMotion)
 }
 
@@ -93,7 +96,7 @@ function SelectControl({ node, value, open, onOpenChange }: {
     <Select open={open} className="w-full max-w-sm" onOpenChange={next => { if (trigger.current) onOpenChange(next, trigger.current) }}>
       <SelectTrigger ref={trigger} external className="[&>span[aria-hidden]]:shrink-0"
         aria-label={selectedLabel ? `${node.label} · ${selectedLabel}` : node.label}>
-        <span className="min-w-0 whitespace-normal text-start" data-visualization-select-value>{selectedLabel}</span>
+        <span className="min-w-0 truncate text-start" title={selectedLabel} data-visualization-select-value>{selectedLabel}</span>
       </SelectTrigger>
     </Select>
   </div>
@@ -165,20 +168,20 @@ function DataTable({ node, data, state, format, empty }: {
   return <figure className="min-w-0">
     <figcaption id={titleId} className="mb-3 font-medium" data-visualization-table-title>{node.label}</figcaption>
     <div ref={viewport}
-      className="min-w-0 overflow-x-auto px-px outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+      className="px-px text-content" data-markdown-table
       data-visualization-table data-visualization-scroll role={scrollable ? 'region' : undefined}
       aria-labelledby={scrollable ? titleId : undefined} tabIndex={scrollable ? 0 : undefined} style={{ maskImage }}>
-      <table aria-labelledby={titleId} className="w-full text-left">
-        <thead><tr className="border-b border-border">{columns.map((column, columnIndex) =>
-          <th key={columnIndex} scope="col" className="px-3 py-1.5 text-left align-top font-medium text-muted-foreground">
+      <table aria-labelledby={titleId}>
+        <thead><tr>{columns.map((column, columnIndex) =>
+          <th key={columnIndex} scope="col" className="text-muted-foreground">
             <span className={boundedText}>{column.label}</span>
           </th>)}</tr></thead>
-        <tbody>{rows.map((row, rowIndex) => <tr className="border-b border-border/50" key={rowIndex}>
+        <tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}>
           {columns.map((column, columnIndex) => {
             const value = row[column.field]
-            return <td key={columnIndex} className="px-3 py-1.5 text-left align-top">
+            return <td key={columnIndex}>
               {typeof value === 'number'
-                ? <span className="whitespace-nowrap tabular-nums">{format(value)}</span>
+                ? <span className="whitespace-nowrap">{format(value)}</span>
                 : <span className={boundedText}>{format(value)}</span>}
             </td>
           })}
@@ -286,7 +289,9 @@ function Frame({ input, port }: { input: VisualizationFrameData; port: MessagePo
       switch (node.type) {
         case 'text': return node.text
         case 'math': return <MarkdownMath key={index} source={node.source} raw={node.source} display={node.display} />
-        case 'p': case 'strong': case 'em': case 'code': {
+        case 'p': return <p key={index} data-markdown className="text-content">{render(node.children)}</p>
+        case 'code': return <code key={index} data-inline-code>{render(node.children)}</code>
+        case 'strong': case 'em': {
           const Tag = node.type
           return <Tag key={index}>{render(node.children)}</Tag>
         }

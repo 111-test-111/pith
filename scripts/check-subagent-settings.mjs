@@ -476,7 +476,7 @@ app.on('window-all-closed',()=>app.quit());`
   const { color, ...edge } = await promptEdge()
   assert.match(edge.width[0], /^(0\.5|1)px$/, 'the read-only prompt has a thin frame')
   const dark = await evaluate("document.documentElement.classList.contains('dark')")
-  assert.deepEqual(edge, { width: Array(4).fill(edge.width[0]), radius: '20px', fill: dark ? 'rgb(35, 35, 36)' : 'rgb(255, 255, 255)' }, 'the read-only prompt has the input fill, four equal edges and continuous corners')
+  assert.deepEqual(edge, { width: Array(4).fill(edge.width[0]), radius: '16px', fill: dark ? 'rgb(35, 35, 36)' : 'rgb(255, 255, 255)' }, 'the read-only prompt has the input fill, four equal edges and continuous corners')
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
   assert.ok(await evaluate(`${promptPreview}.matches(':hover')`), 'pointer enters the read-only preview')
   assert.deepEqual(await promptEdge(), { color, ...edge }, 'hover preserves the read-only preview border and geometry')

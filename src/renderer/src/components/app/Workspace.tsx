@@ -1316,8 +1316,10 @@ export function Workspace({ store, startupSidebar, accent, onAccentChange }: Wor
       <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
         {shell.cwd && !shell.projectless ? (
           <>
-            <Tooltip content={shell.cwd} wrapperClassName="min-w-0 max-w-1/2">
-              <span data-window-interactive className="flex min-w-0 max-w-40 items-center gap-1.5 text-muted-foreground">
+            {/* Breadcrumb icons, directory name and both gaps never shrink:
+             * when the bar runs short the session title alone gives up width. */}
+            <Tooltip content={shell.cwd} wrapperClassName="shrink-0">
+              <span data-window-interactive className="flex max-w-40 shrink-0 items-center gap-1.5 text-muted-foreground">
                 <Folder className="size-3.5 shrink-0" aria-hidden="true" />
                 <span className="truncate">{basename(shell.cwd)}</span>
               </span>
@@ -1325,7 +1327,7 @@ export function Workspace({ store, startupSidebar, accent, onAccentChange }: Wor
             <ChevronRight className="size-3 shrink-0 text-muted-foreground/50" aria-hidden="true" />
           </>
         ) : null}
-        <span ref={titleFade.viewportRef} className="min-w-0 overflow-hidden whitespace-nowrap text-foreground data-[overflow]:[mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)]">
+        <span ref={titleFade.viewportRef} className="min-w-0 shrink overflow-hidden whitespace-nowrap text-foreground data-[overflow]:[mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)]">
           <span ref={titleFade.textRef} className="inline-block">
             {conversationTitle}
           </span>

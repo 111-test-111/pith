@@ -28,9 +28,12 @@ import {TurnWrittenFiles} from '/src/components/app/TurnWrittenFiles.tsx';
 import {FileNavigationProvider} from '/src/lib/file-navigation.tsx';
 import {ToolCallView} from '/src/components/app/ToolCallView.tsx';
 import {ReviewPane} from '/src/components/app/ReviewPane.tsx';
+import {ReviewDiffBody} from '/src/components/app/ReviewDiff.tsx';
 import {I18nProvider} from '/src/i18n/index.tsx';
-import {synthesizeWritePatch} from '/src/lib/diff.ts';
-import {setDiffStyle} from '/src/lib/diff-style.ts';
+import {synthesizeWritePatch, parseUnifiedDiff} from '/src/lib/diff.ts';
+import {FileDiff} from '/src/components/agents/file-diff.tsx';
+import {useDiffControls, DiffChangeButtons} from '/src/components/app/DiffControls.tsx';
+import {setDiffStyle, setDefaultDiffLayout} from '/src/lib/diff-style.ts';
 import {Markdown} from '/src/lib/markdown.tsx';
 import {setCodeThemes} from '/src/lib/code-theme-settings.ts';
 import {PiStore} from '/src/state/pi-store.ts';
@@ -138,6 +141,29 @@ window.renderDiffNavigation = () => {
  window.checkRoot.render(React.createElement(I18nProvider,null,
   React.createElement('div',{id:'diff-navigation',style:{width:480,height:520}},
    React.createElement(ReviewPane,{store,focusTurnId:321,wrapLines:true,onWrapLinesChange:()=>{}}))));
+};
+function WrapNavSurface({patch, layout, kind}) {
+ const controls = useDiffControls(patch);
+ const scrollRef = React.useRef(null);
+ const lines = React.useMemo(() => parseUnifiedDiff(patch), [patch]);
+ return React.createElement('div', null,
+  React.createElement('div', null, React.createElement(DiffChangeButtons, { controls })),
+  kind === 'review'
+   ? React.createElement('div', {ref: scrollRef, style: {height: 260, overflowY: 'auto', position: 'relative'}},
+      React.createElement(ReviewDiffBody, {patch, displayPath: 'wrap.ts', scrollRootRef: scrollRef, layout, wrap: true, ...controls.body}))
+   : React.createElement(FileDiff, {headerless: true, open: true, status: 'complete', file: 'wrap.ts', lines, layout, wrap: true, virtualize: kind === 'file-virtual', maxHeight: 260, highlight: false, ...controls.body}));
+}
+window.renderWrapNav = (kind, layout) => {
+ setDefaultDiffLayout(layout);
+ window.checkRoot.unmount();
+ window.resetCheckRoot();
+ const context = Array.from({length: 130}, (_, i) => ' const keep' + i + ' = ' + i + ';');
+ const longA = 'const payloadA = "' + 'alpha-bravo-charlie-'.repeat(14) + '";';
+ const longB = 'const payloadB = "' + 'delta-echo-foxtrot-'.repeat(14) + '";';
+ const patch = ['@@ -1,136 +1,136 @@', ...context.slice(0, 40), '-const oldShort = 1;', '+const newShort = 2;', ...context.slice(40, 80), '-' + longA, '+' + longB, ...context.slice(80)].join('\\n');
+ window.checkRoot.render(React.createElement(I18nProvider, null,
+  React.createElement('div', {id: 'wrap-nav-host', style: {width: 460}},
+   React.createElement(WrapNavSurface, {patch, layout, kind}))));
 };
 if (checkPreference) {
   window.pi = {onBashTask:()=>()=>{},listBashTasks:async()=>[]};
@@ -615,6 +641,55 @@ app.on('window-all-closed',()=>app.quit());`)
   await diffAction('Fold unchanged lines')
   assert.equal(await evaluate(foldCount), 2, 'folding again hides every unchanged range')
   console.log('PASS: Review entries open folded onto their changes, and navigation, folding and expansion work in split view')
+
+  // Wrapped logical lines frame every visual segment in one continuous box,
+  // across Review windowing, standalone virtual FileDiff and non-virtual FileDiff.
+  for (const kind of ['review', 'file-virtual', 'file-plain']) {
+    for (const layout of ['stacked', 'side-by-side']) {
+      await evaluate(`window.renderWrapNav(${JSON.stringify(kind)}, ${JSON.stringify(layout)})`)
+      await pause(250)
+      let found = false
+      for (let step = 0; step < 5 && !found; step++) {
+        const clicked = await evaluate(`(() => { const button = document.querySelector('#wrap-nav-host [aria-label="Next change"]'); if (!button) return 'missing: ' + (document.getElementById('wrap-nav-host')?.innerHTML.slice(0, 400) ?? 'no host'); button.click(); return true })()`)
+        assert.equal(clicked, true, `Next change button exists for ${kind} ${layout}`)
+        await pause(60)
+        found = await evaluate(`Array.from(document.querySelectorAll('#wrap-nav-host [data-diff-current]')).some(el => el.textContent.includes('payloadA'))`)
+      }
+      assert.ok(found, `wrapped navigation reaches the long change (${kind}, ${layout})`)
+      await pause(80)
+      const frame = await evaluate(`(() => {
+        const host = document.getElementById('wrap-nav-host');
+        const groups = new Map();
+        for (const el of host.querySelectorAll('[data-diff-current]')) {
+          if (!groups.has(el.parentElement)) groups.set(el.parentElement, []);
+          groups.get(el.parentElement).push(el);
+        }
+        return Array.from(groups.values()).map(nodes => {
+          const rects = nodes.map(el => el.getBoundingClientRect());
+          const styles = nodes.map(el => getComputedStyle(el, '::after'));
+          return {
+            count: nodes.length,
+            span: rects[rects.length - 1].bottom - rects[0].top,
+            sum: rects.reduce((total, r) => total + r.height, 0),
+            lineHeight: parseFloat(getComputedStyle(nodes[0]).minHeight) || parseFloat(getComputedStyle(nodes[0]).lineHeight),
+            items: styles.map(s => ({ top: s.borderTopWidth, bottom: s.borderBottomWidth, left: s.borderLeftWidth, right: s.borderRightWidth }))
+          };
+        });
+      })()`)
+      assert.ok(frame.length >= 1, `active wrapped frame exists (${kind}, ${layout})`)
+      for (const group of frame) {
+        assert.ok(group.span > group.lineHeight * 2, `frame height covers every wrapped line, not one row height (${kind}, ${layout}): ${JSON.stringify(group)}`)
+        assert.ok(Math.abs(group.span - group.sum) <= 1, `frame segments form one continuous box (${kind}, ${layout}): ${JSON.stringify(group)}`)
+        group.items.forEach((borders, index) => {
+          assert.equal(borders.left, '1px', `left border on segment ${index} (${kind}, ${layout})`)
+          assert.equal(borders.right, '1px', `right border on segment ${index} (${kind}, ${layout})`)
+          assert.equal(borders.top, index === 0 ? '1px' : '0px', `top border only on first segment (${kind}, ${layout}): ${index}`)
+          assert.equal(borders.bottom, index === group.items.length - 1 ? '1px' : '0px', `bottom border only on last segment (${kind}, ${layout}): ${index}`)
+        })
+      }
+    }
+  }
+  await evaluate(`localStorage.removeItem('pi-app:diff-layout')`)
   await evaluate('window.checkRoot.unmount()')
 
   await send('Page.navigate', { url: url + '?preference' })

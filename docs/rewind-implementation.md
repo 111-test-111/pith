@@ -2,7 +2,13 @@
 
 Rewind captures a checkpoint immediately before each user turn. `recorder.ts` awaits the SDK `message_start` barrier, then binds the checkpoint to the persisted user entry at `message_end`. Tools, open/resume and background completions never create checkpoints. Disabling checkpoints stops new capture without removing existing history.
 
-If another writer or snapshot occupies the checkout, capture holds that user-message barrier for up to 30 seconds and retries admission when leases are released. Existing tools, processes and subagents can keep working until the snapshot window is acquired; plain model runs do not block capture. SDK Stop and recorder disposal cancel the wait. Persistent contention still reports a capture failure, separately from the current restore blocker; completing the work later cannot recreate a missing before-turn backup.
+Root and child sessions share a `RewindToolGuard`. Child creation, direct and nested tools and extension shell commands fence the checkout while they run. The app's own delegation, wait, ask-user, Bash and command-control implementations release their tool lease on entry and reclaim it before extension result handlers. An extension replacing one of those tools keeps the ordinary tool lease. Model streaming and waiting for a child allow a parallel checkpoint. The entire child run still blocks restore and Git mutations through cleanup.
+
+`BashTaskManager` owns a command lease from before spawn through cleanup, including the initial blocking wait and any transition to background. If managed commands are the only writers, the before-turn worker scans twice, with 200 ms between scans. It publishes only if both complete snapshots agree, including raw working bytes, modes, exclusions, HEAD and staging. Changes during verification trigger bounded retries with backoff. A successful check records the observed state and a running command may write again later. Ordinary snapshots, restore and Git mutations remain fenced throughout the command.
+
+If another writer or snapshot occupies the checkout, user admission waits up to 30 seconds and retries when leases are released. Existing work can finish while waiting. Once capture starts, new tools and child launches queue behind it. A Git index lock detected before capture allows three short retries, releasing the snapshot window between attempts. Stop and recorder disposal cancel admission. Never retry a possibly committed checkpoint.
+
+On timeout the panel identifies a blocker at the deadline, with the session or child name and tool or command ID when available. The latest failure is held in memory, associated with the originating user entry, and cleared by a successful capture. The panel reports current restore blockers independently. Finishing a task later cannot recreate a missing before-turn backup.
 
 ## Restore contract
 
@@ -47,6 +53,7 @@ Each preview admits one patch or statistics request at a time to the serial work
 ```sh
 node scripts/check-rewind.mjs
 node scripts/check-rewind-sdk.mjs
+node scripts/check-task-wait.mjs
 node scripts/check-rewind-ui.mjs
 node scripts/check-rewind-preview-cache.mjs
 node scripts/check-rewind-performance.mjs

@@ -1,5 +1,7 @@
 import { ModelRuntime, getAgentDir } from '@earendil-works/pi-coding-agent'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { getSupportedThinkingLevels } from '@earendil-works/pi-ai/models'
+import { lockSync } from 'proper-lockfile'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { retiredModel } from '../../shared/model-availability'
@@ -15,6 +17,7 @@ import type {
   ModelConfigSourceDTO,
   ModelsConfigDTO,
   ProviderModelDTO,
+  TestModelMode,
   TestModelResultDTO
 } from '../../shared/types'
 
@@ -120,6 +123,42 @@ function writePrivateFileAtomicSync(path: string, data: string): void {
   const temp = join(dir, `.${basename(path)}.${process.pid}.${Date.now()}.tmp`)
   writeFileSync(temp, data, { mode: 0o600 })
   renameSync(temp, path)
+}
+
+/** Delete only the specified keys, without sanitizing other providers or
+ * replacing an unreadable file with the editor's empty fallback. */
+function removeProfileKeys(file: 'settings.json' | 'models.json', providerId: string): void {
+  const path = join(getAgentDir(), file)
+  let target: string
+  try { target = realpathSync(path) } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw error
+  }
+  // Match Pi's settings lock and keep shared profile symlinks intact.
+  const release = lockSync(path, { realpath: file !== 'settings.json' })
+  try {
+    const source = readFileSync(target, 'utf8').replace(/^\uFEFF/, '')
+    let document: unknown
+    try { document = JSON.parse(source) } catch { throw new Error(`Invalid ${file}`) }
+    if (!isRecord(document)) throw new Error(`Invalid ${file}`)
+    if (file === 'settings.json') {
+      // SettingsManager has setters for strings, but no API to unset this pair.
+      if (document.defaultProvider !== providerId) return
+      delete document.defaultProvider
+      delete document.defaultModel
+    } else {
+      if (document.providers === undefined) return
+      if (!isRecord(document.providers)) throw new Error('Invalid models.json providers')
+      if (!Object.hasOwn(document.providers, providerId)) return
+      delete document.providers[providerId]
+    }
+    writePrivateFileAtomicSync(target, JSON.stringify(document, null, 2))
+  } finally { release() }
+}
+
+export function deleteProviderConfig(providerId: string): void {
+  removeProfileKeys('settings.json', providerId)
+  removeProfileKeys('models.json', providerId)
 }
 
 /** Sanitize, persist and return the config as written. */
@@ -380,47 +419,39 @@ function stringHeaders(value: unknown): Record<string, string> {
   )
 }
 
-/**
- * Resolve the auth a discovery request should carry: compose the provider in
- * an isolated runtime (a one-model temp models.json) and ask it — this picks
- * up the static models.json key, the stored auth.json credential and env
- * fallbacks exactly like a real request would.
- */
-async function resolveDiscoveryAuth(
-  providerId: string,
-  entry: CustomProviderDTO
-): Promise<{ apiKey?: string; headers: Record<string, string> }> {
-  let tempDir: string | undefined
+/** Compose one unsaved model without changing the active catalog. Only the
+ * models path moves, so Pi still reads and refreshes the profile's credentials. */
+async function draftModelRuntime(providerId: string, entry: CustomProviderDTO, model: CustomModelDTO): Promise<ModelRuntime> {
+  const tempDir = mkdtempSync(join(tmpdir(), 'pi-app-model-'))
   try {
-    tempDir = mkdtempSync(join(tmpdir(), 'pi-app-model-discovery-'))
     const modelsPath = join(tempDir, 'models.json')
-    const probeId = '__pi_app_model_discovery__'
-    writeFileSync(
-      modelsPath,
-      JSON.stringify({ providers: { [providerId]: { ...entry, models: [{ id: probeId }] } } }),
-      'utf8'
-    )
-    const runtime = await ModelRuntime.create({ modelsPath })
+    const provider = { ...entry, models: [model] }
+    writeFileSync(modelsPath, JSON.stringify({ providers: { [providerId]: provider } }), { mode: 0o600 })
+    const runtime = await ModelRuntime.create({
+      modelsPath, authPath: join(getAgentDir(), 'auth.json'), refreshOnCreate: false
+    })
     const error = runtime.getError()
     if (error) throw new Error(error)
-    const model = runtime.getModel(providerId, probeId)
-    if (!model) throw new Error(`Unable to load provider "${providerId}"`)
-    const resolved = await runtime.getAuth(model)
-    if (resolved) {
-      return { apiKey: resolved.auth.apiKey, headers: stringHeaders(resolved.auth.headers) }
-    }
-    return { headers: stringHeaders(runtime.getCompatibilityRequestConfig(model).headers) }
+    return runtime
   } finally {
-    if (tempDir) rmSync(tempDir, { recursive: true, force: true })
+    rmSync(tempDir, { recursive: true, force: true })
   }
 }
 
-/**
- * Fetch the provider's models-list endpoint (OpenAI-compatible, Anthropic,
- * Google) and return the ids it advertises. `runtime` is the shared runtime,
- * used only to fall back to the composed provider's baseUrl/api when the
- * models.json entry carries none.
- */
+/** Resolve provider-level credentials without borrowing a model's private headers. */
+async function resolveDiscoveryAuth(runtime: ModelRuntime, providerId: string, entry: CustomProviderDTO) {
+  if (runtime.getProvider(providerId)) {
+    const resolved = await runtime.getAuth(providerId)
+    if (resolved) return resolved.auth
+  }
+  // New custom providers can have headers but no model or credential yet.
+  const probe = { id: '__pi_app_model_discovery__' }
+  const draft = await draftModelRuntime(providerId, entry, probe)
+  const model = draft.getModel(providerId, probe.id)
+  if (!model) throw new Error(`Unable to load provider "${providerId}"`)
+  return (await draft.getAuth(model))?.auth ?? { headers: draft.getCompatibilityRequestConfig(model).headers }
+}
+
 export async function refreshOpenRouterModels(runtime: ModelRuntime): Promise<void> {
   const result = await runtime.refresh({ providers: ['openrouter'], force: true, allowNetwork: process.env.PI_OFFLINE === undefined,
     signal: AbortSignal.timeout(15_000) })
@@ -438,35 +469,31 @@ export async function discoverModels(
     return (await runtime.getAvailable(providerId)).map(({ id, name }) => ({ id, name }))
   }
   const entry = readModelsConfig().providers[providerId] ?? {}
-  let baseUrl = typeof entry.baseUrl === 'string' ? entry.baseUrl.trim() : ''
-  let api = typeof entry.api === 'string' ? entry.api : undefined
-  if (!baseUrl) {
-    const composed = runtime.getProvider(providerId)?.getModels()[0] as any
-    baseUrl = composed?.baseUrl ?? ''
-    api = api ?? composed?.api
-  }
-  if (!baseUrl) throw new Error('This provider has no base URL to fetch models from')
-  const effectiveApi = api || 'openai-completions'
+  const composed = runtime.getProvider(providerId)?.getModels()[0]
+  // Copilot serves a single bearer-authenticated /models catalog even when
+  // its first chat model speaks the Anthropic protocol.
+  const effectiveApi = providerId === 'github-copilot' ? 'openai-completions'
+    : cleanString(entry.api) ?? composed?.api ?? 'openai-completions'
   if (!supportsModelDiscovery(effectiveApi)) {
     throw new Error(`Model discovery is not supported for API "${effectiveApi}"`)
   }
 
-  const auth = await resolveDiscoveryAuth(providerId, entry)
-  const headers: Record<string, string> = { Accept: 'application/json', ...auth.headers }
-  if (auth.apiKey) {
-    if (effectiveApi === 'anthropic-messages') {
-      headers['x-api-key'] = auth.apiKey
-      headers['anthropic-version'] ??= '2023-06-01'
-    } else if (effectiveApi === 'google-generative-ai') {
-      headers['x-goog-api-key'] = auth.apiKey
-    } else {
-      headers.Authorization ??= `Bearer ${auth.apiKey}`
-    }
+  const auth = await resolveDiscoveryAuth(runtime, providerId, entry)
+  const baseUrl = auth.baseUrl ?? cleanString(entry.baseUrl) ?? composed?.baseUrl
+  if (!baseUrl) throw new Error('This provider has no base URL to fetch models from')
+  // Pi already resolved provider headers, including environment references.
+  // Fill protocol defaults without overwriting or duplicating authorization.
+  const headers = new Headers(stringHeaders(auth.headers))
+  if (!headers.has('accept')) headers.set('accept', 'application/json')
+  if (effectiveApi === 'anthropic-messages' && !headers.has('anthropic-version')) {
+    headers.set('anthropic-version', '2023-06-01')
   }
-  if (isRecord(entry.headers)) {
-    for (const [key, value] of Object.entries(entry.headers)) {
-      if (typeof value === 'string') headers[key] = value
-    }
+  if (auth.apiKey && !headers.has('authorization')) {
+    if (effectiveApi === 'anthropic-messages') {
+      if (!headers.has('x-api-key')) headers.set('x-api-key', auth.apiKey)
+    } else if (effectiveApi === 'google-generative-ai') {
+      if (!headers.has('x-goog-api-key')) headers.set('x-goog-api-key', auth.apiKey)
+    } else headers.set('authorization', `Bearer ${auth.apiKey}`)
   }
 
   const endpoint = buildModelsListUrl(baseUrl, effectiveApi)
@@ -490,58 +517,64 @@ const TEST_TIMEOUT_MS = 20_000
 
 /**
  * Send one tiny completion through the (possibly unsaved) model definition to
- * verify provider, model id, auth and quotas in a single round trip. The
- * definition is composed in an isolated temp models.json so the test never
- * depends on what is currently saved; stored auth.json credentials still
- * resolve because only the models path is redirected.
+ * verify provider, model id, auth and quotas in a single round trip.
  */
-export async function testModel(providerId: string, model: CustomModelDTO): Promise<TestModelResultDTO> {
-  const entry = readModelsConfig().providers[providerId] ?? {}
+export async function testModel(
+  providerId: string,
+  model: CustomModelDTO,
+  catalog?: { runtime: ModelRuntime; mode: Exclude<TestModelMode, 'draft'> }
+): Promise<TestModelResultDTO> {
   const modelId = model.id.trim()
   if (!modelId) return { ok: false, error: 'Model ID is required' }
   if (retiredModel(providerId, modelId)) return { ok: false, error: 'Model is unavailable' }
 
-  let tempDir: string | undefined
   try {
-    tempDir = mkdtempSync(join(tmpdir(), 'pi-app-model-test-'))
-    const modelsPath = join(tempDir, 'models.json')
-    writeFileSync(
-      modelsPath,
-      JSON.stringify({
-        providers: { [providerId]: { ...entry, models: [{ ...model, id: modelId }] } }
-      }),
-      'utf8'
+    const runtime = catalog?.runtime ?? await draftModelRuntime(
+      providerId, readModelsConfig().providers[providerId] ?? {}, { ...model, id: modelId }
     )
-
-    const runtime = await ModelRuntime.create({ modelsPath })
-    const error = runtime.getError()
-    if (error) return { ok: false, error }
-    const composed = runtime.getModel(providerId, modelId)
+    let composed = runtime.getModel(providerId, modelId)
     if (!composed) return { ok: false, error: `Model not found: ${providerId}/${modelId}` }
-    const resolved = await runtime.getAuth(composed)
-    if (!resolved?.auth.apiKey) {
-      return { ok: false, error: `No API key found for "${providerId}"` }
+    if (catalog?.mode === 'override') {
+      // Keep account-specific catalogs and extension transports intact. Only
+      // overlay editor fields that affect this text request, on a request copy.
+      composed = {
+        ...composed,
+        reasoning: model.reasoning ?? composed.reasoning,
+        contextWindow: model.contextWindow ?? composed.contextWindow,
+        maxTokens: model.maxTokens ?? composed.maxTokens,
+        ...(isRecord(model.thinkingLevelMap) && {
+          thinkingLevelMap: { ...composed.thinkingLevelMap, ...model.thinkingLevelMap }
+        }),
+        ...(isRecord(model.compat) && { compat: { ...composed.compat, ...model.compat } })
+      }
     }
 
+    // K3.2 rejects "disabled" even when a copied configuration leaves "off"
+    // unspecified. Use the lowest enabled level if explicitly mapped. Never
+    // skip lower levels just because a higher one has an alias.
+    const [minimum, next] = getSupportedThinkingLevels(composed)
+    const map = composed.thinkingLevelMap
+    const effort = minimum === 'off' && next && map?.off === undefined && map?.[next] != null ? next : minimum
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), TEST_TIMEOUT_MS)
     let status: number | undefined
     const startedAt = Date.now()
     try {
+      // Let Pi resolve auth once, just as it does for chat. OAuth can supply
+      // only headers (Kimi, Google AI Ultra) or select an account-specific URL.
       const message = await runtime.completeSimple(
         composed,
         {
           messages: [{ role: 'user', content: 'Reply with OK only.', timestamp: Date.now() }]
         },
         {
-          apiKey: resolved.auth.apiKey,
-          headers: resolved.auth.headers,
-          maxTokens: 16,
+          reasoning: effort === 'off' ? undefined : effort,
+          maxTokens: Math.min(16, composed.maxTokens),
           timeoutMs: TEST_TIMEOUT_MS,
           maxRetries: 0,
           cacheRetention: 'none',
           signal: controller.signal,
-          onResponse: (response: { status: number }) => {
+          onResponse: (response) => {
             status = response.status
           }
         }
@@ -551,14 +584,14 @@ export async function testModel(providerId: string, model: CustomModelDTO): Prom
         return {
           ok: false,
           error:
-            (message as any).errorMessage ??
+            message.errorMessage ??
             (controller.signal.aborted ? 'Test timed out' : 'Model returned an error'),
           latencyMs,
           status
         }
       }
-      const responseText = (message.content as any[])
-        .filter((block) => block?.type === 'text')
+      const responseText = message.content
+        .filter((block) => block.type === 'text')
         .map((block) => block.text)
         .join('')
       return { ok: true, latencyMs, status, responseText: responseText.slice(0, 300) }
@@ -567,8 +600,6 @@ export async function testModel(providerId: string, model: CustomModelDTO): Prom
     }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) }
-  } finally {
-    if (tempDir) rmSync(tempDir, { recursive: true, force: true })
   }
 }
 

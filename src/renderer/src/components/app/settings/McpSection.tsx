@@ -140,6 +140,7 @@ export function McpSection({ active, onOpenProviders }: { active: boolean; onOpe
   const [loginTarget, setLoginTarget] = useState<LoginTarget | null>(null)
   const dialogTrigger = useRef<HTMLButtonElement>(null)
   const installButton = useRef<HTMLButtonElement>(null)
+  const toolsOpenRequest = useRef(0)
   const pendingLogin = useRef<McpSignInRequest | null>(null)
   const matchesPreset = useMcpPresetSearch()
 
@@ -160,6 +161,7 @@ export function McpSection({ active, onOpenProviders }: { active: boolean; onOpe
   useEffect(() => {
     if (active) void refreshMcpState()
     else {
+      toolsOpenRequest.current += 1
       setEditor(null)
       setToolsTarget(null)
       setDeleteTarget(null)
@@ -167,6 +169,33 @@ export function McpSection({ active, onOpenProviders }: { active: boolean; onOpe
       setLoginTarget(null)
     }
   }, [active])
+
+  // Tool details are an in-memory read in main. Warm the cache while the roster
+  // is idle so opening the viewer never has to paint a loading placeholder.
+  const prefetchTools = useCallback((serverName: string) => {
+    if (peekMcpServerDetail(serverName)) return
+    void fetchMcpServerDetail(serverName).catch(() => {})
+  }, [])
+  useEffect(() => {
+    if (!active || !data) return
+    for (const server of data.servers) prefetchTools(server.name)
+  }, [active, data, prefetchTools])
+
+  const openTools = useCallback((serverName: string, trigger: HTMLButtonElement) => {
+    dialogTrigger.current = trigger
+    const request = ++toolsOpenRequest.current
+    if (peekMcpServerDetail(serverName)) {
+      setToolsTarget(serverName)
+      return
+    }
+    // Cold cache (e.g. right after a refresh): read first so the modal's very
+    // first painted frame already contains the tools, with or without motion.
+    void fetchMcpServerDetail(serverName)
+      .catch(() => null)
+      .then(() => {
+        if (request === toolsOpenRequest.current) setToolsTarget(serverName)
+      })
+  }, [])
 
   useEffect(() => {
     if (actionError) clearMcpActionError()
@@ -426,7 +455,8 @@ export function McpSection({ active, onOpenProviders }: { active: boolean; onOpe
               preset={preset}
               busy={Boolean(busy)}
               onToggle={(enabled) => void setMcpServerDisabled(server.name, !enabled)}
-              onShowTools={(trigger) => { dialogTrigger.current = trigger; setToolsTarget(server.name) }}
+              onShowTools={(trigger) => openTools(server.name, trigger)}
+              onPrefetchTools={() => prefetchTools(server.name)}
               onEdit={(trigger) => startEdit(server, trigger)}
               onDelete={() => setDeleteTarget(server)}
               onSignIn={sessionPath ? (trigger) => {
@@ -544,6 +574,7 @@ function ServerRow({
   busy,
   onToggle,
   onShowTools,
+  onPrefetchTools,
   onEdit,
   onDelete,
   onSignIn,
@@ -554,6 +585,7 @@ function ServerRow({
   busy: boolean
   onToggle: (enabled: boolean) => void
   onShowTools: (trigger: HTMLButtonElement) => void
+  onPrefetchTools: () => void
   onEdit: (trigger: HTMLButtonElement) => void
   onDelete: () => void
   onSignIn?: (trigger: HTMLButtonElement) => void
@@ -612,7 +644,14 @@ function ServerRow({
           </Button>
         ) : null}
         <Tooltip content={t('mcp.showTools')}>
-          <Button variant="ghost" size="icon" aria-label={t('mcp.showTools')} onClick={(event) => onShowTools(event.currentTarget)}>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={t('mcp.showTools')}
+            onPointerEnter={onPrefetchTools}
+            onFocus={onPrefetchTools}
+            onClick={(event) => onShowTools(event.currentTarget)}
+          >
             <Wrench className="size-4" />
           </Button>
         </Tooltip>
@@ -1173,11 +1212,12 @@ function ToolExposureEditor({ rows, onChange }: { rows: McpKeyValue[]; onChange:
               onChange={(key) => onChange(rows.map((item, i) => i === index ? { ...item, key } : item))}
             />
             <Select
+              fitOptions
               textClassName="text-xs"
               value={MCP_EXPOSURES.includes(row.value as McpExposure) ? row.value : 'codemode'}
               onValueChange={(value) => onChange(rows.map((item, i) => i === index ? { ...item, value } : item))}
             >
-              <SelectTrigger className="w-44" aria-label={t('mcp.toolExposure')}>
+              <SelectTrigger aria-label={t('mcp.toolExposure')}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent portal>
@@ -1324,38 +1364,56 @@ function ServerToolsDialog({
   onClose: () => void
 }) {
   const { t } = useI18n()
-  const [detail, setDetail] = useState<McpServerDetailDTO | null>(null)
-  const [failed, setFailed] = useState(false)
+  const targetKey = name ? `${sessionPath ?? ''}\u0000${name}` : null
+  // Keep the last target mounted through the exit animation so closing never
+  // blanks the panel before the modal itself fades out.
+  const lastTarget = useRef<{ key: string; name: string; server: McpServerDTO | null } | null>(null)
+  if (name && targetKey) lastTarget.current = { key: targetKey, name, server }
+  const shown = name && targetKey ? { key: targetKey, name, server } : lastTarget.current
+
+  const [loaded, setLoaded] = useState<{ key: string; detail: McpServerDetailDTO } | null>(() => {
+    const cached = name ? peekMcpServerDetail(name) : null
+    return name && targetKey && cached ? { key: targetKey, detail: cached } : null
+  })
+  const [failedKey, setFailedKey] = useState<string | null>(null)
   const onOpenChange = useCallback((open: boolean) => { if (!open) onClose() }, [onClose])
 
   useEffect(() => {
-    if (!name) return
+    if (!name || !targetKey) return
     let cancelled = false
     // The store cache renders instantly — reopening or switching servers never
     // blanks the panel; the fresh read then replaces the content silently.
     const cached = peekMcpServerDetail(name)
-    setDetail(cached)
-    setFailed(false)
+    if (cached) setLoaded({ key: targetKey, detail: cached })
     fetchMcpServerDetail(name)
       .then((result) => {
-        if (!cancelled) setDetail(result)
+        if (cancelled) return
+        setLoaded({ key: targetKey, detail: result })
+        setFailedKey(null)
       })
       .catch(() => {
         // A failure with no cache to fall back on is the only error state.
-        if (!cancelled && !cached) setFailed(true)
+        if (!cancelled && !cached) setFailedKey(targetKey)
       })
     return () => {
       cancelled = true
     }
-  }, [name, sessionPath, server?.status, server?.toolCount])
+  }, [name, targetKey, server?.status, server?.toolCount])
 
-  const statusMeta = server?.status ? STATUS_META[server.status] : null
-  const title = name ? serverDisplayName(name) : t('mcp.showTools')
+  const shownName = shown?.name ?? null
+  const shownServer = shown?.server ?? null
+  // Read cache synchronously on render: a warm cache never paints a loading frame.
+  const detail = shown
+    ? loaded?.key === shown.key ? loaded.detail : peekMcpServerDetail(shown.name)
+    : null
+  const failed = shown !== null && failedKey === shown.key
+  const statusMeta = shownServer?.status ? STATUS_META[shownServer.status] : null
+  const title = shownName ? serverDisplayName(shownName) : t('mcp.showTools')
 
   return (
     <CenterMorphModal open={name !== null} onOpenChange={onOpenChange}>
       <CenterMorphModalContent ariaLabel={title} closeButtonLabel={t('common.close')} className="max-w-xl p-5">
-      {name ? (
+      {shown ? (
         <div className="flex max-h-[74vh] flex-col">
           <div className="flex min-w-0 items-center justify-between gap-3 pr-10">
             <div className="flex min-w-0 max-w-[40%] items-center gap-2">
@@ -1368,15 +1426,15 @@ function ServerToolsDialog({
                   <span className="truncate text-xs text-muted-foreground">{t(statusMeta.labelKey)}</span>
                 </Tooltip>
               ) : null}
-              {server?.sourcePath ? (
-                <LabelTooltip content={server.sourcePath} wrap wrapperClassName="min-w-0">
+              {shownServer?.sourcePath ? (
+                <LabelTooltip content={shownServer.sourcePath} wrap wrapperClassName="min-w-0">
                   <Button
                     variant="ghost"
                     size="sm"
                     className="h-auto min-w-0 max-w-full p-0 text-caption font-normal text-muted-foreground/60 hover:text-muted-foreground"
-                    onClick={() => void window.pi.showInFolder(server.sourcePath!)}
+                    onClick={() => void window.pi.showInFolder(shownServer.sourcePath!)}
                   >
-                    <span className="truncate">{shortenPath(server.sourcePath)}</span>
+                    <span className="truncate">{shortenPath(shownServer.sourcePath)}</span>
                   </Button>
                 </LabelTooltip>
               ) : null}
@@ -1390,7 +1448,9 @@ function ServerToolsDialog({
                 {t('mcp.toolsLoadFailed')}
               </div>
             ) : !detail ? (
-              <p className="text-xs text-muted-foreground">{t('mcp.loading')}</p>
+              <div className="min-h-32">
+                <p className="text-xs text-muted-foreground">{t('mcp.loading')}</p>
+              </div>
             ) : detail.tools.length + detail.resources.length + detail.prompts.length === 0 ? (
               <p className="text-xs text-muted-foreground">{t('mcp.toolsEmpty')}</p>
             ) : (

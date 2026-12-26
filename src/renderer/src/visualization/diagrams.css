@@ -44,10 +44,19 @@
 .visualization-diagram-matrix {
   position: absolute;
   display: grid;
-  border: 1px solid color-mix(in oklab, var(--diagram-tone) 65%, var(--border));
-  background: color-mix(in oklab, var(--diagram-tone) 11%, var(--background));
+  --diagram-fill: color-mix(in oklab, var(--diagram-tone) 9%, var(--background));
+  --diagram-outline: color-mix(in oklab, var(--diagram-tone) 18%, var(--border-l3));
+  border: var(--app-frame-width) solid var(--diagram-outline);
+  background: var(--diagram-fill) padding-box;
   color: color-mix(in oklab, var(--diagram-tone) 35%, var(--foreground));
   overflow: hidden;
+}
+
+.visualization-diagram-node[data-diagram-tone='neutral'],
+.visualization-diagram-matrix[data-diagram-tone='neutral'] {
+  --diagram-fill: var(--muted);
+  --diagram-outline: var(--border-l3);
+  color: var(--foreground);
 }
 
 .visualization-diagram-node {
@@ -73,8 +82,9 @@
 }
 
 .visualization-diagram-diamond path {
-  fill: color-mix(in oklab, var(--diagram-tone) 11%, var(--background));
-  stroke: color-mix(in oklab, var(--diagram-tone) 65%, var(--border));
+  fill: var(--diagram-fill);
+  stroke: var(--diagram-outline);
+  stroke-width: var(--app-frame-width);
 }
 
 [data-diagram-shape='diamond'] .visualization-diagram-readout {
@@ -93,12 +103,24 @@
   overflow-wrap: anywhere;
 }
 
+/* The matrix owns the frame. Each shared edge is painted once, independently
+ * of the adjacent cells’ fills, just like the transcript table dividers. */
+.visualization-diagram-matrix {
+  border-color: var(--border-l3);
+}
+
+.visualization-diagram-matrix[data-diagram-tone='neutral'] {
+  background-color: var(--background);
+}
+
 .visualization-diagram-cell {
   container-type: size;
   display: grid;
   place-items: center;
-  border-style: solid;
-  border-color: color-mix(in oklab, var(--diagram-tone) 45%, var(--border));
+  border: 0 solid var(--border-l2);
+  border-top-width: var(--app-frame-width);
+  border-left-width: var(--app-frame-width);
+  background-clip: padding-box;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -107,18 +129,15 @@
   font-variant-numeric: tabular-nums;
 }
 
-.visualization-diagram-matrix[data-diagram-tone='neutral'] {
-  background: color-mix(in oklab, var(--muted) 64%, var(--background));
-  border-color: color-mix(in oklab, var(--diagram-tone) 38%, var(--border));
-}
-
-.visualization-diagram-matrix[data-diagram-tone='neutral'] .visualization-diagram-cell:not([data-diagram-tone]) {
-  border-color: color-mix(in oklab, var(--diagram-tone) 28%, var(--border));
+@container (min-width: 2.75rem) and (min-height: 1.75rem) {
+  .visualization-diagram-cell > .visualization-diagram-readout {
+    font-size: var(--app-text-ui-xs);
+  }
 }
 
 .visualization-diagram-cell[data-diagram-tone] {
-  background: color-mix(in oklab, var(--diagram-tone) 22%, var(--background));
-  color: color-mix(in oklab, var(--diagram-tone) 35%, var(--foreground));
+  background-color: color-mix(in oklab, var(--diagram-tone) 16%, var(--background));
+  color: color-mix(in oklab, var(--diagram-tone) 50%, var(--foreground));
   font-weight: 500;
 }
 

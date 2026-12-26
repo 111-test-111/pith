@@ -177,14 +177,9 @@ export interface SubagentHost {
    * role ceiling. The SDK's callable registry alone does not carry this fact. */
   frozenToolCeiling(sessionPath: string): readonly string[] | null
   commandTasks(): BashTaskManager | null
-  /**
-   * Register a run lease so rewind restores and foreign snapshots cannot
-   * start under live runs. The lease is keyed to `sessionPath`: the creation
-   * phase leases the PARENT (before the child file exists), the run phase
-   * leases the CHILD — which additionally blocks the parent's own checkpoint
-   * snapshots while its subagent is writing.
-   */
-  acquireRunLease(cwd: string, sessionPath: string): () => void
+  /** Creation fences extension startup. The child then keeps restore
+   * ownership while its tool and process guards coordinate snapshots. */
+  acquireRunLease(cwd: string, sessionPath: string, phase: 'creation' | 'run', signal?: AbortSignal): Promise<() => void> | (() => void)
   readFileBlocks(files: string[], cwd: string): Promise<string>
   createChildSession(options: {
     mode: 'new' | 'reopen'
@@ -377,7 +372,7 @@ export class SubagentRuntime {
     try {
       if (signal?.aborted || controller.signal.aborted) throw new SubagentError('Subagent cancelled before launch')
       const cwd = request.parentSession.sessionManager.getCwd()
-      releaseCreationLease = this.host.acquireRunLease(cwd, request.parentSessionPath)
+      releaseCreationLease = await this.host.acquireRunLease(cwd, request.parentSessionPath, 'creation', controller.signal)
       const parentAvailable = new Set(parentDelegableToolNames(
         request.parentSession.getActiveToolNames(),
         request.parentSession.getCallableToolNames(),
@@ -433,8 +428,7 @@ export class SubagentRuntime {
         profile: request.profile.name
       })
       // Swap the creation lease for a child-keyed run lease: it now covers the
-      // whole run (model work, background drain, cleanup) and additionally
-      // fences the parent's own checkpoint snapshots against live child writes.
+      // whole run (model work, background drain, cleanup) without a gap.
       const releaseRunLease = await this.leaseChild(child)
       releaseCreationLease()
       releaseCreationLease = null
@@ -501,7 +495,7 @@ export class SubagentRuntime {
     state.launching.add(launchDone)
     let releaseCreationLease: (() => void) | null = null
     try {
-      releaseCreationLease = this.host.acquireRunLease(cwd, current.start.parentSessionPath)
+      releaseCreationLease = await this.host.acquireRunLease(cwd, current.start.parentSessionPath, 'creation', controller.signal)
       if (controller.signal.aborted) throw new SubagentError('Subagent cancelled before launch')
       const runId = randomUUID()
       const parentAvailable = new Set(parentDelegableToolNames(
@@ -578,7 +572,7 @@ export class SubagentRuntime {
   }
 
   private async leaseChild(child: ChildSessionHandle): Promise<() => void> {
-    try { return this.host.acquireRunLease(child.cwd, child.path) }
+    try { return await this.host.acquireRunLease(child.cwd, child.path, 'run') }
     catch (error) {
       try { await child.halt() } finally { await child.release() }
       throw error

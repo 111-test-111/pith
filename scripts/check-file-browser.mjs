@@ -342,6 +342,7 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
     const label = getComputedStyle(anchor.querySelector('[data-markdown-link-label]') ?? anchor)
     return [label.textDecorationLine, label.textDecorationStyle]
   })()`)
+  const linkOpacity = link => evaluate(`Number(getComputedStyle(${link}).opacity)`)
   const tsxIcon = () => {
     const family = fileIconFamily('App.tsx')
     const icon = { pith: 'tsx', 'material-file-icons': 'react_ts', tabler: 'brand-react', 'unfancy-lucide': 'template' }[family.startsWith('minimal') ? 'pith' : family] ?? 'react'
@@ -396,7 +397,9 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
     }
     await evaluate('getSelection().removeAllRanges()')
 
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
     assert.equal(await decorationLine(link), 'none', `${region} link has no underline at rest`)
+    assert.equal(await linkOpacity(link), 1, `${region} link and its icon are fully opaque at rest`)
     const labelRange = `(() => {
       const range = document.createRange()
       range.selectNodeContents(document.createTreeWalker(${link}, NodeFilter.SHOW_TEXT).nextNode())
@@ -405,13 +408,17 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
     for (const [part, target] of [['icon', icon], ['label', labelRange]]) {
       await hoverLink(link, target)
       assert.equal(await decorationLine(link), 'none', `${region} file artwork is never underlined`)
-      assert.deepEqual(await labelDecoration(link), ['underline', 'dotted'], `${region} hovering the file link ${part} emphasizes only its label`)
+      assert.deepEqual(await labelDecoration(link), ['none', 'solid'], `${region} hovering the file link ${part} never draws a dotted underline`)
+      assert.ok(Math.abs(await linkOpacity(link) - 0.8) < 0.01, `${region} hovering the file link ${part} lightens text and leading icon together to 0.8`)
     }
     for (const href of ['https://example.com', '#file-preview']) {
       const otherLink = `shown(${JSON.stringify(`${region} a[href="${href}"]`)})`
       assert.ok(await evaluate(`${otherLink}?.querySelector('[data-file-icon]') === null`), `${region} ${href} has no file icon`)
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
+      assert.equal(await linkOpacity(otherLink), 1, `${region} ${href} is fully opaque at rest`)
       await hoverLink(otherLink)
-      assert.deepEqual(await labelDecoration(otherLink), ['underline', 'dotted'], `${region} ${href} has a visible hover cue`)
+      assert.deepEqual(await labelDecoration(otherLink), ['none', 'solid'], `${region} ${href} shows no dotted underline on hover`)
+      assert.ok(Math.abs(await linkOpacity(otherLink) - 0.8) < 0.01, `${region} ${href} lightens to 0.8 on hover`)
     }
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
   }
@@ -1011,7 +1018,13 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   await setQuery('SDK?sh'); await findCount('1 / 1')
   assert.equal((await activeMatch()).text,'SDKish','source find highlights a wildcard match')
   await setQuery('SDK');await findCount('1 / 8')
-  const countSlot=await evaluate(`shown('[data-file-find-count]').getBoundingClientRect().width`)
+  const countFitsText=()=>evaluate(`(()=>{
+    const count=shown('[data-file-find-count]'), range=document.createRange()
+    range.selectNodeContents(count)
+    const box=count.getBoundingClientRect(), text=range.getBoundingClientRect()
+    return Math.abs(text.left-box.left-8)<1 && Math.abs(box.right-text.right-4)<1
+  })()`)
+  assert.ok(await countFitsText(),'find count compensates for the navigation button’s 4px icon inset')
   const findInputWidth=async()=>evaluate(`shown('[data-file-find] input').getBoundingClientRect().width`)
   const initialInputWidth=await findInputWidth()
   const geometry=await evaluate(`(()=>{const bar=shown('[data-file-find]'),input=bar.querySelector('input'),mode=bar.querySelector('[aria-label="Match case"]'),b=bar.getBoundingClientRect(),f=input.parentElement.getBoundingClientRect(),i=input.getBoundingClientRect();return {height:bar.offsetHeight,fullyVisible:i.top>=f.top&&i.bottom<=f.bottom&&f.top>=b.top&&f.bottom<=b.bottom,modeVisible:mode.getBoundingClientRect().width,overflow:bar.scrollWidth>bar.clientWidth}})()`)
@@ -1027,12 +1040,11 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   })()`)
   assert.deepEqual(await highlightColors('file-search-matches', 'file-search-active'), [['rgb(255, 219, 89)', 'rgb(39, 23, 9)'], ['rgb(255, 158, 97)', 'rgb(39, 23, 9)']], 'source uses the browser gold/orange pair')
   await evaluate('shown("[data-file-find] input").focus()');await press('Enter',13);await findCount('2 / 8')
-  assert.equal(await findInputWidth(),initialInputWidth,'count digits never resize the input')
+  assert.equal(await findInputWidth(),initialInputWidth,'same-length counts keep the input stable')
   assert.ok((await activeMatch()).left>firstMatch.left,'next occurrence on the same line has distinct bounds')
   await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r',modifiers:8});await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});await findCount('1 / 8')
   await click('[aria-label="Match case"]');await findCount('1 / 6')
-  assert.equal(await findInputWidth(),initialInputWidth,'mode totals never resize the input')
-  assert.equal(await evaluate(`shown('[data-file-find-count]').getBoundingClientRect().width`),countSlot,'count slot keeps a fixed width')
+  assert.ok(await countFitsText(),'updated count keeps the same small insets')
   await click('[aria-label="Match whole word"]');await findCount('1 / 5')
   await click('[aria-label="Match case"]');await findCount('1 / 7')
   for(let i=0;i<5;i++)await click('[aria-label="Next match"]')
@@ -1057,7 +1069,23 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   await evaluate("document.documentElement.classList.remove('dark');files.setTreeWidth(480)");await pause(100)
   assert.equal(await evaluate('shown("[data-file-find]").offsetHeight'),geometry.height,'narrow search controls preserve the toolbar height')
   assert.ok(await evaluate('shown("[data-file-find]").scrollWidth<=shown("[data-file-find]").clientWidth'),'narrow find row stays within the preview')
+  const narrowField=await evaluate(`(()=>{
+    const input=shown('[data-file-find] input'), button=shown('[data-file-find] [aria-label="Search options"]')
+    const field=input.getBoundingClientRect(), icon=button.getBoundingClientRect(), padding=parseFloat(getComputedStyle(input).paddingRight)
+    return {right:field.right-icon.right,width:icon.width,glyph:button.querySelector('svg').getBoundingClientRect().width,padding,inputWidth:field.width,previewWidth:shown('[data-file-find]').clientWidth}
+  })()`)
+  assert.ok(await countFitsText(),'narrow count keeps the same small insets')
+  assert.deepEqual([narrowField.glyph,narrowField.width],[12,20],'compact options icon keeps its full button target')
+  assert.ok(narrowField.previewWidth>=220 && narrowField.inputWidth>=100,'resizing the tree keeps a usable search field: '+JSON.stringify(narrowField))
+  assert.ok(narrowField.right>=0 && narrowField.right+narrowField.width<=narrowField.padding && narrowField.padding<2*narrowField.width,'narrow search reserves only one button inside the field: '+JSON.stringify(narrowField))
   await click('[aria-label="Search options"]');await waitFor('Array.from(shownAll("[role=dialog] button")).some(b=>b.textContent.includes("Match whole word"))','narrow toolbar exposes all options')
+  assert.ok(await evaluate(`(()=>{
+    const rows=[...shownAll('[role=dialog] button[aria-pressed]')]
+    const labels=rows.map(row=>{const range=document.createRange();range.selectNodeContents(row.lastChild);return range.getClientRects()})
+    const panel=rows[0].closest('[role=dialog]').getBoundingClientRect()
+    const trailing=panel.right-Math.max(...labels.map(rects=>rects[0].right))
+    return labels.length===3 && labels.every(rects=>rects.length===1 && Math.abs(rects[0].left-labels[0][0].left)<1) && rows.every(row=>row.scrollWidth<=row.clientWidth) && trailing>=0 && trailing<=16
+  })()`),'search options align on one line and the popup fits the longest label with at most 16px trailing space')
   await press('Escape',27);assert.ok(await evaluate('!!shown("[data-file-find]")'),'Escape closes nested options before find')
   await evaluate('files.setTreeWidth(208)');await click('[aria-label="Close find"]')
   assert.equal(await evaluate('CSS.highlights.has("file-search-active")'),false,'highlight lifetime follows find')
@@ -1243,19 +1271,40 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
     assert.equal(geometry.tree,'rgba(0, 0, 0, 0)');assert.equal(geometry.preview,'rgba(0, 0, 0, 0)');assert.equal(geometry.overflow,false);assert.equal(geometry.bar,'none')
     if(screenshotDir){const shot=await send('Page.captureScreenshot',{format:'png'});await writeFile(join(screenshotDir,`files-${theme}.png`),Buffer.from(shot.data,'base64'))}
   }
-  await evaluate(`shown('[data-panel=right]').style.width='260px';shown('[data-panel=right]').firstElementChild.style.width='260px'`)
-  await pause(100)
+  const setRailWidth = width => evaluate(`(()=>{const rail=shown('[data-panel=right]');rail.style.width=rail.firstElementChild.style.width='${width}px'})()`)
+  await setRailWidth(370)
+  await waitFor(`shown('[data-file-tree-column]')?.offsetWidth>=144 && shown('[data-file-preview]').clientWidth>=222 && shown('[data-files-pane]').clientWidth<=370`,'both columns fit their minimums')
+  await setRailWidth(340)
+  await waitFor(`!shown('[data-file-tree-column]') && shown('[data-file-preview]').clientWidth>320`,'tree folds before right panel')
+  await setRailWidth(420)
+  await waitFor(`shown('[data-file-tree-column]')?.offsetWidth>=144`,'widening restores the split layout')
+  await setRailWidth(260)
+  await waitFor(`!shown('[data-file-tree-column]') && shown('[data-files-pane]').clientWidth<=260`,'tree folds again at the rail minimum')
+  await click('[aria-label="Show file tree"]')
+  await waitFor(`shown('[data-file-tree-column]')?.offsetWidth>240`,'tree remains available in the narrow rail')
+  await click('[aria-label="Hide file tree"]')
+  await setRailWidth(420)
+  await waitFor(`shown('[data-file-preview]').clientWidth>400`,'a manual fold in the narrow rail survives widening')
+  await click('[aria-label="Show file tree"]')
+  await waitFor(`shown('[data-file-tree-column]')?.offsetWidth>=144`,'manual expansion restores the split')
+  await click('[aria-label="Hide file tree"]')
+  await setRailWidth(300)
+  await waitFor(`shown('[data-file-preview]').clientWidth<=300`,'compress a manually folded tab')
+  await setRailWidth(420)
+  await waitFor(`shown('[data-file-preview]').clientWidth>400`,'a manual fold in split view survives a resize cycle')
+  await setRailWidth(260)
+  await waitFor(`shown('[data-files-pane]').clientWidth<=260`,'return to minimum width')
   assert.ok(await evaluate('shown("[data-files-pane]").scrollWidth<=262'))
   await evaluate(`files.open(${JSON.stringify(project)},{path:${JSON.stringify(join(project,'binary.dat'))}})`)
   await waitFor('shown("[data-file-preview]").textContent.includes("Only text files")','binary notice')
   await evaluate("setLocale('zh-CN')")
   await waitFor('shown("[data-file-preview]").textContent.includes("当前阶段仅支持预览文本文件")','live Chinese locale')
-  assert.ok(await evaluate(`!!shown('[aria-label="收起文件树"]')`))
+  assert.ok(await evaluate(`!!shown('[aria-label="展开文件树"]')`))
   await click(moreButton)
   assert.ok(await evaluate(`!!shown('[role=menuitemcheckbox][aria-label="自动换行"]')`),'wrap is localized in the narrow toolbar menu')
   await press('Escape',27)
   await evaluate("setLocale('en')")
-  await waitFor('shown("[aria-label=\\"Hide file tree\\"]")','restore locale')
+  await waitFor('shown("[aria-label=\\"Show file tree\\"]")','restore locale')
   // AnimatePresence retains the final tab during rail exit; never click that
   // stale close button repeatedly and keep restarting its exit transition.
   const openTabCount=await evaluate('shownAll("[data-sidebar-tabs] [role=tab]").length')
@@ -1513,10 +1562,10 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   console.log('PASS: recent files share project history across chats and reloads, reopen without duplicates, and clear independently')
 
   await evaluate(`(()=>{
-    const messages=['First original prompt','Second original prompt'].flatMap((content,index)=>{
+    const messages=['First original prompt with a long description '.repeat(10),'Second original prompt'].flatMap((content,index)=>{
       const time=100+index*10,id='review-'+index;
       return [{role:'user',timestamp:time,content,sessionEntryId:id},
-        {role:'assistant',timestamp:time+1,stopReason:'toolUse',content:[{type:'toolCall',id,name:'write',arguments:{path:id+'.txt',content:id+'\\n'}}]},
+        {role:'assistant',timestamp:time+1,stopReason:'toolUse',content:[{type:'toolCall',id,name:'write',arguments:{path:id+'.txt',content:(id+'\\n').repeat(index ? 123 : 1)}}]},
         {role:'toolResult',timestamp:time+2,toolName:'write',toolCallId:id,isError:false,content:[]},
         {role:'assistant',timestamp:time+3,stopReason:'stop',content:[{type:'text',text:('Completed '+id+'.\\n\\n').repeat(30)}]}];
     });
@@ -1535,6 +1584,8 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
     const bounds=(${firstTurn}).closest('[role="listbox"]').getBoundingClientRect(), trigger=shown(${JSON.stringify(turnPicker)}).getBoundingClientRect()
     return Math.abs(bounds.left-trigger.left)<1 && Math.abs(bounds.right-trigger.right)<1
   })()`, 'the turn list follows the trigger as the rail opens')
+  const pickerWidth = () => evaluate(`shown(${JSON.stringify(turnPicker)}).offsetWidth`)
+  const secondWidth = await pickerWidth()
   const turnBox=await evaluate(`(()=>{
     const row=(${firstTurn}), list=row.closest('[role="listbox"]')
     const edges=row.getBoundingClientRect(), bounds=list.getBoundingClientRect()
@@ -1545,6 +1596,15 @@ w.loadURL(${JSON.stringify(`http://127.0.0.1:${server.httpServer.address().port}
   await press('ArrowUp', 38)
   await press('Enter', 13)
   await waitFor(`shown('[data-review-file-header]')?.textContent.includes('review-0.txt')`, 'selecting a turn displays only its diff')
+  assert.equal(await pickerWidth(), secondWidth, 'review reserves the largest change count across turns')
+  const longPrompt = await evaluate(`(() => {
+    const trigger = shown(${JSON.stringify(turnPicker)})
+    const prompt = trigger.querySelector('[title]')
+    return { title: prompt.title, clipped: prompt.scrollWidth > prompt.clientWidth,
+      overflow: getComputedStyle(prompt).textOverflow, clear: prompt.getBoundingClientRect().right <= trigger.querySelector('svg').getBoundingClientRect().left }
+  })()`)
+  assert.deepEqual(longPrompt, { title: 'First original prompt with a long description '.repeat(10).trim(),
+    clipped: true, overflow: 'ellipsis', clear: true }, 'a long prompt stays available in full without displacing the turn selector arrow')
   await click('[data-titlebar-action="sidebar-fullscreen"]')
   await waitFor(`shown('[data-panel-fullscreen="true"]') && shown('.chat-layout')?.inert`, 'fullscreen review covers the transcript')
   await click('[aria-label="Back to prompt"]')

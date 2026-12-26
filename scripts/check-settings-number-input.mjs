@@ -4,8 +4,9 @@
  * Subagents section, where it moved beside the profiles it governs) are plain
  * beUI `Input` fields — no increment/decrement actions, no native number
  * spinners — that filter what can be typed and clamp into their documented
- * range (1–16, 0.1–60s) the moment the field is left, so an out-of-range value
- * can never reach the setter.
+ * range (1–16, 0.1–60s) the moment the field is left and auto-save on blur
+ * (Enter blurs the field), with no Save button, so an out-of-range value can
+ * never reach the setter.
  *
  * Real `GeneralSection` + `SubagentsSection` in isolated Electron against a
  * mocked `window.pi`; no SDK, no model calls, no network. Run after building:
@@ -287,14 +288,13 @@ app.on('window-all-closed',()=>app.quit());`
   }
   // A text field, never a number input: the native spinner would be the
   // increment/decrement chrome this setting deliberately does not have.
-  const assertTextField = async (label, { unit, save }) => {
+  const assertTextField = async (label, { unit }) => {
     const state = await probe(label)
     assert.equal(state.type, 'text', `${label}: a text field, so no native stepper chrome`)
     assert.ok(state.inputMode === 'numeric' || state.inputMode === 'decimal', `${label}: numeric keyboard on touch`)
     assert.equal(state.align, 'center', `${label}: the value is centred in its field`)
     assert.ok(state.fullyVisible, `${label}: the editable value fits its visible field`)
-    assert.equal(state.buttons.length, save ? 1 : 0, `${label}: no increment/decrement actions`)
-    if (save) assert.deepEqual(state.buttons, [save], `${label}: the only action is Save`)
+    assert.equal(state.buttons.length, 0, `${label}: no stepper or Save buttons`)
     if (unit) {
       assert.equal(state.unit?.text, unit, `${label}: the unit follows the field`)
       assert.equal(Math.round(Math.abs(state.unit.center - state.center)), 0, `${label}: the unit shares the field’s centre line`)
@@ -307,12 +307,11 @@ app.on('window-all-closed',()=>app.quit());`
   await screenshot('general-light')
 
   // --- the two rows are plain, compact, numeric text fields
-  const concurrencyField = await assertTextField(CONCURRENCY_LABEL, { unit: null, save: null })
+  const concurrencyField = await assertTextField(CONCURRENCY_LABEL, { unit: null })
   assert.equal(concurrencyField.value, '4', 'the concurrency field shows the saved value')
   assert.ok(concurrencyField.width <= 72, `the concurrency field is narrow (${concurrencyField.width}px)`)
-  const waitField = await assertTextField(WAIT_LABEL, { unit: 's', save: 'Save' })
+  const waitField = await assertTextField(WAIT_LABEL, { unit: 's' })
   assert.equal(waitField.value, '10.0', 'the wait field shows one decimal')
-  assert.equal(waitField.saveDisabled, true, 'Save is disabled while nothing changed')
 
   // --- typing is filtered: digits, at most one dot, no other character
   assert.equal(await typed(CONCURRENCY_LABEL, '1a2.3'), '12', 'letters and dots never enter the concurrency field')
@@ -334,19 +333,22 @@ app.on('window-all-closed',()=>app.quit());`
   assert.equal((await probe(CONCURRENCY_LABEL)).value, '7', 'Enter commits the entry')
   assert.deepEqual((await calls()).at(-1), ['concurrency', 7], 'Enter saves through the setter')
 
-  // --- the wait threshold clamps the same way, and only Save commits it
+  // --- the wait threshold auto-saves on blur (or Enter, which blurs it)
   assert.equal(await left(WAIT_LABEL, '999'), '60.0', 'an above-range entry clamps to 60 seconds')
-  assert.deepEqual(await calls(), [['concurrency', 16], ['concurrency', 1], ['concurrency', 7]], 'a clamped wait value is not saved yet')
-  assert.equal((await probe(WAIT_LABEL)).saveDisabled, false, 'Save enables once the field differs from the saved value')
+  assert.deepEqual((await calls()).at(-1), ['waitMs', 60000], 'blur saves the clamped maximum automatically')
   assert.equal(await left(WAIT_LABEL, '0.05'), '0.1', 'a below-range entry clamps to 0.1 seconds')
-  assert.equal(await left(WAIT_LABEL, ''), '10.0', 'an emptied wait field restores the saved value')
-  assert.equal((await probe(WAIT_LABEL)).saveDisabled, true, 'restoring disables Save again')
+  assert.deepEqual((await calls()).at(-1), ['waitMs', 100], 'blur saves the clamped minimum automatically')
+  const callsBeforeEmptyWait = (await calls()).length
+  assert.equal(await left(WAIT_LABEL, ''), '0.1', 'an emptied wait field restores the saved value')
+  assert.equal((await calls()).length, callsBeforeEmptyWait, 'restoring the saved value makes no extra save')
   await typed(WAIT_LABEL, '12.5')
-  assert.equal(await evaluate(`window.clickSave(${JSON.stringify(WAIT_LABEL)})`), true, 'Save is clickable')
+  assert.equal(await evaluate(`window.press(${JSON.stringify(WAIT_LABEL)}, 'Enter')`), true, 'Enter leaves the field')
   await frame()
-  assert.deepEqual((await calls()).at(-1), ['waitMs', 12500], 'Save commits the typed seconds exactly once')
+  assert.deepEqual((await calls()).at(-1), ['waitMs', 12500], 'Enter auto-saves the typed seconds exactly once')
   assert.equal((await probe(WAIT_LABEL)).value, '12.5', 'the committed value stays on screen')
-  assert.equal((await probe(WAIT_LABEL)).saveDisabled, true, 'Save is disabled again after committing')
+  const callsAfterWaitEnter = (await calls()).length
+  assert.equal(await left(WAIT_LABEL), '12.5', 'leaving an unchanged field keeps its value')
+  assert.equal((await calls()).length, callsAfterWaitEnter, 'an unchanged value is not saved again')
 
   // --- bounds hold for the extremes too
   await load('?concurrency=1&waitMs=60000')
@@ -361,43 +363,50 @@ app.on('window-all-closed',()=>app.quit());`
   await screenshot('general-light-clamped')
 
   // --- the ask_user_question auto-settle deadline is the same kind of field:
-  // whole seconds, filtered while typing, clamped on leave, saved explicitly
+  // whole seconds, filtered while typing, clamped and auto-saved on leave
   await load()
   await pause(300)
-  const askField = await assertTextField(ASK_TIMEOUT_LABEL, { unit: 's', save: 'Save' })
+  const askField = await assertTextField(ASK_TIMEOUT_LABEL, { unit: 's' })
   assert.equal(askField.value, '120', 'the ask panel deadline shows the saved seconds')
-  assert.equal(askField.saveDisabled, true, 'its Save is disabled while nothing changed')
   assert.equal(await typed(ASK_TIMEOUT_LABEL, '1a2s.5'), '125', 'letters, units and dots never enter the deadline field')
   assert.equal(await typed(ASK_TIMEOUT_LABEL, '12345'), '1234', 'the deadline field takes at most four digits')
   assert.equal(await left(ASK_TIMEOUT_LABEL), '1234', 'an in-range entry is kept on leave')
+  assert.deepEqual((await calls()).at(-1), ['askTimeout', 1234], 'blur saves the deadline automatically')
   assert.equal(await left(ASK_TIMEOUT_LABEL, '9999'), '3600', 'an above-range entry clamps to the maximum')
-  assert.equal(await left(ASK_TIMEOUT_LABEL, ''), '120', 'an emptied deadline field restores the saved value')
+  assert.deepEqual((await calls()).at(-1), ['askTimeout', 3600], 'the clamped maximum is auto-saved on blur')
+  const callsBeforeEmptyAsk = (await calls()).length
+  assert.equal(await left(ASK_TIMEOUT_LABEL, ''), '3600', 'an emptied deadline field restores the saved value')
+  assert.equal((await calls()).length, callsBeforeEmptyAsk, 'restoring the saved value makes no extra save')
   await typed(ASK_TIMEOUT_LABEL, '45')
-  assert.equal(await evaluate(`window.clickSave(${JSON.stringify(ASK_TIMEOUT_LABEL)})`), true, 'the deadline Save is clickable')
+  assert.equal(await evaluate(`window.press(${JSON.stringify(ASK_TIMEOUT_LABEL)}, 'Enter')`), true, 'Enter leaves the deadline field')
   await frame()
-  assert.deepEqual((await calls()).at(-1), ['askTimeout', 45], 'Save commits the typed seconds exactly once')
-  assert.equal((await probe(ASK_TIMEOUT_LABEL)).saveDisabled, true, 'and disables Save again')
+  assert.deepEqual((await calls()).at(-1), ['askTimeout', 45], 'Enter commits and saves the typed seconds once')
+  assert.equal((await probe(ASK_TIMEOUT_LABEL)).value, '45', 'the saved deadline stays on screen')
 
   // --- the provider response timeout (Settings → General → timeouts) is the
-  // same kind of field: whole seconds, filtered while typing, clamped on leave,
-  // saved explicitly. It is the value the SDK receives as
+  // same kind of field: whole seconds, filtered while typing, clamped and
+  // auto-saved on leave. It is the value the SDK receives as
   // retry.provider.timeoutMs, so an unanswered request fails and retries.
   await load()
   await pause(300)
-  const responseField = await assertTextField(RESPONSE_TIMEOUT_LABEL, { unit: 's', save: 'Save' })
+  const responseField = await assertTextField(RESPONSE_TIMEOUT_LABEL, { unit: 's' })
   assert.equal(responseField.value, '60', 'the response timeout shows the one-minute default')
-  assert.equal(responseField.saveDisabled, true, 'its Save is disabled while nothing changed')
   assert.equal(await typed(RESPONSE_TIMEOUT_LABEL, '1a2s.5'), '125', 'letters, units and dots never enter the response-timeout field')
   assert.equal(await typed(RESPONSE_TIMEOUT_LABEL, '12345'), '1234', 'the response-timeout field takes at most four digits')
   assert.equal(await left(RESPONSE_TIMEOUT_LABEL), '1234', 'an in-range entry is kept on leave')
+  assert.deepEqual((await calls()).at(-1), ['responseTimeout', 1234], 'blur saves the response timeout automatically')
   assert.equal(await left(RESPONSE_TIMEOUT_LABEL, '9999'), '3600', 'an above-range entry clamps to the maximum')
+  assert.deepEqual((await calls()).at(-1), ['responseTimeout', 3600], 'the clamped maximum is auto-saved on blur')
   assert.equal(await left(RESPONSE_TIMEOUT_LABEL, '0'), '10', 'a below-range entry clamps to the minimum')
-  assert.equal(await left(RESPONSE_TIMEOUT_LABEL, ''), '60', 'an emptied field restores the saved value')
+  assert.deepEqual((await calls()).at(-1), ['responseTimeout', 10], 'the clamped minimum is auto-saved on blur')
+  const callsBeforeEmptyResponse = (await calls()).length
+  assert.equal(await left(RESPONSE_TIMEOUT_LABEL, ''), '10', 'an emptied field restores the saved value')
+  assert.equal((await calls()).length, callsBeforeEmptyResponse, 'restoring the saved value makes no extra save')
   await typed(RESPONSE_TIMEOUT_LABEL, '90')
-  assert.equal(await evaluate(`window.clickSave(${JSON.stringify(RESPONSE_TIMEOUT_LABEL)})`), true, 'the response-timeout Save is clickable')
+  assert.equal(await evaluate(`window.press(${JSON.stringify(RESPONSE_TIMEOUT_LABEL)}, 'Enter')`), true, 'Enter leaves the response-timeout field')
   await frame()
-  assert.deepEqual((await calls()).at(-1), ['responseTimeout', 90], 'Save commits the typed seconds exactly once')
-  assert.equal((await probe(RESPONSE_TIMEOUT_LABEL)).saveDisabled, true, 'and disables Save again')
+  assert.deepEqual((await calls()).at(-1), ['responseTimeout', 90], 'Enter commits and saves the typed seconds once')
+  assert.equal((await probe(RESPONSE_TIMEOUT_LABEL)).value, '90', 'the saved response timeout stays on screen')
 
   // --- both locales
   await evaluate('localStorage.setItem("pi-app:locale","zh-CN")')

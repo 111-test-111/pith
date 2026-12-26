@@ -44,6 +44,7 @@ function readFiles(files: FileBrowserState | undefined): FileBrowserState | unde
     return [{
       path: tab.path, cwd: tab.cwd, view: tab.view === 'preview' && previewKindOf(tab.path) === 'tex' ? 'source' : tab.view,
       visit: 1, treeOpen: tab.treeOpen === true,
+      treeCollapsedByUser: !tab.treeOpen && tab.treeCollapsedByUser === true ? true : undefined,
       gitDeletion: tab.gitDeletion === true ? true : undefined,
       line: Number.isSafeInteger(tab.line) && tab.line! > 0 ? tab.line : undefined
     }]

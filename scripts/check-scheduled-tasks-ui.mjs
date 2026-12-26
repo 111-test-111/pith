@@ -476,15 +476,14 @@ app.whenReady().then(()=>{
     `the form's selects, model, permission and time pickers share one height: ${JSON.stringify(pickerFaces)}`)
   assert.ok(pickerFaces.every(face => face.border === promptBorder && face.fill === promptFill && face.shadow === 'none'),
     `form pickers share the flat, single prompt frame: ${JSON.stringify(pickerFaces)}`)
-  // The model trigger is elastic: it shows the whole label whenever the row has
-  // room and only truncates inside the row's width.
+  // The model field stays put when a long selection needs an ellipsis.
   const modelFit = () => evaluate(`(()=>{const trigger=document.querySelector(${JSON.stringify(`${modal} button[aria-controls="scheduled-model-picker-panel"]`)}),field=trigger.closest('div.flex.flex-col'),box=trigger.getBoundingClientRect(),fieldBox=field.getBoundingClientRect(),labels=[...trigger.querySelectorAll('span.truncate')];return{button:+box.width.toFixed(1),field:+fieldBox.width.toFixed(1),inside:+(fieldBox.right-box.right).toFixed(1),labels:labels.map(label=>({client:label.clientWidth,scroll:label.scrollWidth}))}})()`)
   const compactModel = await modelFit()
-  assert.ok(compactModel.labels.length >= 1 && compactModel.labels.every(label => label.client === label.scroll) && compactModel.button < compactModel.field - 20, `the default model labels are shown in full: ${JSON.stringify(compactModel)}`)
+  assert.ok(compactModel.labels.length >= 1 && compactModel.labels.every(label => label.client === label.scroll) && Math.abs(compactModel.button - compactModel.field) < 1, `the default model labels are shown in full: ${JSON.stringify(compactModel)}`)
   const modelLabel = `${modal} button[aria-controls="scheduled-model-picker-panel"] span.truncate`
   await evaluate(`(()=>{const label=document.querySelector(${JSON.stringify(modelLabel)});label.dataset.original=label.textContent;label.textContent='A long model name that keeps growing until the row runs out of room';return 'ok'})()`)
   const grownModel = await modelFit()
-  assert.ok(grownModel.button > compactModel.button + 40 && grownModel.inside >= -1 && grownModel.labels[0].scroll > grownModel.labels[0].client, `a long model label grows to the row and truncates inside it: ${JSON.stringify(grownModel)}`)
+  assert.ok(grownModel.button === compactModel.button && grownModel.inside >= -1 && grownModel.labels[0].scroll > grownModel.labels[0].client, `a long model label truncates without changing the field width: ${JSON.stringify(grownModel)}`)
   await evaluate(`(()=>{const label=document.querySelector(${JSON.stringify(modelLabel)});label.textContent=label.dataset.original;delete label.dataset.original;return 'ok'})()`)
   // Field titles sit flush with the control below them (no label inset of their
   // own), share one colour, and keep one gap to that control; edit items keep one

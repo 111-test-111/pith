@@ -125,7 +125,9 @@ export const VISUALIZATION_PALETTE = [
 export const VISUALIZATION_TYPOGRAPHY = {
   '--app-font-ui': 'font', '--app-font-mono': 'font', '--app-font-math': 'font',
   '--app-text-ui-micro': 'size', '--app-text-ui-caption': 'size', '--app-text-ui-xs': 'size', '--app-text-ui-sm': 'size',
-  '--app-text-ui-base': 'size', '--app-text-ui-lg': 'size'
+  '--app-text-ui-base': 'size', '--app-text-ui-lg': 'size',
+  '--app-text-content': 'size', '--app-line-content': 'size', '--app-text-code': 'size', '--app-line-code': 'size',
+  '-webkit-font-smoothing': 'smoothing'
 } as const
 
 export interface VisualizationFrameData {

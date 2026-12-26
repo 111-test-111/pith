@@ -161,19 +161,31 @@ export function deleteMcpServer(path: string, name: string): Promise<boolean> {
 }
 
 /** Per-server detail cache, invalidated on every config or session refresh. */
-const detailCache = new Map<string, McpServerDetailDTO>()
+const detailCache = new Map<string, { sessionPath: string | null | undefined; detail: McpServerDetailDTO }>()
+const detailInflight = new Map<string, Promise<McpServerDetailDTO>>()
 
-/** The cached detail for one server, or null when never fetched. */
+/** The cached detail for one server in the current session, or null when never fetched. */
 export function peekMcpServerDetail(name: string): McpServerDetailDTO | null {
-  return detailCache.get(name) ?? null
+  const entry = detailCache.get(name)
+  return entry && entry.sessionPath === state.data?.sessionPath ? entry.detail : null
 }
 
-/** One server's currently registered tool metadata. */
-export async function fetchMcpServerDetail(name: string): Promise<McpServerDetailDTO> {
+/** One server's currently registered tool metadata. Concurrent callers share one read. */
+export function fetchMcpServerDetail(name: string): Promise<McpServerDetailDTO> {
   const owner = state.data?.sessionPath
-  const detail = await window.pi.mcpServerDetail(name)
-  if (owner === state.data?.sessionPath) detailCache.set(name, detail)
-  return detail
+  const key = `${owner ?? ''}\u0000${name}`
+  const pending = detailInflight.get(key)
+  if (pending) return pending
+  const request = window.pi.mcpServerDetail(name)
+    .then((detail) => {
+      if (owner === state.data?.sessionPath) detailCache.set(name, { sessionPath: owner, detail })
+      return detail
+    })
+    .finally(() => {
+      if (detailInflight.get(key) === request) detailInflight.delete(key)
+    })
+  detailInflight.set(key, request)
+  return request
 }
 
 export function clearMcpActionError(): void {

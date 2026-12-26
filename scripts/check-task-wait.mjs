@@ -1,5 +1,6 @@
 /** Production PiManager, real SDK parent/child sessions and gated shell processes. */
 import assert from 'node:assert/strict'
+import { SessionManager } from '@earendil-works/pi-coding-agent'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -116,6 +117,8 @@ try {
   const mixed = session.prompt('Collect both results and summarize the original request.')
   await until(() => bashId && childId && childBashId && held(managed.notifications, bashId) &&
     held(managed.subagents.notifications, childId), 'both parent claims must be active before the child signals')
+  await until(() => app.checkoutCoordinator.restoreBlockers(project).writers === 2,
+    'only the actual processes occupy the checkout during parent and child waits')
   await writeFile(join(project, 'child-gate'), 'child check passed')
   await until(() => tool('wait-interrupted') && held(managed.notifications, bashId), 'the child steer must return control to the parent')
   assert.equal(tool('wait-interrupted').details.outcome, 'interrupted')
@@ -243,7 +246,15 @@ try {
   await session.steer('New instruction')
   await until(() => tool('user-wait'), 'the wait receipt must commit before the steering checkpoint')
   assert.equal(tool('user-wait').details.outcome, 'interrupted')
+  await until(() => step >= 3, 'steering must reach the model before the background command finishes')
+  const steeringEntry = manager.getEntries().filter(e => e.type === 'message' && e.message.role === 'user').at(-1)
+  const steeringList = (await app.rewindList(managed.path)).value
+  assert.equal(steeringList.error, undefined)
+  assert(steeringList.checkpoints.some(cp => cp.messageEntryId === steeringEntry.id), 'the steering entry has its own backup')
   assert.equal(app.commandTasks.get(managed.path, steeredId).status, 'running')
+  for (const purpose of ['restore', 'git', 'snapshot']) {
+    await assert.rejects(app.checkoutCoordinator.withExclusive(project, purpose, async () => assert.fail('live command must fence ' + purpose)), { code: 'busy' })
+  }
   await writeFile(join(project, 'steer-gate'), 'FALLBACK')
   await steered
   await until(() => notices().some(m => m.details?.taskId === steeredId) && session.isIdle, 'unclaimed task must notify')
@@ -516,6 +527,107 @@ try {
   }
   hideWait = false
   console.log('PASS: provider guidance and pending receipts follow both per-run selection and hidden declarations. Fallback delivers once.')
+
+  // Pause a real foreground child at the model/tool boundary. A sibling
+  // turn must be able to take a checkpoint, and the child must wait for it.
+  {
+    const sibling = await app.buildSession(SessionManager.create(project, join(root, 'sessions')))
+    await sibling.lifecyclePromise
+    app.activateSession(managed)
+    const file = join(project, 'parallel.txt')
+    await writeFile(file, 'original bytes\n')
+    const create = app.createSubagentChildSession.bind(app)
+    let beforeWrite, child, writing = false, dispatched = false
+    const admitted = Promise.withResolvers(), finishWrite = Promise.withResolvers()
+    app.createSubagentChildSession = async options => {
+      child = await create(options)
+      const before = child.session.agent.beforeToolCall
+      child.session.agent.beforeToolCall = async (...args) => {
+        const result = await before(...args)
+        if (args[0].toolCall.id === 'parallel-write') {
+          admitted.resolve()
+          await finishWrite.promise
+        }
+        return result
+      }
+      beforeWrite = gateCleanup(child.session.agent, 'beforeToolCall', ctx => ctx.toolCall.id === 'parallel-write')
+      return child
+    }
+    f.setRespond((_n, context) => {
+      const user = JSON.stringify(context.messages.findLast(m => m.role === 'user')?.content)
+      if (user.includes('PARALLEL_SIBLING')) return text('Sibling ready')
+      if (user.includes('PARALLEL_CHILD')) {
+        if (writing) return text('Child finished')
+        writing = true
+        return [call('parallel-write', 'write', { path: 'parallel.txt', content: 'child bytes\n' })]
+      }
+      if (dispatched) return text('Parent finished')
+      dispatched = true
+      return [call('parallel-agent', 'agent', { ...delegate, prompt: 'PARALLEL_CHILD', run_in_background: false })]
+    })
+    const parent = session.prompt('Run a foreground worker.')
+    let snapshot, siblingPrompt
+    try {
+      await until(() => beforeWrite?.entered || tool('parallel-agent'), 'child must reach the write boundary')
+      assert(beforeWrite?.entered, JSON.stringify(tool('parallel-agent')?.content))
+      assert.equal(app.checkoutCoordinator.busy(project, 'snapshot'), false, 'the foreground agent tool does not hold a writer during model work')
+      assert.equal(app.checkoutCoordinator.busy(project, 'restore'), true)
+      snapshot = gateCleanup(app.rewindClient, 'call', method => method === 'checkpoint')
+      siblingPrompt = sibling.session.prompt('PARALLEL_SIBLING')
+      await until(() => snapshot.entered, 'sibling checkpoint must start with a live child')
+      beforeWrite.release()
+      assert.equal(await Promise.race([admitted.promise.then(() => true), delay(60, false)]), false,
+        'the live snapshot blocks child tool admission')
+      assert.equal(await readFile(file, 'utf8'), 'original bytes\n')
+      snapshot.release()
+      await Promise.race([admitted.promise, parent.then(() => assert.fail('child skipped the write'))])
+      await assert.rejects(app.checkoutCoordinator.withSnapshot(project, async () => assert.fail('active child write must block capture'), undefined, 25), error => {
+        assert.equal(error.capture.tool, 'write')
+        assert.deepEqual(error.capture.owner, { name: delegate.description, child: true })
+        return error.code === 'busy'
+      })
+    } finally {
+      finishWrite.resolve()
+      beforeWrite?.release()
+      snapshot?.release()
+      app.createSubagentChildSession = create
+    }
+    await Promise.all([parent, siblingPrompt])
+    assert.equal(await readFile(file, 'utf8'), 'child bytes\n')
+    const list = (await app.rewindList(sibling.path)).value
+    assert.equal(list.checkpoints.length, 1)
+    const preview = (await app.rewindPreview(sibling.path, list.checkpoints[0].id)).value
+    const patch = (await app.rewindPatch(sibling.path, preview.token, 'parallel.txt', 'worktree')).value.patch
+    assert.match(patch, /\+original bytes/)
+    assert.match(patch, /-child bytes/)
+    assert.equal((await app.rewindClient.call('list', project, child.session.sessionId)).checkpoints.length, 0)
+    console.log('PASS: a sibling captures original bytes while a foreground child runs, and child writes wait for the snapshot.')
+
+    // A long command starts out in the blocking tool call, before the timer
+    // hands it off to the background. Keep that call open across the probe.
+    let launched = false
+    f.setRespond(() => {
+      if (launched) return text('Ready')
+      launched = true
+      return [call('blocking-probe', 'bash', { ...command('blocking-gate'), mode: 'blocking' })]
+    })
+    const blocking = session.prompt('Start a long check.')
+    const current = () => app.commandTasks.list(managed.path).find(task => task.toolCallId === 'blocking-probe')
+    try {
+      await until(() => current()?.status === 'running', 'blocking command must start')
+      await sibling.session.prompt('Checkpoint before automatic handoff.')
+      const saved = (await app.rewindList(sibling.path)).value
+      const user = sibling.session.sessionManager.getEntries().findLast(e => e.type === 'message' && e.message.role === 'user')
+      assert.equal(saved.error, undefined)
+      assert(saved.checkpoints.some(cp => cp.messageEntryId === user.id))
+      assert.equal(current().status, 'running')
+      assert.equal(current().background, false)
+      assert.equal(tool('blocking-probe'), undefined)
+    } finally {
+      await writeFile(join(project, 'blocking-gate'), 'Finished')
+      await blocking
+    }
+  }
 
   const noticeCount = notices().length
   step = 0

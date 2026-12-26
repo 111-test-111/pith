@@ -107,7 +107,7 @@ const view = {
     <pith-chart kind="column" label="Live batches" unit="batches"><pith-series label="Current" value-ref="batches"></pith-series><pith-series label="Target" value-ref="target"></pith-series></pith-chart>
     <pith-tabs label="Display" bind="display">
       <pith-tab label="Chart" value="chart"><pith-chart kind="line" label="Time (ms)" data-ref="runs" category="name" value="time" filter-field="group" filter-ref="group"></pith-chart></pith-tab>
-      <pith-tab label="Table" value="table"><pith-table label="Runs" data-ref="history" filter-field="group" filter-ref="group"><pith-column field="name" label="Name"></pith-column>${historyColumns}</pith-table></pith-tab>
+      <pith-tab label="Table" value="table"><p>History for each <code>run</code>.</p><pith-table label="Runs" data-ref="history" filter-field="group" filter-ref="group"><pith-column field="name" label="Name"></pith-column>${historyColumns}</pith-table></pith-tab>
       <pith-tab label="空间网格" value="grid">
         <pith-grid label="Window" rows="8" columns="5" window-rows="5" window-columns="3" row-ref="concurrency"></pith-grid>
         <pith-row>
@@ -743,16 +743,26 @@ try {
     state.concurrency === 3 && state.group === 'A' && state.display === 'table' && state.reviewed === 'on'),
     'local interaction state was saved')
   const requestCount = requests.length
-  await page.evaluate(() => {
+  const smoothing = await page.evaluate(() => {
     document.documentElement.classList.add('dark')
     document.documentElement.style.setProperty('--app-text-ui-caption', '14px')
     document.documentElement.style.setProperty('--app-text-ui-sm', '17px')
     document.documentElement.style.setProperty('--app-font-ui', 'Georgia, serif')
+    document.documentElement.style.setProperty('--app-text-content', '19px')
+    document.documentElement.style.setProperty('--app-line-content', '33px')
+    document.documentElement.style.setProperty('--app-text-code', '16px')
+    document.documentElement.style.setProperty('-webkit-font-smoothing', 'antialiased')
+    return getComputedStyle(document.documentElement).getPropertyValue('-webkit-font-smoothing')
   })
   await eventually(async () => await inner(`document.documentElement.classList.contains("dark") &&
     getComputedStyle(document.querySelector('[data-visualization-select] button')).fontSize === '17px' &&
     getComputedStyle(document.querySelector('[data-visualization-chart="column"] svg text')).fontSize === '14px' &&
     getComputedStyle(document.body).fontFamily.includes('Georgia')`), 'theme changes include the live guest’s typeface and size')
+  assert.deepEqual(await inner(`(() => {
+    const code = document.querySelector('p > code');
+    const prose = getComputedStyle(code.parentElement);
+    return [prose.fontSize, prose.lineHeight, getComputedStyle(code).fontSize, prose.getPropertyValue('-webkit-font-smoothing')];
+  })()`), ['19px', '33px', '16px', smoothing], 'prose and inline code follow the chat preferences independently of UI text')
   const seriesColor = `getComputedStyle(document.querySelector('[data-visualization-chart="column"]')).getPropertyValue('--viz-series-0').trim()`
   const category = await inner(seriesColor)
   assert.ok(category, 'the guest has a category palette')
@@ -765,7 +775,7 @@ try {
   await eventually(async () => await inner(`getComputedStyle(document.documentElement).getPropertyValue('--action-fill').trim()`) === newAccent,
     'changing the accent updates actions inside a mounted visualization')
   assert.equal(await inner(seriesColor), category, 'accent changes do not recolor chart categories')
-  for (const [style, shape] of [['round', 'superellipse(1)'], ['squircle', 'superellipse(2)']]) {
+  for (const [style, shape] of [['round', 'superellipse(1)'], ['squircle', 'superellipse(1.5)']]) {
     await page.evaluate(value => { document.documentElement.dataset.cornerStyle = value }, style)
     await eventually(async () => await inner(`getComputedStyle(document.querySelector('[data-visualization-select] button')).cornerShape`) === shape,
       style + ' corners reach controls inside a mounted visualization')
@@ -1217,6 +1227,16 @@ try {
       }
     }, { dark, narrow })
   }
+  assert.ok(await inGallery(`(() => {
+    const matrix = document.querySelector('[data-diagram-matrix="chain-input"]');
+    const cell = position => getComputedStyle(matrix.querySelector('[data-diagram-cell="' + position + '"]'));
+    const plain = cell('3,2'), tinted = cell('3,3');
+    const divider = getComputedStyle(document.querySelector('[data-visualization-table] tbody tr + tr td'));
+    return plain.backgroundColor !== tinted.backgroundColor && plain.borderRightWidth === '0px' &&
+      tinted.borderLeftColor === plain.borderLeftColor && tinted.borderLeftColor === divider.borderTopColor &&
+      tinted.borderLeftWidth === divider.borderTopWidth && parseFloat(tinted.borderLeftWidth) > 0 &&
+      cell('1,1').borderTopWidth === '0px' && cell('1,1').borderLeftWidth === '0px';
+  })()`), 'tinted cells keep one shared divider matching table rows, with no second frame at the perimeter')
   const shapes = await inGallery(`(() => {
     const slider = document.querySelector('[role=slider][aria-label="估算每批任务可使用的最大并行数"]');
     const rail = slider.parentElement.querySelector('[aria-hidden="true"]');
@@ -1244,7 +1264,7 @@ try {
       thumb: corner(slider.firstElementChild), capsule: corner(capsule), matrix: corner(matrix) };
   })()`)
   assert.deepEqual(shapes, { slider: true, meter: true, ranking: true, ramp: true, timingHasStraightSides: true,
-    thumb: ['9999px', 'superellipse(1)'], capsule: ['9999px', 'superellipse(1)'], matrix: ['14px', 'superellipse(2)'] },
+    thumb: ['9999px', 'superellipse(1)'], capsule: ['9999px', 'superellipse(1)'], matrix: ['12px', 'superellipse(1.5)'] },
   'thin tracks and fills have semicircular ends while timing spans and diagrams keep their geometry')
   if (screenshots) {
     const librarySections = [
@@ -1285,13 +1305,13 @@ try {
     select.style.inlineSize = '200px';
     const button = select.querySelector('button');
     const value = button.querySelector('[data-visualization-select-value]');
-    const text = new Range();
-    text.selectNodeContents(value);
-    const lines = Array.from(text.getClientRects());
     const chevron = button.querySelector('svg').getBoundingClientRect();
+    const fits = value.getBoundingClientRect().right <= chevron.left &&
+      value.scrollWidth > value.clientWidth && value.title === value.textContent &&
+      getComputedStyle(value).textOverflow === 'ellipsis' && value.clientHeight <= parseFloat(getComputedStyle(value).lineHeight) + 1;
     select.style.removeProperty('inline-size');
-    return lines.length > 1 && lines.every(line => line.right <= chevron.left) && value.scrollWidth <= value.clientWidth;
-  })()`), 'a long selected option wraps before the dropdown chevron')
+    return fits;
+  })()`), 'a long selected option ellipsizes before the chevron and retains its full name')
   const sampleSlider = `document.querySelector('[role=slider][aria-label="估算每批任务可使用的最大并行数"]')`
   await inGallery(`${sampleSlider}.parentElement.parentElement.style.inlineSize = '174px'`)
   assert.ok(await inGallery(`(() => {

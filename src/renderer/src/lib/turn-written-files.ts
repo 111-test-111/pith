@@ -223,16 +223,6 @@ export interface ReviewTurn {
   files: WrittenFile[]
 }
 
-/** First line of a prompt, cut on a word boundary — the switcher's label. */
-function promptLabel(text: string, limit = 60): string | null {
-  const normalized = text.replace(/\s+/g, ' ').trim()
-  if (!normalized) return null
-  if (normalized.length <= limit) return normalized
-  const cut = normalized.slice(0, limit)
-  const boundary = cut.lastIndexOf(' ')
-  return `${cut.slice(0, boundary > limit * 0.6 ? boundary : limit).trim()}…`
-}
-
 /**
  * Every turn of a session that changed files, oldest first — the review tab's
  * model. Use the transcript's cumulative scopes, which include steering and
@@ -268,7 +258,8 @@ export function extractReviewTurns(
       const prompt = planningEntry ? byEntry.get(planningEntry) : scope.prompt ? byMessage.get(scope.prompt) : undefined
       turns.push({
         id: scope.reviewId,
-        prompt: prompt ? promptLabel(extractUserDisplay(prompt.user.content).text) : null,
+        // Keep the full visible prompt for hover. The picker ellipsizes at its actual width.
+        prompt: prompt ? extractUserDisplay(prompt.user.content).text || null : null,
         promptKey: prompt?.key ?? null,
         timestamp: rounds[rounds.length - 1].timestamp,
         files

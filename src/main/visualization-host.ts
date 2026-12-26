@@ -65,7 +65,8 @@ function themeValue(input: unknown): VisualizationTheme | undefined {
   const typography = Object.fromEntries(Object.entries(VISUALIZATION_TYPOGRAPHY).flatMap(([key, kind]) => {
     const value = theme.typography?.[key as keyof typeof VISUALIZATION_TYPOGRAPHY]
     if (typeof value !== 'string' || value.length > 512) return []
-    const allowed = kind === 'font' ? /^[\p{L}\p{M}\p{N}\s"',._-]+$/u : /^\d{1,2}px$/
+    const allowed = kind === 'font' ? /^[\p{L}\p{M}\p{N}\s"',._-]+$/u
+      : kind === 'smoothing' ? /^(auto|antialiased|subpixel-antialiased|none)$/ : /^\d{1,2}px$/
     return allowed.test(value) ? [[key, value]] : []
   }))
   const labels: VisualizationTheme['labels'] = { empty, missing }

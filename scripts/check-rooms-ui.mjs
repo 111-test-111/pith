@@ -498,7 +498,7 @@ app.on('window-all-closed', () => app.quit())
 
   await member('reviewer').getByRole('button', { name: 'Configure Reviewer in this room', exact: true }).click()
   await memberDialog.getByRole('button', { name: 'Thinking level' }).click()
-  await page.getByRole('option', { name: 'Use bot’s default thinking level', exact: true }).click()
+  await page.getByRole('option', { name: 'Bot default', exact: true }).click()
   await memberDialog.getByRole('button', { name: 'Save', exact: true }).click()
   await memberDialog.waitFor({ state: 'hidden' })
   assert.deepEqual(await app.evaluate(() => globalThis.roomFixture.alpha.members[0].model), { providerId: 'fixture', id: 'alternate' })

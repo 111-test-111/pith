@@ -820,7 +820,7 @@ app.on('window-all-closed',()=>app.quit());`)
   const buttonShape = 'getComputedStyle(document.querySelector("#props-button")).cornerShape'
   const cornerRadios = label => `document.querySelectorAll('#appearance [role="radiogroup"][aria-label="${label}"] [role="radio"]')`
   const radios = cornerRadios('Corner style')
-  assert.equal(await evaluate(buttonShape),'superellipse(2)','fresh profile defaults to squircle')
+  assert.equal(await evaluate(buttonShape),'superellipse(1.5)','fresh profile defaults to superellipse(1.5)')
   await evaluate('window.controls.setAppearance(true)')
   for(const [locale,group,squircle,round] of [['zh-CN','圆角风格','超椭圆','普通圆角'],['zh-TW','圓角樣式','超橢圓','一般圓角'],['en','Corner style','Squircle','Rounded']]){
     await evaluate(`window.setLocale(${JSON.stringify(locale)})`)
@@ -837,9 +837,9 @@ app.on('window-all-closed',()=>app.quit());`)
   await evaluate('window.controls.setAppearance(true)')
   await waitFor(`${radios}[1]?.ariaChecked === 'true'`)
   await evaluate(`${radios}[0].click()`)
-  await waitFor(`${radios}[0].ariaChecked === 'true' && ${buttonShape} === 'superellipse(2)'`)
+  await waitFor(`${radios}[0].ariaChecked === 'true' && ${buttonShape} === 'superellipse(1.5)'`)
   // A same-origin window changes the preference while this settings panel stays open.
-  for (const [value,index,shape] of [['round',1,'superellipse(1)'],['unknown',0,'superellipse(2)']]) {
+  for (const [value,index,shape] of [['round',1,'superellipse(1)'],['unknown',0,'superellipse(1.5)']]) {
     await evaluate(`(() => {
       const peer = document.createElement('iframe')
       peer.hidden = true
@@ -855,7 +855,7 @@ app.on('window-all-closed',()=>app.quit());`)
     await evaluate(`localStorage.setItem("pi-app:ui-style",${JSON.stringify(oldStyle)});window.fixtureReady=false`)
     await navigate('Page.reload')
     await waitFor('window.fixtureReady')
-    assert.deepEqual(await evaluate('(()=>{const s=getComputedStyle(document.querySelector("#props-button"));return [s.cornerShape,s.borderTopLeftRadius]})()'),['superellipse(2)','14px'],oldStyle+' preference is ignored')
+    assert.deepEqual(await evaluate('(()=>{const s=getComputedStyle(document.querySelector("#props-button"));return [s.cornerShape,s.borderTopLeftRadius]})()'),['superellipse(1.5)','12px'],oldStyle+' preference is ignored')
     assertGallery(await gallery())
     assert.deepEqual(await fileGallery(),files,'cold renderer keeps the same file artwork')
   }

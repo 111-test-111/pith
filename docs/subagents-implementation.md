@@ -16,7 +16,7 @@ User settings own the effective turn limit (1–200 or unlimited). Legacy profil
 
 ## Runtime and persistence
 
-`runtime.ts` registers launch cancellation before awaits. Creation and whole-run checkout leases fence parent snapshots/restores through child work, background drain and cleanup. Stop is awaitable: cancel launches, silence deliveries, clear child queues, stop bash/debug and await SDK settlement before releasing ownership.
+`runtime.ts` registers launch cancellation before awaits. Child creation waits behind a running snapshot and fences new snapshots during startup. A whole-run lease blocks restore and Git mutations through background drain and cleanup. During model work, other sessions can [save checkpoints](rewind-implementation.md) between guarded child tools and processes. Stop is awaitable: cancel launches, silence deliveries, clear child queues, stop bash/debug and await SDK settlement before releasing ownership.
 
 Children use the same manager/registry/task/shutdown lifecycle, own Todo/change/task state, and have no Rewind recorder. Live instances and their own SessionManager are reused for resume; never open a second writer over a live session file. Child composers submit through the parent runtime. Ordinary prompt and transcript-editing APIs reject child mutation.
 

@@ -5,7 +5,6 @@ import { createPortal } from 'react-dom'
 import { Button } from '@/components/motion/button'
 import { NumberTicker } from '@/components/motion/number-ticker'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/motion/select'
-import { Tabs, TabsList, TabsTrigger } from '@/components/motion/tabs'
 import { TooltipSurface } from '@/components/motion/tooltip-surface'
 import { useI18n } from '@/i18n'
 import { ChevronLeft, ChevronRight, Download } from '@/lib/icons'
@@ -30,7 +29,7 @@ import type { UsageStatsDTO, UsageTurnRecordDTO } from '../../../../../../shared
 /**
  * Settings → Usage → trends: summary stat cards, a stacked cumulative area
  * chart per model/provider and the per-request records table, ported from
- * pi-web. beUI-native chrome (Select, underline Tabs, Buttons); the chart SVG
+ * pi-web. beUI-native chrome (Select, Buttons); the chart SVG
  * and its crosshair readout are data visualization.
  */
 
@@ -581,27 +580,28 @@ export function UsageTrendsPanel({ stats, today }: { stats: UsageStatsDTO; today
             <div className="mt-0.5 text-xs text-muted-foreground">{t('settings.usage.chart.subtitle')}</div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Select value={groupBy} onValueChange={(value) => setGroupBy(value as UsageGroupBy)} textClassName="text-caption">
+            <Select fitOptions value={groupBy} onValueChange={(value) => setGroupBy(value as UsageGroupBy)} textClassName="text-caption">
               <SelectTrigger
                 aria-label={t('settings.usage.groupBy')}
                 className="gap-1.5 px-2.5"
               >
                 {groupBy === 'model' ? t('settings.usage.groupBy.model') : t('settings.usage.groupBy.provider')}
               </SelectTrigger>
-              <SelectContent className="left-0 right-auto w-40">
+              <SelectContent portal>
                 <SelectItem value="model" className="py-1.5">{t('settings.usage.groupBy.model')}</SelectItem>
                 <SelectItem value="provider" className="py-1.5">{t('settings.usage.groupBy.provider')}</SelectItem>
               </SelectContent>
             </Select>
-            <Tabs value={range} onValueChange={(value) => setRange(value as UsageRangeKey)} variant="underline" className="min-w-0">
-              <TabsList className="h-7 bg-transparent p-0">
-                {RANGE_KEYS.map((key) => (
-                  <TabsTrigger key={key} value={key} className="min-h-0 px-2.5 py-1 text-caption">
-                    {t(RANGE_LABELS[key])}
-                  </TabsTrigger>
+            <Select fitOptions value={range} onValueChange={value => setRange(value as UsageRangeKey)} textClassName="text-caption">
+              <SelectTrigger aria-label={t('settings.usage.range')} className="gap-1.5 px-2.5">
+                {t(RANGE_LABELS[range])}
+              </SelectTrigger>
+              <SelectContent portal portalAlign="end">
+                {RANGE_KEYS.map(key => (
+                  <SelectItem key={key} value={key} className="py-1.5">{t(RANGE_LABELS[key])}</SelectItem>
                 ))}
-              </TabsList>
-            </Tabs>
+              </SelectContent>
+            </Select>
           </div>
         </div>
 

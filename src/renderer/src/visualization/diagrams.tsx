@@ -65,7 +65,7 @@ function Matrix({ item, diagram, readout }: { item: DiagramMatrix; diagram: Visu
       const row = Math.floor(index / item.columns), column = index % item.columns
       const label = cell ? readout(cell) : undefined
       return <div key={index} className="visualization-diagram-cell" data-diagram-cell={`${row + 1},${column + 1}`}
-        title={label} data-diagram-tone={cell?.tone} style={{ borderTopWidth: row === 0 ? 0 : 1, borderLeftWidth: column === 0 ? 0 : 1 }}>
+        title={label} data-diagram-tone={cell?.tone} style={{ borderTopWidth: row ? undefined : 0, borderLeftWidth: column ? undefined : 0 }}>
         {cell && <span className="visualization-diagram-readout">{label}</span>}
       </div>
     })}
@@ -144,7 +144,7 @@ export function Diagram({ node, values, format }: {
       </ul>
     </div>
     {fallback.length > 0 && <ul role="list" aria-labelledby={captionId} data-diagram-edge-fallback
-      className="grid min-w-0 gap-1 border-t border-border pt-2 text-caption text-muted-foreground">
+      className="app-divider grid min-w-0 gap-1 border-t pt-2 text-caption text-muted-foreground">
       {fallback.map(({ edge, from, to }, index) =>
         <li key={index} data-diagram-fallback-edge={`${edge.from} ${edge.to}`}>{relationship(edge, from, to)}</li>)}
     </ul>}

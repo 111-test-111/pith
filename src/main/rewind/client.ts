@@ -43,7 +43,7 @@ export class RewindClient {
       this.worker = worker
       worker.on('message', ({ id, value, error }: { id: number; value: unknown; error?: RewindErrorDTO }) => {
         const pending = this.pending.get(id); this.pending.delete(id)
-        if (error) pending?.reject(new RewindFailure(error.code, error.paths, error.operationId))
+        if (error) pending?.reject(new RewindFailure(error.code, error.paths, error.operationId, error.capture))
         else pending?.resolve(value)
       })
       worker.on('error', () => this.fail(worker)); worker.on('exit', () => this.fail(worker))

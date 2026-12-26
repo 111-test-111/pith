@@ -106,6 +106,7 @@ window.savedDefaultModels = [];
 window.deferredModelSaves = [];
 window.deferredModelInventories = [];
 window.pi = {
+  platform: 'darwin',
   memoryList: () => count('memoryList', { records: [], total: 0, enabled: true, pinned: null }),
   memoryFileLocation: () => count('memoryFileLocation', { filePath: '/fixture/profile/memory.sqlite', directoryPath: '/fixture/profile' }),
   memoryOrganization: () => count('memoryOrganization', { revision: 0, running: false, lastCompletedAt: null, error: null }),
@@ -136,6 +137,8 @@ window.pi = {
   setBrowserAgentTools: (v) => count('setBrowserAgentTools', v),
   setBrowserSearchEngine: (v) => { appInfo.browserSearchEngine = v; return count('setBrowserSearchEngine', v) },
   onBrowserSearchEngineChanged: () => () => {},
+  browserImportSources: async () => ({ status: 'ok', profiles: [{id:'home',label:'Home'}, {id:'work',label:'Work and research'}] }),
+  browserImportStatus: async () => ({ present: false, cookieCount: 0 }),
   browserClearData: () => count('browserClearData', undefined),
   setSubagentMaxConcurrent: (v) => count('setSubagentMaxConcurrent', v),
   subagentProfiles: () => count('subagentProfiles', {
@@ -207,6 +210,15 @@ window.pi = {
   },
   login: (id, kind) => { window.lastLogin = { id, kind }; return count('login', undefined) },
   logout: (id) => count('logout', undefined),
+  deleteProvider: async id => {
+    window.deletedProvider = id;
+    await count('deleteProvider');
+    if (window.deleteFailure) throw new Error('Fixture cannot delete provider');
+    await new Promise(resolve => { window.finishDelete = resolve });
+    const providers = { ...window.modelConfig.providers };
+    delete providers[id];
+    window.modelConfig = { providers };
+  },
   // The provider detail page drives OAuth flows inline: it subscribes to the
   // auth events and may reply/cancel through these.
   replyAuth: () => count('replyAuth', undefined),
@@ -266,7 +278,7 @@ window.waitValue = () => document.querySelector('input[aria-label="' + ${JSON.st
 window.callsOf = (name) => window.calls.filter((c) => c === name).length;
 
 const h = React.createElement;
-function LocaleBridge(){ window.changeLocale = useI18n().setLocale; return null; }
+function LocaleBridge(){ const {setLocale, t} = useI18n(); window.changeLocale = setLocale; window.t = t; return null; }
 // Match the shell entry: one cache read and a push subscription before any tab mounts.
 initUsageStats();
 initUsageStats();
@@ -385,7 +397,7 @@ app.on('window-all-closed',()=>app.quit());`
   }
   // The compact-window scenarios switch between native and emulated 1x displays.
   const frameWidth = () => evaluate("matchMedia('(min-resolution: 2dppx)').matches ? '0.5px' : '1px'")
-  const checkFieldBorder = async (input, radius) => {
+  const checkFieldBorder = async (input, radius, focusHighlight = true) => {
     const state = () => evaluate(`(async () => {
       const field = ${input}.parentElement;
       await Promise.all(field.getAnimations().map(animation => animation.finished));
@@ -420,7 +432,11 @@ app.on('window-all-closed',()=>app.quit());`
     await evaluate(`${input}.focus({ preventScroll: true })`)
     assert.ok(await evaluate(`document.activeElement === ${input}`))
     const focused = await state()
-    assert.notEqual(focused.color, idle.color, 'focus highlights the field border')
+    if (focusHighlight) {
+      assert.notEqual(focused.color, idle.color, 'focus highlights the field border')
+    } else {
+      assert.equal(focused.color, idle.color, 'a read-only field never highlights its border on focus')
+    }
     assert.deepEqual(focused.chrome, idle.chrome, 'focus preserves geometry, fill and shadow')
     await moveAway()
     assert.deepEqual(await state(), focused, 'the highlight follows focus when the pointer leaves')
@@ -438,6 +454,45 @@ app.on('window-all-closed',()=>app.quit());`
   assert.ok(await evaluate(`!!document.querySelector('[role=tablist]')`), 'fixture mounted')
 
   const activePanel = `[...document.querySelectorAll('[data-settings-scrollport]')].find(panel => !panel.closest('[hidden]'))`
+  // Inspect the resting layout (offsetWidth ignores the menu entrance scale).
+  // In particular the longest label must fit when it also carries the check.
+  const checkChoices = async (key, cycle = false) => {
+    const facts = await evaluate(`(async () => {
+      const button = ${activePanel}.querySelector('button[aria-haspopup=listbox][aria-label="' + window.t('${key}') + '"]')
+      const list = document.getElementById(button.getAttribute('aria-controls'))
+      const rows = [...list.querySelectorAll('[role=option]')]
+      const original = rows.find(row => row.ariaSelected === 'true')
+      const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      const width = button.offsetWidth
+      const problems = []
+      const check = (node) => {
+        const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode()
+        const range = document.createRange()
+        range.selectNodeContents(text)
+        const label = text.parentElement
+        const icon = node.querySelector('svg')
+        if (range.getClientRects().length !== 1 || label.scrollWidth > label.clientWidth + 1 ||
+            node.scrollWidth > node.clientWidth + 1 || (icon && label.getBoundingClientRect().right > icon.getBoundingClientRect().left + 1))
+          problems.push(node.textContent)
+      }
+      button.scrollIntoView({block:'center',behavior:'instant'})
+      for (const next of ${cycle} ? [...rows.filter(row => row !== original), original] : [original]) {
+        button.click()
+        await frame()
+        if (!width || list.offsetWidth !== width || list.ariaHidden !== 'false') problems.push([width, list.offsetWidth])
+        rows.forEach(check)
+        next.click()
+        await frame()
+        check(button)
+        check(next)
+        if (button.offsetWidth !== width || button.textContent !== next.textContent || next.ariaSelected !== 'true')
+          problems.push([button.textContent, button.offsetWidth, next.textContent, width])
+      }
+      return {width, problems}
+    })()`)
+    assert.deepEqual(facts.problems, [], key + ' keeps both widths and shows each label on one line beside its icon')
+    return facts.width
+  }
   const presetTrigger = `${activePanel}.querySelector('button[aria-haspopup="listbox"][aria-label="' + window.en['settings.toolPreset'] + '"]')`
   const checkPendingGeneral = async (preset, referenceLargeFiles, waitSeconds) => {
     await waitFor(`!!document.querySelector('[role=tablist]') && !!${presetTrigger}`, 'General mounted before appInfo resolves')
@@ -550,7 +605,7 @@ app.on('window-all-closed',()=>app.quit());`
   await evaluate('window.pushUsage(72); window.resolveUsageBootstrap()')
   assert.equal(await evaluate('window.callsOf("providers")'), 0, 'no providers read on open')
   const waitInput = `document.querySelector('input[aria-label="${WAIT_LABEL}"]')`
-  await checkFieldBorder(waitInput, '14px')
+  await checkFieldBorder(waitInput, '12px')
   await evaluate(`window.openTab('Memory')`)
   await waitFor(`window.callsOf('memoryList') === 1 && window.callsOf('memoryFileLocation') === 1 && !!document.querySelector('[data-memory-settings] code')`, 'Memory reads the library and its path on first activation')
   await evaluate(`window.openTab('General')`)
@@ -634,15 +689,13 @@ app.on('window-all-closed',()=>app.quit());`
   await waitFor(`${fileToggle}.getAttribute("aria-checked") === 'true' && window.callsOf('setReferenceLargeFiles') === 1 &&
     !document.body.innerText.includes(window.en['settings.referenceLargeFilesFailed'])`, 'saving after a failure clears the error')
 
-  // Closing discards a new draft, but not the last successful save.
-  const saveWait = `[...${waitInput}.closest('section').querySelectorAll('button')].find(button =>
-    !button.disabled && button.textContent.trim() === window.en['bashTask.save'])`
-  await evaluate(`window.typeWait('18.5')`)
-  await waitFor(`!!${saveWait}`, 'editing the wait threshold enables Save')
-  await evaluate(`${saveWait}.click()`)
-  await waitFor(`window.callsOf('setBashMaxWaitMs') === 1 && !${waitInput}.disabled && !${saveWait}`, 'wait threshold saved')
+  // Blur auto-saves without a Save button; closing discards an unsaved draft,
+  // but not the last successful save.
+  assert.equal(await evaluate(`[...${waitInput}.closest('section').querySelectorAll('button')].some(button => button.textContent.trim() === 'Save')`), false, 'the timeout row has no Save button')
+  await evaluate(`${waitInput}.focus(); window.typeWait('18.5'); ${waitInput}.blur()`)
+  await waitFor(`window.callsOf('setBashMaxWaitMs') === 1 && !${waitInput}.disabled && window.waitValue() === '18.5'`, 'blurring saves the wait threshold')
   await evaluate(`window.typeWait('23.5')`)
-  await waitFor(`window.waitValue() === '23.5' && !!${saveWait}`, 'a new wait draft differs from the saved threshold')
+  await waitFor(`window.waitValue() === '23.5'`, 'a new unblurred wait draft differs from the saved threshold')
   await evaluate('window.showSettings(false)')
   await waitFor(`!document.querySelector('[role=tablist]')`, 'Settings exits and unmounts General')
   await evaluate('window.holdAppInfo(); window.showSettings(true)')
@@ -653,6 +706,11 @@ app.on('window-all-closed',()=>app.quit());`
   //    panel keeps its React state instead of remounting from props.
   assert.equal(await evaluate(`window.typeWait('12.5')`), '12.5', 'the wait field accepts a typed draft')
   await evaluate(`window.openTab(window.en['settings.appearance'])`)
+  await evaluate('window.scaleInterface(true)')
+  await checkChoices('settings.accent')
+  await checkChoices('settings.fontSmoothing', true)
+  await checkChoices('settings.codeThemeDark')
+  await evaluate('window.scaleInterface(false)')
   const diffRadio = (key) => `[...document.querySelectorAll('[role=radio]')].find(r=>r.closest('label').textContent.trim()===window.en[${JSON.stringify(key)}])`
   assert.equal(await evaluate(`${diffRadio('settings.diffStyleDetailed')}.getAttribute('aria-checked')`), 'true', 'new profiles use the detailed diff')
   await evaluate(`${diffRadio('settings.diffStyleSimple')}.click()`)
@@ -724,6 +782,17 @@ app.on('window-all-closed',()=>app.quit());`
   assert.equal(await evaluate('window.callsOf("subagentProfiles")'), 1, 'a hidden Subagents panel does not refetch profiles')
   assert.ok(panels.find(panel => panel.label === 'Tools').tools >= 2, 'the hidden Tools list is still mounted')
 
+  const groupWidth = await checkChoices('settings.usage.groupBy', true)
+  await evaluate('window.scaleInterface(true)')
+  for (const locale of ['zh-CN', 'zh-TW', 'en']) {
+    await evaluate(`window.changeLocale('${locale}')`)
+    await waitFor(`document.documentElement.lang === '${locale}'`, 'apply the menu language')
+    const width = await checkChoices('settings.usage.groupBy', true)
+    if (locale === 'en') assert.ok(width > groupWidth, 'the fixed selection width follows larger interface text')
+    await checkChoices('settings.usage.range', true)
+  }
+  await evaluate('window.scaleInterface(false)')
+
   // 6b. At narrow window widths the panel reflows instead of keeping a
   //     min-content width: the settings column used to stay ~1072px wide (the
   //     `max-w-5xl` content plus its gutters) and spill past the window, which
@@ -766,6 +835,18 @@ app.on('window-all-closed',()=>app.quit());`
   assert.equal(await evaluate('window.callsOf("setBrowserAgentTools")'), 0, 'Browser never mounted, never toggled')
   assert.equal(await evaluate('window.callsOf("browserClearData")'), 0, 'Browser never mounted, never cleared')
 
+  await evaluate(`window.openTab('Browser')`)
+  await checkChoices('settings.browserImportProfiles', true)
+  await evaluate('window.changeLocale("zh-CN")')
+  await waitFor('document.documentElement.lang === "zh-CN"', 'show the shorter browser labels')
+  assert.equal(await checkChoices('settings.browserSearchEngine'), await checkChoices('settings.browserOpenLinks'),
+    'short browser preferences share a common width')
+  await evaluate('window.changeLocale("en")')
+  await waitFor('document.documentElement.lang === "en"', 'restore the English browser labels')
+  await evaluate('window.scaleInterface(true)')
+  await checkChoices('settings.browserOpenLinks', true)
+  await evaluate('window.scaleInterface(false)')
+
   await evaluate(`window.openTab('Prompt')`)
   const builtInPrompt = `document.querySelector('textarea[aria-label="' + window.en['settings.promptBuiltIn'] + '"]')`
   const appendPrompt = `document.querySelector('textarea[aria-label="' + window.en['settings.prompt'] + '"]')`
@@ -777,8 +858,8 @@ app.on('window-all-closed',()=>app.quit());`
   assert.equal(await evaluate(`${appendPrompt}.readOnly`), false, 'the global append prompt is editable')
   assert.equal(await evaluate(`${appendPrompt}.value`), await evaluate('window.promptFixture.append'))
   assert(await evaluate(`Boolean(${builtInPrompt}.compareDocumentPosition(${appendPrompt}) & Node.DOCUMENT_POSITION_FOLLOWING)`), 'the built-in preview precedes the append editor')
-  await checkFieldBorder(builtInPrompt, '20px')
-  await checkFieldBorder(appendPrompt, '20px')
+  await checkFieldBorder(builtInPrompt, '16px', false)
+  await checkFieldBorder(appendPrompt, '16px')
   await evaluate(`${builtInPrompt}.focus()`)
   await send('Input.insertText', { text: 'An attempted edit.' })
   assert.equal(await evaluate(`${builtInPrompt}.value`), await evaluate('window.promptFixture.builtIn'), 'typing cannot change the built-in text')
@@ -1019,13 +1100,53 @@ app.on('window-all-closed',()=>app.quit());`
   assert.equal(await evaluate('window.namingModelChoice'), null)
   assert.equal(await evaluate('document.activeElement.getAttribute("aria-label")'), await evaluate('window.en["settings.mainDefaultModel"]'), 'the default picker restores its trigger focus')
   await providerShot('providers-overview')
+  assert.ok(await evaluate(`(() => {
+    const search = document.querySelector('[data-provider-settings] input[type=search][aria-label="' + window.en['settings.searchProviders'] + '"]');
+    const heading = search.closest('section').querySelector('h3');
+    const label = heading.parentElement.getBoundingClientRect(), field = search.getBoundingClientRect();
+    return heading.textContent === window.en['settings.providerConnections'] && field.left >= label.right
+      && field.top < label.bottom && field.bottom > label.top;
+  })()`), 'provider search sits to the right of the connections heading')
+  await evaluate(`
+    window.connection = id => document.querySelector('[data-provider-connection="' + id + '"]');
+    window.deleteAction = name => document.querySelector('button[aria-label="' + window.en['settings.deleteNamedProvider'].replace('{name}', name) + '"]');
+    window.dialogButton = key => [...document.querySelectorAll('[role=dialog] button')].find(b => b.textContent.trim() === window.en[key]);
+    window.connection('openrouter').querySelector('.truncate').click();
+  `)
+  assert.ok(await evaluate(`(() => {
+    const row = window.connection('openrouter');
+    return row && !row.matches('button,[role=button],[tabindex]') && getComputedStyle(row).borderBottomWidth === '0px'
+      && row.querySelectorAll('button').length === 2 && !document.querySelector('[data-provider-detail]');
+  })()`), 'a provider label is static and borderless with separate edit and delete actions')
+  await evaluate(`window.deleteAction('OpenRouter').click()`)
+  await waitFor(`window.dialogButton('common.cancel') === document.activeElement`, 'provider deletion focuses Cancel')
+  assert.ok(await evaluate(`document.querySelector('[role=dialog]').textContent.includes('OpenRouter')`), 'the prompt identifies the provider')
+  await evaluate(`window.dialogButton('common.cancel').click()`)
+  await waitFor('!document.querySelector("[role=dialog]")', 'provider deletion can be cancelled')
+  assert.equal(await evaluate(`window.callsOf('deleteProvider')`), 0, 'no provider is deleted before confirmation')
+  const addProviderWidth = async () => {
+    const size = await evaluate(`(() => {
+      const trigger = document.querySelector('button[aria-label="' + window.t('settings.addProvider') + '"]')
+      const style = getComputedStyle(trigger)
+      const content = [...trigger.children].reduce((sum, child) => sum + child.offsetWidth, 0)
+      return { width: trigger.offsetWidth, border: parseFloat(style.borderLeftWidth), fill: style.backgroundColor,
+        extra: trigger.offsetWidth - content - parseFloat(style.columnGap) - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) }
+    })()`)
+    assert.ok(!size.border && size.fill === 'rgba(0, 0, 0, 0)' && Math.abs(size.extra) <= 1,
+      'the borderless Add Provider trigger fits its label and icons: ' + JSON.stringify(size))
+    return size.width
+  }
+  const englishWidth = await addProviderWidth()
   await evaluate('window.changeLocale("zh-CN")')
   await pause(100)
+  assert.notEqual(await addProviderWidth(), englishWidth, 'the action follows its localized text')
   await providerShot('providers-overview-zh-CN')
   await evaluate('window.changeLocale("en")')
   await pause(100)
   await clickProviderText('settings.addProvider')
   await waitFor('!!document.querySelector("[role=listbox][aria-hidden=false] [data-provider-option]")', 'provider dropdown opens')
+  assert.ok(await evaluate('document.querySelector("[role=listbox][aria-hidden=false] [data-provider-option]").closest("[role=listbox]").offsetWidth') > englishWidth,
+    'the menu has extra room for provider names and authentication methods')
   assert.equal(await evaluate('!!document.querySelector("[role=dialog][aria-modal=true]")'), false, 'adding a provider uses a dropdown without a modal')
   assert.equal(await evaluate('document.body.style.overflow'), '', 'the provider dropdown keeps the settings page scrollable')
   assert.equal(await evaluate('!!document.querySelector("[role=listbox][aria-hidden=false] input")'), false, 'provider dropdown has no search field')
@@ -1065,6 +1186,30 @@ app.on('window-all-closed',()=>app.quit());`
   await waitFor('!!document.querySelector("[role=dialog]")', 'model editor opens')
   await evaluate("window.editProviderField('settings.modelId', 'fixture-new'); window.editProviderField('settings.modelName', 'Local vision model with a long display name')")
   await providerShot('model-editor')
+  const checkFillStatusBelowButtons = async (label) => {
+    const geometry = await evaluate(`(() => {
+      const status = document.querySelector('[role=dialog] [role=status]');
+      const buttons = [...document.querySelectorAll('[role=dialog] button')].filter(b =>
+        b.textContent.trim() === window.en['settings.fillFromCatalog'] || b.textContent.trim() === window.en['settings.copyFromModel']);
+      if (!status || buttons.length !== 2) return null;
+      const s = status.getBoundingClientRect();
+      const b0 = buttons[0].getBoundingClientRect();
+      const b1 = buttons[1].getBoundingClientRect();
+      const text = status.querySelector('span');
+      return {
+        below: s.top >= Math.max(b0.bottom, b1.bottom) - 0.5,
+        gap: s.top - Math.max(b0.bottom, b1.bottom),
+        leftAligned: Math.abs(s.left - b0.left) <= 1,
+        height: s.height,
+        noWrap: text ? getComputedStyle(text).whiteSpace === 'nowrap' : false
+      };
+    })()`)
+    assert.ok(geometry, label + ': status and both action buttons are mounted')
+    assert.ok(geometry.below, label + ': status sits on its own row below the buttons: ' + JSON.stringify(geometry))
+    assert.ok(geometry.gap >= 4 && geometry.gap <= 12, label + ': compact spacing between buttons and status: ' + JSON.stringify(geometry))
+    assert.ok(geometry.leftAligned, label + ': status aligns with the left edge of the buttons: ' + JSON.stringify(geometry))
+    assert.ok(geometry.noWrap && geometry.height <= 28, label + ': status stays on one line: ' + JSON.stringify(geometry))
+  }
   await clickProviderText('settings.copyFromModel')
   await waitFor('!!document.querySelector("[data-copy-model]")', 'copy sources load')
   assert.equal(await evaluate('document.querySelectorAll("[role=dialog][aria-modal=true]").length'), 1, 'only the child traps focus')
@@ -1078,12 +1223,34 @@ app.on('window-all-closed',()=>app.quit());`
   await evaluate('document.querySelector("[data-copy-model]").click()')
   await waitFor("window.providerField('settings.contextWindow').value === '128000'", 'copy applies the chosen configuration')
   assert.equal(await evaluate("window.providerField('settings.modelId').value"), 'fixture-new', 'copy retains the destination ID')
+  await checkFillStatusBelowButtons('copy status')
   // A catalog fill also writes the thinking ladder the listing publishes.
   const fillsBefore = await evaluate('window.callsOf("catalogPreset")')
   await clickProviderText('settings.fillFromCatalog')
   await waitFor(`window.callsOf("catalogPreset") === ${fillsBefore + 1}`, 'catalog fill asks for the preset')
   await waitFor('!!document.querySelector(\'[role=dialog] [role=status]\')', 'catalog fill reports its result')
   assert.equal(await evaluate("window.providerField('settings.contextWindow').value"), '128000', 'a filled field keeps the copied value')
+  await checkFillStatusBelowButtons('catalog fill status')
+  // Undo uses error-red text on a matching red tint, and its text never
+  // changes colour on hover or press.
+  const undoNode = (await send('DOM.querySelector', { nodeId: (await send('DOM.getDocument', { depth: 1 })).root.nodeId, selector: '[role=dialog] [role=status] button' })).nodeId
+  assert.ok(undoNode, 'a catalog fill with applied fields offers Undo')
+  await send('CSS.enable')
+  const readUndo = () => evaluate(`(() => { const s = getComputedStyle(document.querySelector('[role=dialog] [role=status] button')); return { color: s.color, bg: s.backgroundColor } })()`)
+  const destructiveRed = await evaluate(`(() => { const p = document.createElement('span'); p.style.color = 'var(--destructive)'; document.body.appendChild(p); const c = getComputedStyle(p).color; p.remove(); return c })()`)
+  const undoRest = await readUndo()
+  assert.equal(undoRest.color, destructiveRed, 'Undo text uses the normal error red')
+  assert.notEqual(undoRest.bg, 'rgba(0, 0, 0, 0)', 'Undo has a resting background tint')
+  await send('CSS.forcePseudoState', { nodeId: undoNode, forcedPseudoClasses: ['hover'] })
+  await pause(250)
+  const undoHover = await readUndo()
+  await send('CSS.forcePseudoState', { nodeId: undoNode, forcedPseudoClasses: ['hover', 'active'] })
+  await pause(250)
+  const undoActive = await readUndo()
+  await send('CSS.forcePseudoState', { nodeId: undoNode, forcedPseudoClasses: [] })
+  assert.equal(undoHover.color, undoRest.color, 'Undo text does not change colour on hover')
+  assert.equal(undoActive.color, undoRest.color, 'Undo text does not change colour on press')
+  assert.notEqual(undoHover.bg, undoRest.bg, 'Undo background tint deepens on hover')
   await evaluate('window.modelsConfigSaveFailure = true')
   await clickProviderText('settings.saveModel')
   await waitFor('!!document.querySelector("[role=dialog] [role=alert]")', 'a failed model save retains the editor')
@@ -1164,6 +1331,40 @@ app.on('window-all-closed',()=>app.quit());`
   await waitFor('!document.querySelector("[role=dialog]")', 'model editor dismisses by keyboard')
   assert.equal(await evaluate('document.body.style.overflow'), '', 'closing model windows releases scroll ownership')
 
+  // Detail and overview use the same confirmation. Never delete past a failed
+  // draft save, and never put a deleted credential back on a later autosave.
+  await evaluate(`window.modelsConfigSaveFailure = true; window.editProviderField('settings.apiKeyOptional', 'updated-fixture-secret')`)
+  await evaluate(`window.providerDeleteRow().querySelector('button').click()`)
+  await waitFor(`!!window.dialogButton('common.delete')`, 'detail opens the provider confirmation')
+  await evaluate(`window.dialogButton('common.delete').click()`)
+  await waitFor(`document.querySelector('[role=dialog] [role=alert]')?.textContent.includes(window.en['settings.providerSaveBeforeContinue'])`, 'a failed draft save blocks deletion')
+  assert.equal(await evaluate(`window.callsOf('deleteProvider')`), 0)
+  await evaluate(`window.modelsConfigSaveFailure = false; window.dialogButton('common.cancel').click()`)
+  await waitFor('!document.querySelector("[role=dialog]")', 'the draft remains editable after cancelling')
+  await evaluate(`document.querySelector('[data-provider-detail] button').click()`)
+  await waitFor(`!!window.deleteAction('Local fixture')`, 'custom provider can be deleted from the overview')
+  await evaluate('window.scaleInterface(true); new Promise(requestAnimationFrame)')
+  assert.ok(await evaluate(`['fixture-local', 'openrouter'].every(id => {
+    const row = window.connection(id);
+    return getComputedStyle(row).borderBottomWidth === '0px' && row.scrollWidth <= row.clientWidth + 1
+      && row.querySelector('.truncate').getBoundingClientRect().width > 0;
+  })`), 'adjacent provider labels and their actions fit the narrow window at maximum text size without dividers')
+  await evaluate(`window.scaleInterface(false); window.deleteFailure = true; window.deleteAction('Local fixture').click()`)
+  await waitFor(`!!window.dialogButton('common.delete')`, 'list opens provider confirmation')
+  await evaluate(`window.dialogButton('common.delete').click()`)
+  await waitFor(`document.querySelector('[role=dialog] [role=alert]')?.textContent.includes('Fixture cannot delete provider')`, 'delete errors are shown in the prompt')
+  assert.equal(await evaluate(`window.modelConfig.providers['fixture-local'].apiKey`), 'updated-fixture-secret', 'pending edits are saved first')
+  await evaluate(`window.deleteFailure = false; window.dialogButton('common.delete').click()`)
+  await waitFor(`!!window.finishDelete && window.dialogButton('common.delete').disabled && window.dialogButton('common.cancel').disabled`, 'pending deletion locks the confirmation')
+  assert.equal(await evaluate('window.deletedProvider'), 'fixture-local')
+  await evaluate(`window.finishDelete()`)
+  await waitFor(`!document.querySelector('[role=dialog]') && !window.connection('fixture-local') && !!window.connection('openrouter')`, 'only the confirmed connection is removed')
+  await evaluate(`window.openProvider('OpenRouter')`)
+  await waitFor(`!!window.providerField('settings.displayName')`, 'unrelated provider remains editable')
+  await evaluate(`window.editProviderField('settings.displayName', 'Unrelated')`)
+  await waitFor(`window.modelConfig.providers.openrouter?.name === 'Unrelated'`, 'a subsequent autosave succeeds')
+  assert.equal(await evaluate(`'fixture-local' in window.modelConfig.providers`), false, 'autosave does not restore deleted credentials')
+
   await evaluate(`window.openTab('Skills')`)
   const skillHeading = `[...document.querySelectorAll('[data-markdown] h1')].find(heading => heading.textContent === 'github — Skill body.')`
   await waitFor(`!!(${skillHeading})`, 'skill content renders as Markdown')
@@ -1171,7 +1372,7 @@ app.on('window-all-closed',()=>app.quit());`
     const style = getComputedStyle((${skillHeading}).closest('[data-markdown]').parentElement);
     return [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth, style.borderRadius];
   })()`)
-  assert.deepEqual(skillEdge, [...Array(4).fill(await frameWidth()), '20px'], 'the skills preview uses the multiline frame in squircle style')
+  assert.deepEqual(skillEdge, [...Array(4).fill(await frameWidth()), '16px'], 'the skills preview uses the multiline frame with the shared card radius')
 
   assert.deepEqual(exceptions, [], 'no renderer exceptions')
   console.log('PASS: settings tabs — lazy sections, persistent drafts, stable provider settings and immediate visibility under delayed responses')

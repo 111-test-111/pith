@@ -22,7 +22,8 @@ export function SpatialGrid({ node, values, areaLabel }: {
         const covered = r >= r0 && r < r1 && c >= c0 && c < c1
         return <rect key={index} x={c * cell + 1} y={r * cell + 1} width={cell - 2} height={cell - 2}
           data-grid-cell={selected ? 'center' : covered ? 'window' : undefined}
-          className={selected ? 'fill-primary' : covered ? 'fill-primary/30 stroke-primary/60' : 'fill-muted stroke-border/60'} />
+          vectorEffect="non-scaling-stroke" strokeWidth="var(--app-frame-width)" rx="var(--app-radius-detail)"
+          className={selected ? 'fill-primary' : covered ? 'fill-primary/25 stroke-primary/40' : 'fill-muted stroke-border'} />
       })}
     </svg>
   </figure>

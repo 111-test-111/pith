@@ -40,7 +40,9 @@ export const ScheduledSearchSelect = memo(function ScheduledSearchSelect({
       <ComboboxContent>
         <ComboboxList ariaLabel={label}>
           {visible.map((option) => (
-            <ComboboxItem key={option.value} value={option.value} textValue={option.label}>{option.label}</ComboboxItem>
+            <ComboboxItem key={option.value} value={option.value} textValue={option.label}>
+              <span className="block truncate" title={option.label}>{option.label}</span>
+            </ComboboxItem>
           ))}
           <ComboboxEmpty>{t('scheduledTasks.editor.noMatches')}</ComboboxEmpty>
         </ComboboxList>

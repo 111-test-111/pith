@@ -192,9 +192,9 @@ export function FileMediaPlayer({ path, kind }: { path: string; kind: 'audio' | 
             </Button></Tooltip>
             <RangeSlider value={muted ? 0 : Math.round(playback.volume * 100)} min={0} max={100} step={1} showTicks={false} onValueChange={changeVolume} aria-label={t('files.media.volume')} formatValueText={value => `${value}%`} className="h-6 min-w-0 flex-1" />
           </div>
-          <Select {...speedPopup} value={String(playback.rate)} onValueChange={changeRate} textClassName="text-xs" className="file-media-speed" disabled={!playback.ready}>
-            <SelectTrigger aria-label={t('files.media.speed')} className="gap-1 px-2 tabular-nums"><SelectValue /></SelectTrigger>
-            <SelectContent portal={!fullscreen} portalAlign="end" portalWidth={112} className={fullscreen ? 'left-auto w-28' : undefined}>
+          <Select fitOptions {...speedPopup} value={String(playback.rate)} onValueChange={changeRate} textClassName="text-xs tabular-nums" className="file-media-speed" disabled={!playback.ready}>
+            <SelectTrigger aria-label={t('files.media.speed')} className="gap-1 px-2"><SelectValue /></SelectTrigger>
+            <SelectContent portal={!fullscreen} portalAlign="end">
               <ul>{RATES.map(rate => <SelectItem key={rate} value={String(rate)} className="rounded-inner text-xs">{`${rate}×`}</SelectItem>)}</ul>
             </SelectContent>
           </Select>

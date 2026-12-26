@@ -36,7 +36,7 @@ import { useDiffWindow } from "@/lib/hooks/use-diff-window";
 import { codeLineHeight, useCodeFontSize } from "@/lib/typography";
 // local patch (pi-app): shared hunk layout and word-level marks.
 import { diffCodeText, diffGutterColumns, diffGutterWidth } from "@/lib/diff";
-import { diffDisplayRows, diffLineWidths, diffRowsInWindow, reanchorDiffRow, type DiffLayout, type DiffLineWidths, type DiffRow, type DiffSide, type WrappedDiff } from "@/lib/diff-layout";
+import { diffDisplayRows, diffLineWidths, diffRowLogicalId, diffRowsInWindow, reanchorDiffRow, type DiffLayout, type DiffLineWidths, type DiffRow, type DiffSide, type WrappedDiff } from "@/lib/diff-layout";
 import { DiffWrapRuler, useDiffWrap } from "@/lib/hooks/use-diff-wrap";
 import { diffInlineRanges, type DiffLinePair, type DiffRange } from "@/lib/diff-inline";
 import { useDiffStyle } from "@/lib/diff-style";
@@ -254,6 +254,24 @@ export function FileDiff({
   const selectedChange = useDiffNavigation({ handle: currentOpen && !streaming ? navigationRef : undefined,
     viewport: viewportRef, body: viewportRef, lines: parsedLines, rows, wrapped, rowHeight, virtual });
   const activeChange = currentChangeId ?? selectedChange;
+  // Every wrapped visual segment of the active logical row joins one frame:
+  // side borders on all segments, top/bottom only on the outer segments.
+  const segmentPositions = useMemo(() => {
+    type Pos = 'single' | 'start' | 'middle' | 'end' | undefined;
+    const positions: Pos[] = visible.map(() => undefined);
+    if (!activeChange) return positions;
+    let first = -1, last = -1;
+    for (let index = 0; index < visible.length; index++) {
+      if (diffRowLogicalId(visible[index]) === activeChange) {
+        if (first < 0) first = index;
+        last = index;
+      }
+    }
+    for (let index = first; first >= 0 && index <= last; index++) {
+      positions[index] = first === last ? 'single' : index === first ? 'start' : index === last ? 'end' : 'middle';
+    }
+    return positions;
+  }, [activeChange, visible]);
   const inlineRanges = useMemo(() => {
     if (!detailed || !currentOpen || streaming) return null;
     return diffInlineRanges(visible.flatMap(row => 'content' in row ? [row] : 'hidden' in row ? [] : [row.before, row.after].filter(line => line !== undefined)));
@@ -322,8 +340,9 @@ export function FileDiff({
     containIntrinsicSize: `auto ${rowHeight}px`,
   } : undefined;
   const hasHeaderAction = !headerless && Boolean(headerAction);
-  const renderLine = (line: FileDiffLine | undefined, key: string, side?: DiffSide) => {
-    if (!line) return <div key={key} data-diff-blank="" data-diff-row-id={key} aria-hidden="true" style={rowStyle} />;
+  const renderLine = (line: FileDiffLine | undefined, key: string, side?: DiffSide, currentPos?: 'single' | 'start' | 'middle' | 'end') => {
+    const currentAttrs = currentPos ? { 'data-diff-current': 'true', 'data-diff-current-pos': currentPos } : {};
+    if (!line) return <div key={key} data-diff-blank="" data-diff-row-id={key} aria-hidden="true" style={rowStyle} {...currentAttrs} />;
     if (line.type === "hunk") {
       return side === "after" ? <div key={key} data-diff-hunk-spacer="" aria-hidden="true" />
         : <div key={key} data-diff-hunk="" title={line.content}><code>{line.content}</code></div>;
@@ -332,13 +351,11 @@ export function FileDiff({
     const syntax = rowTokens?.get(line.source ?? line);
     const tokenStart = (syntax?.[0]?.offset ?? 0) + (line.sourceOffset ?? 0);
     const lineTokens = line.source ? sliceCodeTokens(syntax, tokenStart, tokenStart + line.content.length) : syntax;
-    return <div key={key} data-diff-row-id={key} data-diff-current={key === activeChange || undefined}
+    return <div key={key} data-diff-row-id={key} {...currentAttrs}
       data-diff-change={type === "context" ? undefined : type} style={rowStyle}
       className={cn(
         "grid min-h-[var(--app-line-code)]",
         side ? "grid-cols-[var(--diff-gutter)_1rem_minmax(0,1fr)]" : "grid-cols-[var(--diff-gutter)_var(--diff-gutter)_1rem_minmax(0,1fr)]",
-        // Paint above the opaque line-number gutters, which cover an inset shadow.
-        key === activeChange && "outline-1 -outline-offset-1 outline-action-fill",
       )}>
       {side !== "after" ? <span data-diff-number="" className="select-none pr-2 text-right tabular-nums text-text-secondary">{line.oldLine}</span> : null}
       {side !== "before" ? <span data-diff-number="" className="select-none pr-2 text-right tabular-nums text-text-secondary">{line.newLine}</span> : null}
@@ -349,8 +366,8 @@ export function FileDiff({
         className={cn("min-w-0 px-1.5", wrap ? "whitespace-break-spaces [overflow-wrap:anywhere]" : "whitespace-pre")} />
     </div>;
   };
-  const renderRow = (row: DiffRow, side?: DiffSide) => {
-    if (!('hidden' in row)) return renderLine('content' in row ? row : side ? row[side] : undefined, row.id, side);
+  const renderRow = (row: DiffRow, side?: DiffSide, index?: number) => {
+    if (!('hidden' in row)) return renderLine('content' in row ? row : side ? row[side] : undefined, row.id, side, index === undefined ? undefined : segmentPositions[index]);
     if (side === "after") return <div key={row.id} aria-hidden="true" className="h-[var(--app-line-code)] bg-background/40" />;
     const label = t('diff.expandContext', { count: row.hidden.length });
     return <Button key={row.id} type="button" variant="ghost" size="sm" data-diff-fold="" title={label}
@@ -471,11 +488,11 @@ export function FileDiff({
                       <div key={side} data-diff-side={side} role="region" aria-label={t(`diff.${side}`)} tabIndex={wrap ? undefined : 0}
                         style={widths ? { '--diff-side-width': widths[side] ? `calc(var(--diff-gutter) + 2rem + ${widths[side]}ch)` : undefined } as CSSProperties : undefined}
                         className="outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring">
-                        {visible.map(row => renderRow(row, side))}
+                        {visible.map((row, index) => renderRow(row, side, index))}
                       </div>
                     ))}
                   </div>
-                ) : visible.map(row => renderRow(row))}
+                ) : visible.map((row, index) => renderRow(row, undefined, index))}
               </div>
             </div>
           </div>

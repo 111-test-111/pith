@@ -211,7 +211,7 @@ function documents() {
     Bookmark: draw('M5.5 3h13v18L12 17l-6.5 4Z'),
     Article: draw('M2.5 8V18a2 2 0 0 0 4 0V4h15v14a2 2 0 0 1-2 2h-15M10 9h8M10 14h6'),
     Diff: draw('M3 6.5h8M13 17.5h8M17 13.5v8M3.5 20.5l17-17'),
-    DiffPlusMinus: draw('M2 7h9M6.5 2.5v9M13 17h9M8 22l8-20'),
+    DiffPlusMinus: draw('M2 7h9M6.5 2.5v9M13 17h9M4 20l16-16'),
     DiffSideBySide: pair,
     DiffStacked: rotate(pair, 90),
     NotebookPen: cut([book, pen, 'M8 7.5h7'], [book, pen]),

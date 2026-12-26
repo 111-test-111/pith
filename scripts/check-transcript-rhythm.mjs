@@ -140,11 +140,11 @@ const round = (timestamp, content) => ({ role: 'assistant', timestamp, content, 
 // round with a one-space text part in front of its hidden reasoning.
 const invisibleTurn = [
   { role: 'user', timestamp: 1, content: 'go' },
-  round(10, [{ type: 'text', text: ' ' }, thinking('plan'), call('t1', 'todo_write')]),
+  round(10, [{ type: 'text', text: ' ' }, thinking('先检查配置、日志，确认版本。然后核对依赖。'), call('t1', 'todo_write')]),
   result('t1', 'todo_write', 11),
-  round(20, [{ type: 'text', text: ' ' }, thinking('look'), call('g1', 'grep'), call('f1', 'find')]),
+  round(20, [{ type: 'text', text: ' ' }, thinking('Check e.g. app.ts, then test v1.2.3. Next step.'), call('g1', 'grep'), call('f1', 'find')]),
   result('g1', 'grep', 21), result('f1', 'find', 22),
-  round(30, [{ type: 'text', text: ' ' }, thinking('look more'), call('r1', 'read'), call('g2', 'grep')]),
+  round(30, [{ type: 'text', text: ' ' }, thinking('  \\n**Reviewing the results**\\r\\nAnother line.'), call('r1', 'read'), call('g2', 'grep')]),
   result('r1', 'read', 31), result('g2', 'grep', 32)
 ];
 // A real prose block between two tool rounds: the rows stay separate, and they
@@ -983,6 +983,7 @@ app.on('window-all-closed',()=>app.quit());`
   await pause(300)
   const invisible = await evaluate('window.rows()')
   assertRhythm(invisible, 'invisible separator')
+  assert.doesNotMatch(invisible.text, /先检查配置|Reviewing the results/, 'hidden reasoning has no preview')
   // `todo_write` is its own row (uncategorized), the four exploration calls are
   // one group: the invisible text blocks separate nothing, so the two grep/read
   // rounds merge into a single row.
@@ -1041,7 +1042,41 @@ app.on('window-all-closed',()=>app.quit());`
     2,
     'a VISIBLE reasoning row really does separate two tool runs'
   )
+  const previews = () => evaluate(`[...document.querySelectorAll('[data-content="text"] > [data-agent-trigger]')]
+    .map(trigger => trigger.innerText.replace(/^Reasoning\\s*/, ''))`)
+  const firstSentences = ['先检查配置、日志，确认版本。', 'Check e.g. app.ts, then test v1.2.3.', 'Reviewing the results']
+  assert.deepEqual(await previews(), firstSentences)
   await screenshot('reasoning-rows')
+
+  const streamReasoning = async (text) => {
+    await evaluate(`window.dispatchPiEvent({ type: 'message_update', message: {
+      role: 'assistant', timestamp: 40, changeScopeId: 'scope-a', content: [
+        { type: 'thinking', thinking: 'hidden', redacted: true },
+        { type: 'thinking', thinking: ' ' },
+        { type: 'thinking', thinking: ${JSON.stringify(text)} }
+      ]
+    } })`)
+    return (await previews()).at(-1)
+  }
+  assert.equal(await streamReasoning(''), '')
+  assert.equal(await streamReasoning('先问：“可以'), '先问：“可以')
+  assert.equal(await streamReasoning('先问：“可以吗？！”再继续。'), '先问：“可以吗？！”')
+  assert.equal(await streamReasoning('Check obj?.id and /api?q=1! Next.'), 'Check obj?.id and /api?q=1!')
+  assert.equal(await streamReasoning('中'.repeat(40)), '中'.repeat(40))
+  assert.equal(await streamReasoning('中'.repeat(41)), '中'.repeat(39) + '…')
+  assert.equal(await streamReasoning('reason '.repeat(12)), 'reason '.repeat(11).trimEnd() + '…')
+  assert.equal(await streamReasoning('中'.repeat(38) + '👩‍💻abc'), '中'.repeat(38) + '👩‍💻a…')
+  const narrow = await evaluate(`(() => {
+    document.querySelector('#fixture').style.width = '360px'
+    const trigger = [...document.querySelectorAll('[data-content="text"] > [data-agent-trigger]')].at(-1)
+    return { height: trigger.offsetHeight, fits: trigger.getBoundingClientRect().right <= trigger.parentElement.getBoundingClientRect().right }
+  })()`)
+  assert.deepEqual(narrow, { height: ROW_HEIGHT, fits: true }, 'the preview stays on one row in a narrow transcript')
+
+  await load('?case=reasoning&settled=1&instant=1&dark')
+  assert.equal(await evaluate(`window.openRow('Took')`), true)
+  assert.deepEqual(await previews(), firstSentences, 'the saved process has the same previews')
+  await screenshot('reasoning-rows-dark')
 
   // --- the reported trio: a read row, a bash row and a 3-call GROUP row
   await load('?case=mixed')
@@ -1086,6 +1121,7 @@ app.on('window-all-closed',()=>app.quit());`
   await pause(500)
   const afterOpen = await evaluate(`window.triggerGeometry('Reasoning')`)
   assert.equal(afterOpen.state, 'open', 'the reasoning row really did open')
+  assert.match((await evaluate(`window.rowBody('Reasoning')`)).text, /然后核对依赖。/, 'the body keeps later sentences')
   assert.ok(afterOpen.rowHeight > beforeOpen.rowHeight, `the body grew: ${JSON.stringify(afterOpen)}`)
   assert.equal(afterOpen.offset, 0, `opening moves nothing: the trigger is still flush with the row's top (${JSON.stringify(afterOpen)})`)
   assert.ok(
@@ -1306,7 +1342,7 @@ app.on('window-all-closed',()=>app.quit());`
   assert.equal(surfaces.bars[0], surfaces.bars[1], `both bars carry the same surface: ${surfaces.bars.join(' / ')}`)
   assert.ok(surfaces.image, 'the preview really holds an image')
   assert.equal(surfaces.image.radius, surfaces.image.step, `the picture takes the app's window-step radius: ${surfaces.image.radius} vs ${surfaces.image.step}`)
-  assert.equal(surfaces.image.shape, 'superellipse(2)', `the picture carries the app's corner shape: ${surfaces.image.shape}`)
+  assert.equal(surfaces.image.shape, 'superellipse(1.5)', `the picture carries the app's corner shape: ${surfaces.image.shape}`)
   assert.equal(surfaces.image.radius, '28px', 'the preview covers native window corners')
   await pause(400)
   await screenshot('image-preview')

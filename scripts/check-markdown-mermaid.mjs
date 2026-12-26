@@ -332,7 +332,7 @@ app.on('window-all-closed',()=>app.quit());`)
       assert.equal(first.shape,'div','rectangular frames use native CSS geometry')
       const appCorner=await page.getByRole('tab',{name:'Preview',exact:true}).evaluate(element=>getComputedStyle(element).getPropertyValue('corner-shape'))
       assert.equal(first.corner,appCorner,'the diagram uses the same native corner shape as the app')
-      assert.equal(first.corner,'superellipse(2)')
+      assert.equal(first.corner,'superellipse(1.5)')
       assert.notEqual(first.radius,'0px')
       if(kind==='sequence') {
         const [number,badge]=await inspect(['.sequenceNumber','marker[id$="-sequencenumber"] circle'])

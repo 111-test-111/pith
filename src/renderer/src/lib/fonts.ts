@@ -23,6 +23,7 @@ import { useSyncExternalStore } from 'react'
  * before first paint.
  */
 export interface FontSettings {
+  smoothing: 'auto' | 'antialiased' | 'subpixel-antialiased' | 'none'
   /** Interface family (or full family list); empty = the system sans-serif. */
   ui: string
   /** Monospace family (or full family list) for code; empty = system default. */
@@ -48,7 +49,7 @@ const MONO_STACK =
  * never be the default here. */
 const MATH_STACK = "'Pith Math', math"
 
-const DEFAULT_SETTINGS: FontSettings = { ui: '', mono: '', math: '' }
+const DEFAULT_SETTINGS: FontSettings = { ui: '', mono: '', math: '', smoothing: 'auto' }
 
 const STORAGE_KEY = 'pi-app:fonts'
 
@@ -111,7 +112,11 @@ function read(): FontSettings {
     // free-form family now, and both of them mean the sans-serif tail — exactly
     // what an empty field resolves to, so they reset rather than kept as text.
     const ui = typeof raw?.ui === 'string' && raw.ui !== 'sans' && raw.ui !== 'serif' ? raw.ui : ''
+    const smoothing = raw?.smoothing
     return {
+      smoothing: smoothing === 'antialiased' || smoothing === 'subpixel-antialiased' || smoothing === 'none'
+        ? smoothing
+        : 'auto',
       ui,
       mono: typeof raw?.mono === 'string' ? raw.mono : '',
       math: typeof raw?.math === 'string' ? raw.math : ''
@@ -123,6 +128,7 @@ function read(): FontSettings {
 
 function apply(settings: FontSettings): void {
   const root = document.documentElement
+  root.style.setProperty('-webkit-font-smoothing', settings.smoothing)
   root.style.setProperty('--app-font-ui', resolveUIFont(settings.ui))
   root.style.setProperty('--app-font-mono', resolveMonoFont(settings.mono, settings.ui))
   root.style.setProperty('--app-font-math', resolveMathFont(settings.math))
@@ -159,10 +165,15 @@ function set(patch: Partial<FontSettings>): void {
     /* persistence is best-effort; the in-memory value still applies */
   }
   if (applyTimer !== null) clearTimeout(applyTimer)
-  applyTimer = setTimeout(() => {
+  if (patch.smoothing !== undefined) {
     applyTimer = null
     apply(current)
-  }, APPLY_DEBOUNCE_MS)
+  } else {
+    applyTimer = setTimeout(() => {
+      applyTimer = null
+      apply(current)
+    }, APPLY_DEBOUNCE_MS)
+  }
   for (const listener of listeners) listener()
 }
 

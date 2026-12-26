@@ -171,7 +171,7 @@ pi.on('tool_result',e=>{if(e.toolName==='todo_write'&&e.input.todos[0]?.content=
     assert.equal(beside.error, undefined, JSON.stringify(beside))
     const besideUser = manager.getEntries().filter(entry => entry.type === 'message' && entry.message.role === 'user').at(-1)
     assert(beside.checkpoints.some(cp => cp.messageEntryId === besideUser.id), 'a checkpoint is captured while a sibling session only streams')
-    for (const kind of ['tool', 'process', 'subagent']) {
+    for (const kind of ['tool', 'process', 'subagent-start']) {
       const file = 'writer-' + kind + '.txt'
       await writeFile(join(project, file), 'WRITER BEFORE\n')
       const release = app.checkoutCoordinator.acquire(project, kind, join(temporary, 'writer-session.jsonl'))
@@ -230,6 +230,80 @@ pi.on('tool_result',e=>{if(e.toolName==='todo_write'&&e.input.todos[0]?.content=
       assert.equal(serialized.error, undefined)
     }
 
+    const childLease = app.checkoutCoordinator.acquire(project, 'subagent', '/fixture/child.jsonl')
+    try {
+      await session.prompt('Capture alongside a child model run')
+      const user = manager.getEntries().filter(e => e.type === 'message' && e.message.role === 'user').at(-1)
+      assert(value(await app.rewindList(managed.path)).checkpoints.some(cp => cp.messageEntryId === user.id))
+      for (const purpose of ['git', 'restore']) {
+        await assert.rejects(app.checkoutCoordinator.withExclusive(project, purpose, async () => assert.fail('live child must fence ' + purpose)), { code: 'busy' })
+      }
+    } finally { childLease() }
+
+    const withSnapshot = app.checkoutCoordinator.withSnapshot.bind(app.checkoutCoordinator)
+    const stuck = app.checkoutCoordinator.acquire(project, 'tool', sibling.path, { tool: 'edit' })
+    try {
+      app.checkoutCoordinator.withSnapshot = (cwd, operation, signal) => withSnapshot(cwd, operation, signal, 25)
+      await session.prompt('One turn without a backup')
+    } finally { stuck(); app.checkoutCoordinator.withSnapshot = withSnapshot }
+    const missed = manager.getEntries().filter(e => e.type === 'message' && e.message.role === 'user').at(-1)
+    const afterTimeout = value(await app.rewindList(managed.path))
+    assert.equal(afterTimeout.busy, false)
+    assert.equal(afterTimeout.error.capture.messageEntryId, missed.id)
+    assert.equal(afterTimeout.error.capture.tool, 'edit')
+    assert.equal(afterTimeout.error.capture.owner.name, sibling.session.sessionId.slice(-8))
+    assert(!afterTimeout.checkpoints.some(cp => cp.messageEntryId === missed.id))
+
+    const churn = await app.commandTasks.start({
+      cwd: project, sessionId: sibling.session.sessionId, sessionPath: sibling.path, toolCallId: 'churn',
+      shell: process.execPath, args: ['-e'], env: process.env, timeout: 15,
+      command: `
+        const fs = require('node:fs')
+        const timer = setInterval(() => {
+          if (!fs.existsSync('quiet')) return fs.appendFileSync('changing.txt', 'x')
+          clearInterval(timer)
+          console.log('stable')
+          setTimeout(() => {}, 10000)
+        }, 20)
+        console.log('ready')
+      `
+    })
+    try {
+      await until(() => app.commandTasks.output(sibling.path, churn.id).output.includes('ready'))
+      app.checkoutCoordinator.withSnapshot = (cwd, operation, signal) => withSnapshot(cwd, operation, signal, 650)
+      await session.prompt('Capture while files keep changing')
+      const changed = manager.getEntries().filter(e => e.type === 'message' && e.message.role === 'user').at(-1)
+      const duringWrites = value(await app.rewindList(managed.path))
+      assert.equal(duringWrites.error.capture.kind, 'unstable')
+      assert.equal(duringWrites.error.capture.taskId, churn.id)
+      assert.equal(duringWrites.error.capture.messageEntryId, changed.id)
+      assert(!duringWrites.checkpoints.some(cp => cp.messageEntryId === changed.id))
+      app.checkoutCoordinator.withSnapshot = withSnapshot
+      let retries = 0
+      app.rewindClient.call = async (...args) => {
+        try { return await originalCall(...args) }
+        catch (error) {
+          if (error.capture?.kind === 'unstable' && retries++ === 0) {
+            await writeFile(join(project, 'quiet'), '')
+            await until(() => app.commandTasks.output(sibling.path, churn.id).output.includes('stable'))
+          }
+          throw error
+        }
+      }
+      await session.prompt('Retry after writes stop but before the task exits')
+      assert(retries > 0)
+      const quiet = manager.getEntries().filter(e => e.type === 'message' && e.message.role === 'user').at(-1)
+      const stable = value(await app.rewindList(managed.path))
+      assert.equal(stable.error, undefined)
+      assert.equal(stable.checkpoints.filter(cp => cp.messageEntryId === quiet.id).length, 1)
+      assert.equal(stable.busy, true)
+      assert.equal(app.commandTasks.get(sibling.path, churn.id).status, 'running')
+    } finally {
+      app.rewindClient.call = originalCall
+      app.checkoutCoordinator.withSnapshot = withSnapshot
+      await app.commandTasks.stop(sibling.path, churn.id)
+    }
+
     const closingWriter = app.checkoutCoordinator.acquire(project, 'process', '/fixture/disposal-writer')
     const disposing = sibling.session.prompt('Dispose while waiting for capture')
     try {
@@ -252,14 +326,32 @@ pi.on('tool_result',e=>{if(e.toolName==='todo_write'&&e.input.todos[0]?.content=
     assert.equal(value(await app.rewindList(managed.path)).error, undefined, 'a later successful capture clears the sticky error')
   }
   {
-    const coordinator = new CheckoutCoordinator()
-    const writer = coordinator.acquire(project, 'process')
-    await assert.rejects(coordinator.withSnapshot(project, async () => assert.fail('must not capture active writes'), undefined, 30), error => error.code === 'busy', 'persistent writer contention has a bounded wait')
+    const coordinator = new CheckoutCoordinator(path => ({ name: 'Check settings', child: path === '/fixture/child' }))
+    const outer = coordinator.acquire(project, 'tool', '/fixture/child', { tool: 'bash' })
+    const writer = coordinator.acquire(project, 'process', '/fixture/child', { taskId: '1234' })
+    await assert.rejects(coordinator.withSnapshot(project, async () => assert.fail('must not capture active writes'), undefined, 30), error => {
+      const dto = error.dto()
+      assert.equal(dto.capture.kind, 'process')
+      assert.equal(dto.capture.taskId, '1234')
+      assert.deepEqual(dto.capture.owner, { name: 'Check settings', child: true })
+      assert.equal(dto.capture.waitMs, 30)
+      assert(!JSON.stringify(dto).includes('/fixture/child'))
+      return error.code === 'busy'
+    }, 'timeout identifies the underlying task without exposing paths')
+    outer()
+    const releaseCommand = coordinator.acquire(project, 'command', '/fixture/child', { taskId: 'managed' })
+    const mustBlock = () => assert.fail('a managed command cannot bypass an unrelated process or tool')
+    await assert.rejects(coordinator.withSnapshot(project, { checkpoint: mustBlock }, undefined, 10), e => e.capture.taskId === '1234')
     const controller = new AbortController()
     const cancelled = coordinator.withSnapshot(project, async () => assert.fail('must not capture after Stop'), controller.signal)
     await pause(20); controller.abort()
     await assert.rejects(cancelled, error => error.code === 'cancelled')
     writer()
+    const releaseEdit = coordinator.acquire(project, 'tool', '/fixture/child', { tool: 'edit' })
+    await assert.rejects(coordinator.withSnapshot(project, { checkpoint: mustBlock }, undefined, 10), e => e.capture.tool === 'edit')
+    releaseEdit()
+    await assert.rejects(coordinator.withSnapshot(project, mustBlock, undefined, 10), e => e.capture.taskId === 'managed')
+    releaseCommand()
     assert.equal(await coordinator.withSnapshot(project, async () => 'captured'), 'captured', 'timeout and cancellation release their waiters')
     const held = coordinator.acquire(project, 'tool')
     const closing = coordinator.withSnapshot(project, async () => assert.fail('must not capture after shutdown'))
@@ -467,7 +559,26 @@ pi.on('tool_result',e=>{if(e.toolName==='todo_write'&&e.input.todos[0]?.content=
     { type: 'toolCall', name: 'write', id: 'mixed-ignored', arguments: { path: 'ignored.txt', content: 'IGNORED AFTER\n' } },
     { type: 'toolCall', name: 'write', id: 'mixed-external', arguments: { path: skippedExternal, content: 'EXTERNAL AFTER\n' } }
   ] : [{ type: 'text', text: 'Done mixed changes' }]
-  await mixed.session.prompt('Change covered, excluded and external files');await mixed.rewind.idle()
+  const lock = join(mixedRoot, '.git', 'index.lock')
+  await writeFile(lock, 'owned by another Git operation')
+  const call = restarted.rewindClient.call.bind(restarted.rewindClient)
+  let locked = false
+  restarted.rewindClient.call = async (method, ...args) => {
+    try { return await call(method, ...args) }
+    catch (error) {
+      if (method === 'checkpoint' && error.capture?.kind === 'index-lock') {
+        locked = true
+        assert.equal(mixedStep, 0, 'no model call before the retry')
+        assert.equal(await readFile(lock, 'utf8'), 'owned by another Git operation')
+        await rm(lock)
+      }
+      throw error
+    }
+  }
+  try { await mixed.session.prompt('Change covered, excluded and external files'); await mixed.rewind.idle() }
+  finally { restarted.rewindClient.call = call }
+  assert(locked, 'a transient Git index lock was reported by the real worker')
+  assert.equal(value(await restarted.rewindList(mixed.path)).checkpoints.length, 1)
   const mixedCheckpoint = value(await restarted.rewindList(mixed.path)).checkpoints[0]
   const indexBefore = await readFile(join(mixedRoot, '.git', 'index'))
   git('add', 'file.txt')

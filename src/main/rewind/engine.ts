@@ -2,9 +2,11 @@ import type { RewindPatchDTO, RewindStatsDTO, RewindStatsTargetDTO, RewindUncove
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { mkdir, open, lstat, rename, unlink, rmdir, symlink, chmod, link } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, sep } from 'node:path'
 import { spawn } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
+import { setTimeout as delay } from 'node:timers/promises'
+import { isDeepStrictEqual } from 'node:util'
 import type { RewindCheckpointDTO, RewindChangeDTO, RewindMode, RewindOperationDTO, RewindPreviewDTO } from '../../shared/types'
 import { capture, checkParents, diskPath, gitEnvironment, scope } from './capture'
 import { PathIndex } from './paths'
@@ -103,11 +105,12 @@ export class RewindEngine {
     return { checkpoints, operations, pending: sorted.filter(tx => !['committed', 'rolled-back'].includes(tx.status)), bytes: all.reduce((sum, cp) => sum + cp.bytes, 0) }
   }
   checkpoint(...args: Parameters<RewindEngine['checkpointStored']>): Promise<RewindCheckpointDTO> { return this.withStorage(() => this.checkpointStored(...args)) }
-  private async checkpointStored(cwd: string, options: { sessionId: string; trigger: RewindCheckpointDTO['trigger']; messageTimestamp?: number; entryId: string | null; description?: string }): Promise<RewindCheckpointDTO> {
+  private async checkpointStored(cwd: string, options: { sessionId: string; trigger: RewindCheckpointDTO['trigger']; messageTimestamp?: number; entryId: string | null; description?: string }, verify = false): Promise<RewindCheckpointDTO> {
     if (options.trigger !== 'before-turn') throw new RewindFailure('unsupported')
     const { root, dir } = await this.directory(cwd)
     await this.assertNoPending(dir)
-    const snapshot = await capture(root, this.blobs, dir, false, await this.omissions(dir))
+    const omit = await this.omissions(dir)
+    const snapshot = verify ? await this.captureStable(root, dir, omit) : await capture(root, this.blobs, dir, false, omit)
     const existing = (await this.headers<Checkpoint, RewindCheckpointDTO & { stateDigest: string }>(join(dir, 'checkpoints'), cp => ({ ...checkpointDTO(cp), stateDigest: cp.snapshot.digest }))).filter(cp => cp.sessionId === options.sessionId).sort((a, b) => b.timestamp - a.timestamp)
     // Every user turn keeps its own anchor, even when bytes are unchanged.
     // CAS dedupes bytes; timepoints must not be deduped across messages.
@@ -118,6 +121,30 @@ export class RewindEngine {
     await atomicJson(join(dir, 'checkpoints', `${cp.id}.json`), cp)
     for (const old of existing.slice(49)) await unlink(join(dir, 'checkpoints', `${old.id}.json`))
     return checkpointDTO(cp)
+  }
+  /** Managed commands may keep running. Compare the entire snapshot,
+   * including exclusions, split indexes and staged entries outside the
+   * ordinary digest. Each scan also rechecks file identities and inventory.
+   * Only failures here, before manifest publication, are safe to retry. */
+  private async captureStable(root: string, dir: string, omit: Set<string>): Promise<Snapshot> {
+    try {
+      const first = await capture(root, this.blobs, dir, false, omit)
+      await delay(200)
+      const second = await capture(root, this.blobs, dir, false, omit)
+      if (second.git && await exists(join(dirname(second.git.indexPath), 'index.lock'))) {
+        throw new RewindFailure('busy', [], undefined, { kind: 'index-lock' })
+      }
+      if (first.root !== root || !isDeepStrictEqual(first, second)) throw new RewindFailure('changed')
+      return second
+    } catch (error) {
+      // A workspace entry can disappear between lstat and open. Do not
+      // turn a missing storage file or executable into a contention retry.
+      const path = (error as NodeJS.ErrnoException).path
+      if ((error instanceof RewindFailure && error.code === 'changed') || (isMissing(error) && path?.startsWith(root + sep))) {
+        throw new RewindFailure('busy', [], undefined, { kind: 'unstable' })
+      }
+      throw error
+    }
   }
   bindMessage(cwd: string, sessionId: string, checkpointId: string, entryId: string): Promise<void> {
     return this.withStorage(async () => {
@@ -132,7 +159,7 @@ export class RewindEngine {
   private async assertNoPending(dir: string): Promise<void> {
     const pending = (await this.headers<Transaction, RewindOperationDTO>(join(dir, 'transactions'), operationDTO)).find(tx => !['committed', 'rolled-back'].includes(tx.status))
     if (pending) throw new RewindFailure('recovery', [], pending.id)
-    if (await exists(join(dir, 'restore.lock'))) throw new RewindFailure('busy')
+    if (await exists(join(dir, 'restore.lock'))) throw new RewindFailure('busy', [], undefined, { kind: 'restore-lock' })
   }
   private async loadCheckpoint(dir: string, sessionId: string, id: string, root: string): Promise<Checkpoint> {
     if (!validId(id)) throw new RewindFailure('missing')

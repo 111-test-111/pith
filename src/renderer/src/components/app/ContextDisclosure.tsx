@@ -20,7 +20,7 @@ export function ContextDisclosure({ kind, title, open, onToggle, stats, action, 
     <section className="min-w-0" {...{ [`data-context-${kind}`]: true }}>
       <div className="flex flex-wrap items-center gap-x-3">
         <Button variant="ghost" size="sm" id={toggleId}
-          className="h-auto min-h-8 min-w-0 flex-auto justify-start gap-1.5 whitespace-normal px-0 py-1.5 text-left text-sm hover:bg-transparent"
+          className="h-auto min-h-8 min-w-0 flex-auto justify-start gap-1.5 whitespace-normal px-0 py-1.5 text-left text-sm hover:bg-transparent active:bg-transparent"
           aria-expanded={open} aria-controls={id} onClick={onToggle}>
           <ChevronRight aria-hidden="true" className={cn('size-3 shrink-0', open && 'rotate-90')} />
           {title}

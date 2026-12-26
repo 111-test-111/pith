@@ -128,9 +128,9 @@ try {
   const checkout = new CheckoutCoordinator()
   const checkoutEnter = checkout.enter.bind(checkout)
   let waitingForProcess
-  checkout.enter = (cwd, kind, path, abort) => {
-    if (kind === 'process') waitingForProcess?.resolve()
-    return checkoutEnter(cwd, kind, path, abort)
+  checkout.enter = (cwd, kind, ...args) => {
+    if (kind === 'command') waitingForProcess?.resolve()
+    return checkoutEnter(cwd, kind, ...args)
   }
   let includeContextFiles = true
   const openRunner = () => createRoomRunner({ directory, workspace: async () => workspace, runtime: async () => runtime,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { ArrowRight, CheckCircle2, KeyRound, Loader2, RefreshCw, Search } from '@/lib/icons'
+import { CheckCircle2, KeyRound, Loader2, Pencil, RefreshCw, Search, Trash2 } from '@/lib/icons'
 import { Button } from '@/components/motion/button'
 import { Input } from '@/components/motion/input'
 import { Tooltip } from '@/components/motion/tooltip'
@@ -15,7 +15,7 @@ import { useModelsConfig } from './providers/use-models-config'
 import { ProviderDetail } from './providers/ProviderDetail'
 import { AddProviderMenu } from './providers/AddProviderMenu'
 import { CustomProviderView } from './providers/CustomProviderView'
-import { ProviderNotice } from './providers/ProviderUi'
+import { ProviderDialog, ProviderNotice } from './providers/ProviderUi'
 import { SettingsHeader } from './SettingsHeader'
 import { SettingsGroup, SettingsRow } from './SettingsRow'
 
@@ -40,6 +40,10 @@ export function ProvidersSection() {
   const [readError, setReadError] = useState<string | null>(null)
   const [selection, setSelection] = useState<string | null>(null)
   const [addingCustom, setAddingCustom] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<ProviderDTO | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const cancelDeleteRef = useRef<HTMLButtonElement>(null)
   const [query, setQuery] = useState('')
   const cfg = useModelsConfig()
   const reduce = useReducedMotion()
@@ -75,6 +79,36 @@ export function ProvidersSection() {
 
   useEffect(() => { void refresh() }, [refresh])
   useEffect(() => { if (cfg.savedAt > 0) void refresh() }, [cfg.savedAt, refresh])
+
+  const requestDelete = (provider: ProviderDTO) => {
+    setDeleteError(null)
+    setDeleteTarget(provider)
+  }
+
+  const deleteProvider = async () => {
+    if (!deleteTarget || deleting) return
+    setDeleting(true)
+    setDeleteError(null)
+    try {
+      // Finish outstanding whole-file edits before removing the entry on disk.
+      if (!await cfg.flush()) {
+        setDeleteError(t('settings.providerSaveBeforeContinue'))
+        return
+      }
+      try {
+        await window.pi.deleteProvider(deleteTarget.id)
+        setSelection(null)
+      } finally {
+        // Even a partial failure can change credentials or the on-disk draft.
+        await Promise.all([cfg.reload(), refresh()])
+      }
+      setDeleteTarget(null)
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setDeleting(false)
+    }
+  }
 
   const applyDefaultModel = async (model: ModelDTO) => {
     try {
@@ -145,7 +179,7 @@ export function ProvidersSection() {
           {selected ? (
             <ProviderDetail
               provider={selected} config={cfg.config} mutate={cfg.mutate} flush={cfg.flush}
-              savedAt={cfg.savedAt} saving={cfg.saving} onBack={goBack} onRefresh={refresh}
+              savedAt={cfg.savedAt} saving={cfg.saving} onBack={goBack} onRefresh={refresh} onDelete={requestDelete}
             />
           ) : addingCustom ? (
             <CustomProviderView
@@ -170,35 +204,57 @@ export function ProvidersSection() {
                 </>}
               />
 
-              <SettingsGroup divided={false} title={t('settings.providerConnections')} description={t('settings.providerConnectionsHint')}>
-                {configured.length > 0 ? (
-                  <div className="pb-2">
-                    <Input value={query} onChange={setQuery} leftIcon={<Search />} classNames={{ input: 'text-sm' }}
-                      placeholder={t('settings.searchProviders')} aria-label={t('settings.searchProviders')} />
-                  </div>
+              <SettingsGroup
+                divided={false}
+                title={t('settings.providerConnections')}
+                description={t('settings.providerConnectionsHint')}
+                actions={configured.length > 0 ? (
+                  <Input
+                    type="search"
+                    classNames={{ input: 'text-sm' }}
+                    aria-label={t('settings.searchProviders')}
+                    placeholder={t('settings.searchProviders')}
+                    value={query}
+                    onChange={setQuery}
+                    leftIcon={<Search />}
+                    spellCheck={false}
+                    autoComplete="off"
+                    className="w-56 max-w-full"
+                  />
                 ) : null}
-                <div className="divide-y divide-border/70">
+              >
+                <div>
                   {shown.map(provider => (
-                    <Button
-                      key={provider.id}
-                      data-provider-connection={provider.id}
-                      variant="ghost"
-                      className="h-auto w-full min-w-0 justify-start gap-3 rounded-control px-3 py-3.5 text-left"
-                      aria-label={t('settings.viewProvider', { name: provider.name })}
-                      onClick={() => setSelection(provider.id)}
-                    >
-                      <ProviderIcon providerId={provider.id} name={provider.name} size={18} />
-                      <span className="min-w-0 flex-1 truncate text-foreground">{provider.name}</span>
-                      {provider.custom && !provider.builtin ? (
-                        <span className="shrink-0 rounded-capsule bg-muted px-1.5 py-0.5 text-micro text-muted-foreground">{t('settings.providerCustomBadge')}</span>
-                      ) : null}
-                      <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">{t('settings.providerModelCount', { count: provider.modelCount })}</span>
-                      <span className={'flex shrink-0 items-center gap-1.5 text-xs font-normal ' + (provider.authenticated ? 'text-success-text' : 'text-muted-foreground')}>
-                        {provider.authenticated ? <CheckCircle2 className="size-3.5" /> : <KeyRound className="size-3.5" />}
-                        {t(provider.authenticated ? 'auth.connected' : 'settings.providerNeedsSetup')}
-                      </span>
-                      <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
-                    </Button>
+                    <div key={provider.id} data-provider-connection={provider.id} className="flex min-w-0 items-center gap-3 py-2">
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                        <div className="flex min-w-0 flex-[1_1_10rem] items-center gap-2">
+                          <ProviderIcon providerId={provider.id} name={provider.name} size={18} />
+                          <span className="truncate text-sm text-foreground" title={provider.name}>{provider.name}</span>
+                          {provider.custom && !provider.builtin ? (
+                            <span className="shrink-0 rounded-capsule bg-muted px-1.5 py-0.5 text-micro text-muted-foreground">{t('settings.providerCustomBadge')}</span>
+                          ) : null}
+                        </div>
+                        <span className="text-xs tabular-nums text-muted-foreground">{t('settings.providerModelCount', { count: provider.modelCount })}</span>
+                        <span className={'flex items-center gap-1.5 text-xs ' + (provider.authenticated ? 'text-success-text' : 'text-muted-foreground')}>
+                          {provider.authenticated ? <CheckCircle2 className="size-3.5" /> : <KeyRound className="size-3.5" />}
+                          {t(provider.authenticated ? 'auth.connected' : 'settings.providerNeedsSetup')}
+                        </span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <Tooltip content={t('settings.viewProvider', { name: provider.name })}>
+                          <Button variant="ghost" size="icon" aria-label={t('settings.viewProvider', { name: provider.name })}
+                            onClick={() => setSelection(provider.id)}>
+                            <Pencil className="size-4" />
+                          </Button>
+                        </Tooltip>
+                        <Tooltip content={t('settings.deleteNamedProvider', { name: provider.name })}>
+                          <Button variant="destructive" size="icon" aria-label={t('settings.deleteNamedProvider', { name: provider.name })}
+                            className="text-muted-foreground hover:text-destructive" disabled={!cfg.config} onClick={() => requestDelete(provider)}>
+                            <Trash2 className="size-4" />
+                          </Button>
+                        </Tooltip>
+                      </div>
+                    </div>
                   ))}
                   {loading && configured.length === 0 ? (
                     <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
@@ -227,8 +283,7 @@ export function ProvidersSection() {
                       unknownModelLabel={(slot.id === 'vision' ? visionValue : slot.id === 'naming' ? namingValue : defaultValue) ?? undefined}
                       panelId={'default-model-picker-' + slot.id}
                       textClassName="text-sm"
-                      className="w-full min-w-0"
-                      triggerClassName="w-full"
+                      fluidLabels
                       disabled={slot.reserved || (slot.id === 'vision' && (loading || visionSaving)) || (slot.id === 'naming' && (loading || namingSaving))}
                       portal
                     />
@@ -239,6 +294,21 @@ export function ProvidersSection() {
           )}
         </motion.div>
       </AnimatePresence>
+
+      <ProviderDialog open={!!deleteTarget} onClose={() => setDeleteTarget(null)} busy={deleting}
+        title={t('settings.confirmDeleteProviderTitle')} initialFocusRef={cancelDeleteRef} className="max-w-md"
+        footer={<div className="flex justify-end gap-2">
+          <Button ref={cancelDeleteRef} variant="ghost" size="sm" disabled={deleting} onClick={() => setDeleteTarget(null)}>{t('common.cancel')}</Button>
+          <Button variant="destructive" size="sm" disabled={deleting || !cfg.config} onClick={() => void deleteProvider()}>
+            {deleting ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}{t('common.delete')}
+          </Button>
+        </div>}
+      >
+        <p className="break-words leading-ui text-muted-foreground">
+          {deleteTarget && t('settings.confirmDeleteProviderMessage', { name: deleteTarget.name })}
+        </p>
+        {deleteError ? <div className="mt-3"><ProviderNotice tone="error">{deleteError}</ProviderNotice></div> : null}
+      </ProviderDialog>
     </div>
   )
 }

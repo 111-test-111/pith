@@ -61,6 +61,15 @@ export const ReviewPane = memo(function ReviewPane({ store, focusTurnId, onSelec
     [messages, cwd, executionOpenings, unsettledScopeId]
   )
 
+  // Reserve the widest pair of monospace totals so switching turns cannot
+  // move the picker or its chevron. The two counts have a gap only as a pair.
+  const totals = useMemo(() => turns.map(turn => sumWrittenFileStats(turn.files)), [turns])
+  const countWidth = useMemo(() => totals.reduce((width, stats) => {
+    const added = stats?.added ? `+${stats.added}` : ''
+    const removed = stats?.removed ? `−${stats.removed}` : ''
+    return Math.max(width, added.length + removed.length + (added && removed ? 1 : 0))
+  }, 0), [totals])
+
   const [localSelectedId, setLocalSelectedId] = useState(focusTurnId)
   const selectedId = onSelectTurn ? focusTurnId : localSelectedId
   const setSelectedId = onSelectTurn ?? setLocalSelectedId
@@ -111,7 +120,7 @@ export const ReviewPane = memo(function ReviewPane({ store, focusTurnId, onSelec
     )
   }
 
-  const stats = sumWrittenFileStats(turn.files)
+  const stats = totals[index]
   const collapseKey = (file: WrittenFile) => `${turn.id}:${file.filePath}`
   const allCollapsed = turn.files.every((file) => collapsed[collapseKey(file)])
 
@@ -135,18 +144,17 @@ export const ReviewPane = memo(function ReviewPane({ store, focusTurnId, onSelec
           onOpenChange={open => { setPickerOpen(open); if (open) setPickerOpened(true) }} textClassName="text-xs" className="min-w-0 flex-1">
           <SelectTrigger aria-label={t('review.selectTurn')} className="app-picker-hover-frame gap-1 px-1.5">
             <span className="shrink-0 tabular-nums text-muted-foreground">{t('review.turnCounter', { n: index + 1, total: turns.length })}</span>
-            <span className="min-w-0 flex-1 truncate text-left">{turn.prompt}</span>
+            <span className="min-w-0 flex-1 truncate text-left" title={turn.prompt ?? undefined}>{turn.prompt}</span>
           </SelectTrigger>
-          {pickerOpened ? <SelectContent portal className="@container/turns [&>div]:p-1.5">
+          {pickerOpened ? <SelectContent portal className="[&>div]:p-1.5">
             <FadeScroll className="max-h-[min(50vh,22rem)]" contentClassName="pr-0">
               <ul ref={turnOptions} onKeyDown={navigateTurnOptions}>
                 {turns.map((option, number) => {
                   const label = t('review.noPrompt', { n: number + 1 }) + (option.prompt ? ' · ' + option.prompt : '')
                   return <SelectItem key={option.id} value={String(option.id)} className={PANE_PICKER_ROW}>
-                    <span className="flex min-w-0 flex-1 items-center gap-2" title={label}>
+                    <span className="flex min-w-0 flex-1 items-center gap-2 whitespace-nowrap" title={label}>
                       <span className="min-w-0 flex-1 truncate">{label}</span>
-                      <span className="hidden shrink-0 text-caption text-muted-foreground @min-[280px]/turns:inline">{t('review.fileCount', { count: option.files.length })}</span>
-                      <ReviewLineCounts stats={sumWrittenFileStats(option.files)} />
+                      <ReviewLineCounts stats={totals[number]} />
                     </span>
                   </SelectItem>
                 })}
@@ -154,7 +162,9 @@ export const ReviewPane = memo(function ReviewPane({ store, focusTurnId, onSelec
             </FadeScroll>
           </SelectContent> : null}
         </Select>
-        <div className="hidden @min-[340px]/sidebar-pane:block"><ReviewLineCounts stats={stats} /></div>
+        <div className="hidden shrink-0 justify-end font-mono text-xs @min-[340px]/sidebar-pane:flex" style={{ width: `${countWidth}ch` }}>
+          <ReviewLineCounts stats={stats} />
+        </div>
         <Tooltip content={t('review.nextTurn')}>
           <Button
             variant="ghost"

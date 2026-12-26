@@ -500,7 +500,7 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
       assert.notEqual(cell.frame.backgroundColor, light.frame.backgroundColor, variant + ': surface follows dark mode')
       assert.notEqual(cell.color, light.color, variant + ': tokens follow dark mode')
     }
-    const shape = 'superellipse(2)'
+    const shape = 'superellipse(1.5)'
     assert.equal(cell.frame.cornerShape, shape, variant + ': code paints continuous corners')
     assert.equal(outputImage.frame.cornerShape, shape, variant + ': images paint continuous corners')
     await capture('notebook-' + variant)
@@ -551,6 +551,16 @@ app.on('window-all-closed',()=>app.quit());`, resolveDir: repo, loader: 'ts' }, 
   // folded, and an empty container renders inline.
   assert.ok(!(await paneText()).includes('bottom'), 'a depth-2 container starts folded')
   assert.ok(await evaluate(`[...document.querySelectorAll('[data-json-entry]')].some(n=>n.textContent.includes('{}'))`), 'an empty object renders inline')
+  // Count badges are centred on their row and chevron rather than pushed down by baseline line-box slack.
+  const badgeCenters = await evaluate(`Array.from(document.querySelectorAll('[data-json-count]')).slice(0, 6).map(badge => {
+    const btn = badge.closest('button').getBoundingClientRect(), box = badge.getBoundingClientRect();
+    const icon = badge.closest('button').querySelector('svg').getBoundingClientRect();
+    return { rowOffset: Math.abs(box.top + box.height / 2 - (btn.top + btn.height / 2)), iconOffset: Math.abs(box.top + box.height / 2 - (icon.top + icon.height / 2)) };
+  })`)
+  assert.ok(badgeCenters.length > 0, 'open containers render count badges')
+  for (const center of badgeCenters) {
+    assert.ok(center.rowOffset <= 0.5 && center.iconOffset <= 0.5, 'count badge is vertically centred on its row and chevron: ' + JSON.stringify(center))
+  }
   // A long string folds behind its button and unfolds on demand.
   assert.ok(!(await paneText()).includes('x'.repeat(600)), 'a long string is folded')
   await click('[data-json-string]')

@@ -169,18 +169,29 @@ try {
   assert.ok(statCards.every((card) => /Requests|Est\. cost/.test(card.label)), 'two range summary cards, no duplicated total: ' + JSON.stringify(statCards))
   assert.ok(statCards.some((card) => card.label === 'Requests' && /3/.test(card.text)), 'and the request count rolls in: ' + JSON.stringify(statCards))
   await evaluate(`document.querySelectorAll('[role="tooltip"]').forEach((tip)=>tip.remove())`)
-  const rangeTabs = await evaluate(`(()=>{
-    const texts=['7d','30d','MTD','Last month','All'];
-    return [...document.querySelectorAll('[role="tab"]')].filter(t=>texts.includes(t.textContent.trim()))
-      .map(t=>({label:t.textContent.trim(),selected:t.getAttribute('aria-selected')==='true'}));
-  })()`)
-  assert.equal(rangeTabs.length, 5, 'the usage range switcher renders every range: ' + JSON.stringify(rangeTabs))
-  assert.equal(rangeTabs.filter(tab => tab.selected).length, 1, 'one range is selected: ' + JSON.stringify(rangeTabs))
+  await evaluate(`document.querySelector('[aria-label="Time range"]').click()`)
+  const rangeOptions = '[role="listbox"][aria-hidden="false"] [role="option"]'
+  await waitFor(`document.querySelectorAll('${rangeOptions}').length === 5`)
+  const ranges = await evaluate(`[...document.querySelectorAll('${rangeOptions}')]
+    .map(item=>({label:item.textContent.trim(),selected:item.getAttribute('aria-selected')==='true'}))`)
+  assert.deepEqual(ranges.map(item => item.label), ['7d','30d','MTD','Last month','All'])
+  assert.equal(ranges.filter(item => item.selected).length, 1, 'one range is selected')
 
-  // The stacked areas draw themselves in through the animated clip: switching
-  // the range remounts the chart — sampled at the next animation frame the
-  // reveal is still at its start (the click's remount lands between frames).
-  const revealStart = await evaluate(`(async()=>{const btn=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='All');btn.click();await new Promise(requestAnimationFrame);const svg=document.querySelector('svg linearGradient').closest('svg');const rect=svg.querySelector('clipPath rect');return {svgWidth:svg.getBoundingClientRect().width,clip:rect?rect.getAttribute('width'):null}})()`)
+  // Sample the remount before the first animation frame advances the clip.
+  const revealStart = await evaluate(`new Promise((resolve, reject) => {
+    const clip = () => document.querySelector('svg linearGradient').closest('svg').querySelector('clipPath rect');
+    const previous = clip();
+    const observer = new MutationObserver(() => {
+      const rect = clip();
+      if (!rect || rect === previous) return;
+      observer.disconnect();
+      clearTimeout(timeout);
+      resolve({svgWidth:rect.closest('svg').getBoundingClientRect().width, clip:rect.getAttribute('width')});
+    });
+    const timeout = setTimeout(() => { observer.disconnect(); reject(new Error('Chart did not remount')) }, 3000);
+    observer.observe(document.body, {childList:true, subtree:true});
+    [...document.querySelectorAll('${rangeOptions}')].find(b=>b.textContent.trim()==='All').click();
+  })`)
   assert.ok(revealStart.clip !== null && parseFloat(revealStart.clip) < revealStart.svgWidth * 0.5, `the stack draws in from the left: ${JSON.stringify(revealStart)}`)
   await pause(1200)
   const revealDone = await evaluate(`(()=>{const svg=document.querySelector('svg linearGradient').closest('svg');const rect=svg.querySelector('clipPath rect');return {svgWidth:svg.getBoundingClientRect().width,clip:rect.getAttribute('width')}})()`)

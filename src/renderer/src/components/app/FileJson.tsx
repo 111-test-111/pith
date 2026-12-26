@@ -183,7 +183,7 @@ function RowView({ row, onToggle, onMore }: { row: Row; onToggle: (path: string,
       {row.name !== null ? <Key name={row.name} indexed={row.indexed} /> : null}
       <span>{row.isArray ? '[' : '{'}</span>
       {row.open
-        ? <span data-json-count className="shrink-0 rounded-detail bg-json-hover px-1 text-micro leading-ui-tight text-json-icon">{label}</span>
+        ? <span data-json-count className="inline-flex shrink-0 items-center self-center rounded-detail bg-json-hover px-1 py-0.5 text-micro leading-none text-json-icon">{label}</span>
         : <span className="shrink-0"><span className="text-json-icon">… {label}</span> {row.isArray ? ']' : '}'}</span>}
     </button>
   }

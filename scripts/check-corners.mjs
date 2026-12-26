@@ -241,16 +241,16 @@ app.on('window-all-closed',()=>app.quit());`)
     const capture = await send('Page.captureScreenshot', clip ? { clip } : undefined)
     await writeFile(join(process.env.PI_CORNERS_SCREENSHOT_DIR, name + '.png'), Buffer.from(capture.data, 'base64'))
   }
-  // Hit testing distinguishes the real painted squircle from a circular inset
-  // mask even when getComputedStyle(element).cornerShape claims "squircle".
+  // Hit testing distinguishes the real painted superellipse from a circular
+  // inset mask even when getComputedStyle(element).cornerShape claims its shape.
   const beginFrames = async selector => evaluate(`(()=>{
     window.cornerFrames=[];window.cornerSampling=true;
     function sample(){if(!window.cornerSampling)return;
       const e=document.querySelector(${JSON.stringify(selector)});
       if(e){const c=getComputedStyle(e),r=e.getBoundingClientRect(),radius=parseFloat(c.borderTopLeftRadius)*r.width/e.offsetWidth;
-        // .22r is inside a superellipse(2), but OUTSIDE a circular arc.
+        // .25r is inside superellipse(1.5), but OUTSIDE a circular arc.
         // Probe every corner: a stale longhand on just one corner must fail.
-        const inset=Math.max(.1,radius*.22);
+        const inset=Math.max(.1,radius*.25);
         const inside=[[r.left+inset,r.top+inset],[r.right-inset,r.top+inset],
           [r.left+inset,r.bottom-inset],[r.right-inset,r.bottom-inset]].map(([x,y])=>{
             const hit=document.elementFromPoint(x,y);return e===hit||e.contains(hit)});
@@ -259,7 +259,7 @@ app.on('window-all-closed',()=>app.quit());`)
       requestAnimationFrame(sample)}requestAnimationFrame(sample);
   })()`)
   const endFrames = async () => evaluate('window.cornerSampling=false;window.cornerFrames')
-  const shape = 'superellipse(2)'
+  const shape = 'superellipse(1.5)'
   const assertCorners = async (selector, radius, shape, label, pseudo = '') => {
     const corners = await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)throw new Error('Missing corner probe: '+${JSON.stringify(selector)});const s=getComputedStyle(e,${JSON.stringify(pseudo)});return ['top-left','top-right','bottom-left','bottom-right'].map(c=>[s.getPropertyValue('border-'+c+'-radius'),s.getPropertyValue('corner-'+c+'-shape')])})()`)
     assert.deepEqual(corners, Array.from({ length: 4 }, () => [radius, shape]), label + ': all four radii and shapes')
@@ -270,12 +270,12 @@ app.on('window-all-closed',()=>app.quit());`)
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }] })
     await send('Page.navigate', { url })
     await ready(); await pause(350)
-    assert.equal(await evaluate('CSS.supports("corner-shape","squircle")'), true)
+    assert.equal(await evaluate('CSS.supports("corner-shape","superellipse(1.5)")'), true)
     for (const dark of [false, true]) {
       const theme = dark ? 'dark' : 'light'
       await evaluate(`document.documentElement.classList.toggle('dark',${dark})`)
       for (const selector of ['#primary', '#segment [aria-selected="true"]', '[data-slot="message-bubble"] .rounded-inherit']) {
-        assert.equal(await style(selector, 'corner-shape'), 'superellipse(2)', selector + ': continuous corners')
+        assert.equal(await style(selector, 'corner-shape'), shape, selector + ': continuous corners')
       }
       assert.equal(await style('#status-dot', 'corner-shape'), 'superellipse(1)', '#status-dot: true circles stay circular')
       assert.equal(await evaluate('getComputedStyle(document.getElementById("pseudo"),"::before").cornerShape'), 'superellipse(1)', 'pseudo-element full-round utility')
@@ -283,11 +283,11 @@ app.on('window-all-closed',()=>app.quit());`)
       for (const selector of ['#md-case [data-slot="message-bubble"] code', '#md-plain code']) {
         assert.equal(await style(selector, 'border-top-left-radius'), innerRadius, selector + ': inline code takes the theme inner radius')
         assert.equal(await style(selector, 'border-bottom-right-radius'), innerRadius, selector + ': every inline code corner')
-        assert.equal(await style(selector, 'corner-shape'), 'superellipse(2)', selector + ': continuous corner shape')
+        assert.equal(await style(selector, 'corner-shape'), shape, selector + ': continuous corner shape')
         assert.notEqual(await style(selector, 'background-color'), 'rgba(0, 0, 0, 0)', selector + ': inline code paints its own box')
         assert.equal(await evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return r.width>0&&r.height>0})()`), true, selector + ': inline code has a box')
       }
-      const expected = { detail: '4px', inner: '10px', item: '14px', card: '20px', window: '28px', capsule: '9999px' }
+      const expected = { detail: '4px', inner: '8px', item: '12px', card: '16px', window: '28px', capsule: '9999px' }
       for (const [selector, radius] of [
         ['#primary', expected.item], ['.lab-field', expected.item],
         ['.lab-multiline', expected.card], ['form:has([aria-label="Send prompt"])', expected.card],
@@ -356,7 +356,7 @@ app.on('window-all-closed',()=>app.quit());`)
       )
       assert.ok(pillIndicator.radius < Math.min(pillIndicator.width, pillIndicator.height) / 2, 'the pill indicator keeps small rounded corners, not semicircular ends (radius ' + pillIndicator.radius + ' on a ' + pillIndicator.width + '×' + pillIndicator.height + ' row)')
       // Every tab fill takes the scale's step, so no tab paints a
-      // hard-edged rectangle in the squircle style: the pill nav takes the
+      // hard-edged rectangle in the superellipse style: the pill nav takes the
       // control step (asserted above through its moving indicator) and the
       // compact horizontal strips the inner step — the segment variant's
       // browser pages AND the underline variant's rail/file tabs.
@@ -426,11 +426,11 @@ app.on('window-all-closed',()=>app.quit());`)
       await assertCorners(dialog, expected.window, shape, 'portal dialog')
       await evaluate(`document.documentElement.dataset.cornerStyle = 'round'`)
       await assertCorners(dialog, expected.window, 'superellipse(1)', 'open portal follows rounded style')
-      await assertCorners('#inherit-child', '8px', 'superellipse(1)', 'inherited rounded control')
-      await assertCorners('#pseudo', '8px', 'superellipse(1)', 'rounded pseudo-element', '::after')
+      await assertCorners('#inherit-child', expected.item, 'superellipse(1)', 'inherited rounded control')
+      await assertCorners('#pseudo', expected.item, 'superellipse(1)', 'rounded pseudo-element', '::after')
       await assertCorners('#status-dot', expected.capsule, 'superellipse(1)', 'status dots remain circles')
       await evaluate(`document.documentElement.dataset.cornerStyle = 'squircle'`)
-      await assertCorners(dialog, expected.window, shape, 'open portal returns to squircle')
+      await assertCorners(dialog, expected.window, shape, 'open portal returns to superellipse(1.5)')
       if (reduced) assert.ok(frames.every(f => f.transform === 'none'), 'reduced motion has no scale')
       assert.notEqual(await style(dialog, 'box-shadow'), 'none')
       if (!dark && !reduced) {
@@ -523,7 +523,7 @@ app.on('window-all-closed',()=>app.quit());`)
     await evaluate('document.documentElement.style.removeProperty("--app-radius-control");document.documentElement.style.removeProperty("--app-radius-card");document.documentElement.style.removeProperty("--app-radius-window");document.documentElement.style.removeProperty("--app-radius-inner")')
     await key('Escape'); await pause(450)
   }
-  console.log('PASS: squircle native corners, four-corner paint, circular exceptions, pseudo-elements, inherited layers, charts, live tokens, animation frames, themes and focus.')
+  console.log('PASS: superellipse(1.5) native corners, four-corner paint, circular exceptions, pseudo-elements, inherited layers, charts, live tokens, animation frames, themes and focus.')
 } finally {
   ws?.close()
   if (child && child.exitCode === null) {

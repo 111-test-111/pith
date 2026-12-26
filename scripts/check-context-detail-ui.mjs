@@ -140,8 +140,12 @@ try {
     await send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['hover'] })
     await pause(350)
     const hover = await read()
+    // A real mouse press holds both :hover and :active.
+    await send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['hover', 'active'] })
+    await pause(350)
+    const pressed = await read()
     await send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] })
-    return { rest, hover }
+    return { rest, hover, pressed }
   }
   const promptSection = "document.querySelector('#rail-wrap [data-context-system-prompt]')"
   const promptToggle = `${promptSection}?.querySelector('button[aria-expanded]')`
@@ -326,6 +330,8 @@ try {
     assert.equal(toggle.hover.background, 'rgba(0, 0, 0, 0)', `the ${label} toggle paints no hover fill: ` + JSON.stringify(toggle))
     assert.notEqual(toggle.hover.color, toggle.rest.color, `the ${label} toggle darkens its label on hover: ` + JSON.stringify(toggle))
     assert.equal(toggle.hover.iconColor, toggle.hover.color, `and its chevron follows the label colour: ` + JSON.stringify(toggle))
+    assert.equal(toggle.pressed.background, toggle.hover.background, `the ${label} toggle paints no pressed fill either: ` + JSON.stringify(toggle))
+    assert.equal(toggle.pressed.color, toggle.hover.color, `and pressing keeps the hover label colour: ` + JSON.stringify(toggle))
   }
   await pause(120)
 

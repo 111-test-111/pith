@@ -77,6 +77,7 @@ import type {
   SubagentProfileCreatePayload,
   SubagentProfileDefaultsPayload,
   CustomModelDTO,
+  TestModelMode,
   DebugPanelRequest,
   DebugTerminalRequest,
   DebugTerminalResult,
@@ -658,6 +659,7 @@ export function registerIpc(pi: PiManager): () => boolean {
   )
   ipcMain.handle('pi:loginCancel', (_event, providerId: string) => pi.cancelLogin(providerId))
   ipcMain.handle('pi:logout', (_event, providerId: string) => pi.logout(providerId))
+  ipcMain.handle('pi:deleteProvider', (_event, providerId: string) => pi.deleteProvider(providerId))
 
   ipcMain.handle('pi:modelsConfig', () => pi.modelsConfig())
   ipcMain.handle('pi:saveModelsConfig', (_event, config: ModelsConfigDTO) =>
@@ -667,8 +669,8 @@ export function registerIpc(pi: PiManager): () => boolean {
   ipcMain.handle('pi:discoverModels', (_event, providerId: string) =>
     pi.discoverProviderModels(providerId)
   )
-  ipcMain.handle('pi:testModel', (_event, providerId: string, model: CustomModelDTO) =>
-    pi.testProviderModel(providerId, model)
+  ipcMain.handle('pi:testModel', (_event, providerId: string, model: CustomModelDTO, mode?: TestModelMode) =>
+    pi.testProviderModel(providerId, model, mode)
   )
   ipcMain.handle('pi:defaultModel', () => pi.defaultModel())
   ipcMain.handle('pi:setDefaultModel', (_event, providerId: string, modelId: string) =>

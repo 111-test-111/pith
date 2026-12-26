@@ -351,33 +351,29 @@ export const ScheduledTaskEditor = memo(function ScheduledTaskEditor({
                 {targetKind === 'new_session' ? (
                   <div className="border-t app-divider pt-3">
                     {field(t('scheduledTasks.editor.model'), undefined, (
-                      <div className="w-fit max-w-full">
-                        <ModelPicker
-                          models={models}
-                          value={model || null}
-                          thinkingLevel={thinking}
-                          availableThinkingLevels={thinkingOptions}
-                          onChange={(item) => { setModel(`${item.providerId}/${item.id}`); setThinking(null) }}
-                          onThinkingLevelChange={setThinking}
-                          onInheritModel={() => { setModel(''); setThinking(null) }}
-                          onInheritThinking={() => setThinking(null)}
-                          inheritLabel={t('scheduledTasks.editor.modelDefault')}
-                          portal
-                          panelId="scheduled-model-picker-panel"
-                          textClassName="text-sm"
-                          fluidLabels
-                          disabled={saving}
-                        />
-                      </div>
+                      <ModelPicker
+                        models={models}
+                        value={model || null}
+                        thinkingLevel={thinking}
+                        availableThinkingLevels={thinkingOptions}
+                        onChange={(item) => { setModel(`${item.providerId}/${item.id}`); setThinking(null) }}
+                        onThinkingLevelChange={setThinking}
+                        onInheritModel={() => { setModel(''); setThinking(null) }}
+                        onInheritThinking={() => setThinking(null)}
+                        inheritLabel={t('scheduledTasks.editor.modelDefault')}
+                        portal
+                        panelId="scheduled-model-picker-panel"
+                        textClassName="text-sm"
+                        fluidLabels
+                        disabled={saving}
+                      />
                     ))}
                   </div>
                 ) : null}
               </div>
 
               {targetKind === 'new_session' ? field(t('scheduledTasks.editor.permission'), undefined, (
-                <div className="w-fit max-w-full">
-                  <SandboxModePicker mode={permissionMode} status={null} sessionPath={null} onModeChange={setPermissionMode} inheritLabel={t('scheduledTasks.editor.modelDefault')} portal textClassName="text-sm" disabled={saving} />
-                </div>
+                <SandboxModePicker mode={permissionMode} status={null} sessionPath={null} onModeChange={setPermissionMode} inheritLabel={t('scheduledTasks.editor.modelDefault')} portal textClassName="text-sm" disabled={saving} />
               )) : null}
 
               {field(t('scheduledTasks.editor.status'), undefined, (

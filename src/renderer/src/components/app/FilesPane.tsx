@@ -53,6 +53,12 @@ import { useDebugTargets } from '@/lib/hooks/use-debug-targets'
 import { useWheelScroll } from '@/lib/hooks/use-wheel-scroll'
 import { useFilePreviewActive } from '@/lib/file-preview-activity'
 
+const TREE_MIN = 144
+const TREE_MAX = 480
+// Keep at least 100px for the field beside the counter and navigation buttons.
+const PREVIEW_MIN = 222
+const TREE_COLUMN_WIDTH = `clamp(${TREE_MIN}px, var(--file-tree-width), min(${TREE_MAX}px, calc(100% - ${PREVIEW_MIN}px)))`
+
 const DEFAULT_SEARCH_OPTIONS: FileSearchOptions = { matchCase: false, wholeWord: false, regex: false }
 
 function ToolButton({ label, icon: Icon, iconImage, onClick, active, disabled, buttonRef, expanded, controls }: {
@@ -221,7 +227,17 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
   // Keep its last file frame until unmount, instead of mounting a fresh chooser
   // (and new tree animations) inside an already-exiting presence boundary.
   const tab = currentTab ?? (lastTab.current?.path === filePath ? lastTab.current : undefined)
-  const treeOpen = tab?.treeOpen ?? state.treeOpen
+  const toolbar = useCompactToolbar(TREE_MIN + PREVIEW_MIN)
+  // A narrow pane shows one column at a time without changing the tab's
+  // saved split layout. Selecting a file returns to its preview.
+  const [browseTree, setBrowseTree] = useState(false)
+  useLayoutEffect(() => setBrowseTree(false), [toolbar.singleColumn, active, tab?.path, tab?.visit])
+  const treePreferred = tab?.treeOpen ?? state.treeOpen
+  const treeOpen = toolbar.singleColumn && tab ? browseTree : treePreferred
+  const toggleTree = () => {
+    if (toolbar.singleColumn && tab) setBrowseTree(!treeOpen)
+    if (treePreferred === treeOpen) files.toggleTree(tab?.path)
+  }
   const windows = window.pi.platform === 'win32'
   const workspace = windows ? fallbackCwd.replaceAll('\\', '/') : fallbackCwd
   const cwd = tab?.cwd ?? workspace
@@ -278,7 +294,6 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
   const [matchIndex, setMatchIndex] = useState(0)
   const [findOptions, setFindOptions] = useState(DEFAULT_SEARCH_OPTIONS)
   const [markdownSearch, setMarkdownSearch] = useState<Parameters<FileMarkdownFind['onResult']>[0] | null>(null)
-  const toolbar = useCompactToolbar()
   const toast = useToast()
   // One action error at a time: retrying replaces the previous failure instead
   // of stacking stale ones, which is what the inline notice used to do by
@@ -298,13 +313,13 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
   const findButton = useRef<HTMLButtonElement>(null)
   const body = useRef<HTMLDivElement>(null), tree = useRef<HTMLDivElement>(null)
   useWheelScroll(body, tab?.path)
-  const treeDrag = useRef({ start: 0, width: 0, maximum: 480 })
+  const treeDrag = useRef({ start: 0, width: 0, maximum: TREE_MAX })
   const startTreeResize = () => {
     const width = tree.current?.getBoundingClientRect().width ?? 0
-    treeDrag.current = { start: width, width, maximum: Math.max(96, Math.min(480, (body.current?.clientWidth ?? 0) - 140)) }
+    treeDrag.current = { start: width, width, maximum: Math.max(TREE_MIN, Math.min(TREE_MAX, (body.current?.clientWidth ?? 0) - PREVIEW_MIN)) }
   }
   const resizeTree = (delta: number) => {
-    const width = Math.max(96, Math.min(treeDrag.current.maximum, treeDrag.current.start + delta))
+    const width = Math.max(TREE_MIN, Math.min(treeDrag.current.maximum, treeDrag.current.start + delta))
     treeDrag.current.width = width
     // Write only to the tree column: no inherited style invalidation across
     // preview DOM, React render, transition, unmount or IO during pointer moves.
@@ -380,6 +395,7 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
   }
   const showFind = () => {
     if (!tab || !canFind || !active) return
+    setBrowseTree(false)
     // Markdown searches the words it rendered; other text previews still use
     // their source (and PDF owns its own search).
     if (!markdownPreview && view !== 'source') files.setView(tab.path, 'source')
@@ -473,6 +489,9 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
   return <div data-files-pane className="sidebar-pane-container flex h-full min-w-0 flex-col bg-background" onKeyDown={event => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' && canFind) { event.preventDefault(); event.stopPropagation(); showFind() }
+    if (event.key === 'Escape' && browseTree && !treeSearch) {
+      event.preventDefault(); event.stopPropagation(); toggleTree(); return
+    }
     if (event.key === 'Escape' && (find || treeSearch)) {
       event.preventDefault(); event.stopPropagation()
       if (treeSearch && (!find || event.target === treeSearchButton.current)) closeTreeSearch()
@@ -482,7 +501,7 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
     <div ref={toolbar.ref} data-file-toolbar className="flex h-10 shrink-0 items-center gap-0.5 border-b app-divider px-2">
       <ToolButton label={t(treeOpen ? 'files.hideTree' : 'files.showTree')} icon={Folder} active={treeOpen} onClick={() => {
         if (treeSearch) files.setTreeSearch(undefined)
-        files.toggleTree(tab?.path)
+        toggleTree()
       }} />
       {tab ? treeSearchControl : null}
       <LabelTooltip content={tab?.path ?? (projectless ? t('files.workspace') : root)} wrap wrapperClassName="min-w-0 flex-1">
@@ -505,11 +524,11 @@ export function FilePreviewPane({ files, filePath, cwd: fallbackCwd = '', projec
     {treeSearch ? <FileSearchRow id={treeSearchId} data-file-tree-search inputRef={treeSearchInput} query={treeSearch.query} options={treeSearch.options}
       label={t('files.treeSearch')} placeholder={t('files.treeSearchPlaceholder')} error={!!treeSearchResult?.error}
       onQuery={query => files.setTreeSearch({ ...treeSearch, query })} onOptions={options => files.setTreeSearch({ ...treeSearch, options })} onClose={closeTreeSearch} /> : null}
-    <div ref={body} className="flex min-h-0 flex-1">
-      {treeOpen && root ? <><div ref={tree} className="flex min-w-0 shrink-0 flex-col border-r border-border/30" style={{ '--file-tree-width': state.treeWidth === undefined ? 'min(36%, 208px)' : `${state.treeWidth}px`, width: 'clamp(96px, var(--file-tree-width), max(96px, min(480px, calc(100% - 140px))))' } as CSSProperties} data-file-tree-column>
+    <div ref={body} className="relative flex min-h-0 flex-1">
+      {treeOpen && root ? <><div ref={tree} className={cn('flex min-w-0 shrink-0 flex-col', toolbar.singleColumn ? 'absolute inset-0' : 'border-r border-border/30')} style={toolbar.singleColumn ? undefined : { '--file-tree-width': state.treeWidth === undefined ? 'min(36%, 208px)' : `${state.treeWidth}px`, width: TREE_COLUMN_WIDTH } as CSSProperties} data-file-tree-column>
         <FileTree root={root} projectless={projectless && root === workspace} expanded={state.expanded} selected={tab?.path ?? null} store={files} refresh={refresh} changes={showGitChanges ? gitChanges ?? undefined : undefined} query={treeSearchQuery} searchResult={treeSearchResult} onReferenceFile={onReferenceFile} />
-      </div><PanelResizeHandle grow="right" label={t('files.resizeTree')} className="-mx-[3px] block focus-visible:bg-primary/20" value={state.treeWidth} onStep={delta => { startTreeResize(); resizeTree(delta); endTreeResize() }} onResizeStart={startTreeResize} onResize={resizeTree} onResizeEnd={endTreeResize} onActiveChange={active => tree.current?.style.setProperty('border-right-color', active ? 'var(--color-primary)' : '')} /></> : null}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-file-preview>
+      </div>{!toolbar.singleColumn && <PanelResizeHandle grow="right" minValue={TREE_MIN} label={t('files.resizeTree')} className="-mx-[3px] block focus-visible:bg-primary/20" value={state.treeWidth} onStep={delta => { startTreeResize(); resizeTree(delta); endTreeResize() }} onResizeStart={startTreeResize} onResize={resizeTree} onResizeEnd={endTreeResize} onActiveChange={active => tree.current?.style.setProperty('border-right-color', active ? 'var(--color-primary)' : '')} />}</> : null}
+      <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', toolbar.singleColumn && treeOpen && root && 'invisible')} data-file-preview>
         {tab ? <>
           {canFind && find ? <FileFindBar inputRef={findRef} query={query} options={findOptions} result={searchResult} current={selectedMatch} searching={searching} onQuery={changeQuery} onOptions={value => { setFindOptions(value); setMatchIndex(0); setMarkdownSearch(null) }} onMove={moveMatch} onClose={closeFind} /> : null}
           {view === 'diff' ? <WorkingFileDiff key={tab.path} tab={tab} store={files} refresh={refresh} wrap={wrap} layout={diffLayout} controls={diffControls.body} />

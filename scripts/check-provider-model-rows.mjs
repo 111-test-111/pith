@@ -2,7 +2,7 @@
  * Removing a model from a provider takes effect on the click: the row leaves
  * the list before the save lands, and a later inventory refetch (which may
  * still describe the old composition) does not bring it back.
- * Runs in isolated Electron with synthetic provider responses.
+ * Also exercise provider and model tests under OAuth in isolated Electron.
  */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -34,18 +34,24 @@ window.inventory=[
 ];
 window.mutateCalls=0;window.flushCalls=0;window.inventoryCalls=0;window.releaseFlush=null;
 window.pi={providerModels:async()=>{window.inventoryCalls++;return window.inventory},
+  testModel:async(id,model,mode)=>{window.lastTest={id,model,mode};return {ok:true,latencyMs:42,responseText:'OK'}},
   onAuthPrompt:()=>()=>{},onAuthDismiss:()=>()=>{},onAuthNotify:()=>()=>{},
   logout:async()=>{},cancelLogin:async()=>{},login:async()=>{},replyAuth:async()=>{}};
 const provider={id:'acme',name:'Acme',authTypes:['api_key'],authenticated:false,canLogin:false,builtin:false,custom:true,discoverable:true,modelCount:3};
 function Fixture(){
-  const [ultra,setUltra]=React.useState(false);window.showUltra=()=>setUltra(true);
-  const [config,setConfig]=React.useState({providers:{acme:{models:[{id:'alpha-1'},{id:'beta-2'}]}}});
+  const [current,setCurrent]=React.useState(provider);
+  window.showUltra=()=>setCurrent({...provider,id:'google-ai-ultra',name:'Google AI Ultra',authTypes:['oauth'],canLogin:true,builtin:true,custom:false});
+  window.connectUltra=()=>setCurrent({...current,authenticated:true,authType:'oauth'});
+  window.showKimi=authType=>setCurrent({...provider,id:'kimi-coding',name:'Kimi For Coding',authTypes:['api_key','oauth'],
+    authenticated:true,authType,canLogin:true,builtin:true});
+  const [config,setConfig]=React.useState({providers:{acme:{models:[{id:'alpha-1'},{id:'beta-2'}]},
+    'kimi-coding':{models:[{id:'beta-2',reasoning:true}]}}});
   const [savedAt,setSavedAt]=React.useState(0);
   const configRef=React.useRef(config);configRef.current=config;
   window.config=()=>configRef.current;
   const flush=()=>{window.flushCalls++;return new Promise((resolve)=>{window.releaseFlush=()=>{window.releaseFlush=null;setSavedAt(Date.now());resolve(true)}}) };
   window.mutate=(updater,immediate)=>{window.mutateCalls++;const next=updater(configRef.current);configRef.current=next;setConfig(next);if(immediate)void flush()};
-  return React.createElement(ProviderDetail,{provider:ultra?{...provider,id:'google-ai-ultra',name:'Google AI Ultra',authTypes:['oauth'],canLogin:true,builtin:true,custom:false}:provider,config,mutate:window.mutate,flush,savedAt,saving:false,onBack:()=>{},onRefresh:async()=>{}});
+  return React.createElement(ProviderDetail,{key:current.id,provider:current,config,mutate:window.mutate,flush,savedAt,saving:false,onBack:()=>{},onRefresh:async()=>{}});
 }
 createRoot(document.getElementById('root')).render(React.createElement(I18nProvider,null,React.createElement(Fixture)));
 window.fixtureReady=true;
@@ -129,8 +135,36 @@ try {
   await evaluate('window.showUltra()')
   await waitFor(`document.body.textContent.includes('Sign in with Google')`)
   assert.match(await evaluate('document.body.textContent'),/monthly allowance/)
+  await evaluate(`window.testButton=scope=>[...scope.querySelectorAll('button')].find(el=>el.textContent.trim()==='Test connection')`)
+  assert.equal(await evaluate('!!window.testButton(document)'), false, 'sign-in precedes an OAuth-only provider test')
+  await evaluate('window.connectUltra()')
+  await waitFor('window.testButton(document)')
+  await evaluate('window.testButton(document).click()')
+  await waitFor('window.releaseFlush')
+  await evaluate('window.releaseFlush()')
+  await waitFor(`document.body.textContent.includes('Connected · 42 ms')`)
+  assert.deepEqual(await evaluate('window.lastTest'), { id: 'google-ai-ultra', model: { id: 'builtin-3' }, mode: 'saved' })
+  await evaluate(`document.querySelector('[data-provider-model=builtin-3] button[aria-label^="Edit"]').click()`)
+  await waitFor(`document.querySelector('[role=dialog]') && window.testButton(document.querySelector('[role=dialog]'))`)
+  await evaluate(`window.testButton(document.querySelector('[role=dialog]')).click()`)
+  await waitFor('window.releaseFlush')
+  await evaluate('window.releaseFlush()')
+  await waitFor(`document.querySelector('[role=dialog]').textContent.includes('Connected · 42 ms · OK')`)
+  assert.equal(await evaluate('window.lastTest.mode'), 'override')
+  assert.equal(await evaluate('window.lastTest.model.id'), 'builtin-3')
+  await evaluate(`window.showKimi('api_key')`)
+  await waitFor(`document.querySelector('[data-provider-detail=kimi-coding] input[type=password]') && window.testButton(document)`)
+  await evaluate(`window.showKimi('oauth')`)
+  await waitFor(`!document.querySelector('input[type=password]') && window.testButton(document)`)
+  await evaluate(`document.querySelector('[data-provider-model=beta-2] button[aria-label^="Edit"]').click()`)
+  await waitFor(`document.querySelector('[role=dialog]') && window.testButton(document.querySelector('[role=dialog]'))`)
+  await evaluate(`window.testButton(document.querySelector('[role=dialog]')).click()`)
+  await waitFor('window.releaseFlush')
+  await evaluate('window.releaseFlush()')
+  await waitFor(`document.querySelector('[role=dialog]').textContent.includes('Connected · 42 ms · OK')`)
+  assert.deepEqual(await evaluate('window.lastTest'), { id: 'kimi-coding', model: { id: 'beta-2', reasoning: true }, mode: 'draft' })
   assert.deepEqual(exceptions, [], 'no uncaught renderer exceptions')
-  console.log('PASS: provider model rows — a deleted carrier leaves the list on the click and stays gone after recomposition')
+  console.log('PASS: provider model deletion survives recomposition and OAuth tests reach both connection actions')
 } finally {
   ws?.close()
   if (child && child.exitCode === null) { const exited = new Promise((r) => child.once('exit', r)); child.kill(); await exited }

@@ -49,8 +49,9 @@ function Shell(){
 }
 window.checkRoot=createRoot(document.getElementById('root'));flushSync(()=>window.checkRoot.render(React.createElement(Shell)));
 window.token=(name)=>getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-const swatches=()=>Array.from(document.querySelectorAll('button[aria-pressed]'));
-const presetId=(button)=>window.presetIds.find((id)=>button.getAttribute('aria-label')?.includes(id));
+const picker=()=>document.querySelector('button[aria-haspopup=listbox]:has([data-accent])');
+const swatches=()=>Array.from(document.getElementById(picker().getAttribute('aria-controls')).querySelectorAll('[role=option]'));
+const presetId=(button)=>button.querySelector('[data-accent]').dataset.accent;
 window.read=()=>{
   const buttons=swatches();
   return {
@@ -61,19 +62,23 @@ window.read=()=>{
     fill:window.token('--action-fill'),
     ring:window.token('--ring'),
     swatches:buttons.map(presetId),
-    selected:buttons.filter((button)=>button.getAttribute('aria-pressed')==='true').map(presetId),
+    selected:buttons.filter((button)=>button.ariaSelected==='true').map(presetId),
+    displayed:presetId(picker()),
+    width:picker().offsetWidth,
     hasCustomControl:!!document.querySelector('[data-accent-custom-well], [data-accent-picker], input[type="color"]')
   };
 };
 window.clickPreset=(id)=>{
   const button=swatches().find((candidate)=>presetId(candidate)===id);
-  if(!button) throw new Error('no preset well for '+id);
+  if(!button) throw new Error('no preset for '+id);
+  flushSync(()=>picker().click());
   button.click();
 };
 // Resolve wide-gamut and relative colors through Chromium's sRGB canvas.
 const ctx=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
-const rgb=(color)=>{
+const rgb=(color,base)=>{
   ctx.clearRect(0,0,1,1);
+  if(base){ctx.fillStyle=base;ctx.fillRect(0,0,1,1)}
   ctx.fillStyle=color;
   ctx.fillRect(0,0,1,1);
   return Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3);
@@ -81,7 +86,8 @@ const rgb=(color)=>{
 window.palette=()=>{
   const [plain,active]=document.querySelectorAll('[data-markdown-link]');
   const code=getComputedStyle(active.querySelector('code'));
-  const chip=document.querySelector('button[aria-pressed=true]');
+  const chip=swatches().find(button=>button.ariaSelected==='true');
+  const text=chip.querySelector('[data-accent]').nextElementSibling;
   const send=getComputedStyle(document.querySelector('#send'));
   const confirm=getComputedStyle(document.querySelector('#confirm'));
   const bubble=getComputedStyle(document.querySelector('[data-slot=message-bubble-content] > span'));
@@ -92,8 +98,12 @@ window.palette=()=>{
     confirmBg:rgb(confirm.backgroundColor), confirmFg:rgb(confirm.color), bubble:rgb(bubble.backgroundColor),
     composer:rgb(window.token('--composer-background')), focus:rgb(window.token('--ring')),
     underlined:getComputedStyle(active).textDecorationLine.includes('underline'),
+    opacity:Number(getComputedStyle(active).opacity), restOpacity:Number(getComputedStyle(plain).opacity),
     stable:['--background','--surface-sidebar','--button-primary','--status-error','--code-bg','--status-success','--mask-modal','--tooltip-fill'].map(window.token),
-    swatch:rgb(getComputedStyle(chip).backgroundColor), mark:rgb(getComputedStyle(chip.firstElementChild).backgroundColor),
+    swatch:rgb(getComputedStyle(chip.querySelector('[data-accent]')).backgroundColor),
+    mark:rgb(getComputedStyle(chip.querySelector('svg')).color),
+    row:rgb(getComputedStyle(chip).backgroundColor,window.token('--popover')),
+    width:picker().offsetWidth, menuWidth:chip.closest('[role=listbox]').offsetWidth, clipped:text.scrollWidth>text.clientWidth,
     background:rgb(window.token('--background')), rest:rgb(getComputedStyle(plain).color),
     active:rgb(getComputedStyle(active).color), code:rgb(code.color), codeBackground:rgb(code.backgroundColor)
   };
@@ -142,7 +152,7 @@ try {
   await send('Runtime.enable')
   await send('Page.enable')
   const waitFor = async (expression) => { for (let i = 0; i < 200; i++) { if (await evaluate(expression)) return; await pause(50) } throw new Error('fixture never settled: ' + expression) }
-  const ready = `typeof window.read === 'function' && document.documentElement.classList.contains('light') && !!document.querySelector('button[aria-pressed]')`
+  const ready = `typeof window.read === 'function' && document.documentElement.classList.contains('light') && !!document.querySelector('[role=option][aria-selected=true] [data-accent]')`
   const reload = async () => {
     // Page.reload acknowledges navigation before the new document is ready.
     // Wait for its load event before evaluating the swatches again.
@@ -162,7 +172,8 @@ try {
   const checkAccent = async (id) => {
     const state = await evaluate('window.read()')
     assert.equal(state.accent, id, 'the root uses the expected preset')
-    assert.deepEqual(state.selected, [id], 'only the active preset is pressed')
+    assert.deepEqual(state.selected, [id], 'only the active preset is checked')
+    assert.equal(state.displayed, id, 'the trigger shows the active color')
     assert.equal(state.ring, state.fill, 'the ring follows the action fill, not the adjusted link ink')
     assert.equal(state.hasCustomControl, false, 'no custom accent well or picker is available')
     assert.deepEqual(state.customVars, [], 'no custom accent tokens are applied')
@@ -181,7 +192,7 @@ try {
   const initial = await checkAccent('blue')
   assert.equal(await evaluate('window.bootAccent'), 'blue')
   assert.equal(initial.storedAccent, null, 'fresh profile has nothing stored yet')
-  assert.equal(initial.swatches.length, 12, 'twelve preset wells render')
+  assert.equal(initial.swatches.length, 12, 'twelve preset options render')
   assert.equal(initial.swatches[0], 'blue', 'the hue walk starts at the default')
   assert.deepEqual(initial.swatches, await evaluate('window.presetIds'), 'only the presets render in hue order')
   await shoot('light-default.png')
@@ -208,12 +219,15 @@ try {
       await evaluate(`window.clickPreset('${id}')`)
       await waitFor(`window.read().selected.includes('${id}')`)
       // A preset click can start a button color transition after React has
-      // updated the selected well. Sample the final styles, not a middle frame.
+      // updated the selected option. Sample the final styles, not a middle frame.
       await evaluate(`Promise.all(['#send','#confirm'].flatMap(selector =>
         document.querySelector(selector).getAnimations().map(animation => animation.finished)))`)
       const sample = await evaluate('window.palette()')
       const { primary, selected, swatch, mark, background, rest, active, code, codeBackground } = sample
       const label = `${theme} ${id}`
+      assert.equal(sample.width, initial.width, label + ' keeps the trigger width')
+      assert.equal(sample.menuWidth, initial.width, label + ' matches the trigger width')
+      assert.equal(sample.clipped, false, label + ' fits between the swatch and check')
       colors.add(primary.join())
       stable ??= sample.stable
       assert.ok(sample.stable.every(Boolean), label + ' resolves every independent color')
@@ -223,7 +237,7 @@ try {
       assert.deepEqual(sample.confirmBg, theme === 'dark' ? [249,250,251] : [15,17,21], label + ' keeps confirmations neutral')
       assert.ok(contrast(sample.confirmFg, sample.confirmBg) >= 7, label + ' neutral button contrast')
       assert.ok(contrast(sample.sendFg, rest) >= 4.5, label + ' readable counts on the stronger badge fill')
-      assert.ok(contrast(mark, swatch) >= 3 && contrast(sample.sendFg, sample.sendBg) >= 3 &&
+      assert.ok(contrast(mark, sample.row) >= 3 && contrast(sample.sendFg, sample.sendBg) >= 3 &&
         contrast(sample.sendFg, sample.hoverBg) >= 3 && contrast(sample.hoverBg, sample.composer) >= 3,
         label + ' preserves glyph contrast at rest and on hover')
       assert.ok(contrast(sample.selectedInk, selected) >= 4.5 && contrast(sample.selectedInk, sample.soft) >= 4.5,
@@ -232,19 +246,22 @@ try {
       assert.ok(contrast(rest, sample.bubble) >= 4.5, label + ' link contrast inside the user bubble')
       if (theme === 'dark') assert.deepEqual(sample.bubble, [44,44,46], label + ' dark bubbles remain neutral')
       else if (id === 'blue') assert.deepEqual(sample.bubble, [237,243,254], 'default light user bubble')
-      assert.ok(sample.underlined, label + ' hover provides a non-color cue')
+      const effectiveHover = active.map((value, i) => value * sample.opacity + background[i] * (1 - sample.opacity))
+      assert.equal(sample.underlined, false, label + ' hover paints no underline')
+      assert.equal(sample.restOpacity, 1, label + ' link is fully opaque at rest')
+      assert.ok(Math.abs(sample.opacity - 0.8) < 0.01, label + ' hover applies the tool-row 0.8 opacity to link text and icon together')
       assert.deepEqual(code, active, label + ' inline code follows its link')
-      assert.ok(contrast(rest, background) >= 4.5 && contrast(active, background) >= 4.5 && contrast(code, codeBackground) >= 4.5,
+      assert.ok(contrast(rest, background) >= 4.5 && contrast(effectiveHover, background) >= 3,
         label + ' links remain readable at rest and on hover')
     }
     assert.equal(colors.size, initial.swatches.length, theme + ' renders a distinct color for each preset')
-    const hover = await evaluate('window.palette().active')
+    const hover = await evaluate('window.palette().opacity')
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
     await evaluate('document.querySelector("[data-markdown-link]").focus()')
     for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
     await waitFor(`${target}.matches(':focus-visible')`)
-    assert.deepEqual(await evaluate('window.palette().active'), hover, theme + ' keyboard focus matches hover')
-    assert.ok(await evaluate('window.palette().underlined'), theme + ' keyboard focus shows the same cue')
+    assert.deepEqual(await evaluate('window.palette().opacity'), hover, theme + ' keyboard focus matches hover')
+    assert.equal(await evaluate('window.palette().underlined'), false, theme + ' keyboard focus also paints no underline')
     await evaluate('document.activeElement.blur()')
   }
 

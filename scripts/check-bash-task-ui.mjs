@@ -348,18 +348,30 @@ try {
   await pause(350)
   assert.match(await evaluate(`document.querySelector('[data-task-panel]').innerText`),/1 of 4 completed.*1 cancelled/s)
   assert.match(await evaluate(`document.querySelector('[data-task-panel]').innerText`),/Paused/)
-  // Each status owns a colour: done is green, cancelled is rose, waiting stays neutral.
+  // Check the rendered icon and status label against the active palette.
   const tones = await evaluate(`(()=>{
-    const canvas=document.createElement('canvas');canvas.width=canvas.height=1;const ctx=canvas.getContext('2d');
-    const rgb=value=>{ctx.fillStyle=value;ctx.fillRect(0,0,1,1);const [r,g,b]=ctx.getImageData(0,0,1,1).data;return{r,g,b}};
-    const green=c=>c.g>c.r+24&&c.g>c.b+24, rose=c=>c.r>c.g+24&&c.r>c.b+24;
-    const read=id=>{const li=document.querySelector('[data-todo-id='+JSON.stringify(id)+']').closest('li');
-      const glyph=rgb(getComputedStyle(li.querySelector('svg')).color), label=rgb(getComputedStyle(li.lastElementChild).color);
-      return {glyph,label,greenGlyph:green(glyph),greenLabel:green(label),roseGlyph:rose(glyph),roseLabel:rose(label)}};
-    return {done:read('a'),waiting:read('c'),cancelled:read('d')}})()`)
-  assert.ok(tones.done.greenGlyph && tones.done.greenLabel, 'a completed task paints its glyph and label green: ' + JSON.stringify(tones))
-  assert.ok(!tones.waiting.greenGlyph && !tones.waiting.greenLabel, 'a waiting task stays neutral: ' + JSON.stringify(tones))
-  assert.ok(tones.cancelled.roseGlyph && tones.cancelled.roseLabel, 'a cancelled task paints its glyph and label rose: ' + JSON.stringify(tones))
+    const sample=document.body.appendChild(document.createElement('span'))
+    const color=name=>{
+      const value=getComputedStyle(sample).getPropertyValue('--'+name).trim()
+      if(!CSS.supports('color',value)) throw Error('Missing status colour '+name)
+      sample.style.color=value
+      return getComputedStyle(sample).color
+    }
+    const read=id=>{
+      const li=document.querySelector('[data-todo-id='+JSON.stringify(id)+']').closest('li')
+      return [getComputedStyle(li.querySelector('svg')).color,getComputedStyle(li.lastElementChild).color]
+    }
+    try {
+      return {done:read('a'),waiting:read('c'),cancelled:read('d'),
+        completed:[color('status-done'),color('done-text')],idle:color('status-idle'),
+        warning:[color('status-warn'),color('warn-text')]}
+    } finally { sample.remove() }
+  })()`)
+  assert.deepEqual(tones.done,tones.completed,'completed tasks use the completion icon and label colours')
+  assert.deepEqual(tones.cancelled,tones.warning,'cancelled tasks use the warning icon and label colours')
+  assert.equal(tones.waiting[0],tones.idle,'a waiting task keeps its neutral icon')
+  for (const slot of [0,1]) assert.equal(new Set([tones.done[slot],tones.waiting[slot],tones.cancelled[slot]]).size,3,
+    'the icon and label distinguish all three states')
   // One drawer, one rhythm: every panel carries the bash list's fixed 16.5rem
   // height, 4px edge padding, 8px row gaps and 44px row pitch.
   const rhythm = `(()=>{const p=document.querySelector('[data-task-panel]');const list=p.querySelector('[data-bash-tasks-list]')||p.querySelector('[data-subagents-list]');const container=list??p.querySelector('ol');const rows=[...container.children],box=(list??container.parentElement).getBoundingClientRect(),rects=rows.map(r=>r.getBoundingClientRect()),icon=rows[0].querySelector('svg').getBoundingClientRect();return {panel:Math.round(p.getBoundingClientRect().height),list:Math.round(box.height),pad:Math.round(rects[0].top-box.top),side:Math.round(rects[0].left-box.left),pitch:Math.round(rects[1].top-rects[0].top),row:Math.round(rects[0].height),iconLeft:Math.round(icon.left-box.left),iconSize:Math.round(icon.width)}})()`
@@ -617,11 +629,9 @@ try {
   await pause(200)
   assert.match(await evaluate(`document.querySelector('#original').innerText`), /后台运行中/)
   assert.match(await evaluate(`document.querySelector('#settings').innerText`), /最大阻塞时长/)
-  // The wait threshold is a plain range-limited input: typing is filtered, the
-  // value is committed by the row's own Save button.
-  await evaluate(`(()=>{const input=document.querySelector('#settings input[aria-label="最大阻塞时长（秒）"]');const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;setter.call(input,'10.1');input.dispatchEvent(new Event('input',{bubbles:true}));return input.value})()`)
-  await pause(150)
-  await evaluate(`[...document.querySelectorAll('#settings button')].find(b=>b.textContent==='保存').click()`)
+  // The wait threshold is a plain range-limited input: typing is filtered, and
+  // the value auto-saves on blur with no Save button.
+  assert.equal(await evaluate(`(()=>{const input=document.querySelector('#settings input[aria-label="最大阻塞时长（秒）"]');input.focus();const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;setter.call(input,'10.1');input.dispatchEvent(new Event('input',{bubbles:true}));input.blur();return input.value})()`), '10.1')
   await pause(150)
   assert.equal(await evaluate('window.savedWait'), 10100)
   if (process.env.PI_BASH_SCREENSHOT_DIR) {

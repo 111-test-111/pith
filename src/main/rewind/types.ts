@@ -1,8 +1,8 @@
 import type { RewindCheckpointDTO, RewindErrorCode, RewindErrorDTO, RewindMode, RewindOperationDTO, RewindUncoveredPathDTO } from '../../shared/types'
 
 export class RewindFailure extends Error {
-  constructor(readonly code: RewindErrorCode, readonly paths: string[] = [], readonly operationId?: string) { super(code) }
-  dto(): RewindErrorDTO { return { code: this.code, ...(this.paths.length ? { paths: this.paths } : {}), ...(this.operationId ? { operationId: this.operationId } : {}) } }
+  constructor(readonly code: RewindErrorCode, readonly paths: string[] = [], readonly operationId?: string, readonly capture?: RewindErrorDTO['capture']) { super(code) }
+  dto(): RewindErrorDTO { return { code: this.code, ...(this.paths.length ? { paths: this.paths } : {}), ...(this.operationId ? { operationId: this.operationId } : {}), ...(this.capture ? { capture: this.capture } : {}) } }
 }
 export function failure(error: unknown): RewindErrorDTO {
   return error instanceof RewindFailure ? error.dto() : { code: 'storage' }

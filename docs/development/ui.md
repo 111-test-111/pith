@@ -14,7 +14,7 @@
 
 ### Geometry, motion, scrolling and forms
 
-- `styles.css` owns the semantic corner scale for both Squircle (default) and Rounded in Settings → Appearance. Use semantic radii, never literal pixels/numeric props. Native `corner-shape` handles portals too; no circular clip/SVG masks or per-frame paths.
+- `styles.css` owns the semantic corner scale migrated from deepseek-harness (4 / 8 / 12 / 16 / 20 / 28px) and the global `superellipse(1.5)` curve (default), with Rounded available in Settings → Appearance. Use semantic radii, never literal pixels/numeric props. Native `corner-shape` handles portals too; no circular clip/SVG masks or per-frame paths.
 - Use `rounded-full` for status and loader circles and the composer's send, queue and stop buttons. Other single-icon buttons take `rounded-icon`. Use `rounded-capsule` for avatars, chips, badges and selection marks. Selection frames use `rounded-control corner-round`, with distinct radio/checkbox marks. Boolean settings use `Checkbox mark="square"`, never Switch. Images use `rounded-item` thumbnails / `rounded-window` previews (28px, covering native window corners).
 - Tab fills/indicators use shared `fillRadius` in `tabs.tsx`: pill triggers take control, compact segment/underline take inner. Compact tabs retain symmetric padding/no negative margin and the centre line shared with adjacent controls.
 - Floating surfaces alone use `shadow-overlay`; no content hover lift or generic Tailwind drop shadows. Nested diffs keep one frame. Controls never scale on press/hover. Respect `lib/reduce-motion.ts` and CSS signals without spoofing OS preference.

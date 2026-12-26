@@ -3,7 +3,8 @@ import { useTheme } from 'next-themes'
 import { RadioGroup, RadioGroupItem } from '@/components/motion/radio'
 import { Input } from '@/components/motion/input'
 import { Checkbox } from '@/components/motion/checkbox'
-import { Tooltip } from '@/components/motion/tooltip'
+import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/motion/select'
+import { FadeScroll } from '../FadeScroll'
 import { useFontSettings } from '@/lib/fonts'
 import { useSidebarTint } from '@/lib/sidebar-tint'
 import { setCornerStyle, useCornerStyle } from '@/lib/corner-style'
@@ -75,6 +76,19 @@ export function AppearanceSection({
   const { theme, setTheme } = useTheme()
   const cornerStyle = useCornerStyle()
   const [fonts, setFonts] = useFontSettings()
+  const smoothingLabels = {
+    auto: t('settings.fontSmoothingAuto'),
+    antialiased: t('settings.fontSmoothingGrayscale'),
+    'subpixel-antialiased': t('settings.fontSmoothingSubpixel'),
+    none: t('settings.fontSmoothingOff')
+  }
+  const selectedAccent = ACCENT_PRESETS.find(id => id === accent) ?? ACCENT_PRESETS[0]
+  const accentLabel = (id: typeof ACCENT_PRESETS[number]) => (
+    <span className="flex min-w-0 items-center gap-2">
+      <span aria-hidden="true" data-accent={id} className="size-3.5 shrink-0 rounded-full bg-(--accent-swatch)" />
+      <span className="truncate">{t(`settings.accent.${id}`)}</span>
+    </span>
+  )
   const [sidebarTint, setSidebarTint] = useSidebarTint()
   const reduceMotion = useReduceMotion()
   const compactTools = useCompactTools()
@@ -137,6 +151,20 @@ export function AppearanceSection({
       <CodeThemesGroup />
 
       <SettingsGroup title={t('settings.fonts')} description={t('settings.fontsDesc')}>
+        {window.pi.platform === 'darwin' && (
+          <SettingsRow label={t('settings.fontSmoothing')} description={t('settings.fontSmoothingDesc')}>
+            <Select fitOptions className="min-w-40" value={fonts.smoothing} onValueChange={value => setFonts({ smoothing: value as typeof fonts.smoothing })}>
+              <SelectTrigger aria-label={t('settings.fontSmoothing')}>
+                {smoothingLabels[fonts.smoothing]}
+              </SelectTrigger>
+              <SelectContent portal portalAlign="end">
+                {Object.entries(smoothingLabels).map(([value, label]) => (
+                  <SelectItem key={value} value={value}>{label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </SettingsRow>
+        )}
         <FontPicker
           label={t('settings.uiFont')}
           description={t('settings.uiFontDesc')}
@@ -165,26 +193,22 @@ export function AppearanceSection({
         <FontSizesGroup />
       </SettingsGroup>
 
-      <SettingsGroup title={t('settings.accent')} description={t('settings.accentDesc')}>
-        <div className="py-4">
-          <div className="flex flex-wrap gap-2.5">
-            {ACCENT_PRESETS.map((id) => (
-              <Tooltip key={id} content={t('settings.accentAria', { id })}>
-                <button
-                  type="button"
-                  data-accent={id}
-                  aria-label={t('settings.accentAria', { id })}
-                  aria-pressed={accent === id}
-                  onClick={() => onAccentChange(id)}
-                  className="grid size-6 place-items-center rounded-capsule bg-(--accent-swatch) outline-offset-2 focus-visible:outline-2 focus-visible:outline-foreground"
-                >
-                  {accent === id ? <span className="size-2 rounded-full bg-on-action" /> : null}
-                </button>
-              </Tooltip>
-            ))}
-          </div>
-        </div>
-      </SettingsGroup>
+      <SettingsRow label={t('settings.accent')} description={t('settings.accentDesc')}>
+        <Select fitOptions="icon" className="min-w-40" value={selectedAccent} onValueChange={onAccentChange}>
+          <SelectTrigger aria-label={t('settings.accent')}>
+            {accentLabel(selectedAccent)}
+          </SelectTrigger>
+          <SelectContent portal portalAlign="end">
+            <FadeScroll className="max-h-64 px-0.5" contentClassName="pr-0">
+              <ul>
+                {ACCENT_PRESETS.map(id => (
+                  <SelectItem key={id} value={id} textValue={t(`settings.accent.${id}`)}>{accentLabel(id)}</SelectItem>
+                ))}
+              </ul>
+            </FadeScroll>
+          </SelectContent>
+        </Select>
+      </SettingsRow>
 
       <SettingsGroup title={t('settings.interfaceGroup')}>
         <SettingsRow label={t('settings.diffLayout')} description={t('settings.diffLayoutDesc')}>

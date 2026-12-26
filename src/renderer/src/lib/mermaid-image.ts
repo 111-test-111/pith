@@ -41,7 +41,7 @@ function applyCorners(root: SVGSVGElement, appearance: MermaidAppearance, contai
         width: '100%', height: '100%', boxSizing: 'border-box', pointerEvents: 'none',
         backgroundColor: alpha(fill, css.fillOpacity), borderColor: alpha(stroke, css.strokeOpacity),
         borderWidth: `${borderWidth}px`, borderStyle: css.strokeDasharray.split(/[\s,]+/).some(value => parseFloat(value) > 0) ? 'dashed' : 'solid',
-        borderRadius: `${radius}px`, cornerShape: 'squircle', opacity: css.opacity
+        borderRadius: `${radius}px`, cornerShape: 'superellipse(1.5)', opacity: css.opacity
       })
       frame.append(box)
       rect.replaceWith(frame)

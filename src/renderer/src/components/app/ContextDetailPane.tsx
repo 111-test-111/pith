@@ -109,7 +109,7 @@ function EstimateNotes({ request }: { request: boolean }) {
   const panelId = useId()
   return (
     <div className="mt-3">
-      <Button variant="ghost" size="sm" className="group h-auto min-h-8 justify-start px-1 py-1.5 font-normal hover:bg-transparent"
+      <Button variant="ghost" size="sm" className="group h-auto min-h-8 justify-start px-1 py-1.5 font-normal hover:bg-transparent active:bg-transparent"
         aria-expanded={open} aria-controls={panelId} data-context-estimate-toggle onClick={() => setOpen(value => !value)}>
         <ChevronRight aria-hidden="true" className={cn('size-3 shrink-0 group-hover:text-foreground', open && 'rotate-90')} />
         {t('contextDetail.estimateDetails')}

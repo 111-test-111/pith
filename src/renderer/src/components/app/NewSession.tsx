@@ -95,8 +95,8 @@ export function NewSessionHeader({ projectName, cwd, projects, onProjectChange, 
               {projects.map((project) => (
                 <SelectItem key={project.cwd} value={project.cwd} className="py-1.5">
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-foreground">{project.label}</span>
-                    <span dir="ltr" className="truncate text-caption text-muted-foreground">
+                    <span className="truncate text-foreground" title={project.label}>{project.label}</span>
+                    <span dir="ltr" className="truncate text-caption text-muted-foreground" title={project.cwd}>
                       {project.cwd}
                     </span>
                   </span>

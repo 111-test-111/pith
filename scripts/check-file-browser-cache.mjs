@@ -141,6 +141,12 @@ try {
   assert.equal(fileTooltipLabel('..\\Downloads\\A3.pdf', 'C:\\Users\\student\\project'), 'C:/Users/student/Downloads/A3.pdf')
   assert.equal(fileTooltipLabel('..\\..\\A3.pdf', '\\\\server\\share\\project'), '//server/share/A3.pdf')
   assert.equal(fileTooltipLabel('../A3.pdf', '/'), 'A3.pdf')
+  for (const [cwd,expected] of [['//server/share/project','//server/share'],['\\\\server\\share\\project','//server/share'],['C:/project','C:'],['/','']]) {
+    assert.deepEqual(localFileTarget('../../../src/main.ts#L4-L8', cwd), {path:expected+'/src/main.ts',line:4,endLine:8})
+    assert.deepEqual(localFileTarget('%2E%2E/%2E%2E/main.ts:8-4', cwd), {path:expected+'/main.ts',line:8})
+  }
+  assert.deepEqual(localFileTarget('src/../main.ts', '/'), {path:'/main.ts'})
+  assert.equal(localFileTarget('//example.com/a', '/project'), null)
   const homeTarget=localFileTarget('%7E/资料/Assignment%201%23%25.pdf#L12','/project')
   assert.deepEqual(homeTarget,{path:'~/资料/Assignment 1#%.pdf',line:12},'decode URL/line syntax without rebasing the home marker')
   const range = {path:'/project/main.ts',line:12,endLine:24}
@@ -214,14 +220,15 @@ try {
   chat.open('/project',{path:'/project/src/deep/notes.ts'},undefined,{expandTree:false})
   assert.deepEqual(chat.getSnapshot().expanded,[],'conversation navigation leaves the tree as the user arranged it')
   assert.equal(chat.getSnapshot().tabs[0].treeOpen,false,'a conversation link opens its tab with the tree column folded')
-  // The fold is per tab and only a browsing open overrides it: a tree the user
-  // expanded by hand survives later conversation navigation of the same file.
+  // An explicit choice is per tab and survives later navigation of the same file.
   chat.toggleTree('/project/src/deep/notes.ts')
   chat.open('/project',{path:'/project/src/deep/notes.ts'},undefined,{expandTree:false})
   assert.equal(chat.getSnapshot().tabs[0].treeOpen,true,'conversation navigation keeps a tree the user expanded')
   chat.toggleTree('/project/src/deep/notes.ts')
   chat.open('/project',{path:'/project/src/deep/notes.ts'})
-  assert.equal(chat.getSnapshot().tabs[0].treeOpen,true,'browsing the same file shows the tree column again')
+  assert.equal(chat.getSnapshot().tabs[0].treeOpen,false,'browsing the same file respects a manual fold')
+  chat.toggleTree('/project/src/deep/notes.ts')
+  assert.equal(chat.getSnapshot().tabs[0].treeOpen,true,'an explicit toggle reopens the tree')
   const browsing=new FileBrowserStore()
   browsing.open('/project',{path:'/project/src/other.ts'})
   assert.deepEqual(browsing.getSnapshot().expanded,['/project/src','/project'],'a later browsing open still reveals its ancestors')

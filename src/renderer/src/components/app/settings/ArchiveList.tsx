@@ -55,7 +55,7 @@ export function ArchiveList({ kind, entries, busy, status }: {
         <SelectContent portal>
           <SelectItem value="all">{t('settings.archiveAllProjects')}</SelectItem>
           {hasUnassigned && <SelectItem value="unassigned">{unassigned}</SelectItem>}
-          {projects.map(({ path, label }) => <SelectItem key={path} value={path} className="break-all">{label}</SelectItem>)}
+          {projects.map(({ path, label }) => <SelectItem key={path} value={path}>{label}</SelectItem>)}
         </SelectContent>
       </Select>
     </div>

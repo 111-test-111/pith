@@ -34,12 +34,14 @@ export function localFileTarget(href: string, cwd: string): FileTarget | null {
   // FileBrowserStore/main resolves the marker using the host's home directory.
   if (isHomePath(path)) return { path, ...lines }
   const base = cwd.replaceAll('\\', '/')
-  const absolute = path.startsWith('/') || /^[a-z]:\//i.test(path) ? path : `${base}/${path}`
+  const absolute = path.startsWith('/') || /^[a-z]:\//i.test(path) ? path : base + (base.endsWith('/') ? '' : '/') + path
   const prefix = absolute.startsWith('//') ? '//' : absolute.startsWith('/') ? '/' : ''
+  // Parent components cannot remove a network share or a drive root.
+  const rootDepth = prefix === '//' ? 2 : /^[a-z]:\//i.test(absolute) ? 1 : 0
   const parts: string[] = []
   for (const part of absolute.split('/')) {
     if (!part || part === '.') continue
-    if (part === '..') { if (parts.length && !/^[a-z]:$/i.test(parts.at(-1)!)) parts.pop() }
+    if (part === '..') { if (parts.length > rootDepth) parts.pop() }
     else parts.push(part)
   }
   return { path: prefix + parts.join('/'), ...lines }

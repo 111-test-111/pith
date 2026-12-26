@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/motion/button'
 import { Checkbox } from '@/components/motion/checkbox'
-import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/motion/select'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/motion/select'
 import { useI18n } from '@/i18n'
 import { LINK_OPEN_MODES, useLinkOpenMode } from '@/lib/browser/open-link'
 import { useBrowserKeepAlivePref } from '@/lib/browser/keep-alive'
@@ -263,11 +263,11 @@ export function BrowserSection() {
     <SettingsList data-browser-section>
       <SettingsRow label={t('settings.browserSearchEngine')} description={t('settings.browserSearchEngineHint')}>
         <span data-browser-search-engine className="contents">
-          <Select value={browserSearchEngine} onValueChange={changeSearchEngine} disabled={savingSearch}>
-            <SelectTrigger aria-label={t('settings.browserSearchEngine')} className="w-40">
+          <Select fitOptions className="min-w-40" value={browserSearchEngine} onValueChange={changeSearchEngine} disabled={savingSearch}>
+            <SelectTrigger aria-label={t('settings.browserSearchEngine')}>
               {t(`browser.searchEngine.${browserSearchEngine}`)}
             </SelectTrigger>
-            <SelectContent portal className="w-40">
+            <SelectContent portal>
               {BROWSER_SEARCH_ENGINES.map((engine) => (
                 <SelectItem key={engine} value={engine}>{t(`browser.searchEngine.${engine}`)}</SelectItem>
               ))}
@@ -291,8 +291,8 @@ export function BrowserSection() {
         label={t('settings.browserOpenLinks')}
         description={t('settings.browserOpenLinksHint')}
       >
-        <Select value={linkOpenMode} onValueChange={setLinkOpenMode} textClassName="text-sm">
-          <SelectTrigger aria-label={t('settings.browserOpenLinks')} className="w-max min-w-44 whitespace-nowrap">
+        <Select fitOptions className="min-w-40" value={linkOpenMode} onValueChange={setLinkOpenMode} textClassName="text-sm">
+          <SelectTrigger aria-label={t('settings.browserOpenLinks')}>
             {t(`settings.browserLinkMode.${linkOpenMode}`)}
           </SelectTrigger>
           <SelectContent portal>
@@ -327,20 +327,13 @@ export function BrowserSection() {
       <SettingsRow label={t('settings.browserImport')} description={t('settings.browserImportHint')}>
         {sources.length > 0 ? (
           <span data-browser-import-profile className="contents">
-            <Select value={profileId ?? sources[0].id} onValueChange={setProfileId} disabled={importing} textClassName="text-xs">
-              <SelectTrigger
-                aria-label={t('settings.browserImportProfiles')}
-                className="w-auto max-w-56"
-              >
-                <span className="truncate">
-                  {sources.find((s) => s.id === (profileId ?? sources[0].id))?.label ?? sources[0].label}
-                </span>
+            <Select fitOptions className="max-w-56" value={profileId ?? sources[0].id} onValueChange={setProfileId} disabled={importing} textClassName="text-xs">
+              <SelectTrigger aria-label={t('settings.browserImportProfiles')}>
+                <SelectValue />
               </SelectTrigger>
-              <SelectContent className="left-auto right-0 w-56">
+              <SelectContent portal portalAlign="end">
                 {sources.map((source) => (
-                  <SelectItem key={source.id} value={source.id} className="py-1.5">
-                    <span className="truncate text-foreground">{source.label}</span>
-                  </SelectItem>
+                  <SelectItem key={source.id} value={source.id}>{source.label}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -349,6 +342,7 @@ export function BrowserSection() {
         <Button
           variant="outline"
           size="sm"
+          className="shrink-0 whitespace-nowrap"
           data-browser-import={importing ? 'busy' : 'idle'}
           disabled={importing || sources.length === 0 || !profileId}
           onClick={runImport}

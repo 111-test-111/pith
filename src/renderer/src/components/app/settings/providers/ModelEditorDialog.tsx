@@ -511,7 +511,7 @@ export function ModelEditorDialog({
         target.kind === 'override'
           ? { ...buildOverride(), id: target.row.id, name: name.trim() || target.row.name }
           : buildCarrierDraft()
-      const result = await window.pi.testModel(providerId, model)
+      const result = await window.pi.testModel(providerId, model, target.kind === 'override' ? 'override' : 'draft')
       if (epoch === targetEpoch.current) setTestResult(result)
     } catch (err) {
       if (epoch === targetEpoch.current) setTestResult({ ok: false, error: err instanceof Error ? err.message : String(err) })
@@ -563,34 +563,29 @@ export function ModelEditorDialog({
               classNames={FORM_INPUT_LABEL} />
           </div>
           <div>
-            {/* The fill result shares the actions' line and sits on its
-             * trailing edge: a row of its own under the buttons read as a
-             * second control row. It keeps that line while it fits; only a
-             * genuinely narrow window drops it to a full-width line of its
-             * own, where its contents stay right-aligned. */}
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
-                {/* The label never changes: a shorter busy label resized the
-                 * button and nudged the copy action beside it. The spinner and
-                 * the status line carry the progress instead. */}
-                <Button variant="outline" size="sm" disabled={!idTrimmed || catalogBusy || saving} onClick={() => void handleCatalogFill()}>
-                  {catalogBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
-                  {t('settings.fillFromCatalog')}
-                </Button>
-                <Button variant="outline" size="sm" disabled={saving} onClick={() => setCopyOpen(true)}>
-                  <Copy className="size-3.5" />{t('settings.copyFromModel')}
-                </Button>
-              </div>
-              {fillStatus || catalogBusy ? (
-                <div role="status" className={'flex min-w-40 flex-1 items-center justify-end gap-x-1 text-xs leading-ui ' + (fillStatus?.error ? 'text-destructive' : 'text-muted-foreground')}>
-                  <span className="min-w-0 break-words">{catalogBusy ? t('settings.catalogFilling') : fillStatus?.text}</span>
-                  {/* Shares the 32px action line: `items-center` on this row
-                   * keeps the label's center on the status text's center. A
-                   * fill still in flight has no result to undo yet. */}
-                  {!catalogBusy && fillStatus?.undo ? <Button variant="ghost" size="sm" className="shrink-0 text-primary" onClick={undoFill}>{t('settings.undo')}</Button> : null}
-                </div>
-              ) : null}
+            <div className="flex flex-wrap items-center gap-2">
+              {/* The label never changes: a shorter busy label resized the
+               * button and nudged the copy action beside it. The spinner and
+               * the status line carry the progress instead. */}
+              <Button variant="outline" size="sm" disabled={!idTrimmed || catalogBusy || saving} onClick={() => void handleCatalogFill()}>
+                {catalogBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+                {t('settings.fillFromCatalog')}
+              </Button>
+              <Button variant="outline" size="sm" disabled={saving} onClick={() => setCopyOpen(true)}>
+                <Copy className="size-3.5" />{t('settings.copyFromModel')}
+              </Button>
             </div>
+            {/* Status sits on its own single line below the actions, left-aligned
+             * with them and close enough to read as their caption. Long summaries
+             * ellipsize instead of wrapping onto a second line. */}
+            {fillStatus || catalogBusy ? (
+              <div role="status" className={'mt-2 flex min-w-0 items-center gap-x-2 text-xs leading-ui ' + (fillStatus?.error ? 'text-destructive' : 'text-muted-foreground')}>
+                <span className="min-w-0 flex-1 truncate" title={catalogBusy ? undefined : fillStatus?.text}>{catalogBusy ? t('settings.catalogFilling') : fillStatus?.text}</span>
+                {!catalogBusy && fillStatus?.undo ? (
+                  <Button variant="destructive" size="sm" className="h-5 shrink-0 whitespace-nowrap bg-destructive/10 px-1.5 text-xs text-destructive hover:bg-destructive/15 hover:text-destructive active:bg-destructive/20 active:text-destructive" onClick={undoFill}>{t('settings.undo')}</Button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
 
           <div data-form-items className="grid gap-5 md:grid-cols-2">

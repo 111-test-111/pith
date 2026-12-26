@@ -1,9 +1,19 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import type { RewindCaptureBlocker } from '../../shared/types'
 import { RewindFailure } from './types'
 
-type Kind = 'run' | 'subagent' | 'tool' | 'process' | 'terminal'
-interface Lease { root: string; kind: Kind; sessionPath?: string }
+type Writer = 'subagent-start' | 'tool' | 'process' | 'command'
+type Kind = 'run' | 'subagent' | 'terminal' | Writer
+type Activity = Pick<RewindCaptureBlocker, 'tool' | 'taskId'>
+// Only the before-turn worker can prove stability before publishing. All
+// other snapshot callers require an entirely writer-free checkout.
+type SnapshotOperation<T> = (() => Promise<T>) | { checkpoint: (verify: boolean) => Promise<T> }
+interface Lease extends Activity { root: string; kind: Kind; sessionPath?: string }
+function isWriter(lease: Lease): lease is Lease & { kind: Writer } {
+  return lease.kind === 'tool' || lease.kind === 'process' || lease.kind === 'command' || lease.kind === 'subagent-start'
+}
+
 /** The live facts that refuse a restore of one checkout, as data rather than a
  * yes/no: `PiManager` turns them into the single named reason the rewind panel
  * shows, so the banner can tell an in-flight turn from a writing tool, an open
@@ -16,9 +26,9 @@ export interface RestoreBlockers {
   recovery: boolean
   /** A snapshot or restore window is open on this checkout. */
   exclusive: boolean
-  /** Plain model turns for this checkout, which end on their own. */
+  /** Model turns and child runs, including child cleanup. */
   runs: number
-  /** Leases that can write the checkout: tool, process and subagent runs. */
+  /** Leases that can write the checkout: tool, process and child creation. */
   writers: number
   /** The app is shutting down. */
   closing: boolean
@@ -39,6 +49,7 @@ export function checkoutRoot(cwd: string): string {
  * fail closed instead of implicitly killing other sessions or shell processes.
  * A shell can cd, so open interactive terminals conservatively block restores. */
 export class CheckoutCoordinator {
+  constructor(private readonly describeOwner?: (path: string) => RewindCaptureBlocker['owner']) {}
   private leases = new Set<Lease>()
   private exclusive = new Map<string, 'snapshot' | 'restore' | 'git'>()
   /** An owned process whose cleanup could not be proved fences this app lifetime. */
@@ -66,23 +77,23 @@ export class CheckoutCoordinator {
       const abort = () => { cleanup(); reject(new RewindFailure('cancelled')) }
       if (signal?.aborted) { abort(); return }
       this.waiters.add(wake); signal?.addEventListener('abort', abort, { once: true })
-      if (timeoutMs !== undefined) timer = setTimeout(() => { cleanup(); reject(new RewindFailure('busy')) }, timeoutMs)
+      if (timeoutMs !== undefined) timer = setTimeout(wake, timeoutMs)
     })
   }
-  async enter(cwd: string, kind: Kind, sessionPath?: string, signal?: AbortSignal): Promise<() => void> {
+  async enter(cwd: string, kind: Kind, sessionPath?: string, signal?: AbortSignal, activity?: Activity): Promise<() => void> {
     await this.ready()
     while (this.exclusive.get(checkoutRoot(cwd)) === 'snapshot' && !this.closed) {
       await this.waitForChange(signal)
     }
     if (signal?.aborted) throw new RewindFailure('cancelled')
-    return this.acquire(cwd, kind, sessionPath)
+    return this.acquire(cwd, kind, sessionPath, activity)
   }
-  acquire(cwd: string, kind: Kind, sessionPath?: string): () => void {
+  acquire(cwd: string, kind: Kind, sessionPath?: string, activity?: Activity): () => void {
     const root = checkoutRoot(cwd)
     const operationId = this.recovery.get(root) ?? (kind === 'terminal' ? this.recovery.values().next().value : undefined)
     if (operationId) throw new RewindFailure('recovery', [], operationId)
     if (this.closed || this.uncertain.has(root) || this.exclusive.has(root) || (kind === 'terminal' && (this.uncertain.size > 0 || [...this.exclusive.values()].some(purpose => purpose !== 'snapshot')))) throw new RewindFailure('busy')
-    const lease: Lease = { root, kind, sessionPath }; this.leases.add(lease)
+    const lease: Lease = { ...activity, root, kind, sessionPath }; this.leases.add(lease)
     return () => { if (this.leases.delete(lease)) this.wake() }
   }
   /** `busy` and the named reason the UI shows read the same facts. */
@@ -91,8 +102,8 @@ export class CheckoutCoordinator {
     let runs = 0, writers = 0
     for (const lease of this.leases) {
       if (lease.root !== root) continue
-      if (lease.kind === 'run') runs++
-      else if (lease.kind === 'subagent' || lease.kind === 'tool' || lease.kind === 'process') writers++
+      if (isWriter(lease)) writers++
+      else if (lease.kind !== 'terminal') runs++
     }
     return {
       terminal: this.terminalHostLost || [...this.leases].some(lease => lease.kind === 'terminal'),
@@ -110,30 +121,80 @@ export class CheckoutCoordinator {
     if (purpose === 'snapshot') return blockers.closing || blockers.recovery || blockers.exclusive || blockers.writers > 0
     return blockers.closing || blockers.recovery || blockers.exclusive || blockers.writers > 0 || blockers.terminal || blockers.runs > 0
   }
-  /** Hold the user-message barrier while existing writers finish, then capture
-   * before this turn can run any tools. Do not reserve the snapshot window
-   * while waiting: a process/subagent may need more tools to finish its work.
-   * A persistent writer has a bounded wait; Stop/disposal cancels it promptly. */
-  async withSnapshot<T>(cwd: string, operation: () => Promise<T>, signal?: AbortSignal, timeoutMs = 30_000): Promise<T> {
+  /** Prefer the actual process over its enclosing bash tool. Never send
+   * command arguments, tool inputs or session paths to the renderer. */
+  private snapshotBlocker(root: string, skipCommands = false): RewindCaptureBlocker | undefined {
+    if (this.closed) return { kind: 'closing' }
+    if (this.uncertain.has(root)) return { kind: 'uncertain' }
+    const exclusive = this.exclusive.get(root)
+    if (exclusive) return { kind: exclusive }
+    let writer: (Lease & { kind: Writer }) | undefined
+    for (const lease of this.leases) {
+      if (lease.root !== root || !isWriter(lease)) continue
+      // Only BashTaskManager acquires command leases. A diagnostic task
+      // ID alone never relaxes admission for other processes.
+      if (skipCommands && lease.kind === 'command') continue
+      writer = lease
+      if (lease.kind === 'process' || lease.kind === 'command') break
+    }
+    if (!writer) return
+    return {
+      kind: writer.kind === 'command' ? 'process' : writer.kind,
+      owner: writer.sessionPath ? this.describeOwner?.(writer.sessionPath) : undefined,
+      tool: writer.tool?.slice(0, 80), taskId: writer.taskId
+    }
+  }
+  /** Hold user admission while writers drain. Do not reserve the checkout
+   * during the wait, since existing work can require nested tools to finish. */
+  async withSnapshot<T>(cwd: string, operation: SnapshotOperation<T>, signal?: AbortSignal, timeoutMs = 30_000): Promise<T> {
     await this.ready()
     const deadline = Date.now() + timeoutMs
+    const checkpoint = typeof operation !== 'function'
+    let indexRetries = 0, unstableRetries = 0
     const root = checkoutRoot(cwd)
     while (true) {
       if (signal?.aborted) throw new RewindFailure('cancelled')
+      if (checkoutRoot(cwd) !== root) throw new RewindFailure('changed')
       const pending = this.recovery.get(root)
       if (pending) throw new RewindFailure('recovery', [], pending)
-      const exclusive = this.exclusive.get(root)
-      if (this.closed || this.uncertain.has(root) || (exclusive && exclusive !== 'snapshot')) throw new RewindFailure('busy')
-      if (!exclusive && !this.busy(cwd, 'snapshot')) return this.withExclusive(cwd, 'snapshot', operation)
+      const blocker = this.snapshotBlocker(root, checkpoint)
+      if (!blocker) {
+        // Check every lease before entering. The command keeps its writer
+        // lease through process cleanup, including during verification.
+        const command = checkpoint ? this.snapshotBlocker(root) : undefined
+        if (command && unstableRetries && Date.now() >= deadline) {
+          throw new RewindFailure('busy', [], undefined, { ...command, kind: 'unstable', waitMs: timeoutMs })
+        }
+        try {
+          return await this.runExclusive(root, 'snapshot', () =>
+            checkpoint ? operation.checkpoint(!!command) : operation())
+        } catch (error) {
+          if (command && error instanceof RewindFailure && error.capture?.kind === 'unstable') {
+            const remaining = deadline - Date.now()
+            // Drop exclusivity between attempts. A command exiting wakes
+            // admission immediately, even during the backoff.
+            const backoff = 250 * 2 ** Math.min(3, unstableRetries++)
+            if (remaining > 0 && this.snapshotBlocker(root)) await this.waitForChange(signal, Math.min(remaining, backoff))
+            continue
+          }
+          // Git status can briefly hold index.lock. Only retry this explicit
+          // pre-capture refusal, never an ambiguous worker/storage failure.
+          const remaining = deadline - Date.now()
+          if (!(error instanceof RewindFailure) || error.capture?.kind !== 'index-lock' || indexRetries >= 3 || remaining <= 0) throw error
+          await this.waitForChange(signal, Math.min(remaining, 100 * 2 ** indexRetries++))
+          continue
+        }
+      }
+      if (blocker.kind === 'closing' || blocker.kind === 'uncertain' || blocker.kind === 'restore') {
+        throw new RewindFailure('busy', [], undefined, blocker)
+      }
       const remaining = deadline - Date.now()
-      if (remaining <= 0) throw new RewindFailure('busy')
+      if (remaining <= 0) throw new RewindFailure('busy', [], undefined, { ...blocker, waitMs: timeoutMs })
       await this.waitForChange(signal, remaining)
     }
   }
-  /** Snapshots are fenced only by work that can write the checkout: an
-   * executing tool, a managed process, or a whole subagent run. Another
-   * session's in-flight model turn (a plain 'run' lease) must not starve
-   * pre-turn capture — its tools queue behind the snapshot window instead. */
+  /** Tool/process and child creation leases fence snapshots. Child model
+   * runs and parent turns fence restore and Git mutations only. */
   async withExclusive<T>(cwd: string, purpose: 'snapshot' | 'restore' | 'git', operation: () => Promise<T>, recovering = false): Promise<T> {
     if (purpose !== 'snapshot' && this.terminalHostLost) throw new RewindFailure('terminal')
     const pending = this.recovery.get(checkoutRoot(cwd))
@@ -141,7 +202,11 @@ export class CheckoutCoordinator {
     const blockers = this.restoreBlockers(cwd)
     const blocked = blockers.closing || blockers.exclusive || blockers.writers > 0 || (purpose !== 'snapshot' && (blockers.terminal || blockers.runs > 0))
     if (blocked) throw new RewindFailure('busy')
-    const root = checkoutRoot(cwd); this.exclusive.set(root, purpose)
+    return this.runExclusive(checkoutRoot(cwd), purpose, operation)
+  }
+  /** The caller must complete admission synchronously before this call. */
+  private async runExclusive<T>(root: string, purpose: 'snapshot' | 'restore' | 'git', operation: () => Promise<T>): Promise<T> {
+    this.exclusive.set(root, purpose)
     try { return await operation() } finally { this.exclusive.delete(root); this.wake() }
   }
   setRecovery(cwd: string, operationId?: string): void {
